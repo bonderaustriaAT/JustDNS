@@ -186,6 +186,13 @@ fn strip_inline_comment(line: &str) -> &str {
 /// so a malformed line never becomes an over-broad rule.
 fn accept_host(host: &str) -> Option<String> {
     let host = normalise(host);
+    // Queries are matched in ASCII (punycode), so a rule typed with umlauts is
+    // stored the same way.
+    let host = if host.is_ascii() {
+        host
+    } else {
+        idna::domain_to_ascii(&host).ok()?
+    };
     if host.is_empty() || !host.contains('.') {
         return None;
     }
@@ -216,6 +223,14 @@ fn is_ip_like(field: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_with_umlauts_matches_its_punycode_query() {
+        let set = DomainSet::from_rules("bücher.example
+");
+        assert!(set.blocks("xn--bcher-kva.example"));
+        assert!(set.blocks("shop.xn--bcher-kva.example"));
+    }
 
     #[test]
     fn matches_domain_and_subdomains() {
