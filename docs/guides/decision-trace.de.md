@@ -18,8 +18,9 @@ damit du das Protokoll überfliegen und die Ursache sehen kannst, ohne etwas zu 
   per CNAME getarnter Tracker, der enttarnt wurde.
 - **Threat-IP** (blau) — die Antwort löste auf eine Adresse auf einer
   Antwort-IP-[Bedrohungsliste](lists.de.md) auf, also wurde die ganze Antwort verweigert.
-- **Phishing** (violett) und **Warnung** (gelb) — ein [Phishing](phishing.de.md)-Block
-  oder ein reiner Warn-Treffer. Diese tragen bereits den Phishing-Marker und behalten ihn.
+- **Phishing** und **Warnung**: ein [Phishing](phishing.de.md)-Block oder ein reiner
+  Warn-Treffer. Diese Zeilen zeigen statt eines eigenen Tags den **Phishing**-Marker, rot
+  für eine Sperre und gelb für eine Warnung.
 
 ## Den Trace öffnen
 
@@ -45,7 +46,7 @@ weggeklappt; die entscheidende Stufe und die neutralen Hinweise sind sofort zu s
 
 ## Das Pause-Banner
 
-Wenn beim Eintreffen der Anfrage die [Schutz-Pause](query-log.de.md) aktiv war, sagt dir
+Wenn beim Eintreffen der Anfrage die Schutz-Pause in der [Übersicht](overview.de.md) aktiv war, sagt dir
 ein Banner oben im Trace das. Während die Pause läuft, werden die Schutzstufen
 übersprungen und darum nicht aufgeführt: der Trace zeigt, wie die Anfrage tatsächlich
 behandelt wurde, nicht wie sie mit aktivem Schutz behandelt worden wäre.
@@ -66,9 +67,13 @@ So bist du bei einem Fehlalarm nur einen Klick von der Seite entfernt, die ihn b
 
 ## Im Cluster
 
-In einem [Hochverfügbarkeits](high-availability.de.md)-Cluster nennt der Trace zusätzlich
-die Node, die entschieden hat, damit du erkennst, welcher Server eine Anfrage bearbeitet
-hat, wenn Geräte mehr als eine Node nutzen.
+In einem [Hochverfügbarkeits](high-availability.de.md)-Cluster enthält die gespeicherte
+Historie auch die Zeilen der anderen Nodes, und das **Server-Abzeichen** an der Zeile
+sagt dir, welche Node entschieden hat. Der vollständige Trace wird aber nicht zwischen
+den Nodes kopiert: Er bleibt auf der Node, die geantwortet hat. Öffnest du eine Zeile,
+die eine andere Node beantwortet hat, siehst du Grund-Tag und Datensatz wie gewohnt, im
+Abschnitt Entscheidung steht aber „Kein Trace gespeichert“. Für diesen Trace öffne das
+Protokoll auf der Node aus dem Abzeichen.
 
 ---
 
@@ -89,7 +94,8 @@ Wenn du einen Eintrag öffnest, holt die Oberfläche den Trace bei Bedarf für g
 Zeile (`GET /api/queries/trace`, abgeglichen über Zeit, Client, Name und Record-Typ der
 Zeile). So kostet die Erklärbarkeit nichts auf dem Anfrage-Pfad und nichts im
 Arbeitsspeicher des Resolvers, und eine ältere Zeile, die vor diesem Feature aufgezeichnet
-wurde, zeigt schlicht keinen Trace.
+wurde, zeigt schlicht keinen Trace. Der Cluster-Abgleich bringt die Zeile samt
+Grund-Tag zu den Partnern, die Trace-Spalte aber nicht.
 
 **Warum bestandene Schritte behalten werden.** Der Trace hält die Gates fest, die
 bestanden haben, nicht nur das, das geblockt hat, damit der Drawer den ganzen Weg zeigen

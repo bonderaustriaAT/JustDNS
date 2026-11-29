@@ -2,8 +2,7 @@
 
 *Eine englische Fassung dieser Anleitung liegt in [users-roles-mfa.md](users-roles-mfa.md).*
 
-JustDNS startete mit einem einzigen Administrator. Ab dieser Version kannst du
-**weitere Konten** anlegen, jedem eine **Rolle** geben, die festlegt, was es ändern
+Neben dem ersten Administrator kannst du **weitere Konten** anlegen, jedem eine **Rolle** geben, die festlegt, was es ändern
 darf, und Anmeldungen per **Zwei-Faktor-Authentifizierung (MFA)** absichern —
 wahlweise **verpflichtend** für alle oder für einzelne Personen.
 
@@ -18,15 +17,17 @@ Jedes Konto hat eine von drei Rollen, von der mächtigsten zur eingeschränktest
 
 | Rolle | Darf |
 | --- | --- |
-| **Administrator** | Alles: Benutzerverwaltung, Einstellungen, TLS, Backups — plus alles darunter. |
-| **Bearbeiter** | Filterinhalte ändern: Block-/Allow-Listen, DNS-Rewrites, Geräte, Gruppen, Zeitpläne und Cache leeren. Nicht Einstellungen, Benutzer, TLS oder Backups. |
-| **Betrachter** | Nur lesen. Jede Seite sehen, nichts ändern. |
+| **Administrator** | Alles: Benutzer und Audit-Log, Einstellungen, TLS und Zertifikate, Backups, Updates, Hochverfügbarkeit, Berichte, Benachrichtigungen, Freigaben, blockierte Dienste, die Schutz-Pause und System & Diagnose, plus alles darunter. |
+| **Bearbeiter** | Filterinhalte ändern: Block-/Allow-Listen, DNS-Rewrites, Geräte, Gruppen, Zeitpläne und Cache leeren. Keiner der Administrator-Bereiche. |
+| **Betrachter** | Nur lesen. Sieht Übersicht, Protokoll und die Inhaltsseiten, ändert nichts. Die Administrator-Seiten sind ausgeblendet. |
 
 Eine höhere Rolle kann immer alles, was eine niedrigere kann. Auf einer Seite, die
 deine Rolle nur lesen darf, erscheint oben ein kurzer **Nur-Lese**-Hinweis, damit
 du siehst, dass eine Änderung abgelehnt würde, bevor du es versuchst. Der Server
 erzwingt jede Rolle selbst — ein ausgeblendeter Knopf ist Bequemlichkeit, nicht die
-Sperre.
+Sperre. In einem [Cluster](high-availability.de.md) mit Hauptnode sind die anderen
+Nodes für jede Rolle nur lesbar: Änderungen, auch am eigenen Passwort und MFA, machst
+du auf der Hauptnode.
 
 Dein bestehender Administrator bleibt unverändert: ein Konto von vor diesem Feature
 lädt als **Administrator** mit Vollzugriff.
@@ -43,8 +44,9 @@ Authenticator, Microsoft Authenticator, Aegis und ähnliche). Selbst wer dein
 Passwort kennt, kommt ohne dein Handy nicht hinein.
 
 Beim Einrichten bekommst du außerdem **zehn Wiederherstellungscodes**. Jeder
-funktioniert **einmal** anstelle des App-Codes, falls du das Handy nicht zur Hand
-hast. Sie werden **nur einmal** angezeigt – bewahre sie sicher auf.
+funktioniert **einmal** anstelle des App-Codes bei der Anmeldung, falls du das Handy
+nicht zur Hand hast. Auch jeder App-Code wird nur einmal angenommen: Ein gerade
+benutzter Code lässt sich nicht wiederverwenden. Sie werden **nur einmal** angezeigt – bewahre sie sicher auf.
 
 ### Für dich selbst aktivieren
 
@@ -64,8 +66,8 @@ Auf der **Konto**-Seite bei aktivem MFA:
 
 - **Wiederherstellungscodes neu erzeugen** – erzeugt einen neuen Satz und macht den
   alten ungültig. Mit dem Passwort bestätigen.
-- **Deaktivieren** – entfernt MFA (mit Passwort bestätigen). Nicht verfügbar, wenn
-  MFA für dein Konto **vorgeschrieben** ist.
+- **Deaktivieren** – entfernt MFA (mit Passwort bestätigen) und meldet deine anderen
+  Geräte ab. Nicht verfügbar, wenn MFA für dein Konto **vorgeschrieben** ist.
 
 ## MFA erzwingen (Administratoren)
 
@@ -91,8 +93,9 @@ danach nicht abschalten.
 
 ### Jemanden hinzufügen
 
-Klick auf **+ Benutzer anlegen**. Trage im Dialog einen **Benutzernamen**, ein
-erstes **Passwort** (mindestens 8 Zeichen) ein, wähl eine **Rolle**, leg optional
+Klick auf **+ Benutzer anlegen**. Trage im Dialog einen **Benutzernamen** (höchstens
+64 Zeichen, Groß- und Kleinschreibung zählen als verschieden), ein erstes **Passwort**
+(8 bis 1024 Zeichen) ein, wähl eine **Rolle**, leg optional
 den Schalter **Zwei-Faktor verpflichtend** um und klick auf **Anlegen**. Teile das Passwort über
 einen vertrauenswürdigen Kanal mit; die Person kann es auf ihrer eigenen
 Konto-Seite ändern.
@@ -110,16 +113,20 @@ Jede Zeile erlaubt dir:
 - **Zwei-Faktor zurücksetzen** – MFA nach einem verlorenen Handy löschen. Ist MFA
   weiter Pflicht, richtet die Person es bei der nächsten Anmeldung neu ein. Auch ihre
   Sitzungen werden abgemeldet, da der zweite Faktor nun nicht mehr wacht.
-- Das Konto **löschen**. Dein eigenes kannst du nicht löschen, und der letzte
-  Administrator ist geschützt.
+- Das Konto **löschen** (seine Sitzungen enden sofort). Dein eigenes kannst du nicht
+  löschen, und der letzte Administrator ist geschützt.
 
 ## Das Audit-Log (Administratoren)
 
 **Audit-Log** in der Gruppe **System** der Seitenleiste zeigt die jüngsten sicherheitsrelevanten Ereignisse,
 neueste zuerst: wer sich angemeldet hat (und fehlgeschlagene Anmeldungen),
 Abmeldungen, Konto- und MFA-Änderungen, Benutzerverwaltung, Einstellungs­änderungen
-und eingespielte Backups. Jede Zeile zeigt die Zeit, den **Akteur**, die **Aktion**,
-das **Ziel** und ob sie **erfolgreich** war.
+und eingespielte Backups, dazu weitere Admin-Aktionen wie Änderungen an HA,
+Zertifikaten oder Updates (mit ihrem technischen Namen angezeigt). Jede Zeile zeigt
+die Zeit, den **Akteur**, die **Aktion**, das **Ziel** und ob sie **erfolgreich** war.
+Ereignisse ohne angemeldeten Benutzer, etwa eine fehlgeschlagene oder gedrosselte
+Anmeldung, zeigen **system** als Akteur und den versuchten Benutzernamen als Ziel. Die
+Seite zeigt die neuesten 300 Einträge; **Aktualisieren** lädt neu.
 
 Es enthält nie ein Passwort, ein Geheimnis oder einen Code – nur, *dass* etwas
 passiert ist. Damit beantwortest du „wer hat das wann geändert".
@@ -130,12 +137,22 @@ passiert ist. Damit beantwortest du „wer hat das wann geändert".
   ab** – sie melden sich einfach neu an. MFA und die Konten selbst bleiben erhalten.
 - Ein eigenes Passwort zu ändern (oder das eigene MFA abzuschalten) behält die Sitzung,
   aus der du die Änderung machst, und **meldet jedes weitere Gerät dieses Kontos ab**.
-- Wiederholt falsche Passwörter oder Codes werden einige Minuten **ratenbegrenzt**,
-  um Rateversuche auszubremsen – je Nutzername und je Quell-Adresse, sodass erfundene
-  Nutzernamen in Serie das nicht umgehen.
-- Die Ersteinrichtung – das Anlegen des allerersten Admins auf einer frischen Box –
+- Wiederholt falsche Passwörter oder Codes werden fünf Minuten **ratenbegrenzt**,
+  um Rateversuche auszubremsen: je Nutzername zusammen mit der Quell-Adresse und je
+  Quell-Adresse allein, sodass erfundene Nutzernamen in Serie das nicht umgehen. Weil
+  die Grenze je Nutzername an die Adresse gebunden ist, kann niemand ein Konto von
+  einer Stelle aus für alle sperren.
+- Benutzernamen über 64 Zeichen und Passwörter über 1024 Zeichen werden bei der
+  Anmeldung vor jeder Prüfung abgelehnt.
+- Die Ersteinrichtung (das Anlegen des allerersten Admins auf einer frischen Box)
   ist nur aus dem lokalen Netzwerk erreichbar, sodass eine frisch ins Internet
   gestellte Instanz nicht von dem beansprucht werden kann, der sie zuerst findet.
+  Hinter einem Reverse Proxy wirkt jede Anfrage lokal, daher wird die Einrichtung über
+  einen Proxy (eine Anfrage mit `X-Forwarded-For`, `Forwarded` oder `X-Real-IP`)
+  abgelehnt. Öffne das Dashboard für die Einrichtung direkt aus dem LAN, oder setze
+  `JUSTDNS_TRUST_PROXY_SETUP=true`, wenn der Proxy nur aus deinem LAN erreichbar ist.
+- Schreibende Anfragen von einer fremden Seite werden abgelehnt, sodass eine besuchte
+  Webseite JustDNS nicht in deinem Namen ändern kann.
 - Konten und MFA sind **nicht** Teil eines Konfigurations-Backups – bewusst: ein
   Backup, das du weitergibst, soll keine Passwort-Hashes enthalten. Ein Restore
   rührt die Kontenliste nie an.
@@ -144,10 +161,12 @@ passiert ist. Damit beantwortest du „wer hat das wann geändert".
 
 ## Für die technisch Neugierigen
 
-**Wo es liegt.** Konten liegen in `auth.json` auf dem `/data`-Volume: Benutzername,
+**Wo es liegt.** Konten liegen in `auth.json` auf dem `/data`-Volume,
+[verschlüsselt abgelegt](secrets-at-rest.de.md): Benutzername,
 ein Argon2id-Passwort-Hash, die Rolle und – nach Einrichtung – der MFA-Zustand (ein
-base32-TOTP-Secret, ein Bestätigt-Flag und Argon2-Hashes der ungenutzten
-Wiederherstellungscodes). Jedes für dieses Feature ergänzte Feld hat einen
+base32-TOTP-Secret, ein Bestätigt-Flag, der zuletzt angenommene Zeitschritt und
+Argon2-Hashes der ungenutzten Wiederherstellungscodes). Im Cluster folgt die
+Kontenliste der Hauptnode und reist mit dem HA-Sync. Jedes für dieses Feature ergänzte Feld hat einen
 serde-Default, sodass eine ältere `auth.json` (ein einzelner Admin ohne Rolle oder
 MFA) unverändert als vollwertiger Administrator lädt. Der globale Schalter
 *Zwei-Faktor verpflichtend* ist ein Feld in `config.json`.
@@ -156,7 +175,15 @@ MFA) unverändert als vollwertiger Administrator lädt. Der globale Schalter
 Schritt, mit ±1 Fenster für Uhr-Drift. Der QR-Code ist eine `otpauth://`-URI, die
 der Server selbst als SVG rendert – das Secret verlässt die Box also nie über einen
 fremden QR-Dienst. Wiederherstellungscodes sind zehn `XXXXX-XXXXX`-Strings; nur ihre
-Argon2-Hashes werden gespeichert, und ein benutzter wird sofort entfernt.
+Argon2-Hashes werden gespeichert, und ein benutzter wird sofort entfernt. Jeder
+angenommene TOTP-Zeitschritt wird gespeichert, und ein späterer Code muss zu einem
+neueren Schritt gehören, sodass ein Code nicht zweimal gilt (RFC 6238 §5.2).
+
+**MFA neu einrichten.** Wer bei aktivem MFA eine neue Einrichtung startet, wird nach
+dem aktuellen Passwort oder einem aktuellen Code gefragt. Das neue Secret und seine
+Wiederherstellungscodes warten als *pending*; der aktive Faktor bleibt gültig, bis der
+neue mit einem Code bestätigt ist, sodass eine abgebrochene Neueinrichtung das Konto
+nie ohne zweiten Faktor lässt.
 
 **Anmelde-Ablauf.** Die Passwortprüfung erzeugt eine kurzlebige *Pending*-Sitzung.
 Hat die Person MFA, wartet die Sitzung im Zustand `PendingMfa`, bis ein gültiger
@@ -164,7 +191,9 @@ TOTP- oder Wiederherstellungscode sie hochstuft; ist MFA vorgeschrieben, aber ni
 eingerichtet, wartet sie in `PendingEnroll`, bis die Person sich einrichtet. Nur
 eine vollständig hochgestufte Sitzung passiert den Auth-Wächter – ein Pending-Cookie
 öffnet nichts. Volle Sitzungen halten eine Woche, Pending-Sitzungen laufen nach zehn
-Minuten ab.
+Minuten ab. Das Sitzungs-Cookie ist `HttpOnly` und `SameSite=Strict`, und `Secure`, wenn
+das Dashboard über HTTPS ausgeliefert wird. Sitzungen liegen im Arbeitsspeicher der
+jeweiligen Node, im Cluster meldest du dich also an jeder Node einzeln an.
 
 **Autorisierung.** Eine Middleware läuft bei jeder API-Anfrage hinter dem Wächter:
 sie löst die Sitzung zu einem Benutzer auf, schlägt die Rolle live nach (eine
@@ -175,13 +204,15 @@ Audit-Log brauchen Administrator. Die Selbstbedienungs-Endpunkte fürs eigene Ko
 sind für den Inhaber offen und wirken nur auf ihn selbst.
 
 **Audit-Log.** Ereignisse werden an `audit.log` auf `/data` angehängt, ein
-JSON-Objekt pro Zeile, begrenzt auf die jüngsten Einträge, damit die Datei nicht
-grenzenlos wächst. Sie wird bei jedem Ereignis atomar neu geschrieben und enthält
+JSON-Objekt pro Zeile, begrenzt auf die jüngsten 2000 Einträge, damit die Datei nicht
+grenzenlos wächst. Jede Node führt ihr eigenes Audit-Log. Sie wird bei jedem Ereignis atomar neu geschrieben und enthält
 keine Geheimnisse – nur Akteur, Aktion, Ziel, Ergebnis und ein kurzes, geheimnisloses
 Detail. Sie ist bewusst von Backups ausgenommen.
 
-**Ratenbegrenzung.** Fehlgeschlagene Passwort- und Zweitfaktor-Versuche werden pro
-Benutzername im Speicher über ein gleitendes Fünf-Minuten-Fenster gezählt; über
-einem Schwellwert werden weitere Versuche mit `429` abgelehnt, bis das Fenster
-abläuft. Sie wird bei einem Neustart zurückgesetzt – passend für ein LAN-Gerät,
+**Ratenbegrenzung.** Fehlgeschlagene Passwort- und Zweitfaktor-Versuche werden im
+Speicher über ein Fünf-Minuten-Fenster gezählt: 10 je Benutzername und Quell-Adresse
+und 40 je Quell-Adresse. Über einer Grenze werden weitere Versuche mit `429`
+abgelehnt, bis das Fenster abläuft; die erste Ablehnung jedes Fensters landet als
+`login.throttled` im Audit-Log. Das erneute Bestätigen einer sensiblen Aktion (etwa
+MFA neu einrichten) hat ein eigenes Budget je Benutzer. Sie wird bei einem Neustart zurückgesetzt – passend für ein LAN-Gerät,
 nicht für einen öffentlichen Server.

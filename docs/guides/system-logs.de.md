@@ -2,20 +2,22 @@
 
 *Eine englische Fassung dieses Leitfadens liegt daneben: [system-logs.md](system-logs.md).*
 
-Die **System**-Seite (unter *System*, nur für Admins) beantwortet auf einen Blick
-eine Frage: **Ist JustDNS gesund, und wenn etwas klemmt, wo?** Sie stellt eine
+Die Seite **System & Diagnose** (im Menü-Abschnitt *System*, nur für Admins)
+beantwortet auf einen Blick eine Frage: **Ist JustDNS gesund, und wenn etwas klemmt, wo?** Sie stellt eine
 Momentaufnahme des **Laufzeit-Status** neben einen laufenden Strom des
 **Diagnose-Protokolls** – der betrieblichen Ereignisse des Servers –, sodass du nur
-noch selten auf `docker logs` ausweichen musst.
+noch selten auf `docker logs` ausweichen musst. Ganz oben auf der Seite liegt die
+Update-Karte, beschrieben im [Leitfaden zu Updates](updates.de.md).
 
 Das ist das **System**-Protokoll (wie es dem Server selbst geht). Es ist etwas
-anderes als das **Abfrage-Protokoll** (was jedes Gerät nachgeschlagen hat), das
-unter *Überwachung* liegt und im [Leitfaden zum Abfrage-Protokoll](query-log.de.md)
-beschrieben ist.
+anderes als das **DNS-Protokoll** (was jedes Gerät nachgeschlagen hat), das als Seite
+**Protokoll** im Abschnitt *Überblick* liegt und im
+[Leitfaden zum Protokoll](query-log.de.md) beschrieben ist.
 
 ## Laufzeit-Status
 
-Die Kacheln oben sind eine Momentaufnahme, die sich alle paar Sekunden aktualisiert:
+Die Kacheln unter **Laufzeit-Status** sind eine Momentaufnahme, die sich alle zwei
+Sekunden aktualisiert:
 
 - **Version** – der laufende Build, darunter die **Laufzeit** des Prozesses.
 - **Dienste** – die vier DNS-Zugänge (**UDP**, **TCP**, **DoT**, **DoH**), je mit
@@ -26,15 +28,15 @@ Die Kacheln oben sind eine Momentaufnahme, die sich alle paar Sekunden aktualisi
   ob der Lauf erfolgreich war. Die Kachel wird rot, wenn der letzte Abgleich
   fehlschlug.
 - **Cache-Einträge** – wie viele Antworten gerade im Antwort-Cache liegen.
-- **Aktive Geräte** – wie viele Clients kürzlich angefragt haben (innerhalb des
-  Aktiv-Fensters aus den [Einstellungen](settings.de.md)).
+- **Aktive Geräte** – wie viele verschiedene Client-Adressen unter den letzten 1.000
+  Anfragen vorkommen, die diese Node beantwortet hat.
 - **Geladene Listeneinträge** – die Gesamtzahl der geladenen Regeln, aufgeschlüsselt
   nach Werbung/Tracker, Malware, eigenen Blocks und Allow-Einträgen.
 
 ## Das Diagnose-Protokoll
 
-Unter dem Status läuft das Protokoll. Jede Zeile ist ein Ereignis, das der Server
-ausgegeben hat, neueste zuerst, mit **Zeit**, einem farbigen **Schwere-Abzeichen**,
+Unter dem Status läuft das **Diagnose-Protokoll** mit bis zu 500 der jüngsten
+Ereignisse. Jede Zeile ist ein Ereignis, das der Server ausgegeben hat, neueste zuerst, mit **Zeit**, einem farbigen **Schwere-Abzeichen**,
 der **Quelle** (welcher Teil von JustDNS es protokolliert hat) und der **Meldung**.
 
 - **Nach Schwere filtern** über die Knöpfe: *Alle*, *Warnungen+* (Warnungen und
@@ -42,10 +44,9 @@ der **Quelle** (welcher Teil von JustDNS es protokolliert hat) und der **Meldung
 - **Suche** engt die Liste auf Zeilen ein, deren Meldung, Quelle oder Felder deinen
   Text enthalten – sofort beim Tippen.
 - **Nach Kategorie filtern** über das Auswahlmenü (erscheint, sobald mehr als ein
-  Teilsystem protokolliert hat): nur *DNS & Upstreams*, *Listen*, *Web & HA* usw., um
-  einen Teil des Servers zu beobachten, ohne dass der Rest vorbeiscrollt.
-- **Suche** engt die Liste auf Zeilen ein, deren Meldung, Quelle oder Felder deinen
-  Text enthalten – sofort beim Tippen.
+  Teilsystem protokolliert hat): nur *Kern*, *DNS & Upstreams*, *Listen*, *Web & HA*,
+  *Speicher* oder *Zeitpläne*, um einen Teil des Servers zu beobachten, ohne dass der
+  Rest vorbeiscrollt.
 - **Als .txt laden** speichert genau das, was du gerade siehst (mit Filter und Suche)
   als Textdatei – praktisch für einen Fehlerbericht.
 - Ist ein **Fehler** sichtbar, erscheint über dem Protokoll ein **roter Hinweis**,
@@ -94,8 +95,8 @@ steht.
 Das Diagnose-Protokoll wird an drei Stellen zugleich geschrieben:
 
 - **Standardausgabe** – wie bisher, für `docker logs` und deine Container-Plattform.
-- **Im Arbeitsspeicher** – ein rollierender Puffer der jüngsten Ereignisse; das ist,
-  was die System-Seite zeigt. Er wird bei einem Neustart geleert.
+- **Im Arbeitsspeicher** – ein rollierender Puffer der jüngsten 5000 Ereignisse; das ist,
+  was die Seite System & Diagnose zeigt. Er wird bei einem Neustart geleert.
 - **Eine Datei auf der Platte** – eine täglich rotierende Datei, damit das Protokoll
   einen **Neustart übersteht**. Im Container liegt sie unter `/data/logs` (auf dem
   eingehängten Volume), benannt `justdns.<datum>.log`.
@@ -118,12 +119,12 @@ Die Datei-Senke steuern drei Umgebungsvariablen, beim Start gelesen:
 | `JUSTDNS_SYSLOG` | *(an)* | Auf `off`, `0`, `false` oder `no` setzen, um die **Datei**-Senke abzuschalten. |
 
 Schaltet man die Datei-Senke ab, arbeiten der Speicher-Puffer (und damit die
-System-Seite) und die Standardausgabe weiter – nur die Kopie auf der Platte entfällt.
+Seite System & Diagnose) und die Standardausgabe weiter – nur die Kopie auf der Platte entfällt.
 Der Speicher-Puffer hält unabhängig davon die jüngsten 5000 Ereignisse.
 
 Die Protokollstufe folgt der üblichen `RUST_LOG`-/`tracing`-`EnvFilter`-Konvention
 (Standard `info`); hebt man sie auf `debug`, fließt der Mehrwert an alle drei Senken
-zugleich. Der **Ausführlichkeits**-Schalter auf der System-Seite tut dasselbe zur
+zugleich. Der **Ausführlichkeits**-Schalter auf der Seite System & Diagnose tut dasselbe zur
 Laufzeit über eine `tracing`-Reload-Schicht – er tauscht einen neuen Filter-Ausdruck
 ein (z. B. `info,justdns_dns=debug,…`) und baut den Callsite-Interest-Cache neu, sodass
 zuvor abgeschaltete Ereignisse ohne Neustart zu fließen beginnen. Er wird **nicht**
@@ -131,15 +132,17 @@ persistiert; ein Neustart kehrt zur `RUST_LOG`-/Standardstufe zurück.
 
 ### Endpunkte
 
-Drei Endpunkte versorgen diese Seite:
+Vier Endpunkte versorgen diese Seite:
 
-- `GET /api/health` – **unauthentifiziert**. Liefert
-  `{"status":"ok","uptimeSecs":N}` und sonst nichts: keine Version, keine Interna,
-  also gefahrlos für einen Health-Checker. Der Docker-`HEALTHCHECK` des Containers
-  ruft ihn per curl ab.
+- `GET /api/health` – **unauthentifiziert**. Liefert `{"status":"ok","uptimeSecs":N}`,
+  solange alles läuft. Hängt eine Hintergrundaufgabe oder ist eine Komponente aus,
+  antwortet er mit **503**, `"status":"degraded"` und einer Liste `failing`, die nennt,
+  was klemmt. Keine Version und keine weiteren Interna, also gefahrlos für einen
+  Health-Checker. Der Docker-`HEALTHCHECK` des Containers ruft ihn alle 30 Sekunden per
+  curl ab.
 - `GET /api/logs/system?level=&limit=` – **nur Admin**. Liefert die jüngsten
   Ereignisse aus dem Speicher-Ring, neueste zuerst, optional auf eine Mindestschwere
-  gefiltert.
+  gefiltert (standardmäßig 200, höchstens 2000).
 - `GET /api/logs/level` / `PUT /api/logs/level` – **nur Admin**. Liest oder setzt die
   Live-Ausführlichkeit (`normal`/`debug`/`trace`). Die Änderung läuft über die
   Reload-Schicht und wird nicht persistiert. Ein Setzen wird im
@@ -148,9 +151,9 @@ Drei Endpunkte versorgen diese Seite:
   Kacheln (Version, Laufzeit, Dienste, Abgleich, Cache- und Listengrößen, aktive
   Clients und die aktive Protokollstufe).
 
-Die Version wird bewusst **nur** am authentifizierten `/api/diag` ausgegeben, nie am
-offenen Health-Endpunkt, damit ein unauthentifizierter Aufrufer den Build nicht
-fingerprinten kann.
+Die Version wird bewusst nur einem Admin (`/api/diag`) und einem Scraper mit dem
+[Metrics-Token](metrics.de.md) (`/metrics`) gezeigt, nie am offenen Health-Endpunkt,
+damit ein unauthentifizierter Aufrufer den Build nicht fingerprinten kann.
 
 ### Umsetzung
 
