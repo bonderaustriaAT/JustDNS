@@ -1,4 +1,6 @@
-# JustDNS
+<p align="center"><img src="docs/assets/logo.svg" width="120" alt="JustDNS logo"></p>
+
+<h1 align="center">JustDNS</h1>
 
 **See which companies your devices phone home to, then block them. Self-hosted DNS, no cloud.**
 
