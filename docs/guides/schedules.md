@@ -21,14 +21,15 @@ You manage all of this on the **Schedules** page.
 - **Target** — who it applies to:
   - **Everyone (global)** — the whole network.
   - **Group** — one device group.
-  - **Device** — one named device.
+  - **Device** — one named device, or a named range; a range schedule reaches every
+    device inside it.
 - **Effect** — what it does while open:
   - **Pause** — block every request for the target. Your **always-allow** list
     still wins, so allow-listed names stay reachable (handy for a school portal
     or an emergency number).
   - **Lists/domains** — layer an extra delta on top of the normal filtering:
-    switch more block lists on, or block/allow individual domains, exactly like a
-    device or group policy.
+    switch block lists or [services](blocked-services.md) on or off, or block/allow
+    individual domains, exactly like a device or group policy.
 
 ## How schedules combine with policies
 
@@ -46,14 +47,18 @@ Global default  →  Group  →  Device        (your normal policy, always on)
   already has. An allow it adds still wins over a block, as everywhere in JustDNS.
 - Several schedules can target the same scope at once; their effects combine, and
   any active pause dominates.
+- A schedule on a single device keeps everything the device already gets from its
+  group and from the named range it sits in; the schedule only adds to it.
 
 ## Time zone
 
 Windows are evaluated in the **time zone** you set under
 [Settings](settings.md) → *Time zone for schedules*. Pick your local IANA zone
 (e.g. `Europe/Vienna`) so that "22:00–07:00" means local bedtime, and so the
-window follows daylight-saving changes automatically. An unknown value falls back
-to UTC. The default is UTC.
+window follows daylight-saving changes automatically. The default (an empty field)
+is UTC. A name that is not a known IANA zone (say `Europe/Wien`) is refused when you
+save the settings; only a value that cannot be read from an older configuration
+falls back to UTC.
 
 ## Windows that cross midnight
 
@@ -75,8 +80,9 @@ what "school nights" means. The page shows an *overnight* note when this applies
 5. Choose a **Target**: everyone, a group, or a device.
 6. Choose the **Effect**:
    - **Pause** — nothing more to set.
-   - **Lists/domains** — the policy editor appears; switch lists on/off and add
-     always-allow / always-block domains, just like on the Devices page.
+   - **Lists/domains** — the policy editor appears; switch lists and services
+     on/off and add always-allow / always-block domains, just like on the Devices
+     page.
 7. Click **Create**.
 
 ### Edit, disable or delete
@@ -102,8 +108,9 @@ of the day is unaffected, and other devices never see the rule.
 
 ## Good to know
 
-- A schedule that points at a deleted group or device is simply ignored until you
-  fix or remove it — it never breaks resolution.
+- A schedule that points at a deleted group simply does nothing until you fix or
+  remove it — it never breaks resolution. A device schedule targets an address, not
+  the device entry: after the device is removed it keeps applying to that address.
 - Everything here is included in your [backup](backup.md).
 - Schedules add no measurable latency: they are folded into ready-made policies,
   and the DNS hot path still only matches a finished policy (see below).
@@ -139,7 +146,8 @@ takes effect without a restart.
 cleared and whose "block everything" flag is set, labelled with the schedule's
 name. Classification still checks the allow set first, so always-allowed names
 resolve even during a pause; everything else is answered with your configured
-block response (the null IP by default, or NXDOMAIN).
+block response (the null IP by default, or NXDOMAIN, or the
+[block page](block-page.md) when it is on).
 
 **Persistence.** Schedules live in `schedules.json` on the `/data` volume. Each
 new field is defaulted, so an older file loads unchanged and a file written today

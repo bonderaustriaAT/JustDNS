@@ -12,7 +12,9 @@ die Domains bündelt, auf die der Dienst angewiesen ist.
 
 Öffne die Seite **Blockierte Dienste** (unter *Regeln*, nur Admin). Du bekommst je Dienst
 eine Karte, gruppiert in Kategorien — soziale Netzwerke, Video, Messenger, Gaming, Musik.
-Filtere nach Kategorie oder suche nach dem Namen.
+Filtere nach Kategorie oder suche nach dem Namen. Der Katalog umfasst derzeit Facebook,
+Instagram, TikTok, X (Twitter), Snapchat, Reddit, Pinterest, YouTube, Netflix, Twitch,
+Disney+, WhatsApp, Telegram, Discord, Steam, Epic Games und Spotify.
 
 Legst du einen Schalter um, ist dieser Dienst standardmäßig für das **ganze Netzwerk**
 gesperrt, sofort. Zurückgelegt ist er wieder freigegeben. Der Zähler oben sagt dir, wie
@@ -77,7 +79,9 @@ Zeitplan-Falten unterscheidet einen Dienst von einer Liste, also kommen Per-Clie
 Live-Rebuild, „Freigabe gewinnt" und Zeitpläne geschenkt dazu.
 
 **Auflösungsreihenfolge.** Beim Rebuild wird jeder aktive Dienst zu einer Block-Quelle, die
-mit dem Dienstnamen beschriftet und zwischen die Feeds einsortiert wird. Die Engine prüft
+mit dem Dienstnamen beschriftet und direkt nach deinen aktiven Feeds und vor der
+eingebauten Werbung-&-Tracker-Menge einsortiert wird (die ganze Reihenfolge steht unter
+[Richtlinien](policies.de.md#für-die-technisch-neugierigen)). Die Engine prüft
 weiterhin zuerst das Allow-Set (eine Freigabe bricht sofort ab), dann die Block-Quellen; der
 erste Treffer ist der Grund, den das [Abfrage-Protokoll](query-log.de.md) festhält.
 

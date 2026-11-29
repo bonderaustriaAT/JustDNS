@@ -22,14 +22,16 @@ Du verwaltest das alles auf der Seite **Zeitpläne**.
 - **Ziel** — für wen es gilt:
   - **Alle (global)** — das ganze Netzwerk.
   - **Gruppe** — eine Gerätegruppe.
-  - **Gerät** — ein einzelnes benanntes Gerät.
+  - **Gerät** — ein einzelnes benanntes Gerät oder ein benannter Bereich; ein
+    Bereichs-Zeitplan erreicht jedes Gerät darin.
 - **Wirkung** — was es im offenen Fenster tut:
   - **Pause** — sperrt jede Anfrage für das Ziel. Deine **Immer-erlauben**-Liste
     gewinnt weiterhin, erlaubte Namen bleiben also erreichbar (praktisch für ein
     Schulportal oder eine Notfallnummer).
   - **Listen/Domains** — legt ein zusätzliches Delta über die normale Filterung:
-    weitere Sperrlisten einschalten oder einzelne Domains sperren/erlauben, genau
-    wie bei einer Geräte- oder Gruppenrichtlinie.
+    Sperrlisten oder [Dienste](blocked-services.de.md) ein- oder ausschalten oder
+    einzelne Domains sperren/erlauben, genau wie bei einer Geräte- oder
+    Gruppenrichtlinie.
 
 ## Wie Zeitpläne mit Richtlinien zusammenspielen
 
@@ -48,14 +50,18 @@ Globale Vorgabe  →  Gruppe  →  Gerät        (deine normale Richtlinie, imme
   wie überall in JustDNS.
 - Mehrere Zeitpläne können gleichzeitig dasselbe Ziel betreffen; ihre Wirkungen
   addieren sich, und eine aktive Pause dominiert.
+- Ein Zeitplan auf einem einzelnen Gerät behält alles, was das Gerät schon von seiner
+  Gruppe und vom benannten Bereich bekommt, in dem es liegt; der Zeitplan ergänzt nur.
 
 ## Zeitzone
 
 Fenster werden in der **Zeitzone** ausgewertet, die du unter
-[Einstellungen](settings.md) → *Zeitzone für Zeitpläne* festlegst. Wähle deine
+[Einstellungen](settings.de.md) → *Zeitzone für Zeitpläne* festlegst. Wähle deine
 lokale IANA-Zone (z. B. `Europe/Vienna`), damit „22:00–07:00" die lokale
 Schlafenszeit meint und das Fenster der Sommerzeit-Umstellung automatisch folgt.
-Unbekannte Werte fallen auf UTC zurück. Standard ist UTC.
+Standard (ein leeres Feld) ist UTC. Ein Name, der keine bekannte IANA-Zone ist (etwa
+`Europe/Wien`), wird beim Speichern der Einstellungen abgelehnt; nur ein Wert, der aus
+einer älteren Konfiguration nicht lesbar ist, fällt auf UTC zurück.
 
 ## Fenster über Mitternacht
 
@@ -79,8 +85,8 @@ genau das, was „Schulnächte" bedeutet. Die Seite zeigt in diesem Fall einen
 5. Wähle ein **Ziel**: alle, eine Gruppe oder ein Gerät.
 6. Wähle die **Wirkung**:
    - **Pause** — mehr ist nicht einzustellen.
-   - **Listen/Domains** — der Richtlinien-Editor erscheint; schalte Listen ein/aus
-     und ergänze Immer-erlauben-/Immer-sperren-Domains, genau wie auf der
+   - **Listen/Domains** — der Richtlinien-Editor erscheint; schalte Listen und
+     Dienste ein/aus und ergänze Immer-erlauben-/Immer-sperren-Domains, genau wie auf der
      Geräte-Seite.
 7. Klicke auf **Anlegen**.
 
@@ -109,10 +115,11 @@ restliche Tag bleibt unberührt, und andere Geräte sehen die Regel nie.
 
 ## Gut zu wissen
 
-- Ein Zeitplan, der auf eine gelöschte Gruppe oder ein gelöschtes Gerät zeigt, wird
-  einfach ignoriert, bis du ihn korrigierst oder entfernst — die Auflösung bricht
-  nie ab.
-- Alles hier ist in deiner [Sicherung](backup.md) enthalten.
+- Ein Zeitplan, der auf eine gelöschte Gruppe zeigt, bewirkt einfach nichts, bis du
+  ihn korrigierst oder entfernst — die Auflösung bricht nie ab. Ein Geräte-Zeitplan
+  zielt auf eine Adresse, nicht auf den Geräte-Eintrag: Nach dem Entfernen des Geräts
+  gilt er für diese Adresse weiter.
+- Alles hier ist in deiner [Sicherung](backup.de.md) enthalten.
 - Zeitpläne verursachen keine messbare Latenz: sie werden in fertige Richtlinien
   eingefaltet, und der DNS-Hot-Path matcht weiterhin nur eine fertige Richtlinie
   (siehe unten).
@@ -151,7 +158,8 @@ also ohne Neustart.
 geleert sind und deren „Alles sperren"-Flag gesetzt ist, beschriftet mit dem Namen
 des Zeitplans. Die Klassifizierung prüft trotzdem zuerst die Allow-Liste, sodass
 immer erlaubte Namen auch während einer Pause auflösen; alles andere wird mit deiner
-konfigurierten Blockantwort beantwortet (standardmäßig die Null-IP, oder NXDOMAIN).
+konfigurierten Blockantwort beantwortet (standardmäßig die Null-IP, oder NXDOMAIN,
+oder die [Blockseite](block-page.de.md), wenn sie an ist).
 
 **Persistenz.** Zeitpläne liegen in `schedules.json` auf dem `/data`-Volume. Jedes
 neue Feld hat einen Standardwert, eine ältere Datei lädt also unverändert und eine
