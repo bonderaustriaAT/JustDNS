@@ -1636,9 +1636,7 @@ mod tests {
                 let store = store.clone();
                 std::thread::spawn(move || {
                     for _ in 0..25 {
-                        store
-                            .update(|s| s.backup_sync.last_run_ms += 1)
-                            .unwrap();
+                        store.update(|s| s.backup_sync.last_run_ms += 1).unwrap();
                     }
                 })
             })
