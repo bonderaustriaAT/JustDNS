@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.49.4] - 2026-11-29
+
+- Behoben: **Release-Image baut wieder.** Das Image zu 0.49.3 wurde nie veroeffentlicht, weil der
+  Build-Cache nicht starten konnte; 0.49.4 enthaelt dieselben Aenderungen (kompakte Strg+K-Feature-Suche)
+  mit funktionierendem Build.
+
 ## [0.49.3] - 2026-11-29
 
 - Geaendert: **Feature-Suche (Strg+K) als kompakte Befehlsliste.** Breitere Palette, eine Zeile pro Treffer

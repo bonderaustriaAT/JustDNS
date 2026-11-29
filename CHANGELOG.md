@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.49.4] - 2026-11-29
+
+- Fixed: **Release image builds again.** The 0.49.3 image never got published because the build cache
+  could not start; 0.49.4 ships the same changes (compact Ctrl+K feature guide) with a working build.
+
 ## [0.49.3] - 2026-11-29
 
 - Changed: **Feature guide (Ctrl+K) as a compact command list.** Wider palette, one line per hit (icon, name,
