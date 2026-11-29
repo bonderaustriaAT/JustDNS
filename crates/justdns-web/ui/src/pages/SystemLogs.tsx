@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UpdateCard } from "../components/UpdateCard";
 import { api, type DiagInfo, type LogVerbosity, type SystemLogRecord } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { saveBlob } from "../lib/saveBlob";
 import styles from "./SystemLogs.module.css";
 
 /** How many diagnostic events the stream pulls at once. */
@@ -220,15 +221,8 @@ export function SystemLogs() {
       })
       .join("\n");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    a.href = url;
-    a.download = `justdns-log-${stamp}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    saveBlob(blob, `justdns-log-${stamp}.txt`);
   }
 
   const levels: { key: LevelFilter; labelKey: "systemlogs.filterAll" | "systemlogs.filterWarn" | "systemlogs.filterError" }[] = [

@@ -1576,6 +1576,9 @@ const de = {
   "ha.addNode.keyEnv":
     "Der Schlüssel wird per Umgebungsvariable verwaltet – trag denselben Wert am neuen Knoten ein.",
   "ha.addNode.keyError": "Schlüssel konnte nicht geladen werden.",
+  "ha.addNode.revealPassword": "Aktuelles Passwort",
+  "ha.addNode.revealCode": "MFA-Code (falls aktiv)",
+  "ha.addNode.revealWrong": "Passwort oder MFA-Code falsch.",
   "ha.addNode.seedUnset":
     "Lege zuerst oben die eigene Adresse dieses Knotens fest, dann kannst du sie als Seed verwenden.",
   "ha.removeNode": "Knoten entfernen",
@@ -1616,6 +1619,7 @@ const de = {
   "ha.node.saved": "Node-Einstellungen gespeichert.",
   "ha.node.loadFailed": "Node-Einstellungen konnten nicht geladen werden.",
   "ha.node.saveFailed": "Speichern fehlgeschlagen.",
+  "ha.actionFailed": "Aktion fehlgeschlagen.",
   "ha.node.updateFailed": "Update konnte nicht ausgelöst werden.",
   "ha.node.updateTitle": "Diese Node updaten",
   "ha.node.updateBody":
@@ -3339,6 +3343,9 @@ const en: Catalog = {
   "ha.addNode.keyEnv":
     "The key is managed by an environment variable — enter the same value on the new node.",
   "ha.addNode.keyError": "Could not load the key.",
+  "ha.addNode.revealPassword": "Current password",
+  "ha.addNode.revealCode": "MFA code (if enabled)",
+  "ha.addNode.revealWrong": "Wrong password or MFA code.",
   "ha.addNode.seedUnset":
     "Set this node's own address above first, then you can use it as the seed.",
   "ha.removeNode": "Remove node",
@@ -3379,6 +3386,7 @@ const en: Catalog = {
   "ha.node.saved": "Node settings saved.",
   "ha.node.loadFailed": "Could not load the node settings.",
   "ha.node.saveFailed": "Save failed.",
+  "ha.actionFailed": "Action failed.",
   "ha.node.updateFailed": "Could not trigger the update.",
   "ha.node.updateTitle": "Update this node",
   "ha.node.updateBody":

@@ -16,33 +16,32 @@ import {
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
+import { saveBlob } from "../lib/saveBlob";
 import { useSettings } from "../state/settings";
 import styles from "./Reports.module.css";
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
+/** Share as a localized percentage with one decimal (0 when `total` is 0). */
+function percent(part: number, total: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(total > 0 ? part / total : 0);
+}
+
 function hourLabel(h: number): string {
   return `${String(h).padStart(2, "0")}:00`;
 }
 
-/** Trigger a browser download for a report file the API handed back as a Blob. */
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
 
 /** Scheduled reports (administrators only): choose the daily/weekly cadence,
  *  generate one on demand, and view or download the stored summaries. Numbers
  *  are cluster-wide, matching the query-log explorer. */
 export function Reports() {
-  const { t, lang } = useI18n();
+  const { t, lang, locale } = useI18n();
   const { settings, update } = useSettings();
   const reports = settings.reports;
 
@@ -270,9 +269,7 @@ export function Reports() {
                 </span>
                 <span className={styles.rowStat}>
                   {item.total.toLocaleString(lang)} · {t("reports.kpiBlocked")}{" "}
-                  {item.total > 0
-                    ? `${((item.blocked * 100) / item.total).toFixed(1)}%`
-                    : "0%"}
+                  {percent(item.blocked, item.total, locale)}
                 </span>
                 <span className={styles.rowGenerated}>
                   {t("reports.generatedAt", {
@@ -312,10 +309,10 @@ function ReportView({
   onClose: () => void;
   onDownload: (format: "html" | "csv") => void;
 }) {
-  const { t, lang } = useI18n();
+  const { t, lang, locale } = useI18n();
   const s = report.summary;
   const num = (n: number) => n.toLocaleString(lang);
-  const blockRate = s.total > 0 ? ((s.blocked * 100) / s.total).toFixed(1) : "0.0";
+  const blockRate = percent(s.blocked, s.total, locale);
   const hasDnssec =
     s.dnssecSecure + s.dnssecInsecure + s.dnssecBogus + s.dnssecIndeterminate > 0;
 
@@ -357,7 +354,7 @@ function ReportView({
           <div className={styles.kpis}>
             <Kpi label={t("reports.kpiTotal")} value={num(s.total)} />
             <Kpi label={t("reports.kpiBlocked")} value={num(s.blocked)} accent="danger" />
-            <Kpi label={t("reports.kpiBlockRate")} value={`${blockRate}%`} accent="danger" />
+            <Kpi label={t("reports.kpiBlockRate")} value={blockRate} accent="danger" />
             <Kpi label={t("reports.kpiAvgDuration")} value={`${num(s.avgDurationMs)} ms`} />
           </div>
 

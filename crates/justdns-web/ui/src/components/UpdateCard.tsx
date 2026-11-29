@@ -11,12 +11,16 @@ import {
 import { useI18n } from "../lib/i18n";
 import { useClusterUpdate } from "../lib/useClusterUpdate";
 import { downloadRestore } from "../lib/downloadRestore";
+import { focusFirst, trapTab } from "../lib/focus";
+import { reloadToNewVersion } from "../lib/swUpdate";
 import { ClusterUpdateProgress } from "./ClusterUpdateProgress";
 import { ConfirmDialog } from "./ConfirmDialog";
 import styles from "./UpdateCard.module.css";
 
 /** How often to poll progress while an update runs. */
 const POLL_MS = 2_000;
+/** Pause between "done" and the reload into the new version. */
+const RELOAD_DELAY_MS = 2_500;
 
 type Flow =
   | { kind: "idle" }
@@ -179,6 +183,39 @@ export function UpdateCard() {
       clearInterval(timer);
     };
   }, [running]);
+
+  // Update done: load the new UI (SW update + reload), after the success line
+  // had a moment on screen.
+  const done = flow.kind === "done";
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => void reloadToNewVersion(), RELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+
+  // Dialog focus handling like Modal: focus in, Escape closes, Tab trapped,
+  // focus back to the trigger on close.
+  const dialogOpen = flow.kind === "dialog";
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const restoreTo = document.activeElement as HTMLElement | null;
+    focusFirst(dialogRef.current);
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setFlow((cur) => (cur.kind === "dialog" ? { kind: "idle" } : cur));
+        return;
+      }
+      const node = dialogRef.current;
+      if (node && trapTab(node, event)) event.preventDefault();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      restoreTo?.focus();
+    };
+  }, [dialogOpen]);
 
   const openDialog = useCallback(() => {
     setDownloaded(false);
@@ -450,7 +487,7 @@ export function UpdateCard() {
             if (event.target === event.currentTarget) setFlow({ kind: "idle" });
           }}
         >
-          <div className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("update.dialogTitle", { version: info.latestVersion })}>
+          <div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("update.dialogTitle", { version: info.latestVersion })}>
             <h3 className={styles.dialogTitle}>
               {t("update.dialogTitle", { version: info.latestVersion })}
             </h3>

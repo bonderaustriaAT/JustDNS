@@ -41,12 +41,11 @@ export function ActivityChart({ values }: ActivityChartProps) {
     return () => observer.disconnect();
   }, []);
 
-  // Anchor the trace to real clock hours ending at the current hour.
-  const endOfRange = useMemo(() => {
-    const d = new Date();
-    d.setMinutes(0, 0, 0);
-    return d.getTime();
-  }, []);
+  // Anchor the trace to real clock hours ending at the current hour. Derived
+  // each render (every poll re-renders), so a long-open page follows the clock.
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+  const endOfRange = now.getTime();
 
   const n = values.length;
   const max = Math.max(...values, 1);
