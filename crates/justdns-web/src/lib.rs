@@ -4460,6 +4460,17 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
 /// (stamping edits and deletions, pruning expired tombstones), persisting the
 /// result. Shared by the snapshot endpoint and the sync loop so a served snapshot
 /// and a merge both see fresh metadata.
+/// Serialises every read-modify-write of the local HA state (refresh, merge and
+/// apply, the join restamp). Never held across a peer fetch, so two nodes syncing
+/// each other at once cannot wait on each other.
+static HA_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn ha_sync_guard() -> std::sync::MutexGuard<'static, ()> {
+    HA_SYNC_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn ha_refresh(state: &AppState) -> (BTreeMap<String, ha::Collection>, ha::Ledger) {
     let collections = ha_collections(state);
     let now = now_ms();
@@ -4589,7 +4600,10 @@ fn remote_designation_wins(l: &Cluster, r: &Cluster) -> bool {
     match r.primary_set_at_ms.cmp(&l.primary_set_at_ms) {
         std::cmp::Ordering::Greater => true,
         std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => !r.primary_node_id.is_empty(),
+        std::cmp::Ordering::Equal => {
+            (!r.primary_node_id.is_empty(), r.primary_node_id.as_str())
+                > (!l.primary_node_id.is_empty(), l.primary_node_id.as_str())
+        }
     }
 }
 
@@ -4651,6 +4665,7 @@ fn merge_config(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> ha::Merg
             ledger: remote.ledger.clone(),
         };
         adopt_winning_designation(&mut merged, local, remote);
+        merge_node_side_writes(&mut merged, local, remote);
         merged
     } else {
         // Either this node is the primary, or the peer is another follower: keep this
@@ -4661,8 +4676,63 @@ fn merge_config(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> ha::Merg
             ledger: local.ledger.clone(),
         };
         adopt_winning_designation(&mut merged, local, remote);
+        merge_node_side_writes(&mut merged, local, remote);
         merged
     }
+}
+
+/// Collections that change on whichever node a client or user happens to reach,
+/// not through the (follower-gated) admin API: access requests raised on a node's
+/// block page and accounts updated by a login (a used recovery code). Mirroring
+/// would drop a follower's write and let a used recovery code work again, so these
+/// merge last-writer-wins in both directions even under a main node.
+const NODE_SIDE_COLLECTIONS: [&str; 2] = ["accessRequest", "user"];
+
+fn merge_node_side_writes(
+    merged: &mut ha::Merged,
+    local: &ha::SyncSnapshot,
+    remote: &ha::SyncSnapshot,
+) {
+    let only = |side: &ha::SyncSnapshot| ha::SyncSnapshot {
+        node_id: side.node_id.clone(),
+        collections: side
+            .collections
+            .iter()
+            .filter(|(name, _)| NODE_SIDE_COLLECTIONS.contains(&name.as_str()))
+            .map(|(name, entities)| (name.clone(), entities.clone()))
+            .collect(),
+        ledger: side
+            .ledger
+            .iter()
+            .filter(|(key, _)| {
+                NODE_SIDE_COLLECTIONS
+                    .iter()
+                    .any(|name| key.starts_with(&format!("{name}/")))
+            })
+            .map(|(key, meta)| (key.clone(), meta.clone()))
+            .collect(),
+        version: String::new(),
+        roster: BTreeMap::new(),
+    };
+    let (local_part, remote_part) = (only(local), only(remote));
+    let mut part = ha::merge(&local_part, &remote_part);
+    ha_reconcile_mfa(
+        &mut part.collections,
+        &local_part.collections,
+        &remote_part.collections,
+    );
+    for name in NODE_SIDE_COLLECTIONS {
+        merged.collections.remove(name);
+        if let Some(entities) = part.collections.remove(name) {
+            merged.collections.insert(name.to_owned(), entities);
+        }
+    }
+    merged.ledger.retain(|key, _| {
+        !NODE_SIDE_COLLECTIONS
+            .iter()
+            .any(|name| key.starts_with(&format!("{name}/")))
+    });
+    merged.ledger.extend(part.ledger);
 }
 
 /// Apply a merged set of collections to the live stores, reusing the same
@@ -4822,14 +4892,31 @@ fn ha_apply(
 /// can record it against that peer for the status view. The first-join winner bump
 /// is not here — it is applied once at connect time (see [`ha::Ha::connect`]).
 fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
-    let (local_collections, local_ledger) = ha_refresh(state);
     let remote = state.ha.fetch_snapshot(&peer.url)?;
+
+    // Everything from the local refresh to the apply runs under the sync lock and
+    // after the fetch, so an edit made while the fetch was in flight is part of the
+    // local side instead of being reverted by a stale capture.
+    let _guard = ha_sync_guard();
 
     // Learn the peer's roster so new members become visible to the auto-mesh, and
     // refresh its displayed version from the snapshot (it upgrades without re-pairing,
     // so the version captured at connect time would otherwise stay frozen).
     state.ha.merge_roster_in(&remote.roster);
+    if state.ha.detached() {
+        // The peer's roster says we were removed: we just left, so stop here.
+        ha_forget_designation(state);
+        return Ok(());
+    }
+    ha_clear_removed_primary(state);
     state.ha.note_peer_version(&remote.node_id, &remote.version);
+
+    // Back after more than the tombstone window: peers may have pruned deletions
+    // we never saw, so hand every collision to the cluster this once.
+    if state.ha.take_adopt_pending() {
+        state.ha.restamp_ledger_for_adopt();
+    }
+    let (local_collections, local_ledger) = ha_refresh(state);
 
     let local = ha::SyncSnapshot {
         node_id: state.ha.node_id(),
@@ -4889,7 +4976,11 @@ fn sync_peer_queries(state: &AppState, peer_node_id: &str, peer_url: &str) {
 /// others from converging, and a node coming back online catches up on the next
 /// cycle without any manual step.
 fn sync_mesh(state: &AppState) {
+    state.ha.mark_alive();
     for peer in state.ha.peers() {
+        if state.ha.detached() {
+            break;
+        }
         let Some(node_id) = peer.peer_node_id.clone() else {
             continue;
         };
@@ -4952,7 +5043,9 @@ fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAu
 fn ha_note_caller(state: &AppState, caller: &ha::PeerAuth) {
     if let Some(url) = &caller.self_url {
         if !caller.node_id.is_empty() && !url.is_empty() {
-            state.ha.note_announced(&caller.node_id, url);
+            state
+                .ha
+                .note_announced(&caller.node_id, url, caller.self_at_ms);
         }
     }
 }
@@ -5000,7 +5093,10 @@ async fn ha_snapshot(State(state): State<AppState>, headers: HeaderMap) -> Respo
         Err(deny) => return deny.into_response(),
     };
     ha_note_caller(&state, &caller);
-    let (collections, ledger) = ha_refresh(&state);
+    let (collections, ledger) = {
+        let _guard = ha_sync_guard();
+        ha_refresh(&state)
+    };
     ha_sealed(
         &state,
         &ha::SyncSnapshot {
@@ -5042,10 +5138,15 @@ async fn ha_depart(
     } else {
         request.at_ms
     };
+    let _guard = ha_sync_guard();
     if request.node_id.trim() == state.ha.node_id() {
         state.ha.removed_by_peer(at_ms);
+        if state.ha.detached() {
+            ha_forget_designation(&state);
+        }
     } else {
         state.ha.tombstone_node(&request.node_id, at_ms);
+        ha_clear_removed_primary(&state);
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -5140,8 +5241,16 @@ fn cluster_role(state: &AppState) -> ClusterRole {
         };
     }
     let my_id = state.ha.node_id();
-    // A node without peers (removed or left) stands alone and stays writable.
-    let is_primary = primary_id == my_id || state.ha.peers().is_empty();
+    // Writable unless a live primary is actually reachable through the cluster: a
+    // node with HA off or without peers stands alone, and a primary that was
+    // removed (tombstoned) or never was a member here cannot lock the rest.
+    let primary_live = state
+        .ha
+        .roster()
+        .get(&primary_id)
+        .is_some_and(|member| !member.deleted);
+    let is_primary =
+        primary_id == my_id || !state.ha.enabled() || state.ha.peers().is_empty() || !primary_live;
     let primary_url = if primary_id == my_id {
         state.ha.status().self_url
     } else {
@@ -6079,15 +6188,62 @@ async fn ha_connect(
         HaPrefer::Local => ha::JoinMode::Win,
         HaPrefer::Peer => ha::JoinMode::Adopt,
     };
-    let hello = state
-        .ha
-        .connect(&request.url, mode)
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error))?;
+    let hello = {
+        let _guard = ha_sync_guard();
+        if mode == ha::JoinMode::Adopt {
+            ha_forget_designation(&state);
+        }
+        // Stamp the current config into the ledger first: a fresh node has never
+        // been refreshed, and the join restamp only acts on what the ledger holds.
+        ha_refresh(&state);
+        state
+            .ha
+            .connect(&request.url, mode)
+            .map_err(|error| (StatusCode::BAD_GATEWAY, error))?
+    };
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.connect"),
     );
     Ok(Json(hello))
+}
+
+/// Clear the main-node designation cluster-wide when the designated node has been
+/// removed (its roster entry is a tombstone). Stamped now, so the clearing wins
+/// over the old designation everywhere and the remaining nodes sync again.
+fn ha_clear_removed_primary(state: &AppState) {
+    let mut settings = state.config.get();
+    let primary = settings.cluster.primary_node_id.trim().to_owned();
+    if primary.is_empty() || primary == state.ha.node_id() {
+        return;
+    }
+    let removed = state
+        .ha
+        .roster()
+        .get(&primary)
+        .is_some_and(|member| member.deleted);
+    if !removed {
+        return;
+    }
+    settings.cluster.primary_node_id.clear();
+    settings.cluster.primary_set_at_ms = now_ms() as i64;
+    if let Err(error) = state.config.set(settings) {
+        warn!(%error, "could not clear the removed main node designation");
+    }
+}
+
+/// Drop a main-node designation carried over from an earlier cluster, stamped as
+/// the oldest possible, so the cluster being joined decides who the main node is.
+fn ha_forget_designation(state: &AppState) {
+    let mut settings = state.config.get();
+    if settings.cluster.primary_node_id.is_empty() && settings.cluster.primary_set_at_ms == 0 {
+        return;
+    }
+    settings.cluster.primary_node_id.clear();
+    settings.cluster.primary_set_at_ms = 0;
+    if let Err(error) = state.config.set(settings) {
+        warn!(%error, "could not clear the previous main node designation");
+    }
 }
 
 #[derive(Deserialize)]
@@ -6135,6 +6291,10 @@ async fn ha_disconnect(
                 }
             }
             state.ha.disconnect(&node);
+            {
+                let _guard = ha_sync_guard();
+                ha_clear_removed_primary(&state);
+            }
             let broadcast_state = state.clone();
             let departed = node.clone();
             tokio::task::spawn_blocking(move || {
@@ -6151,6 +6311,10 @@ async fn ha_disconnect(
             let self_id = state.ha.node_id();
             let peers = state.ha.peers();
             state.ha.leave();
+            {
+                let _guard = ha_sync_guard();
+                ha_forget_designation(&state);
+            }
             let broadcast_state = state.clone();
             tokio::task::spawn_blocking(move || {
                 ha_broadcast_depart(&broadcast_state, &self_id, at_ms, &peers);
@@ -9264,6 +9428,7 @@ mod tests {
         let mut settings = state.config.get();
         settings.cluster.primary_node_id = "some-other-node".to_owned();
         state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
         state
             .ha
             .push_test_peer("some-other-node", "http://10.0.0.9:8080");
@@ -10260,6 +10425,102 @@ mod tests {
         assert_eq!(
             from_b.collections["cluster"]["cluster"]["primaryNodeId"], "a",
             "the follower keeps the designation instead of mirroring the empty one"
+        );
+    }
+
+    #[test]
+    fn equal_designation_stamps_resolve_the_same_way_on_both_sides() {
+        let a = Cluster {
+            primary_node_id: "a".into(),
+            primary_set_at_ms: 7,
+        };
+        let b = Cluster {
+            primary_node_id: "b".into(),
+            primary_set_at_ms: 7,
+        };
+        assert_ne!(
+            remote_designation_wins(&a, &b),
+            remote_designation_wins(&b, &a),
+            "both nodes must pick the same winner instead of swapping every cycle"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_removed_primary_frees_the_remaining_nodes() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "gone".into();
+        settings.cluster.primary_set_at_ms = 10;
+        state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
+        state.ha.push_test_peer("gone", "http://gone");
+        state.ha.push_test_peer("other", "http://other");
+        assert!(
+            !cluster_role(&state).is_primary,
+            "follower while the primary is a member"
+        );
+
+        state.ha.disconnect("gone");
+        assert!(
+            cluster_role(&state).is_primary,
+            "a tombstoned primary cannot lock the rest"
+        );
+        ha_clear_removed_primary(&state);
+        let cluster = state.config.get().cluster;
+        assert!(cluster.primary_node_id.is_empty());
+        assert!(
+            cluster.primary_set_at_ms > 10,
+            "the clearing is newer, so it spreads"
+        );
+    }
+
+    #[tokio::test]
+    async fn follower_side_writes_survive_the_mirror() {
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let primary = test_state(store_a);
+        primary
+            .users
+            .create_admin("admin", "primary-password")
+            .unwrap();
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let follower = test_state(store_b);
+        follower
+            .users
+            .create_admin("admin", "follower-password")
+            .unwrap();
+        for node in [&primary, &follower] {
+            let mut settings = node.config.get();
+            settings.cluster.primary_node_id = "a".into();
+            settings.cluster.primary_set_at_ms = 5;
+            node.config.set(settings).unwrap();
+        }
+
+        let mut cols_b = ha_collections(&follower);
+        cols_b.entry("accessRequest".into()).or_default().insert(
+            "req1".into(),
+            serde_json::json!({"id": "req1", "domain": "x.example", "clientIp": "10.0.0.7"}),
+        );
+        let snap_a = snap_at("a", &ha_collections(&primary), 100);
+        let snap_b = snap_at("b", &cols_b, 900);
+
+        let on_follower = merge_config(&snap_b, &snap_a);
+        assert!(
+            on_follower.collections["accessRequest"].contains_key("req1"),
+            "an access request raised on the follower is kept"
+        );
+        assert_eq!(
+            on_follower.collections["user"]["admin"], cols_b["user"]["admin"],
+            "the follower's newer account change (a used recovery code) is not reverted"
+        );
+        let on_primary = merge_config(&snap_a, &snap_b);
+        assert!(
+            on_primary.collections["accessRequest"].contains_key("req1"),
+            "and it reaches the primary"
+        );
+        assert_eq!(
+            on_follower.collections["settings"], snap_a.collections["settings"],
+            "admin config still mirrors the primary"
         );
     }
 
