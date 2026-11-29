@@ -12,10 +12,10 @@
 //! the share credentials and the backup password are write-only secrets that
 //! travel across the cluster sealed, inside [`justdns_config::Settings`].
 
-use std::io::Write;
+use std::io::{Read as _, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use justdns_config::{BackupProtocol, BackupSync};
 use tracing::{info, warn};
@@ -36,6 +36,17 @@ use crate::AppState;
 /// on to drop the oldest.
 const BACKUP_PREFIX: &str = "justdns-backup-";
 const BACKUP_SUFFIX: &str = ".jdbak";
+/// Suffix of an upload in progress; renamed to the final name once complete.
+const PART_SUFFIX: &str = ".part";
+
+/// Kill an smbclient run that has not finished after this long.
+const SMB_TIMEOUT: Duration = Duration::from_secs(600);
+/// Most bytes kept from one smbclient output stream.
+const SMB_OUTPUT_CAP: u64 = 1 << 20;
+
+/// First retry after a failed scheduled backup; doubles per failure, never past
+/// the configured interval.
+const RETRY_BASE_MS: u64 = 30 * 60 * 1000;
 
 /// How often the scheduler wakes to check whether a backup is due. The actual
 /// cadence is the configured `interval_hours`; this only bounds how late a run can
@@ -53,6 +64,10 @@ trait BackupTransport {
     fn list(&self) -> Result<Vec<String>, String>;
     /// Delete one file by name.
     fn delete(&self, name: &str) -> Result<(), String>;
+    /// Rename one file in the folder.
+    fn rename(&self, from: &str, to: &str) -> Result<(), String>;
+    /// The size of one file in bytes, or `None` when it is not there.
+    fn size(&self, name: &str) -> Result<Option<u64>, String>;
 }
 
 /// SMB/CIFS transport: shells out to `smbclient`, so nothing is mounted and no
@@ -123,47 +138,58 @@ impl SmbTransport {
         if !self.domain.is_empty() {
             body.push_str(&format!("\ndomain = {}", self.domain));
         }
-        std::fs::write(&path, body.as_bytes()).map_err(|error| {
-            scrub(
-                &format!("Anmeldedatei nicht schreibbar: {error}"),
-                &self.password,
-            )
-        })?;
+        // Created owner-only from the start (no world-readable window).
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
+        options
+            .open(&path)
+            .and_then(|mut file| file.write_all(body.as_bytes()))
+            .map_err(|error| {
+                let _ = std::fs::remove_file(&path);
+                scrub(
+                    &format!("Anmeldedatei nicht schreibbar: {error}"),
+                    &self.password,
+                )
+            })?;
         Ok(Some(path))
     }
 
     /// Run one smbclient `-c` command and return its stdout, or a scrubbed error.
-    fn run(&self, command: &str) -> Result<String, String> {
+    /// smbclient can exit 0 although a `-c` command failed, so any `NT_STATUS_`
+    /// line in the output also counts as failure, except the codes in `tolerate`.
+    /// A run past [`SMB_TIMEOUT`] is killed.
+    fn run(&self, command: &str, tolerate: &[&str]) -> Result<String, String> {
         let auth_file = self.write_auth_file()?;
         let mut args = self.base_args(auth_file.as_deref());
         args.push("-c".to_owned());
         args.push(command.to_owned());
-        let spawned = Command::new("smbclient").args(&args).output();
+        let mut cmd = Command::new("smbclient");
+        cmd.args(&args);
+        let ran = run_with_timeout(&mut cmd, SMB_TIMEOUT);
         if let Some(file) = &auth_file {
             let _ = std::fs::remove_file(file);
         }
-        let output = spawned.map_err(|error| {
-            scrub(
-                &format!("smbclient konnte nicht gestartet werden: {error}"),
-                &self.password,
-            )
-        })?;
-        if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        let (status, stdout, stderr) =
+            ran.map_err(|error| scrub(&format!("smbclient: {error}"), &self.password))?;
+        let stdout = String::from_utf8_lossy(&stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&stderr).into_owned();
+        if status.success() {
+            return match nt_status_failure(&stdout, &stderr, tolerate) {
+                Some(line) => Err(scrub(&line, &self.password)),
+                None => Ok(stdout),
+            };
         }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
         let detail = {
             let err = stderr.trim();
             if err.is_empty() { stdout.trim() } else { err }
         };
         let detail = if detail.is_empty() {
-            format!("smbclient endete mit {}", output.status)
+            format!("smbclient endete mit {status}")
         } else {
             detail.to_owned()
         };
@@ -171,24 +197,131 @@ impl SmbTransport {
     }
 }
 
+/// The first `NT_STATUS_` line in smbclient's output whose code is not tolerated.
+fn nt_status_failure(stdout: &str, stderr: &str, tolerate: &[&str]) -> Option<String> {
+    stderr
+        .lines()
+        .chain(stdout.lines())
+        .find(|line| {
+            line.contains("NT_STATUS_") && !tolerate.iter().any(|code| line.contains(code))
+        })
+        .map(|line| line.trim().to_owned())
+}
+
+/// Run `cmd` with captured output, killing it after `timeout`. Returns the exit
+/// status and the (capped) stdout and stderr.
+fn run_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("konnte nicht gestartet werden: {error}"))?;
+    // Drain both pipes on their own threads so a chatty child never blocks.
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = pipe {
+                let mut pipe = pipe.take(SMB_OUTPUT_CAP);
+                let _ = pipe.read_to_end(&mut buf);
+                // Keep draining past the cap so the child is not blocked.
+                let _ = std::io::copy(&mut pipe.into_inner(), &mut std::io::sink());
+            }
+            buf
+        })
+    };
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!(
+                    "Zeit\u{fc}berschreitung nach {} s, abgebrochen",
+                    timeout.as_secs()
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!("Warten fehlgeschlagen: {error}"));
+            }
+        }
+    };
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
+    status.map(|status| (status, stdout, stderr))
+}
+
 impl BackupTransport for SmbTransport {
     fn put(&self, name: &str, local: &Path) -> Result<(), String> {
         let local = local.to_string_lossy().replace('\\', "/");
-        self.run(&format!("put \"{local}\" \"{name}\"")).map(|_| ())
+        self.run(&format!("put \"{local}\" \"{name}\""), &[])
+            .map(|_| ())
     }
 
     fn list(&self) -> Result<Vec<String>, String> {
-        let out = self.run("ls")?;
+        // An empty match is not an error.
+        let out = self.run("ls", &["NT_STATUS_NO_SUCH_FILE"])?;
         Ok(out
             .split_whitespace()
-            .filter(|token| token.starts_with(BACKUP_PREFIX) && token.ends_with(BACKUP_SUFFIX))
+            .filter(|token| is_backup_entry(token))
             .map(str::to_owned)
             .collect())
     }
 
     fn delete(&self, name: &str) -> Result<(), String> {
-        self.run(&format!("del \"{name}\"")).map(|_| ())
+        self.run(&format!("del \"{name}\""), &[]).map(|_| ())
     }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        self.run(&format!("rename \"{from}\" \"{to}\""), &[])
+            .map(|_| ())
+    }
+
+    fn size(&self, name: &str) -> Result<Option<u64>, String> {
+        let out = self.run(
+            &format!("ls \"{name}\""),
+            &["NT_STATUS_NO_SUCH_FILE", "NT_STATUS_OBJECT_NAME_NOT_FOUND"],
+        )?;
+        Ok(smb_ls_size(&out, name))
+    }
+}
+
+/// The size column of `name`'s row in smbclient `ls` output
+/// (`  name   A   1234  Sat Nov 29 03:00:00 2026`).
+fn smb_ls_size(out: &str, name: &str) -> Option<u64> {
+    out.lines().find_map(|line| {
+        let mut tokens = line.split_whitespace();
+        if tokens.next()? != name {
+            return None;
+        }
+        tokens.find_map(|token| token.parse::<u64>().ok())
+    })
+}
+
+/// A finished backup or an upload left in progress.
+fn is_backup_entry(name: &str) -> bool {
+    name.starts_with(BACKUP_PREFIX)
+        && (name.ends_with(BACKUP_SUFFIX)
+            || name.ends_with(&format!("{BACKUP_SUFFIX}{PART_SUFFIX}")))
 }
 
 /// NFS transport: talks to the NFS server in-process via libnfs, so nothing is
@@ -290,7 +423,7 @@ impl BackupTransport for NfsTransport {
         for entry in dir {
             let entry = entry.map_err(|error| format!("NFS: Eintrag unlesbar: {error}"))?;
             if let Some(file) = entry.path.file_name().and_then(|s| s.to_str()) {
-                if file.starts_with(BACKUP_PREFIX) && file.ends_with(BACKUP_SUFFIX) {
+                if is_backup_entry(file) {
                     names.push(file.to_owned());
                 }
             }
@@ -302,6 +435,25 @@ impl BackupTransport for NfsTransport {
         let nfs = self.mount()?;
         nfs.unlink(Path::new(&self.file_path(name)))
             .map_err(|error| format!("NFS: {name} lie\u{df} sich nicht l\u{f6}schen: {error}"))
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        let nfs = self.mount()?;
+        nfs.rename(
+            Path::new(&self.file_path(from)),
+            Path::new(&self.file_path(to)),
+        )
+        .map_err(|error| format!("NFS: {from} lie\u{df} sich nicht umbenennen: {error}"))
+    }
+
+    fn size(&self, name: &str) -> Result<Option<u64>, String> {
+        let nfs = self.mount()?;
+        match nfs.stat64(Path::new(&self.file_path(name))) {
+            Ok(stat) => Ok(Some(stat.nfs_size)),
+            // A missing file reads as "not there", not as a transport error.
+            Err(_) if !self.list()?.iter().any(|entry| entry == name) => Ok(None),
+            Err(error) => Err(format!("NFS: {name} nicht lesbar: {error}")),
+        }
     }
 }
 
@@ -365,7 +517,11 @@ pub fn backup_filename(now_ms: u64) -> String {
 /// Given the backup files on the share and how many to keep, the names to delete
 /// (oldest first). The dated names sort chronologically, so keeping the last
 /// `keep` by name keeps the newest.
-pub fn prune(mut entries: Vec<String>, keep: u32) -> Vec<String> {
+pub fn prune(entries: Vec<String>, keep: u32) -> Vec<String> {
+    let mut entries: Vec<String> = entries
+        .into_iter()
+        .filter(|name| name.ends_with(BACKUP_SUFFIX))
+        .collect();
     entries.sort();
     let keep = keep.max(1) as usize;
     if entries.len() <= keep {
@@ -373,6 +529,22 @@ pub fn prune(mut entries: Vec<String>, keep: u32) -> Vec<String> {
     }
     let remove = entries.len() - keep;
     entries.into_iter().take(remove).collect()
+}
+
+/// Uploads left over from an interrupted run (`*.jdbak.part`), other than `current`.
+fn stale_parts(entries: &[String], current: &str) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|name| name.ends_with(PART_SUFFIX) && name.as_str() != current)
+        .cloned()
+        .collect()
+}
+
+/// Delay before the next scheduled try after `failures` consecutive failures:
+/// [`RETRY_BASE_MS`], doubling, capped at the regular interval.
+fn retry_delay_ms(failures: u32, interval_ms: u64) -> u64 {
+    let shift = failures.saturating_sub(1).min(8);
+    (RETRY_BASE_MS << shift).min(interval_ms)
 }
 
 /// Split a Unix-millisecond instant into UTC `(year, month, day, hour, min, sec)`.
@@ -436,16 +608,37 @@ pub fn run_once(state: &AppState) -> Result<(), String> {
         file.write_all(&sealed)
             .map_err(|error| format!("Temp-Datei lie\u{df} sich nicht schreiben: {error}"))?;
     }
+    let expected = sealed.len() as u64;
     drop(sealed);
-    let put = transport.put(&name, &tmp);
+    // Upload under a `.part` name and rename once complete, so an interrupted
+    // upload never looks like a finished backup (and is never pruned as one).
+    let part = format!("{name}{PART_SUFFIX}");
+    let put = transport.put(&part, &tmp);
     let _ = std::fs::remove_file(&tmp);
-    put?;
+    if let Err(error) = put {
+        let _ = transport.delete(&part);
+        return Err(error);
+    }
+    transport.rename(&part, &name)?;
+    // Old copies are pruned only after the new one is verified on the share.
+    match transport.size(&name)? {
+        Some(size) if size == expected => {}
+        Some(size) => {
+            return Err(format!(
+                "Upload unvollst\u{e4}ndig: {size} von {expected} Bytes auf dem Share"
+            ));
+        }
+        None => return Err("Upload nach dem Umbenennen nicht auf dem Share".to_owned()),
+    }
 
     // Pruning is best-effort: a failed list or delete must not fail an otherwise
     // successful upload, so a transient share error just leaves the extra copies.
     match transport.list() {
         Ok(entries) => {
-            for stale in prune(entries, cfg.keep) {
+            for stale in stale_parts(&entries, &part)
+                .into_iter()
+                .chain(prune(entries, cfg.keep))
+            {
                 if let Err(error) = transport.delete(&stale) {
                     warn!(%error, file = %stale, "config backup: could not prune old file");
                 }
@@ -506,24 +699,34 @@ pub fn spawn_scheduler(state: AppState) {
     std::thread::spawn(move || {
         // A short warm-up so the stores and config are up before the first check.
         std::thread::sleep(Duration::from_secs(90));
+        // Consecutive failed runs since start (in memory only).
+        let mut failures: u32 = 0;
         loop {
             let cfg = state.config.get().backup_sync;
             if cfg.enabled && crate::runs_cluster_backup(&state) {
                 let interval_ms = u64::from(cfg.interval_hours.max(1)) * 3_600_000;
+                // After a failure retry sooner, with backoff, instead of a full interval.
+                let wait_ms = if failures > 0 || (cfg.last_run_ms != 0 && !cfg.last_ok) {
+                    retry_delay_ms(failures.max(1), interval_ms)
+                } else {
+                    interval_ms
+                };
                 let due = cfg.last_run_ms == 0
-                    || crate::now_ms().saturating_sub(cfg.last_run_ms) >= interval_ms;
+                    || crate::now_ms().saturating_sub(cfg.last_run_ms) >= wait_ms;
                 if due {
                     // Record the attempt before the heavy run, so a crash mid-backup
                     // cannot leave the backup "due" and make the next start loop.
                     mark_attempt(&state);
                     match run_once(&state) {
                         Ok(()) => {
+                            failures = 0;
                             record_result(&state, true, String::new());
                             info!("config backup uploaded to share");
                         }
                         Err(error) => {
+                            failures = failures.saturating_add(1);
                             record_result(&state, false, error.clone());
-                            warn!(%error, "config backup failed");
+                            warn!(%error, failures, "config backup failed; retrying sooner");
                         }
                     }
                 }
@@ -559,6 +762,69 @@ mod tests {
             remove,
             vec!["justdns-backup-20261101-030000.jdbak".to_owned()]
         );
+    }
+
+    #[test]
+    fn prune_ignores_part_files_and_stale_parts_are_found() {
+        let entries = vec![
+            "justdns-backup-20261101-030000.jdbak".to_owned(),
+            "justdns-backup-20261102-030000.jdbak.part".to_owned(),
+            "justdns-backup-20261103-030000.jdbak".to_owned(),
+        ];
+        assert_eq!(
+            prune(entries.clone(), 1),
+            vec!["justdns-backup-20261101-030000.jdbak".to_owned()]
+        );
+        assert_eq!(
+            stale_parts(&entries, "justdns-backup-20261104-030000.jdbak.part"),
+            vec!["justdns-backup-20261102-030000.jdbak.part".to_owned()]
+        );
+        assert!(is_backup_entry("justdns-backup-20261102-030000.jdbak.part"));
+        assert!(!is_backup_entry("justdns-writetest-1.tmp"));
+    }
+
+    #[test]
+    fn nt_status_lines_count_as_failure_unless_tolerated() {
+        let out = "NT_STATUS_ACCESS_DENIED opening remote file \\x.part";
+        assert!(nt_status_failure(out, "", &[]).is_some());
+        assert!(
+            nt_status_failure(
+                "",
+                "NT_STATUS_NO_SUCH_FILE listing \\*",
+                &["NT_STATUS_NO_SUCH_FILE"]
+            )
+            .is_none()
+        );
+        assert!(nt_status_failure("putting file x as y", "", &[]).is_none());
+    }
+
+    #[test]
+    fn smb_ls_size_reads_the_size_column() {
+        let out = "  justdns-backup-20261101-030000.jdbak      A     4711  Sat Nov  1 03:00:00 2026\n\n\t\t1234 blocks of size 4096. 99 blocks available\n";
+        assert_eq!(
+            smb_ls_size(out, "justdns-backup-20261101-030000.jdbak"),
+            Some(4711)
+        );
+        assert_eq!(smb_ls_size(out, "other.jdbak"), None);
+    }
+
+    #[test]
+    fn retry_delay_backs_off_but_never_past_the_interval() {
+        let day = 24 * 3_600_000;
+        assert_eq!(retry_delay_ms(1, day), RETRY_BASE_MS);
+        assert_eq!(retry_delay_ms(2, day), 2 * RETRY_BASE_MS);
+        assert_eq!(retry_delay_ms(30, day), day);
+        assert_eq!(retry_delay_ms(1, 3_600_000), RETRY_BASE_MS);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_child_is_killed_after_the_timeout() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("5");
+        let started = Instant::now();
+        assert!(run_with_timeout(&mut cmd, Duration::from_millis(300)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 
     #[test]
