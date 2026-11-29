@@ -13165,4 +13165,304 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::OK);
     }
+
+    // ---- Auth hardening -----------------------------------------------------
+
+    fn login_req(user: &str, pass: &str, ip: Option<[u8; 4]>) -> Request<Body> {
+        let mut req = Request::post("/api/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "username": user, "password": pass }).to_string(),
+            ))
+            .unwrap();
+        if let Some(ip) = ip {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(SocketAddr::from((ip, 40000))));
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn cross_site_writes_are_refused_but_scripts_and_same_origin_pass() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let app = router(state);
+        let body = r#"{"username":"admin","password":"hunter2hunter2"}"#;
+        let post = |extra: &[(&str, &str)]| {
+            let mut b = Request::post("/api/auth/login")
+                .header("content-type", "application/json")
+                .header("host", "dns.local:8080");
+            for (k, v) in extra {
+                b = b.header(*k, *v);
+            }
+            b.body(Body::from(body)).unwrap()
+        };
+
+        let res = send(&app, post(&[("sec-fetch-site", "cross-site")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, post(&[("origin", "https://evil.example")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, post(&[("origin", "null")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = send(&app, post(&[("sec-fetch-site", "same-origin")])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = send(&app, post(&[("origin", "http://dns.local:8080")])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // Rewritten Host behind a proxy: X-Forwarded-Host still matches.
+        let res = send(
+            &app,
+            post(&[
+                ("origin", "https://dns.example"),
+                ("x-forwarded-host", "dns.example"),
+            ]),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // curl / scripts: no browser headers at all.
+        let res = send(&app, post(&[])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // A peer call (no browser headers, key header) is never hit by the guard.
+        let res = send(
+            &app,
+            Request::post("/api/ha/depart")
+                .header("x-ha-auth", "whatever")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_ne!(res.status(), StatusCode::FORBIDDEN);
+        // Reads are never blocked.
+        let res = send(
+            &app,
+            Request::get("/api/auth/state")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn api_responses_are_not_cached() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let app = router(test_state(store));
+        let res = send(
+            &app,
+            Request::get("/api/auth/state").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+    }
+
+    #[tokio::test]
+    async fn setup_through_a_reverse_proxy_is_refused() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let users = state.users.clone();
+        let app = router(state);
+        for header_name in ["x-forwarded-for", "forwarded", "x-real-ip"] {
+            let res = send(
+                &app,
+                Request::post("/api/auth/setup")
+                    .header("content-type", "application/json")
+                    .header(header_name, "203.0.113.9")
+                    .body(Body::from(
+                        r#"{"username":"admin","password":"hunter2hunter2"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{header_name}");
+        }
+        assert!(!users.is_configured());
+    }
+
+    #[tokio::test]
+    async fn oversized_login_input_is_refused_before_hashing() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let audit = state.audit.clone();
+        let app = router(state);
+        let long_name = "a".repeat(MAX_USERNAME_BYTES + 1);
+        let res = send(&app, login_req(&long_name, "x", None)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let long_pass = "p".repeat(MAX_PASSWORD_BYTES + 1);
+        let res = send(&app, login_req("admin", &long_pass, None)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(audit.is_empty(), "nothing logged for junk input");
+    }
+
+    #[tokio::test]
+    async fn lockout_is_per_user_and_address_and_logged_once() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let audit = state.audit.clone();
+        let app = router(state);
+        let attacker = Some([198, 51, 100, 7]);
+        for _ in 0..MAX_LOGIN_ATTEMPTS {
+            let res = send(&app, login_req("admin", "wrongpass1", attacker)).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+        for _ in 0..5 {
+            let res = send(&app, login_req("admin", "hunter2hunter2", attacker)).await;
+            assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        let throttled = audit
+            .recent(100)
+            .into_iter()
+            .filter(|e| e.action == "login.throttled")
+            .count();
+        assert_eq!(throttled, 1, "one audit entry per lock window");
+        assert!(
+            audit
+                .recent(100)
+                .iter()
+                .filter(|e| e.action.starts_with("login."))
+                .all(|e| e.actor == "system")
+        );
+
+        // The real admin on another address is not locked out.
+        let res = send(
+            &app,
+            login_req("admin", "hunter2hunter2", Some([10, 0, 0, 2])),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn reservation_is_atomic_and_refundable() {
+        let throttle = LoginThrottle::with_limit(2);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Locked { first: true });
+        assert_eq!(throttle.try_reserve("k"), Reserve::Locked { first: false });
+        throttle.refund("k");
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        // Long keys are clipped, so variants past the cap share one slot.
+        let long_a = format!("{}a", "x".repeat(MAX_THROTTLE_KEY_BYTES));
+        let long_b = format!("{}b", "x".repeat(MAX_THROTTLE_KEY_BYTES));
+        throttle.note_failure(&long_a);
+        throttle.note_failure(&long_b);
+        assert!(throttle.is_locked(&long_a));
+    }
+
+    #[tokio::test]
+    async fn revealing_the_sync_key_needs_the_password() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state);
+        let reveal = |body: &str| {
+            Request::post("/api/ha/key/reveal")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let res = send(
+            &app,
+            Request::get("/api/ha/key/reveal")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let res = send(&app, reveal("{}")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, reveal(r#"{"password":"wrongpass1"}"#)).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, reveal(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.contains("\"key\""));
+    }
+
+    #[tokio::test]
+    async fn new_mfa_enrolment_over_active_mfa_needs_reauth_and_keeps_it() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let secret = justdns_auth::mfa::generate_secret();
+        let codes = justdns_auth::mfa::generate_recovery_codes();
+        state.users.begin_mfa("admin", &secret, &codes).unwrap();
+        state.users.confirm_mfa("admin").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let users = state.users.clone();
+        let app = router(state);
+        let begin = |body: &'static str| {
+            Request::post("/api/account/mfa/begin")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = send(&app, begin("")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, begin(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // The confirmed factor is still in force.
+        assert!(users.mfa_enabled("admin"));
+        assert!(users.consume_recovery("admin", &codes[0]));
+    }
+
+    #[tokio::test]
+    async fn restore_keeps_live_secrets_the_backup_left_blank() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let mut live = state.config.get();
+        live.notifications.webhook_url = "https://hooks.example/secret".into();
+        live.metrics_token = "metrics-secret-token".into();
+        live.backup_sync.password = "share-pass".into();
+        state.config.set(live).unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let config = state.config.clone();
+        let app = router(state);
+
+        let backup = bytes_of(
+            send(
+                &app,
+                Request::post("/api/backup")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"password":"backup-pass-123"}"#))
+                    .unwrap(),
+            )
+            .await,
+        )
+        .await;
+        let body = serde_json::json!({
+            "file": base64::engine::general_purpose::STANDARD.encode(&backup),
+            "password": "backup-pass-123",
+        })
+        .to_string();
+        let res = send(
+            &app,
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let after = config.get();
+        assert_eq!(
+            after.notifications.webhook_url,
+            "https://hooks.example/secret"
+        );
+        assert_eq!(after.metrics_token, "metrics-secret-token");
+        assert_eq!(after.backup_sync.password, "share-pass");
+    }
 }
