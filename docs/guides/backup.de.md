@@ -5,8 +5,10 @@
 Eine **Sicherung** speichert deine ganze JustDNS-Konfiguration in eine einzige Datei,
 die du sicher aufbewahren, auf eine andere Maschine bringen oder nach einer
 Neuinstallation zurückspielen kannst. Sicherung und Wiederherstellung liegen unter
-[Einstellungen](settings.de.md) (und die Wiederherstellung wird auch bei der
-[Ersteinrichtung](setup.de.md) angeboten).
+[Einstellungen](settings.de.md) in **Sichern & Wiederherstellen** (und die
+Wiederherstellung wird auch bei der [Ersteinrichtung](setup.de.md) angeboten). Dieselbe
+Karte kann eine Sicherung auch nach Zeitplan auf ein Netzlaufwerk schreiben (siehe
+[Automatisches Backup](#automatisches-backup-auf-ein-netzlaufwerk)).
 
 ## Was in einer Sicherung steckt
 
@@ -16,24 +18,28 @@ Alles, was du im Dashboard eingestellt hast:
 - Deine Erlauben- und Sperrlisten und deine Feed-Abos
 - Deine DNS-Rewrites und Adress-Objekte
 - Deine benannten Geräte, Gruppen und ihre [Richtlinien](policies.de.md)
+- Deine [Zeitpläne](schedules.de.md)
 
-**Was bewusst fehlt:** das Anfrage-Protokoll (es ist Verlauf und wird neu erzeugt) und
-dein Admin-Login (damit die Datei kein Passwort trägt). Eine Sicherung ist also sicher
-aufzubewahren, aber *kein* Weg, deinen Login auf eine andere Kiste zu kopieren — auf
-der neuen Maschine legst du ein frisches Admin-Konto an.
+**Was bewusst fehlt:** das Anfrage-Protokoll (es ist Verlauf und wird neu erzeugt), die
+Benutzerkonten mit Passwörtern und zweitem Faktor (damit die Datei keinen Login trägt)
+und die gespeicherten Zertifikate. Auch die nur-schreibbaren Geheimnisse fehlen: die
+Webhook-URL der Benachrichtigungen, das Metrics-Token und die Passwörter des
+automatischen Backups. Eine Sicherung ist also sicher aufzubewahren, aber *kein* Weg,
+deinen Login auf eine andere Kiste zu kopieren: Auf der neuen Maschine legst du ein
+frisches Admin-Konto an.
 
 ## Eine Sicherung erstellen
 
-1. Öffne **Einstellungen**.
-2. Gib ein **Verschlüsselungspasswort** ein und wiederhole es zur Bestätigung.
+1. Öffne **Einstellungen** → **Sichern & Wiederherstellen**.
+2. Gib ein **Verschlüsselungspasswort** ein und wiederhole es zur Bestätigung
+   (**Passwort wiederholen**).
 3. Klick **Sicherung herunterladen**.
 4. Eine einzelne verschlüsselte `.jdbak`-Datei wird gespeichert. Bewahre sie — und das
    Passwort — sicher auf.
 
-Das Passwort ist Pflicht: deine Sicherung enthält weiterhin Dinge wie Resolver-Adressen
-und, falls genutzt, Webhook-URLs, daher wird die Datei durchgehend verschlüsselt und ist
-nie im Klartext lesbar. Mach das nach jeder großen Änderung, und halte eine aktuelle
-Kopie vor einem Upgrade bereit.
+Das Passwort ist Pflicht: Deine Sicherung enthält weiterhin Dinge wie Resolver-Adressen,
+daher wird die Datei durchgehend verschlüsselt und ist nie im Klartext lesbar. Mach das
+nach jeder großen Änderung, und halte eine aktuelle Kopie vor einem Upgrade bereit.
 
 > **Behalte das Passwort.** Es gibt keine Passwort-Wiederherstellung. Ohne das Passwort
 > lässt sich die Sicherung nicht zurückspielen — bewahre es so auf wie jedes andere
@@ -43,15 +49,52 @@ Kopie vor einem Upgrade bereit.
 
 Du kannst an zwei Stellen wiederherstellen:
 
-- **Bei der Ersteinrichtung** — wähle *Aus Sicherung wiederherstellen*, lege dein
-  Admin-Konto an, lade dann die Datei hoch und gib ihr Passwort ein.
-- **Auf einer laufenden Instanz** — wähle unter **Einstellungen** die Wiederherstellung,
-  wähle die Datei und gib das Passwort ein, mit dem sie heruntergeladen wurde.
+- **Bei der Ersteinrichtung**: Wähle *Sicherung einspielen*, lege dein Admin-Konto an,
+  wähle dann die Datei und gib ihr Passwort ein. Die Ersteinrichtung ist nur aus dem
+  lokalen Netz erreichbar; über einen Reverse-Proxy wird sie abgewiesen, außer
+  `JUSTDNS_TRUST_PROXY_SETUP=true` ist gesetzt.
+- **Auf einer laufenden Instanz**: Nutze unter **Einstellungen** → **Sichern &
+  Wiederherstellen** den Punkt **Aus Sicherung wiederherstellen**, wähle die Datei, gib
+  das Passwort ein, mit dem sie heruntergeladen wurde, und bestätige.
 
-Die Wiederherstellung ersetzt deine aktuellen Einstellungen, Listen und Rewrites durch
-den Inhalt der Datei. JustDNS prüft, dass die Datei wirklich eine JustDNS-Sicherung
-ist, und weist alles andere ab; ein falsches Passwort wird als solches gemeldet, und
-nichts wird verändert.
+Die Wiederherstellung ersetzt deine aktuellen Einstellungen, Listen, Rewrites,
+Adress-Objekte, Geräte, Gruppen und Zeitpläne durch den Inhalt der Datei. JustDNS prüft,
+dass die Datei wirklich eine JustDNS-Sicherung ist, und weist alles andere ab; ein
+falsches Passwort wird als solches gemeldet, und nichts wird verändert. Scheitert ein
+Teil beim Einspielen, wird alles auf den Stand vor der Wiederherstellung zurückgesetzt.
+Was in der Datei fehlt (Webhook-URL, Metrics-Token), behält seinen aktuellen Wert, und
+der Knoten behält seine eigene Konfiguration des automatischen Backups.
+
+In einem [Hochverfügbarkeits](high-availability.de.md)-Cluster mit Hauptnode spielst du
+die Sicherung auf der Hauptnode ein: Ein Follower weist sie ab, und von der Hauptnode aus
+synchronisiert sich die wiederhergestellte Konfiguration auf jeden Knoten.
+
+## Automatisches Backup auf ein Netzlaufwerk
+
+Unter **Einstellungen** → **Sichern & Wiederherstellen** legt **Automatisches Backup**
+nach Zeitplan eine verschlüsselte Sicherung auf einer Samba- (SMB) oder NFS-Freigabe ab,
+ohne dass etwas gemountet wird. Über **Ziel und Zugang bearbeiten** setzt du
+**Protokoll**, **Host**, **Freigabe** (bei NFS der Export-Pfad), einen optionalen
+**Unterordner**, bei Samba **Benutzer**, **Passwort** und **Domäne** (ein leerer Benutzer
+bedeutet Gastzugang; NFS regelt den Zugriff über die IP der Node), das
+**Backup-Passwort**, mit dem die Dateien verschlüsselt werden, das **Intervall
+(Stunden)** (standardmäßig 24) und die **Aufbewahrung (Stände)** (standardmäßig 14).
+**Verbindung testen** schreibt und löscht eine kleine Probedatei, **Jetzt sichern**
+sichert sofort, und **Verbindung speichern** speichert die Einstellungen. Schalte die
+Karte ein, damit der Zeitplan startet; sie ist standardmäßig aus. Die Karte zeigt das
+letzte Backup, das Intervall, die Aufbewahrung und den letzten Fehler.
+
+Die Dateien haben dasselbe Format wie ein manueller Download
+(`justdns-backup-<Datum>-<Uhrzeit>.jdbak`) und lassen sich genauso zurückspielen. Ältere
+Stände werden auf die Aufbewahrungszahl gekürzt, aber erst, wenn der neue Stand
+vollständig auf der Freigabe liegt. Ein fehlgeschlagener geplanter Lauf wird nach 30
+Minuten erneut versucht, danach jeweils nach doppelt so langer Zeit, nie später als im
+regulären Intervall.
+
+In einem Hochverfügbarkeits-Cluster schreibt nur ein Knoten das geplante Backup, damit
+der Verlauf auf der Freigabe nicht verkürzt wird: die Hauptnode, oder ohne Hauptnode das
+Mitglied mit der niedrigsten Knoten-ID unter den Knoten, die innerhalb des letzten Tages
+abgeglichen haben.
 
 ## Gut zu wissen
 
@@ -59,6 +102,8 @@ nichts wird verändert.
   Auch eine ältere, unverschlüsselte Sicherung (von vor dieser Funktion) kommt noch
   zurück — lass das Passwortfeld dafür leer.
 - Nach einer Wiederherstellung wirkt alles live — kein Neustart nötig.
+- Das Ein-Klick-[Update](updates.de.md) schreibt vor dem Start eine eigene verschlüsselte
+  Sicherung nach `/data/backups`.
 
 ---
 
@@ -75,12 +120,24 @@ einzigartig, und der Poly1305-Tag sorgt dafür, dass eine manipulierte oder abge
 Datei abgewiesen statt halb zurückgespielt wird. Der Server erkennt das Magic bei der
 Wiederherstellung und fragt nach dem Passwort; eine Datei ohne Magic wird als
 Alt-Klartext-Sicherung behandelt, sodass ältere Exporte weiter funktionieren. Neue
-Abschnitte — Adress-Objekte, Geräte, Gruppen — wurden mit Defaults ergänzt, sodass eine
-ältere Sicherung ohne sie trotzdem zurückkommt
-(die fehlenden Teile kommen einfach leer zurück). Bei der Wiederherstellung werden
-Rewrites zuerst angewendet, weil sie beim Speichern validiert werden, Gruppen vor den
-Geräten, die sie referenzieren, und jedes Teil wirkt live über denselben
-On-Change-Pfad, den die UI nutzt. Admin-Konto und Protokoll auf dem Ziel bleiben
-unangetastet. All das liegt auf dem `/data`-Volume, dem einzigen Zustand, der ein
-Image-Update übersteht — eine Sicherung ist also deine Kopie dieses Zustands außerhalb
-der Kiste.
+Abschnitte — Adress-Objekte, Geräte, Gruppen, Zeitpläne — wurden mit Defaults ergänzt,
+sodass eine ältere Sicherung ohne sie trotzdem zurückkommt (die fehlenden Teile kommen
+einfach leer zurück). Bei der Wiederherstellung wird zuerst jeder Speicher als Snapshot
+festgehalten; Rewrites werden zuerst angewendet, weil sie beim Speichern validiert werden,
+Gruppen kommen zusammen mit den Geräten zurück, die sie referenzieren, und jedes Teil
+wirkt live über denselben On-Change-Pfad, den die UI nutzt. Scheitert ein Schritt, kehrt
+jeder Speicher zu seinem Snapshot zurück. Konten, Zertifikate und Protokoll auf dem Ziel
+bleiben unangetastet.
+
+Das automatische Backup läuft im Userspace: SMB über `smbclient` (Zugangsdaten in einer
+kurzlebigen, nur für den Besitzer lesbaren Datei, nie auf der Kommandozeile; ein Lauf,
+der hängt, wird nach 10 Minuten beendet), NFS im Prozess über libnfs. Jeder Upload geht
+zuerst nach `<Name>.part` und wird umbenannt, sobald er vollständig ist; dann wird seine
+Größe auf der Freigabe mit der versiegelten Datei verglichen. Erst danach werden ältere
+Stände gelöscht, und übrig gebliebene `.part`-Dateien eines unterbrochenen Laufs werden
+entfernt. Eine abgebrochene Übertragung ersetzt also nie ein gutes Backup.
+
+All dieser Zustand liegt auf dem `/data`-Volume, der Schlüssel für die Verschlüsselung im
+Ruhezustand auf seinem eigenen `/keys`-Volume (siehe
+[Verschlüsselung im Ruhezustand](secrets-at-rest.de.md)); diese beiden Volumes überstehen
+ein Image-Update, eine Sicherung ist also deine Kopie dieses Zustands außerhalb der Kiste.
