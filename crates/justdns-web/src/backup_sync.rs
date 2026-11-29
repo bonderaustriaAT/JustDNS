@@ -474,11 +474,12 @@ pub fn test_connection(cfg: &BackupSync) -> Result<(), String> {
 /// Write the outcome of a run back into the config as status (never a secret), so
 /// the UI can show when the last backup ran and whether it worked.
 pub fn record_result(state: &AppState, ok: bool, error: String) {
-    let mut settings = state.config.get();
-    settings.backup_sync.last_run_ms = crate::now_ms();
-    settings.backup_sync.last_ok = ok;
-    settings.backup_sync.last_error = error;
-    if let Err(error) = state.config.set(settings) {
+    let result = state.config.update(|settings| {
+        settings.backup_sync.last_run_ms = crate::now_ms();
+        settings.backup_sync.last_ok = ok;
+        settings.backup_sync.last_error = error;
+    });
+    if let Err(error) = result {
         warn!(%error, "config backup: could not persist run status");
     }
 }
@@ -489,9 +490,10 @@ pub fn record_result(state: &AppState, ok: bool, error: String) {
 /// due again on the next start and loop. The outcome fields stay as they were and
 /// are set correctly by [`record_result`] once a run actually finishes.
 fn mark_attempt(state: &AppState) {
-    let mut settings = state.config.get();
-    settings.backup_sync.last_run_ms = crate::now_ms();
-    if let Err(error) = state.config.set(settings) {
+    let result = state
+        .config
+        .update(|settings| settings.backup_sync.last_run_ms = crate::now_ms());
+    if let Err(error) = result {
         warn!(%error, "config backup: could not persist attempt time");
     }
 }
@@ -503,10 +505,10 @@ fn mark_attempt(state: &AppState) {
 /// cluster does not write N copies at once; a manual "back up now" is allowed on
 /// any node.
 pub fn spawn_scheduler(state: AppState) {
-    std::thread::spawn(move || {
+    crate::liveness::spawn_supervised("backup-scheduler", None, move || {
         // A short warm-up so the stores and config are up before the first check.
         std::thread::sleep(Duration::from_secs(90));
-        loop {
+        move || {
             let cfg = state.config.get().backup_sync;
             if cfg.enabled && crate::runs_cluster_backup(&state) {
                 let interval_ms = u64::from(cfg.interval_hours.max(1)) * 3_600_000;

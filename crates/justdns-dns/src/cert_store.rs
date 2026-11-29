@@ -28,7 +28,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tracing::info;
+use tracing::{info, warn};
 use x509_parser::prelude::*;
 
 /// ALPN protocol id advertised on the DoT listener (RFC 7858).
@@ -275,8 +275,7 @@ impl CertStore {
             ));
         }
         let path = self.dir.join(id);
-        write_secret(&path.join(LEAF_KEY), key_pem.as_bytes())?;
-        std::fs::write(path.join(LEAF_CERT), cert_pem.as_bytes())?;
+        replace_pair(&path, cert_pem, key_pem)?;
         // A renewal supplies its own chain, so a previously minted local CA no
         // longer matches and must not be handed out any more.
         let _ = std::fs::remove_file(path.join(CA_CERT));
@@ -389,18 +388,22 @@ impl CertStore {
     /// same id in place (so a renewal received from a peer replaces the material
     /// without changing the id every feature selects).
     fn write_record(&self, record: &CertRecord) -> io::Result<()> {
+        // A broken pair from a peer is skipped, keeping the local copy.
+        if let Err(error) = validate_pair(&record.cert_pem, &record.key_pem) {
+            warn!(id = %record.id, %error, "skipping a synced certificate whose key does not match");
+            return Ok(());
+        }
         let path = self.dir.join(&record.id);
         std::fs::create_dir_all(&path)?;
-        std::fs::write(path.join(LEAF_CERT), record.cert_pem.as_bytes())?;
-        write_secret(&path.join(LEAF_KEY), record.key_pem.as_bytes())?;
+        replace_pair(&path, &record.cert_pem, &record.key_pem)?;
         match &record.ca_pem {
-            Some(pem) => std::fs::write(path.join(CA_CERT), pem.as_bytes())?,
+            Some(pem) => write_file_atomic(&path.join(CA_CERT), pem.as_bytes(), false)?,
             None => {
                 let _ = std::fs::remove_file(path.join(CA_CERT));
             }
         }
         match &record.ca_key_pem {
-            Some(pem) => write_secret(&path.join(CA_KEY), pem.as_bytes())?,
+            Some(pem) => write_file_atomic(&path.join(CA_KEY), pem.as_bytes(), true)?,
             None => {
                 let _ = std::fs::remove_file(path.join(CA_KEY));
             }
@@ -412,9 +415,59 @@ impl CertStore {
         };
         let raw = serde_json::to_string_pretty(&meta)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        std::fs::write(path.join(META), raw)?;
+        write_file_atomic(&path.join(META), raw.as_bytes(), false)?;
         Ok(())
     }
+}
+
+/// Swap a validated cert/key pair in: both land as temp files first, then are
+/// renamed key first, so a reader never sees a half-written file and the
+/// mismatch window is two renames.
+fn replace_pair(dir: &Path, cert_pem: &str, key_pem: &str) -> io::Result<()> {
+    write_file_atomic(&dir.join(LEAF_KEY), key_pem.as_bytes(), true)?;
+    write_file_atomic(&dir.join(LEAF_CERT), cert_pem.as_bytes(), false)
+}
+
+/// Write `bytes` to `path` via a unique temp file + fsync + rename. Skips the
+/// write when the content is already identical (HA re-applies every sync).
+/// `secret` creates the temp file owner-only on Unix.
+fn write_file_atomic(path: &Path, bytes: &[u8], secret: bool) -> io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    if std::fs::read(path).is_ok_and(|current| current == bytes) {
+        return Ok(());
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(
+        ".{name}.tmp.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if secret {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = secret;
+        let mut file = options.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// The handful of facts we read back out of a leaf certificate.
@@ -827,6 +880,43 @@ mod tests {
         assert!(!store_b.exists(&extra));
         store_b.replace_from_records(&[]).expect("empty is a no-op");
         assert!(store_b.exists(DEFAULT_ID));
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn synced_record_with_mismatched_key_keeps_the_local_pair() {
+        let dir_a = temp_dir();
+        let store_a = CertStore::load_or_init(&dir_a, None, "a.lan", &[]).expect("init a");
+        let dir_b = temp_dir();
+        let store_b = CertStore::load_or_init(&dir_b, None, "b.lan", &[]).expect("init b");
+        let before = std::fs::read(dir_b.join(DEFAULT_ID).join(LEAF_CERT)).unwrap();
+
+        // A's cert with B's key: a broken pair must not replace B's material.
+        let mut records = store_a.export_all();
+        let other_key = store_b.export_all()[0].key_pem.clone();
+        records[0].key_pem = other_key;
+        store_b.replace_from_records(&records).expect("apply");
+        assert_eq!(
+            std::fs::read(dir_b.join(DEFAULT_ID).join(LEAF_CERT)).unwrap(),
+            before
+        );
+        assert!(store_b.build_config(None, ALPN_DOT).is_ok());
+
+        // A valid pair lands and leaves no temp files behind.
+        store_b
+            .replace_from_records(&store_a.export_all())
+            .expect("apply");
+        assert_ne!(
+            std::fs::read(dir_b.join(DEFAULT_ID).join(LEAF_CERT)).unwrap(),
+            before
+        );
+        let leftovers = std::fs::read_dir(dir_b.join(DEFAULT_ID))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .count();
+        assert_eq!(leftovers, 0);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
     }

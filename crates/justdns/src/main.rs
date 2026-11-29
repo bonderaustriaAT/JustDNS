@@ -13,8 +13,8 @@ use std::env;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use arc_swap::ArcSwapOption;
@@ -39,7 +39,7 @@ use justdns_rewrite::{RewriteStore, Rewriter};
 use justdns_schedule::ScheduleStore;
 use justdns_secret::Sealer;
 use justdns_store::Store;
-use justdns_web::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus};
+use justdns_web::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus, liveness};
 use tracing::{error, info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::prelude::*;
@@ -81,6 +81,24 @@ fn feed_shrank(previous: usize, entries: usize) -> bool {
 /// short enough to stay under typical DoT/DoH idle timeouts.
 const UPSTREAM_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
+/// Upper bound for one keepalive round over all upstreams.
+const KEEPALIVE_ROUND_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Retry delays for feeds whose last fetch failed (the last one repeats).
+const FEED_RETRY_BACKOFF: [Duration; 3] = [
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+    Duration::from_secs(60 * 60),
+];
+/// A critical minute-scale loop without a tick for this long fails `/api/health`.
+const LOOP_STALE_AFTER: Duration = Duration::from_secs(5 * 60);
+/// Name of the rebuild thread (liveness + status error).
+const REBUILD_TASK: &str = "policy-rebuild";
+/// A single rebuild running longer than this fails `/api/health`.
+const REBUILD_STALE_AFTER: Duration = Duration::from_secs(15 * 60);
+/// The idle rebuild thread wakes this often to tick its liveness.
+const REBUILD_IDLE_TICK: Duration = Duration::from_secs(60);
+
 #[tokio::main]
 async fn main() -> ExitCode {
     // Diagnostic logging comes up before anything else — before the main
@@ -96,6 +114,7 @@ async fn main() -> ExitCode {
         .map(|value| !syslog_disabled(&value))
         .unwrap_or(true);
     let (log_buffer, _log_guard, log_level) = init_tracing(log_to_file, &log_dir, log_retention);
+    liveness::install_panic_hook();
 
     let config = match Config::from_env() {
         Ok(config) => config,
@@ -297,11 +316,6 @@ async fn main() -> ExitCode {
     // now into one resolved policy per device plus a global default, and
     // republishes whenever any of them change (each store runs the rebuild through
     // its on-change hook; the ticker reruns it when a window opens or closes).
-    //
-    // The rebuilds are serialised: parallel feed downloads finishing close
-    // together each fire the hook, and two full rebuilds racing each other is
-    // wasted CPU (the shared sets make it memory-safe, the lock makes it calm).
-    let rebuild_lock = Arc::new(std::sync::Mutex::new(()));
     let policy_engine = Arc::new(PolicyEngine::new());
     rebuild_policies(
         &policy_engine,
@@ -325,69 +339,33 @@ async fn main() -> ExitCode {
     // always active and not user-editable. Republished alongside the block set.
     let ip_allower = Arc::new(IpBlocker::new());
     publish_ip_allow(&ip_allower, &lists);
+    // Every heavy rebuild runs on one dedicated thread fed by a coalescing queue:
+    // the store hooks only flag what to redo (cheap, any thread), so at most one
+    // rebuild runs at a time, a burst collapses into one pass, and no tokio worker
+    // or web handler ever blocks on re-materializing the feeds.
+    let rebuilds = RebuildQueue::spawn(RebuildTargets {
+        engine: policy_engine.clone(),
+        lists: lists.clone(),
+        clients: clients.clone(),
+        schedules: schedules.clone(),
+        config: config_store.clone(),
+        detector: phishing_detector.clone(),
+        ip_blocker: ip_blocker.clone(),
+        ip_allower: ip_allower.clone(),
+    });
     {
-        let engine = policy_engine.clone();
-        let lists_handle = lists.clone();
-        let clients_handle = clients.clone();
-        let schedules_handle = schedules.clone();
-        let config_handle = config_store.clone();
-        let detector = phishing_detector.clone();
-        let ip_blocker_handle = ip_blocker.clone();
-        let ip_allower_handle = ip_allower.clone();
-        let lock = rebuild_lock.clone();
-        lists.on_change(move || {
-            let _serialised = lock.lock().expect("rebuild lock poisoned");
-            rebuild_policies(
-                &engine,
-                &lists_handle,
-                &clients_handle,
-                &schedules_handle,
-                &config_handle.get(),
-            );
-            // The warn feeds live in the lists store, so a list change can change
-            // the detector's NRD set too.
-            configure_phishing(&detector, &config_handle.get(), &lists_handle);
-            // The IP feeds live there too, so a list change can change the
-            // response-IP block set and the answer-IP allow set.
-            publish_ip_block(&ip_blocker_handle, &lists_handle);
-            publish_ip_allow(&ip_allower_handle, &lists_handle);
-        });
+        let rebuilds = rebuilds.clone();
+        // The warn feeds and the IP feeds live in the lists store, so a list change
+        // redoes the policies, the phishing NRD set and both IP sets.
+        lists.on_change(move || rebuilds.request(Rebuild::ALL));
     }
     {
-        let engine = policy_engine.clone();
-        let lists_handle = lists.clone();
-        let clients_handle = clients.clone();
-        let schedules_handle = schedules.clone();
-        let config_handle = config_store.clone();
-        let lock = rebuild_lock.clone();
-        clients.on_change(move || {
-            let _serialised = lock.lock().expect("rebuild lock poisoned");
-            rebuild_policies(
-                &engine,
-                &lists_handle,
-                &clients_handle,
-                &schedules_handle,
-                &config_handle.get(),
-            );
-        });
+        let rebuilds = rebuilds.clone();
+        clients.on_change(move || rebuilds.request(Rebuild::POLICIES));
     }
     {
-        let engine = policy_engine.clone();
-        let lists_handle = lists.clone();
-        let clients_handle = clients.clone();
-        let schedules_handle = schedules.clone();
-        let config_handle = config_store.clone();
-        let lock = rebuild_lock.clone();
-        schedules.on_change(move || {
-            let _serialised = lock.lock().expect("rebuild lock poisoned");
-            rebuild_policies(
-                &engine,
-                &lists_handle,
-                &clients_handle,
-                &schedules_handle,
-                &config_handle.get(),
-            );
-        });
+        let rebuilds = rebuilds.clone();
+        schedules.on_change(move || rebuilds.request(Rebuild::POLICIES));
     }
 
     // The upstream pool and the cache tuning both follow the live settings: the
@@ -397,10 +375,6 @@ async fn main() -> ExitCode {
     // so a dashboard change takes effect without a restart; the keepalive task
     // warms whichever router is current.
     let settings = config_store.get();
-    // Reflect the configured encrypted-DNS endpoints in the status snapshot; the
-    // on-change hook below keeps them current when the setting is toggled live.
-    status.set_dot(settings.encrypted_dns.dot_enabled);
-    status.set_doh(settings.encrypted_dns.doh_enabled);
     let overridden = config.upstreams_overridden;
     let pinned = config.upstreams.upstreams.clone();
     // DNSSEC validation switch, shared by every upstream client in the router.
@@ -486,6 +460,7 @@ async fn main() -> ExitCode {
             config.dot_listen,
             config.doh_listen,
             &settings.encrypted_dns,
+            status.clone(),
         )
     });
     // The block page lets a visitor ask for a blocked site to be released; each ask
@@ -517,24 +492,18 @@ async fn main() -> ExitCode {
     {
         let router = shared_router.clone();
         let tuning = cache_tuning.clone();
-        let engine = policy_engine.clone();
-        let lists_handle = lists.clone();
-        let clients_handle = clients.clone();
-        let schedules_handle = schedules.clone();
         let supervisor = supervisor.clone();
         let block_page = block_page.clone();
         let dnssec_validate = dnssec_validate.clone();
-        let status = status.clone();
-        let detector = phishing_detector.clone();
-        let rebuild_lock = rebuild_lock.clone();
+        let rebuilds = rebuilds.clone();
         // Mirror of the settings the engine was last reconfigured from. Seeded with
         // the startup settings (the engine above is already built from them), so the
         // first real change decides whether a rebuild is needed.
         let last_settings = std::sync::Mutex::new(settings.clone());
         config_store.on_change(move |settings| {
             // Cheap and idempotent, so applied on every save regardless of the
-            // rebuild gate below: the encrypted-DNS listeners, the block page and
-            // the DoT/DoH status flags are driven by their own supervisors, not the
+            // rebuild gate below: the encrypted-DNS listeners and the block page
+            // (and the DoT/DoH status flags) are driven by their own supervisors, not the
             // DNS policy engine. apply() is a no-op when the listener/cert/page
             // state is already current, so keeping them out of the heavy-rebuild
             // path lets a DoT/DoH toggle or a certificate switch take effect without
@@ -545,8 +514,6 @@ async fn main() -> ExitCode {
             if let Some(block_page) = &block_page {
                 block_page.apply(&settings.block_page);
             }
-            status.set_dot(settings.encrypted_dns.dot_enabled);
-            status.set_doh(settings.encrypted_dns.doh_enabled);
 
             // The config store fires this on *every* save. The policy and phishing
             // rebuilds below re-materialize the enabled feeds (millions of domains)
@@ -556,7 +523,9 @@ async fn main() -> ExitCode {
             // enough to OOM a memory-tight node. Skip the whole rebuild unless a
             // field the live DNS engine actually reads changed.
             {
-                let mut last = last_settings.lock().expect("settings mirror lock poisoned");
+                let mut last = last_settings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let needs_rebuild = !only_non_engine_fields_changed(&last, settings);
                 *last = settings.clone();
                 if !needs_rebuild {
@@ -566,37 +535,20 @@ async fn main() -> ExitCode {
             let upstreams = upstreams_for(settings, overridden, &pinned);
             router.store(Router::from_config(&upstreams, dnssec_validate.clone()));
             tuning.store(Arc::new(cache_tuning_for(settings.speed_profile)));
-            let _serialised = rebuild_lock.lock().expect("rebuild lock poisoned");
-            rebuild_policies(
-                &engine,
-                &lists_handle,
-                &clients_handle,
-                &schedules_handle,
-                settings,
-            );
-            // Rebuild the phishing detector from the new settings (brands, modes,
-            // NRD on/off) over the current warn set.
-            configure_phishing(&detector, settings, &lists_handle);
+            // Policies and the phishing detector (brands, modes, NRD on/off) are
+            // queued for the rebuild thread, which reads the latest settings.
+            rebuilds.request(Rebuild::POLICIES | Rebuild::PHISHING);
             info!(
                 profile = ?settings.speed_profile,
                 dnssec = dnssec_validate.load(Ordering::Relaxed),
-                dot = settings.encrypted_dns.dot_enabled,
-                doh = settings.encrypted_dns.doh_enabled,
-                "settings applied: upstream pool, cache tuning and policies rebuilt"
+                "settings applied: upstream pool and cache tuning, policy rebuild queued"
             );
         });
     }
 
     // Re-evaluate the schedules every minute and rebuild the policies when the set
     // of open windows changes, so a window opens and closes on its own.
-    spawn_schedule_ticker(
-        policy_engine.clone(),
-        lists.clone(),
-        clients.clone(),
-        schedules.clone(),
-        config_store.clone(),
-        rebuild_lock.clone(),
-    );
+    spawn_schedule_ticker(schedules.clone(), config_store.clone(), rebuilds.clone());
 
     // Plain UDP/TCP DNS and the web API run in the same process (the select!
     // below). By the time anyone can reach the diagnostics endpoint the plain
@@ -638,9 +590,11 @@ async fn main() -> ExitCode {
             let block_page = block_page.clone();
             Some(Arc::new(move || {
                 if let Some(tls) = &tls {
-                    if let Err(error) = tls.reload() {
+                    let result = tls.reload();
+                    if let Err(error) = &result {
                         error!(%error, "could not reload the DoT/DoH certificates");
                     }
+                    liveness::global().set_error("tls", result.err().map(|e| e.to_string()));
                 }
                 if let Some(block_page) = &block_page {
                     block_page.reload_cert();
@@ -732,8 +686,123 @@ impl justdns_dns::blockpage::AccessRequestSink for AccessSink {
     }
 }
 
-/// Rebuild the per-client policies for the current stores, folding in the
-/// schedules that are open right now (evaluated in the configured time zone).
+/// What a queued rebuild must redo. Requests OR together while one waits.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Rebuild(u8);
+
+impl Rebuild {
+    const POLICIES: Self = Self(1);
+    const PHISHING: Self = Self(2);
+    const IP_SETS: Self = Self(4);
+    const ALL: Self = Self(7);
+
+    fn has(self, part: Self) -> bool {
+        self.0 & part.0 != 0
+    }
+}
+
+impl std::ops::BitOr for Rebuild {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// Everything a rebuild reads and republishes.
+struct RebuildTargets {
+    engine: Arc<PolicyEngine>,
+    lists: ListStore,
+    clients: ClientStore,
+    schedules: ScheduleStore,
+    config: ConfigStore,
+    detector: Arc<PhishingDetector>,
+    ip_blocker: Arc<IpBlocker>,
+    ip_allower: Arc<IpBlocker>,
+}
+
+impl RebuildTargets {
+    /// One rebuild pass, always from the latest settings.
+    fn run(&self, work: Rebuild) {
+        let settings = self.config.get();
+        if work.has(Rebuild::POLICIES) {
+            rebuild_policies(
+                &self.engine,
+                &self.lists,
+                &self.clients,
+                &self.schedules,
+                &settings,
+            );
+        }
+        if work.has(Rebuild::PHISHING) {
+            configure_phishing(&self.detector, &settings, &self.lists);
+        }
+        if work.has(Rebuild::IP_SETS) {
+            publish_ip_block(&self.ip_blocker, &self.lists);
+            publish_ip_allow(&self.ip_allower, &self.lists);
+        }
+    }
+}
+
+/// Coalescing queue in front of the single rebuild thread: requests made while a
+/// rebuild runs merge into one follow-up pass, so at most one rebuild runs and
+/// at most one waits.
+struct RebuildQueue {
+    pending: Mutex<Rebuild>,
+    wake: Condvar,
+}
+
+impl RebuildQueue {
+    /// Start the rebuild thread and return its queue.
+    fn spawn(targets: RebuildTargets) -> Arc<Self> {
+        let queue = Arc::new(Self {
+            pending: Mutex::new(Rebuild::default()),
+            wake: Condvar::new(),
+        });
+        let worker = queue.clone();
+        liveness::spawn_supervised(REBUILD_TASK, Some(REBUILD_STALE_AFTER), move || {
+            move || {
+                let Some(work) = worker.take(REBUILD_IDLE_TICK) else {
+                    return;
+                };
+                let started = std::time::Instant::now();
+                let done = liveness::run_guarded(REBUILD_TASK, || targets.run(work));
+                let error = done
+                    .is_none()
+                    .then(|| "rebuild panicked, see the log".to_owned());
+                liveness::global().set_error(REBUILD_TASK, error);
+                info!(
+                    ?work,
+                    took_ms = started.elapsed().as_millis() as u64,
+                    "policy rebuild done"
+                );
+            }
+        });
+        queue
+    }
+
+    /// Queue `work`; returns at once.
+    fn request(&self, work: Rebuild) {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        *pending = *pending | work;
+        drop(pending);
+        self.wake.notify_one();
+    }
+
+    /// Wait up to `timeout` for work and take all of it.
+    fn take(&self, timeout: Duration) -> Option<Rebuild> {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        if *pending == Rebuild::default() {
+            pending = self
+                .wake
+                .wait_timeout(pending, timeout)
+                .map(|(guard, _)| guard)
+                .unwrap_or_else(|poisoned| poisoned.into_inner().0);
+        }
+        let work = std::mem::take(&mut *pending);
+        (work != Rebuild::default()).then_some(work)
+    }
+}
+
 /// Whether `next` differs from `prev` only in fields the live DNS engine never
 /// reads: the off-box backup target and its run-status, the alert webhook, and
 /// the metrics-endpoint token. A change confined to these needs none of the
@@ -759,6 +828,8 @@ fn only_non_engine_fields_changed(prev: &Settings, next: &Settings) -> bool {
     &probe == next
 }
 
+/// Rebuild the per-client policies for the current stores, folding in the
+/// schedules that are open right now (evaluated in the configured time zone).
 fn rebuild_policies(
     engine: &PolicyEngine,
     lists: &ListStore,
@@ -814,16 +885,15 @@ fn phishing_config(phishing: &justdns_config::Phishing, nrd: Arc<DomainSet>) -> 
 }
 
 /// Start the background task that re-evaluates the schedules each minute. When the
-/// set of open windows changes, it rebuilds the per-client policies so a window
-/// takes effect (and lifts) on its own, without an edit to trigger a rebuild.
+/// set of open windows changes, it queues a policy rebuild so a window takes
+/// effect (and lifts) on its own, without an edit to trigger a rebuild.
 fn spawn_schedule_ticker(
-    engine: Arc<PolicyEngine>,
-    lists: ListStore,
-    clients: ClientStore,
     schedules: ScheduleStore,
     config: ConfigStore,
-    rebuild_lock: Arc<std::sync::Mutex<()>>,
+    rebuilds: Arc<RebuildQueue>,
 ) {
+    const NAME: &str = "schedule-ticker";
+    liveness::global().register(NAME, Some(LOOP_STALE_AFTER));
     tokio::spawn(async move {
         // Align to the next minute so windows open and close close to HH:MM.
         tokio::time::sleep(Duration::from_secs(seconds_to_next_minute())).await;
@@ -836,24 +906,24 @@ fn spawn_schedule_ticker(
         };
         loop {
             ticker.tick().await;
-            let settings = config.get();
-            let tz = justdns_schedule::parse_tz(&settings.timezone);
-            let snapshot = schedules.view();
-            let now_ids = justdns_schedule::active_ids_now(&snapshot, tz);
-            if now_ids != last {
+            // Cheap (no rebuild here), so it runs inline under a panic guard.
+            let changed = liveness::run_guarded(NAME, || {
+                let tz = justdns_schedule::parse_tz(&config.get().timezone);
+                let now_ids = justdns_schedule::active_ids_now(&schedules.view(), tz);
+                (now_ids != last).then_some(now_ids)
+            });
+            if let Some(Some(now_ids)) = changed {
                 last = now_ids;
-                let active = justdns_schedule::active_now(&snapshot, tz);
-                let _serialised = rebuild_lock.lock().expect("rebuild lock poisoned");
-                policy::rebuild(&engine, &lists, &clients, &settings, &active);
+                rebuilds.request(Rebuild::POLICIES);
                 info!(
-                    open = active.len(),
-                    "schedule windows changed; policies rebuilt"
+                    open = last.len(),
+                    "schedule windows changed; policy rebuild queued"
                 );
             }
+            liveness::global().tick(NAME);
         }
     });
 }
-
 /// Seconds until the next wall-clock minute boundary, to align the schedule ticker.
 fn seconds_to_next_minute() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -865,64 +935,104 @@ fn seconds_to_next_minute() -> u64 {
 }
 
 /// Start the background task that re-downloads the subscribed feeds: once after
-/// a short delay, then on a long interval. The download is synchronous, so each
-/// pass is handed to the blocking pool.
+/// a short delay, then on a long interval. A feed that failed is retried on its
+/// own with backoff ([`FEED_RETRY_BACKOFF`]) until it succeeds or the next full
+/// pass is due. The download is synchronous, so each pass runs on the blocking
+/// pool.
 fn spawn_feed_refresh(lists: ListStore, status: Arc<RuntimeStatus>) {
+    const NAME: &str = "feed-refresh";
+    liveness::global().register(NAME, None);
     tokio::spawn(async move {
         tokio::time::sleep(FEED_REFRESH_DELAY).await;
-        let mut ticker = tokio::time::interval(FEED_REFRESH_INTERVAL);
+        let mut next_full = tokio::time::Instant::now();
+        let mut failed: Vec<String> = Vec::new();
+        let mut retry = 0usize;
         loop {
-            // The first tick fires immediately, so the initial refresh runs once
-            // the startup delay above has elapsed; later ticks space out by the
-            // interval.
-            ticker.tick().await;
             let worker = lists.clone();
-            match tokio::task::spawn_blocking(move || worker.refresh_all()).await {
-                Ok(outcomes) if !outcomes.is_empty() => {
-                    let failed = outcomes.iter().filter(|o| o.error.is_some()).count();
-                    info!(feeds = outcomes.len(), failed, "refreshed subscribed lists");
-                    for outcome in &outcomes {
-                        match (&outcome.error, outcome.count) {
-                            (Some(error), _) => {
-                                warn!(id = %outcome.id, error = %error, "feed refresh failed");
-                            }
-                            (None, Some(entries)) => {
-                                info!(
-                                    id = %outcome.id,
-                                    entries,
-                                    previous = ?outcome.previous,
-                                    took_ms = ?outcome.duration_ms,
-                                    "feed refreshed"
-                                );
-                                if let Some(previous) = outcome.previous {
-                                    if feed_shrank(previous, entries) {
-                                        warn!(
-                                            id = %outcome.id,
-                                            entries,
-                                            previous,
-                                            "feed shrank sharply; the source may be broken"
-                                        );
-                                    }
-                                }
-                            }
-                            (None, None) => {}
-                        }
-                    }
-                    let error = (failed > 0)
-                        .then(|| format!("{failed} of {} feeds failed", outcomes.len()));
+            let full = tokio::time::Instant::now() >= next_full;
+            let pass = if full {
+                next_full = tokio::time::Instant::now() + FEED_REFRESH_INTERVAL;
+                retry = 0;
+                tokio::task::spawn_blocking(move || worker.refresh_all()).await
+            } else {
+                let ids = std::mem::take(&mut failed);
+                tokio::task::spawn_blocking(move || {
+                    ids.iter()
+                        .filter_map(|id| worker.refresh_subscription(id))
+                        .collect::<Vec<_>>()
+                })
+                .await
+            };
+            match pass {
+                Ok(outcomes) => {
+                    log_feed_outcomes(&outcomes, full);
+                    failed = outcomes
+                        .iter()
+                        .filter(|outcome| outcome.error.is_some())
+                        .map(|outcome| outcome.id.clone())
+                        .collect();
+                    let error = (!failed.is_empty())
+                        .then(|| format!("{} of {} feeds failed", failed.len(), outcomes.len()));
                     status.record_feed_refresh(error);
                 }
-                // A pass with no subscribed feeds still counts as a successful run.
-                Ok(_) => status.record_feed_refresh(None),
                 Err(error) => {
                     warn!(%error, "feed refresh task panicked");
                     status.record_feed_refresh(Some(error.to_string()));
                 }
             }
+            liveness::global().tick(NAME);
+            let until_full = next_full.saturating_duration_since(tokio::time::Instant::now());
+            let wait = if failed.is_empty() {
+                until_full
+            } else {
+                let backoff = FEED_RETRY_BACKOFF[retry.min(FEED_RETRY_BACKOFF.len() - 1)];
+                retry += 1;
+                info!(failed = failed.len(), retry_in = ?backoff, "retrying failed feeds");
+                backoff.min(until_full)
+            };
+            tokio::time::sleep(wait).await;
         }
     });
 }
 
+/// Log one refresh pass, warning on failures and on a sharp shrink.
+fn log_feed_outcomes(outcomes: &[justdns_lists::RefreshOutcome], full: bool) {
+    if outcomes.is_empty() {
+        return;
+    }
+    let failed = outcomes.iter().filter(|o| o.error.is_some()).count();
+    info!(
+        feeds = outcomes.len(),
+        failed, full, "refreshed subscribed lists"
+    );
+    for outcome in outcomes {
+        match (&outcome.error, outcome.count) {
+            (Some(error), _) => {
+                warn!(id = %outcome.id, error = %error, "feed refresh failed");
+            }
+            (None, Some(entries)) => {
+                info!(
+                    id = %outcome.id,
+                    entries,
+                    previous = ?outcome.previous,
+                    took_ms = ?outcome.duration_ms,
+                    "feed refreshed"
+                );
+                if let Some(previous) = outcome.previous {
+                    if feed_shrank(previous, entries) {
+                        warn!(
+                            id = %outcome.id,
+                            entries,
+                            previous,
+                            "feed shrank sharply; the source may be broken"
+                        );
+                    }
+                }
+            }
+            (None, None) => {}
+        }
+    }
+}
 /// Build the `tracing` subscriber: the stdout layer (kept), the in-memory ring
 /// that backs the System-Logs page, and — unless disabled — a daily-rotating
 /// file on the data volume kept to `retention` files. Returns the shared log
@@ -1024,17 +1134,32 @@ fn syslog_disabled(value: &str) -> bool {
 /// miss rides an already-open session instead of paying a cold handshake. Each
 /// tick warms whichever router is current, so a reconfigured pool is primed too.
 fn spawn_upstream_keepalive(router: SharedRouter) {
+    const NAME: &str = "upstream-keepalive";
+    liveness::global().register(NAME, Some(LOOP_STALE_AFTER));
     tokio::spawn(async move {
-        router.current().warm().await;
         let mut ticker = tokio::time::interval(UPSTREAM_KEEPALIVE_INTERVAL);
-        ticker.tick().await; // the immediate first tick; we just warmed above
+        let mut backoff = Duration::from_secs(1);
         loop {
+            // The first tick fires at once, so the pool is primed right away.
             ticker.tick().await;
-            router.current().warm().await;
+            // Own task per round, so a panic is caught here and the loop goes on.
+            let current = router.current();
+            // Bounded, so one hung upstream cannot stall the loop.
+            let round = async move {
+                let _ = tokio::time::timeout(KEEPALIVE_ROUND_TIMEOUT, current.warm()).await;
+            };
+            match tokio::spawn(round).await {
+                Ok(()) => backoff = Duration::from_secs(1),
+                Err(error) => {
+                    error!(task = NAME, %error, "upstream keepalive round failed; continuing");
+                    tokio::time::sleep(backoff).await;
+                    backoff = liveness::next_backoff(backoff);
+                }
+            }
+            liveness::global().tick(NAME);
         }
     });
 }
-
 /// Map the dashboard's upstream-selection mode to the DNS core's own enum.
 fn to_dns_mode(mode: justdns_config::UpstreamMode) -> justdns_dns::upstream::UpstreamMode {
     use justdns_config::UpstreamMode as Ui;
@@ -1157,7 +1282,9 @@ async fn shutdown() {
         let mut term = match signal(SignalKind::terminate()) {
             Ok(term) => term,
             Err(error) => {
-                error!(%error, "cannot listen for SIGTERM");
+                // Still stop on Ctrl-C instead of shutting down at once.
+                error!(%error, "cannot listen for SIGTERM; only Ctrl-C stops the server");
+                let _ = tokio::signal::ctrl_c().await;
                 return;
             }
         };
@@ -1176,6 +1303,22 @@ async fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuild_requests_coalesce_into_one_pass() {
+        let queue = RebuildQueue {
+            pending: Mutex::new(Rebuild::default()),
+            wake: Condvar::new(),
+        };
+        assert_eq!(queue.take(Duration::from_millis(1)), None);
+        queue.request(Rebuild::POLICIES);
+        queue.request(Rebuild::IP_SETS);
+        queue.request(Rebuild::POLICIES);
+        let work = queue.take(Duration::ZERO).unwrap();
+        assert!(work.has(Rebuild::POLICIES) && work.has(Rebuild::IP_SETS));
+        assert!(!work.has(Rebuild::PHISHING));
+        assert_eq!(queue.take(Duration::from_millis(1)), None);
+    }
 
     #[test]
     fn feed_shrink_warns_only_on_a_sharp_drop_from_a_meaningful_size() {
