@@ -41,4 +41,4 @@ http = "1"
 bytes = "1"
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "rt-multi-thread", "io-util"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "rt-multi-thread", "io-util", "test-util"] }
