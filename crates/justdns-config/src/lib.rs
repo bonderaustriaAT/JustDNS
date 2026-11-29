@@ -554,6 +554,102 @@ impl Default for BackupSync {
 pub struct Modules {
     /// The privacy module: cross-device tracking graph and DNS chaff.
     pub privacy: PrivacyModule,
+    /// Conditional Forwarding: send chosen zones to a local resolver.
+    pub conditional_forwarding: ConditionalForwardingModule,
+}
+
+/// The Conditional Forwarding module switch. Off by default; while off no rule
+/// in [`Forwarding`] matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConditionalForwardingModule {
+    pub enabled: bool,
+}
+
+/// The Conditional Forwarding rules. Changed only through the dedicated
+/// forwarding endpoints, never by a plain settings save.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Forwarding {
+    pub rules: Vec<ForwardRule>,
+}
+
+/// Transport to one forwarding target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardProtocol {
+    #[default]
+    Plain,
+    Dot,
+    Doh,
+}
+
+/// One resolver a rule forwards to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ForwardTarget {
+    pub protocol: ForwardProtocol,
+    /// `ip`, `ip:port` or `[v6]:port`; the port defaults per protocol.
+    pub address: String,
+    /// TLS name, required for DoT/DoH.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_name: Option<String>,
+    /// DoH path, default `/dns-query`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// What a rule matches on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardKind {
+    #[default]
+    Domain,
+    Network,
+}
+
+/// One Conditional Forwarding rule: a zone (or a network whose reverse zones are
+/// derived) that is answered by its own targets instead of the normal upstreams.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ForwardRule {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub kind: ForwardKind,
+    pub zone: String,
+    pub network: String,
+    pub targets: Vec<ForwardTarget>,
+    /// Device ids (normalised client targets).
+    pub devices: Vec<String>,
+    /// Group ids.
+    pub groups: Vec<String>,
+    /// Keep blocklists, phishing and schedules for this zone.
+    pub filter: bool,
+    pub dnssec: bool,
+    /// Network rules only: use this rule for client PTR names.
+    pub names_in_log: bool,
+    pub note: String,
+}
+
+impl Default for ForwardRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            kind: ForwardKind::Domain,
+            zone: String::new(),
+            network: String::new(),
+            targets: Vec::new(),
+            devices: Vec::new(),
+            groups: Vec::new(),
+            filter: true,
+            dnssec: false,
+            names_in_log: true,
+            note: String::new(),
+        }
+    }
 }
 
 /// The privacy module. Off by default. When on, two in-process workers run: the
@@ -685,6 +781,10 @@ pub struct Settings {
     /// runs no worker and costs nothing.
     #[serde(default)]
     pub modules: Modules,
+    /// Conditional Forwarding rules. Kept by a settings save; changed only
+    /// through the forwarding endpoints.
+    #[serde(default)]
+    pub forwarding: Forwarding,
 }
 
 impl Default for Settings {
@@ -719,6 +819,7 @@ impl Default for Settings {
             phishing: Phishing::default(),
             backup_sync: BackupSync::default(),
             modules: Modules::default(),
+            forwarding: Forwarding::default(),
         }
     }
 }
@@ -1764,6 +1865,7 @@ mod tests {
                     enabled: true,
                     chaff_intensity: 40,
                 },
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1831,5 +1933,35 @@ mod tests {
         let phishing = store.get().phishing;
         assert!(!phishing.enabled && !phishing.nrd_enabled && !phishing.online_check);
         assert!(!store.get().notifications.on_phishing);
+    }
+
+    #[test]
+    fn older_config_without_forwarding_loads_with_defaults() {
+        // A v0.52 file: modules carry only privacy, no forwarding block at all.
+        let json = r#"{"blockAdsTrackers":true,"modules":{"privacy":{"enabled":true,"chaffIntensity":15}}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(settings.modules.privacy.enabled);
+        assert!(!settings.modules.conditional_forwarding.enabled);
+        assert!(settings.forwarding.rules.is_empty());
+    }
+
+    #[test]
+    fn forward_rule_round_trips_in_camel_case_with_defaults() {
+        let json = r#"{"forwarding":{"rules":[{"id":"r1","kind":"network","network":"192.168.20.0/24","targets":[{"protocol":"dot","address":"10.0.0.53","serverName":"dns.lan"}]}]},"modules":{"conditionalForwarding":{"enabled":true}}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(settings.modules.conditional_forwarding.enabled);
+        let rule = &settings.forwarding.rules[0];
+        assert_eq!(rule.kind, ForwardKind::Network);
+        assert!(rule.enabled && rule.filter && rule.names_in_log && !rule.dnssec);
+        assert_eq!(rule.targets[0].protocol, ForwardProtocol::Dot);
+        assert_eq!(rule.targets[0].server_name.as_deref(), Some("dns.lan"));
+        let out = serde_json::to_string(&settings).unwrap();
+        assert!(out.contains("\"namesInLog\":true"), "{out}");
+        assert!(
+            out.contains("\"conditionalForwarding\":{\"enabled\":true}"),
+            "{out}"
+        );
+        let back: Settings = serde_json::from_str(&out).unwrap();
+        assert_eq!(back, settings);
     }
 }
