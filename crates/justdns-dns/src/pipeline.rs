@@ -25,7 +25,10 @@ use justdns_filter::{IpBlocker, PhishingDetector, PhishingHit, PhishingMode, Pol
 use justdns_rewrite::Rewriter;
 
 use crate::cache::{CacheHit, CacheKey, CachedEntry, CachedResponse, DnsCache};
-use crate::observer::{AnswerSource, BlockStage, DnssecStatus, QueryObserver, QueryRecord};
+use crate::forward::{CompiledRule, Forwarder};
+use crate::observer::{
+    AnswerSource, BlockStage, DnssecStatus, ForwardTrace, QueryObserver, QueryRecord,
+};
 use crate::router::{Resolve, Resolved};
 use crate::safesearch;
 
@@ -152,6 +155,8 @@ struct Answered {
     dnssec: Option<DnssecStatus>,
     /// Which stage refused the answer, when `source` is [`AnswerSource::Blocked`].
     block_stage: Option<BlockStage>,
+    /// The forwarding rule that answered, if any.
+    forward: Option<ForwardTrace>,
 }
 
 impl Answered {
@@ -163,6 +168,7 @@ impl Answered {
             resolver: None,
             dnssec: None,
             block_stage: None,
+            forward: None,
         }
     }
 
@@ -173,6 +179,7 @@ impl Answered {
             resolver: None,
             dnssec: None,
             block_stage: Some(stage),
+            forward: None,
         }
     }
 
@@ -185,7 +192,13 @@ impl Answered {
             resolver,
             dnssec,
             block_stage: None,
+            forward: None,
         }
+    }
+
+    fn with_forward(mut self, forward: Option<ForwardTrace>) -> Self {
+        self.forward = forward;
+        self
     }
 }
 
@@ -200,6 +213,8 @@ pub struct Pipeline<R> {
     policy_engine: Option<Arc<PolicyEngine>>,
     phishing: Option<Arc<PhishingDetector>>,
     rewriter: Option<Arc<Rewriter>>,
+    /// Conditional Forwarding rules, consulted right after the rewrites.
+    forwarder: Option<Arc<Forwarder>>,
     /// Upstream lookups in flight, per key: concurrent misses and refreshes for
     /// the same name share one upstream query. Bounded by the listeners'
     /// in-flight limits, each entry removed when its lookup ends.
@@ -217,6 +232,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             policy_engine: None,
             phishing: None,
             rewriter: None,
+            forwarder: None,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             dnssec_seen: AtomicBool::new(options.dnssec_validate.load(Ordering::Relaxed)),
             options,
@@ -255,6 +271,14 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     #[must_use]
     pub fn with_rewriter(mut self, rewriter: Arc<Rewriter>) -> Self {
         self.rewriter = Some(rewriter);
+        self
+    }
+
+    /// Send zones matched by a Conditional Forwarding rule to the rule's own
+    /// targets. Without one, nothing is forwarded conditionally.
+    #[must_use]
+    pub fn with_forwarder(mut self, forwarder: Arc<Forwarder>) -> Self {
+        self.forwarder = Some(forwarder);
         self
     }
 
@@ -299,17 +323,37 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // `Name`'s Display decodes `xn--` labels to Unicode, which ASCII rules
         // never match.
         let name = query.name().to_ascii().to_ascii_lowercase();
+        // A rewrite still wins over this inside `answer`.
+        let rule = self
+            .forwarder
+            .as_ref()
+            .and_then(|forwarder| forwarder.lookup(&name, client));
+        let unfiltered = rule.as_ref().is_some_and(|rule| !rule.filter);
         // Compute the phishing verdict once, up front: it decides whether to block
         // and is recorded on the query whatever the answer source. A warn-mode hit
         // leaves the answer untouched; a block-mode hit refuses it in `answer`.
-        let phishing = self
-            .phishing
-            .as_ref()
-            .and_then(|detector| detector.check(&name));
+        let phishing = if unfiltered {
+            None
+        } else {
+            self.phishing
+                .as_ref()
+                .and_then(|detector| detector.check(&name))
+        };
 
         let mut answered = self
-            .answer(&query, &name, &mut response, client, phishing.as_ref())
+            .answer(
+                &query,
+                &name,
+                &mut response,
+                client,
+                phishing.as_ref(),
+                rule,
+            )
             .await;
+        let unfiltered = answered
+            .forward
+            .as_ref()
+            .is_some_and(|forward| !forward.filtered);
 
         // A user's own rewrite is trusted and exempt from the phishing block, so a
         // rewritten name carries no phishing marker: without this, a block-mode hit
@@ -329,7 +373,8 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         if matches!(
             answered.source,
             AnswerSource::Upstream | AnswerSource::Cache
-        ) && !self.blocking_paused()
+        ) && !unfiltered
+            && !self.blocking_paused()
         {
             if let Some(ip_block) = &self.options.ip_block {
                 let ip_allow = self.options.ip_allow.as_deref();
@@ -353,6 +398,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // (the A is normally resolved alongside or before the AAAA); AAAA-off
         // remains the complete protection, since the threat intel is IPv4-only.
         if block_reason.is_none()
+            && !unfiltered
             && matches!(
                 answered.source,
                 AnswerSource::Upstream | AnswerSource::Cache
@@ -393,7 +439,12 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 block_reason,
                 block_stage: answered.block_stage,
                 paused: self.blocking_paused(),
+                forward: answered.forward.clone(),
             });
+        }
+        // Background PTR naming for the log; never waits.
+        if let Some(forwarder) = &self.forwarder {
+            forwarder.note_client(client);
         }
 
         // RRSIG/NSEC only for clients that asked for DNSSEC records (RFC 4035).
@@ -409,6 +460,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         response: &mut Message,
         client: IpAddr,
         phishing: Option<&PhishingHit>,
+        rule: Option<Arc<CompiledRule>>,
     ) -> Answered {
         // A local rewrite is answered first — before the block check and any
         // lookup — and owns the name for every record type. A user's own rewrite
@@ -425,12 +477,21 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // refuse resolves normally while the admin hunts down a false positive.
         // Rewrites above are unaffected — a local answer is not a block.
         let blocking_paused = self.blocking_paused();
+        // An unfiltered forwarding rule skips policy and phishing entirely.
+        let filtered = rule.as_ref().is_none_or(|rule| rule.filter);
+        let forward = |via: Option<Arc<str>>| {
+            rule.as_ref().map(|rule| ForwardTrace {
+                rule: rule.label.to_string(),
+                via: via.map(|via| via.to_string()),
+                filtered: rule.filter,
+            })
+        };
 
         // Blocked names are refused before any lookup, under the policy that
         // applies to this client (its device, its group, or the global default).
         // How depends on the block response: the null IP (so a connection to the
         // blocked host fails at once) or NXDOMAIN (the name simply does not exist).
-        if !blocking_paused {
+        if !blocking_paused && filtered {
             if let Some(engine) = &self.policy_engine {
                 if engine.blocks(client, name) {
                     self.write_block_answer(query, response);
@@ -442,7 +503,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // A block-mode phishing hit refuses the name here, exactly like a policy
         // block and with the same block answer. A warn-mode hit falls through: the
         // answer is resolved normally and only the recorded marker reflects it.
-        if !blocking_paused {
+        if !blocking_paused && filtered {
             if let Some(hit) = phishing {
                 if hit.mode == PhishingMode::Block {
                     self.write_block_answer(query, response);
@@ -463,13 +524,18 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // by resolving that target and returning it under a CNAME. Checked before
         // the cache so a previously cached unfiltered answer is never served, and
         // never cached itself so flipping the flag off takes effect at once.
-        if self.options.safe_search.load(Ordering::Relaxed) {
+        if rule.is_none() && self.options.safe_search.load(Ordering::Relaxed) {
             if let Some(target) = safesearch::target(query.name(), query.query_type()) {
                 return self.answer_safe_search(query, response, target).await;
             }
         }
 
-        let key = CacheKey::new(query.name(), query.query_type());
+        let key = match &rule {
+            Some(rule) => {
+                CacheKey::scoped(query.name(), query.query_type(), rule.cache_scope.clone())
+            }
+            None => CacheKey::new(query.name(), query.query_type()),
+        };
 
         // Answers cached under the other DNSSEC setting are dropped, so a
         // switch to validation never serves an unvalidated cached answer.
@@ -486,19 +552,21 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             apply_cached(response, cached);
             // A cached answer can still be CNAME-cloaked: check its chain, so a
             // tracker is blocked whether the answer is fresh or served from cache.
-            if let Some(blocked) = self.uncloak(query, response, client) {
-                return blocked;
+            if filtered {
+                if let Some(blocked) = self.uncloak(query, response, client) {
+                    return blocked;
+                }
             }
             // The answer is already served; a near-expiry or stale entry is
             // renewed behind it so the next client keeps hitting a warm cache.
             if needs_refresh {
-                self.spawn_refresh(key, query.name().clone(), query.query_type());
+                self.spawn_refresh(key, query.name().clone(), query.query_type(), rule.clone());
             }
-            return Answered::local(AnswerSource::Cache);
+            return Answered::local(AnswerSource::Cache).with_forward(forward(None));
         }
 
         let (resolver, dnssec) = match self
-            .flight(key, query.name().clone(), query.query_type())
+            .flight(key, query.name().clone(), query.query_type(), rule.clone())
             .await
         {
             Ok(resolved) => {
@@ -537,11 +605,17 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // Uncloak a CNAME-cloaked tracker: the real upstream answer is already
         // cached above, so a later cache hit still runs this check, and lifting
         // the block restores the real answer.
-        if let Some(blocked) = self.uncloak(query, response, client) {
-            return blocked;
+        if filtered {
+            if let Some(blocked) = self.uncloak(query, response, client) {
+                return blocked;
+            }
         }
 
-        Answered::upstream(resolver, dnssec)
+        match &rule {
+            Some(rule) => Answered::upstream(Some(rule.log_label.clone()), dnssec)
+                .with_forward(forward(resolver)),
+            None => Answered::upstream(resolver, dnssec),
+        }
     }
 
     /// Whether the IPv4 (A) answer for `query`'s name — read from the cache only,
@@ -629,15 +703,27 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 
     /// Refresh `key` from upstream in the background and store the fresh answer,
     /// so the serving path never waits on it. Joins a lookup already in flight.
-    fn spawn_refresh(&self, key: CacheKey, name: Name, record_type: RecordType) {
-        drop(self.flight(key, name, record_type));
+    fn spawn_refresh(
+        &self,
+        key: CacheKey,
+        name: Name,
+        record_type: RecordType,
+        rule: Option<Arc<CompiledRule>>,
+    ) {
+        drop(self.flight(key, name, record_type, rule));
     }
 
     /// The upstream lookup for `key`: joins one already in flight, else starts
     /// one. The lookup runs as its own task, so it finishes, caches its answer
     /// and leaves the in-flight map even when every waiter has gone. A Bogus
     /// answer is never cached (see the miss path).
-    fn flight(&self, key: CacheKey, name: Name, record_type: RecordType) -> Flight {
+    fn flight(
+        &self,
+        key: CacheKey,
+        name: Name,
+        record_type: RecordType,
+        rule: Option<Arc<CompiledRule>>,
+    ) -> Flight {
         let mut inflight = self.inflight.lock().expect("in-flight map is not poisoned");
         if let Some(flight) = inflight.get(&key) {
             return flight.clone();
@@ -648,7 +734,10 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         let map = self.inflight.clone();
         let task_key = key.clone();
         let task = tokio::spawn(async move {
-            let result = router.resolve(name, record_type).await;
+            let result = match rule {
+                Some(rule) => rule.resolve(name, record_type).await,
+                None => router.resolve(name, record_type).await,
+            };
             if let Ok(resolved) = &result {
                 if resolved.dnssec != Some(DnssecStatus::Bogus) {
                     cache
@@ -2224,5 +2313,215 @@ mod tests {
         ));
         assert_eq!(negative_ttl(&with_soa), 30);
         assert_eq!(negative_ttl(&Message::query()), DEFAULT_NEGATIVE_TTL);
+    }
+
+    mod forwarding {
+        use super::*;
+
+        use futures_util::future::BoxFuture;
+        use justdns_clients::Device;
+        use justdns_config::{ForwardProtocol, ForwardRule, ForwardTarget};
+
+        use crate::forward::{ForwardResolve, ForwardTable, TargetSpec};
+
+        /// Always answers A 10.9.9.9 and counts its calls.
+        struct Lan {
+            calls: Arc<AtomicUsize>,
+        }
+
+        impl ForwardResolve for Lan {
+            fn lookup(
+                &self,
+                name: Name,
+                _record_type: RecordType,
+            ) -> BoxFuture<'_, Result<(DnsResponse, Option<DnssecStatus>), ProtoError>>
+            {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async move {
+                    let mut message = Message::query();
+                    message.metadata.message_type = MessageType::Response;
+                    message.add_answer(Record::from_rdata(
+                        name,
+                        300,
+                        RData::A(A(Ipv4Addr::new(10, 9, 9, 9))),
+                    ));
+                    Ok((DnsResponse::from_message(message)?, None))
+                })
+            }
+        }
+
+        fn rule(zone: &str) -> ForwardRule {
+            ForwardRule {
+                id: "r1".into(),
+                name: "Fritz".into(),
+                zone: zone.into(),
+                targets: vec![ForwardTarget {
+                    protocol: ForwardProtocol::Plain,
+                    address: "192.168.178.1".into(),
+                    server_name: None,
+                    path: None,
+                }],
+                ..ForwardRule::default()
+            }
+        }
+
+        fn forwarder(
+            rules: &[ForwardRule],
+            devices: Vec<Device>,
+        ) -> (Arc<Forwarder>, Arc<AtomicUsize>) {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let sink = calls.clone();
+            let make = move |_: &TargetSpec, _: bool| -> Arc<dyn ForwardResolve> {
+                Arc::new(Lan {
+                    calls: sink.clone(),
+                })
+            };
+            let forwarder = Arc::new(Forwarder::new());
+            forwarder.store(ForwardTable::compile_with(rules, true, devices, &make));
+            (forwarder, calls)
+        }
+
+        fn first_a(response: &Message) -> Option<Ipv4Addr> {
+            response.answers.iter().find_map(|r| match &r.data {
+                RData::A(a) => Some(a.0),
+                _ => None,
+            })
+        }
+
+        #[tokio::test]
+        async fn matching_zone_goes_to_the_rule_targets_and_is_logged_as_forward() {
+            let (fwd, lan_calls) = forwarder(&[rule("fritz.box")], vec![]);
+            let observer = Arc::new(Recording::default());
+            let (pipe, router_calls) = pipeline(
+                Reply::A(Ipv4Addr::new(1, 1, 1, 1)),
+                PipelineOptions::default(),
+            );
+            let pipe = pipe.with_forwarder(fwd).with_observer(observer.clone());
+
+            let response = pipe
+                .handle(&request("nas.fritz.box.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(first_a(&response), Some(Ipv4Addr::new(10, 9, 9, 9)));
+            assert_eq!(lan_calls.load(Ordering::Relaxed), 1);
+            assert_eq!(router_calls.load(Ordering::Relaxed), 0);
+
+            let other = pipe
+                .handle(&request("example.com.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(first_a(&other), Some(Ipv4Addr::new(1, 1, 1, 1)));
+
+            let seen = observer.seen.lock().unwrap();
+            assert_eq!(seen[0].source, AnswerSource::Upstream);
+            assert_eq!(seen[0].resolver.as_deref(), Some("forward:Fritz"));
+            let trace = seen[0].forward.as_ref().unwrap();
+            assert_eq!(trace.via.as_deref(), Some("192.168.178.1"));
+            assert!(trace.filtered);
+            assert!(seen[1].forward.is_none());
+        }
+
+        #[tokio::test]
+        async fn filter_true_keeps_blocking_filter_false_skips_it() {
+            let (fwd, lan_calls) = forwarder(&[rule("ads.example")], vec![]);
+            let (pipe, _) = pipeline(
+                Reply::A(Ipv4Addr::new(1, 1, 1, 1)),
+                PipelineOptions::default(),
+            );
+            let pipe = pipe
+                .with_policy_engine(block_ads_engine())
+                .with_forwarder(fwd);
+            let response = pipe
+                .handle(&request("ads.example.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(
+                response.response_code,
+                ResponseCode::NXDomain,
+                "still blocked"
+            );
+            assert_eq!(lan_calls.load(Ordering::Relaxed), 0);
+
+            let unfiltered = ForwardRule {
+                filter: false,
+                ..rule("ads.example")
+            };
+            let (fwd, lan_calls) = forwarder(&[unfiltered], vec![]);
+            let (pipe, _) = pipeline(
+                Reply::A(Ipv4Addr::new(1, 1, 1, 1)),
+                PipelineOptions::default(),
+            );
+            let pipe = pipe
+                .with_policy_engine(block_ads_engine())
+                .with_forwarder(fwd);
+            let response = pipe
+                .handle(&request("ads.example.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(first_a(&response), Some(Ipv4Addr::new(10, 9, 9, 9)));
+            assert_eq!(lan_calls.load(Ordering::Relaxed), 1);
+        }
+
+        #[tokio::test]
+        async fn rewrite_still_wins_over_a_forwarding_rule() {
+            let rewriter = Arc::new(Rewriter::new());
+            rewriter.set(&[justdns_rewrite::Rewrite {
+                name: "nas.fritz.box".to_owned(),
+                ips: vec![IpAddr::V4(Ipv4Addr::new(192, 168, 178, 5))],
+                aliases: Vec::new(),
+                enabled: true,
+            }]);
+            let (fwd, lan_calls) = forwarder(&[rule("fritz.box")], vec![]);
+            let (pipe, _) = pipeline(
+                Reply::A(Ipv4Addr::new(1, 1, 1, 1)),
+                PipelineOptions::default(),
+            );
+            let pipe = pipe.with_rewriter(rewriter).with_forwarder(fwd);
+            let response = pipe
+                .handle(&request("nas.fritz.box.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(first_a(&response), Some(Ipv4Addr::new(192, 168, 178, 5)));
+            assert_eq!(lan_calls.load(Ordering::Relaxed), 0);
+        }
+
+        #[tokio::test]
+        async fn device_scoped_answers_are_cached_apart_from_other_clients() {
+            let scoped = ForwardRule {
+                devices: vec!["192.168.20.10".into()],
+                ..rule("example.com")
+            };
+            let device = Device {
+                target: "192.168.20.10".into(),
+                name: "Laptop".into(),
+                ..Device::default()
+            };
+            let (fwd, lan_calls) = forwarder(&[scoped], vec![device]);
+            let (pipe, router_calls) = pipeline(
+                Reply::A(Ipv4Addr::new(1, 1, 1, 1)),
+                PipelineOptions::default(),
+            );
+            let pipe = pipe.with_forwarder(fwd);
+            let other = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 99));
+
+            let first = pipe
+                .handle(&request("example.com.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(first_a(&first), Some(Ipv4Addr::new(10, 9, 9, 9)));
+            // Cached for the device; another client must not see it.
+            let second = pipe
+                .handle(&request("example.com.", RecordType::A), other)
+                .await;
+            assert_eq!(first_a(&second), Some(Ipv4Addr::new(1, 1, 1, 1)));
+            let again = pipe
+                .handle(&request("example.com.", RecordType::A), CLIENT)
+                .await;
+            assert_eq!(first_a(&again), Some(Ipv4Addr::new(10, 9, 9, 9)));
+            assert_eq!(
+                lan_calls.load(Ordering::Relaxed),
+                1,
+                "device hit its own cache"
+            );
+            let other_again = pipe
+                .handle(&request("example.com.", RecordType::A), other)
+                .await;
+            assert_eq!(first_a(&other_again), Some(Ipv4Addr::new(1, 1, 1, 1)));
+            assert_eq!(router_calls.load(Ordering::Relaxed), 1);
+        }
     }
 }

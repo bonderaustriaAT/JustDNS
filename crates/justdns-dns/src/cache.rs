@@ -116,6 +116,9 @@ pub fn shared_tuning(tuning: CacheTuning) -> SharedTuning {
 pub struct CacheKey {
     pub name: Name,
     pub record_type: RecordType,
+    /// Answers from a forwarding rule are kept apart from the normal ones and
+    /// from every other rule's.
+    pub scope: Option<Arc<str>>,
 }
 
 impl CacheKey {
@@ -125,6 +128,15 @@ impl CacheKey {
         Self {
             name: name.to_lowercase(),
             record_type,
+            scope: None,
+        }
+    }
+
+    /// A key private to one forwarding rule (its cache scope).
+    pub fn scoped(name: &Name, record_type: RecordType, scope: Arc<str>) -> Self {
+        Self {
+            scope: Some(scope),
+            ..Self::new(name, record_type)
         }
     }
 }

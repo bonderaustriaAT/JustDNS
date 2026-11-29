@@ -61,6 +61,15 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl UpstreamClient {
     pub fn new(upstream: &Upstream, validate: Arc<AtomicBool>) -> Self {
+        Self::with_doh_path(upstream, validate, None)
+    }
+
+    /// Like [`new`](Self::new), with a custom DoH query path (default `/dns-query`).
+    pub fn with_doh_path(
+        upstream: &Upstream,
+        validate: Arc<AtomicBool>,
+        doh_path: Option<&str>,
+    ) -> Self {
         // `trust_negative_responses` only matters when a pool spreads a query
         // across several servers; each client holds one upstream, so it has no
         // effect here and we leave it at the config defaults.
@@ -70,9 +79,11 @@ impl UpstreamClient {
             Transport::Dot { server_name } => {
                 NameServerConfig::tls(ip, Arc::from(server_name.as_str()))
             }
-            Transport::Doh { server_name } => {
-                NameServerConfig::https(ip, Arc::from(server_name.as_str()), None)
-            }
+            Transport::Doh { server_name } => NameServerConfig::https(
+                ip,
+                Arc::from(server_name.as_str()),
+                doh_path.map(Arc::from),
+            ),
         };
         // The transport constructors default to each protocol's standard port;
         // apply the upstream's configured port to every connection so a custom
