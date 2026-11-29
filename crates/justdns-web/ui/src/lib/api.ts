@@ -1518,16 +1518,27 @@ async function putJson<T>(path: string, body: T, signal?: AbortSignal): Promise<
   return response.json() as Promise<T>;
 }
 
+interface SendOptions {
+  /** 401 = wrong credential in the body, not an expired session: no bounce to
+   *  login, the caller shows the error inline. */
+  noAuthBounce?: boolean;
+}
+
 /** Send a guarded mutation (POST/PUT/DELETE). A 401 bounces to login like the
  * read calls; other failures carry the server's message so the UI can show it. */
-async function sendJson<Res>(method: string, path: string, body?: unknown): Promise<Res> {
+async function sendJson<Res>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: SendOptions,
+): Promise<Res> {
   const response = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    if (response.status === 401) onUnauthorized?.();
+    if (response.status === 401 && !options?.noAuthBounce) onUnauthorized?.();
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || `${path} antwortete mit ${response.status}`);
   }
@@ -1903,18 +1914,28 @@ export const api = {
   account: (signal?: AbortSignal) => getJson<AccountInfo>("/api/account", signal),
   /** Change one's own password after proving the current one. */
   changeOwnPassword: (currentPassword: string, newPassword: string) =>
-    sendJson<void>("PUT", "/api/account/password", { currentPassword, newPassword }),
+    sendJson<void>(
+      "PUT",
+      "/api/account/password",
+      { currentPassword, newPassword },
+      { noAuthBounce: true },
+    ),
   /** Begin enrolling oneself in MFA; returns the secret/QR/recovery to show once. */
   accountMfaBegin: () => sendJson<MfaSetup>("POST", "/api/account/mfa/begin"),
   /** Confirm one's own enrolment with a code, turning MFA on. */
   accountMfaConfirm: (code: string) =>
-    sendJson<void>("POST", "/api/account/mfa/confirm", { code }),
+    sendJson<void>("POST", "/api/account/mfa/confirm", { code }, { noAuthBounce: true }),
   /** Turn one's own MFA off (refused when MFA is required for the account). */
   accountMfaDisable: (password: string) =>
-    sendJson<void>("POST", "/api/account/mfa/disable", { password }),
+    sendJson<void>("POST", "/api/account/mfa/disable", { password }, { noAuthBounce: true }),
   /** Replace one's own recovery codes, after proving the password. */
   accountMfaRegenerateRecovery: (password: string) =>
-    sendJson<RecoveryCodes>("POST", "/api/account/mfa/recovery", { password }),
+    sendJson<RecoveryCodes>(
+      "POST",
+      "/api/account/mfa/recovery",
+      { password },
+      { noAuthBounce: true },
+    ),
 
   // --- User management (admin only) ---
   /** Every account, for the admin's user-management view. */
