@@ -131,10 +131,16 @@ pub enum ClientMatch {
 }
 
 impl ClientMatch {
+    /// Whether `ip` matches. IPv4-mapped IPv6 (`::ffff:a.b.c.d`) on either side
+    /// counts as the plain IPv4 address.
     pub fn contains(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
         match *self {
-            ClientMatch::Ip(addr) => addr == ip,
-            ClientMatch::Net { base, prefix } => in_net(base, prefix, ip),
+            ClientMatch::Ip(addr) => addr.to_canonical() == ip,
+            ClientMatch::Net { base, prefix } => {
+                in_net(base, prefix, ip)
+                    || mapped_net(base, prefix).is_some_and(|(b, p)| in_net(b, p, ip))
+            }
         }
     }
 
@@ -204,6 +210,16 @@ fn in_net(base: IpAddr, prefix: u8, ip: IpAddr) -> bool {
     }
 }
 
+/// The IPv4 form of an IPv4-mapped IPv6 range (`::ffff:0:0/96` and longer).
+fn mapped_net(base: IpAddr, prefix: u8) -> Option<(IpAddr, u8)> {
+    match base {
+        IpAddr::V6(v6) if prefix >= 96 => {
+            v6.to_ipv4_mapped().map(|v4| (IpAddr::V4(v4), prefix - 96))
+        }
+        _ => None,
+    }
+}
+
 /// Mask `base` down to its network address for `prefix`.
 fn mask(base: IpAddr, prefix: u8) -> IpAddr {
     match base {
@@ -257,7 +273,7 @@ impl ClientResolver {
         for (index, device) in devices.iter().enumerate() {
             match parse_target(&device.target) {
                 Some(ClientMatch::Ip(addr)) => {
-                    by_ip.entry(addr).or_insert(index);
+                    by_ip.entry(addr.to_canonical()).or_insert(index);
                 }
                 Some(matcher @ ClientMatch::Net { .. }) => nets.push((matcher, index)),
                 None => {}
@@ -275,7 +291,7 @@ impl ClientResolver {
     /// The device that names `ip`, if any: an exact single-address entry first,
     /// otherwise the most specific range containing it.
     pub fn resolve(&self, ip: IpAddr) -> Option<&Device> {
-        if let Some(&index) = self.by_ip.get(&ip) {
+        if let Some(&index) = self.by_ip.get(&ip.to_canonical()) {
             return Some(&self.devices[index]);
         }
         self.nets
@@ -380,6 +396,25 @@ mod tests {
             "other addresses fall to the range"
         );
         assert_eq!(resolver.name_for("10.0.0.1".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn ipv4_mapped_clients_match_ipv4_devices() {
+        let mapped: IpAddr = "::ffff:192.168.30.10".parse().unwrap();
+        assert!(parse_target("192.168.30.10").unwrap().contains(mapped));
+        assert!(parse_target("192.168.30.0/24").unwrap().contains(mapped));
+        assert!(
+            parse_target("::ffff:192.168.30.0/120")
+                .unwrap()
+                .contains("192.168.30.9".parse().unwrap())
+        );
+        assert!(!parse_target("192.168.31.0/24").unwrap().contains(mapped));
+        let resolver = ClientResolver::new(vec![Device {
+            target: "192.168.30.10".to_owned(),
+            name: "Tablet".to_owned(),
+            ..Default::default()
+        }]);
+        assert_eq!(resolver.name_for(mapped), Some("Tablet"));
     }
 
     #[test]

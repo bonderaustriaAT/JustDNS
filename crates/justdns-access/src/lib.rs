@@ -9,9 +9,11 @@
 //! persists the queue to a JSON file atomically and runs an on-change callback
 //! after every change.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +28,19 @@ const MAX_REASON_CHARS: usize = 280;
 /// favour of fresh ones, which keeps the file (rewritten whole on every new
 /// ask) from growing without end.
 const MAX_PENDING: usize = 500;
+
+/// Pending asks kept per client IP; a new one past this drops that client's
+/// oldest, so one client cannot push everyone else out of the queue.
+const MAX_PER_CLIENT: usize = 20;
+
+/// Longest accepted domain (DNS limit).
+const MAX_DOMAIN_LEN: usize = 253;
+
+/// Asks one client may record per [`RATE_WINDOW`].
+const RATE_LIMIT: u32 = 10;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// Bound on tracked clients in the rate table.
+const RATE_CLIENTS: usize = 4096;
 
 /// Errors from loading, saving or editing the access-request queue.
 #[derive(Debug, thiserror::Error)]
@@ -42,8 +57,10 @@ pub enum AccessError {
         #[source]
         source: serde_json::Error,
     },
-    #[error("an access request needs a domain")]
+    #[error("an access request needs a domain of at most 253 characters")]
     InvalidDomain,
+    #[error("too many access requests from this client, try again later")]
+    RateLimited,
     #[error("no access request with id '{0}'")]
     Unknown(String),
 }
@@ -90,6 +107,8 @@ struct Inner {
     path: PathBuf,
     state: RwLock<StoredRequests>,
     on_change: RwLock<Option<OnChange>>,
+    /// Per client IP: window start and asks in it. In memory only.
+    rate: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 /// A cheap, cloneable handle to the persistent access-request queue.
@@ -126,6 +145,7 @@ impl AccessStore {
                 path,
                 state: RwLock::new(state),
                 on_change: RwLock::new(None),
+                rate: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -170,12 +190,48 @@ impl AccessStore {
     /// refreshes the one entry with the latest reason and time. The queue is
     /// capped: past [`MAX_PENDING`] the oldest entries are dropped, so a
     /// visitor scripting the public endpoint cannot grow the file without end.
+    /// Per client at most [`MAX_PER_CLIENT`] asks are kept and [`RATE_LIMIT`]
+    /// accepted per [`RATE_WINDOW`]; past that it errors with `RateLimited`.
     pub fn record(&self, req: AccessRequest) -> Result<AccessRequest, AccessError> {
+        self.record_at(req, Instant::now())
+    }
+
+    fn record_at(&self, req: AccessRequest, now: Instant) -> Result<AccessRequest, AccessError> {
         let clean = clean_request(req)?;
+        // New asks only: stored rows are never dropped on load for this.
+        if clean.domain.len() > MAX_DOMAIN_LEN {
+            return Err(AccessError::InvalidDomain);
+        }
+        self.take_rate(&clean.client_ip, now)?;
         self.mutate(|state| {
             match state.requests.iter_mut().find(|r| r.id == clean.id) {
                 Some(slot) => *slot = clean.clone(),
                 None => {
+                    // Make room within this client's share first (oldest goes).
+                    let own = state
+                        .requests
+                        .iter()
+                        .filter(|r| r.client_ip == clean.client_ip)
+                        .count();
+                    if own >= MAX_PER_CLIENT {
+                        let mut mine: Vec<(i64, usize)> = state
+                            .requests
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, r)| r.client_ip == clean.client_ip)
+                            .map(|(i, r)| (r.created_ms, i))
+                            .collect();
+                        mine.sort();
+                        let mut drop: Vec<usize> = mine
+                            .iter()
+                            .take(own + 1 - MAX_PER_CLIENT)
+                            .map(|&(_, i)| i)
+                            .collect();
+                        drop.sort_unstable();
+                        for index in drop.into_iter().rev() {
+                            state.requests.remove(index);
+                        }
+                    }
                     state.requests.push(clean.clone());
                     if state.requests.len() > MAX_PENDING {
                         let excess = state.requests.len() - MAX_PENDING;
@@ -185,6 +241,26 @@ impl AccessStore {
             }
             Ok(clean)
         })
+    }
+
+    /// Count one ask against `client`'s window, or refuse when it is used up.
+    fn take_rate(&self, client: &str, now: Instant) -> Result<(), AccessError> {
+        let mut rate = self.inner.rate.lock().unwrap_or_else(|e| e.into_inner());
+        if rate.len() >= RATE_CLIENTS && !rate.contains_key(client) {
+            rate.retain(|_, (start, _)| now.saturating_duration_since(*start) < RATE_WINDOW);
+            if rate.len() >= RATE_CLIENTS {
+                return Err(AccessError::RateLimited);
+            }
+        }
+        let slot = rate.entry(client.to_owned()).or_insert((now, 0));
+        if now.saturating_duration_since(slot.0) >= RATE_WINDOW {
+            *slot = (now, 0);
+        }
+        if slot.1 >= RATE_LIMIT {
+            return Err(AccessError::RateLimited);
+        }
+        slot.1 += 1;
+        Ok(())
     }
 
     /// Remove the request with `id`; an unknown id is reported as an error.
@@ -405,22 +481,99 @@ mod tests {
     #[test]
     fn queue_is_capped_and_drops_the_oldest() {
         let (_dir, store) = store();
+        let now = Instant::now();
         for i in 0..(MAX_PENDING + 25) {
             store
-                .record(req(
-                    "192.168.20.30",
-                    &format!("host{i}.example"),
-                    None,
-                    1_000 + i as i64,
-                ))
+                .record_at(
+                    req(
+                        &format!("10.0.{}.{}", i / 200, i % 200),
+                        &format!("host{i}.example"),
+                        None,
+                        1_000 + i as i64,
+                    ),
+                    now,
+                )
                 .unwrap();
         }
-        assert_eq!(store.count(), MAX_PENDING, "the queue never grows past the cap");
+        assert_eq!(
+            store.count(),
+            MAX_PENDING,
+            "the queue never grows past the cap"
+        );
         // The oldest asks were the ones dropped; the newest survive.
         assert!(
-            store.view().iter().all(|r| r.created_ms >= 25),
-            "the first 25 (created_ms < 25) were dropped"
+            store.view().iter().all(|r| r.created_ms >= 1_025),
+            "the first 25 were dropped"
         );
+    }
+
+    #[test]
+    fn one_client_cannot_flood_out_the_others() {
+        let (_dir, store) = store();
+        let start = Instant::now();
+        store
+            .record_at(req("10.0.0.1", "keep.test", None, 1), start)
+            .unwrap();
+        // Many windows of a flooding client: only its own oldest go.
+        for i in 0..(MAX_PENDING + 50) {
+            let at = start + RATE_WINDOW * (i as u32 / RATE_LIMIT);
+            store
+                .record_at(
+                    req("10.0.0.66", &format!("f{i}.test"), None, 10 + i as i64),
+                    at,
+                )
+                .unwrap();
+        }
+        let view = store.view();
+        assert!(
+            view.iter().any(|r| r.domain == "keep.test"),
+            "others survive"
+        );
+        let own = view.iter().filter(|r| r.client_ip == "10.0.0.66").count();
+        assert_eq!(own, MAX_PER_CLIENT);
+        assert!(
+            view.iter()
+                .any(|r| r.domain == format!("f{}.test", MAX_PENDING + 49)),
+            "newest of the flooder kept"
+        );
+    }
+
+    #[test]
+    fn rate_limit_per_client_and_window() {
+        let (_dir, store) = store();
+        let start = Instant::now();
+        for i in 0..RATE_LIMIT {
+            store
+                .record_at(req("10.0.0.7", &format!("r{i}.test"), None, 1), start)
+                .unwrap();
+        }
+        assert!(matches!(
+            store.record_at(req("10.0.0.7", "over.test", None, 1), start),
+            Err(AccessError::RateLimited)
+        ));
+        // Another client is unaffected; the window resets.
+        store
+            .record_at(req("10.0.0.8", "x.test", None, 1), start)
+            .unwrap();
+        store
+            .record_at(req("10.0.0.7", "later.test", None, 1), start + RATE_WINDOW)
+            .unwrap();
+    }
+
+    #[test]
+    fn overlong_domain_is_rejected_but_stored_ones_load() {
+        let (dir, store) = store();
+        let long = format!("{}.example", "a".repeat(250));
+        assert!(matches!(
+            store.record(req("10.0.0.5", &long, None, 1)),
+            Err(AccessError::InvalidDomain)
+        ));
+        let path = dir.path().join("old.json");
+        let row = serde_json::json!({"requests": [
+            {"domain": long, "clientIp": "10.0.0.5", "createdMs": 1}
+        ]});
+        std::fs::write(&path, row.to_string()).unwrap();
+        assert_eq!(AccessStore::load(&path).unwrap().count(), 1);
     }
 
     #[test]

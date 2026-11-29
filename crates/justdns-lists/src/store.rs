@@ -33,8 +33,11 @@ use crate::presets::{Preset, preset, presets};
 /// home connection, so a big list does not time out and silently stay empty.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Hard cap on how much of a feed we read, so a runaway or hostile URL cannot
-/// exhaust memory.
+/// exhaust memory. A larger feed is an error, never silently cut.
 const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
+/// Shrink guard: a feed above this many rules that drops below a tenth of its
+/// previous count is treated as a broken download and the old cache is kept.
+const SHRINK_GUARD_FLOOR: usize = 1000;
 
 /// Errors from loading, saving or editing the lists.
 #[derive(Debug, thiserror::Error)]
@@ -565,6 +568,8 @@ impl ListStore {
                 return Some(Arc::clone(set));
             }
         }
+        // Drop the stale set before parsing the new one.
+        cache.remove(&sub.id);
         let set = Arc::new(stream_domain_set(&path)?);
         cache.insert(sub.id.clone(), (stamp, Arc::clone(&set)));
         Some(set)
@@ -663,19 +668,36 @@ impl ListStore {
     /// so an async caller wraps it in `spawn_blocking`.
     pub fn candidate_preset(&self, key: &str) -> Result<(DomainSet, usize), ListError> {
         let preset = preset(key).ok_or_else(|| ListError::UnknownPreset(key.to_owned()))?;
-        let cached = {
+        let id = {
             let lists = self.read();
             lists
                 .subscriptions
                 .iter()
                 .find(|sub| sub.preset.as_deref() == Some(key))
-                .and_then(|sub| self.read_cache(&sub.id))
+                .map(|sub| sub.id.clone())
         };
-        let text = match cached {
-            Some(text) => text,
-            None => fetch(preset.url).map_err(ListError::Fetch)?,
+        self.candidate(id.as_deref(), preset.url)
+    }
+
+    /// Dry-run set from the cache file or a fresh download, built line by line
+    /// under the fetch lock so it never runs beside another feed download.
+    fn candidate(&self, id: Option<&str>, url: &str) -> Result<(DomainSet, usize), ListError> {
+        let _serialised = self.inner.fetch_lock.lock().expect("fetch lock poisoned");
+        let set = match id.and_then(|id| stream_domain_set(&self.cache_file(id))) {
+            Some(set) => set,
+            None => {
+                let mut set = DomainSet::new();
+                let reader = open_feed(url).map_err(ListError::Fetch)?;
+                stream_lines(reader, MAX_LIST_BYTES, |line| {
+                    set.add_rule(line);
+                    Ok(())
+                })
+                .map_err(ListError::Fetch)?;
+                set
+            }
         };
-        Ok(build_candidate(&text))
+        let count = set.len();
+        Ok((set, count))
     }
 
     /// Build the domain set an existing subscription (a preset or a hand-added
@@ -683,20 +705,16 @@ impl ListStore {
     /// present, else fetches it now. Returns the set and its distinct-domain
     /// count. Blocking; wrap async callers in `spawn_blocking`.
     pub fn candidate_subscription(&self, id: &str) -> Result<(DomainSet, usize), ListError> {
-        let (url, cached) = {
+        let url = {
             let lists = self.read();
             let sub = lists
                 .subscriptions
                 .iter()
                 .find(|sub| sub.id == id)
                 .ok_or_else(|| ListError::UnknownSubscription(id.to_owned()))?;
-            (sub.url.clone(), self.read_cache(id))
+            sub.url.clone()
         };
-        let text = match cached {
-            Some(text) => text,
-            None => fetch(&url).map_err(ListError::Fetch)?,
-        };
-        Ok(build_candidate(&text))
+        self.candidate(Some(id), &url)
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, UserLists> {
@@ -1011,72 +1029,49 @@ impl ListStore {
     /// async runtime should wrap it in `spawn_blocking`. Downloads are
     /// serialised like [`refresh_subscription`](Self::refresh_subscription)'s,
     /// so a manual refresh never runs beside a background one.
+    ///
+    /// Feeds are handled one at a time: an unchanged download leaves its cache
+    /// file untouched (no re-parse), and a changed one is rebuilt and published
+    /// before the next is fetched, so at most one feed is held twice in memory.
     pub fn refresh_all(&self) -> Vec<RefreshOutcome> {
+        self.refresh_where(|_| true)
+    }
+
+    /// Refresh only the enabled feeds whose last fetch failed or that have no
+    /// cache yet. Meant for a short retry interval next to the long
+    /// [`refresh_all`](Self::refresh_all) cycle. Blocking, like `refresh_all`.
+    pub fn refresh_failed(&self) -> Vec<RefreshOutcome> {
+        self.refresh_where(|sub| sub.last_error.is_some() || !self.cache_file(&sub.id).exists())
+    }
+
+    /// Ids of enabled feeds whose last fetch failed or that have no cache yet:
+    /// what [`refresh_failed`](Self::refresh_failed) would fetch. No I/O
+    /// beyond a file-exists check.
+    pub fn failed_feeds(&self) -> Vec<String> {
+        let lists = self.read();
+        lists
+            .subscriptions
+            .iter()
+            .filter(|sub| sub.enabled && sub.kind != ListKind::Unknown)
+            .filter(|sub| sub.last_error.is_some() || !self.cache_file(&sub.id).exists())
+            .map(|sub| sub.id.clone())
+            .collect()
+    }
+
+    fn refresh_where(&self, pick: impl Fn(&Subscription) -> bool) -> Vec<RefreshOutcome> {
         let _serialised = self.inner.fetch_lock.lock().expect("fetch lock poisoned");
-        // Capture the previous rule count alongside each target, so the outcome
-        // can report how a feed changed size without a second pass over the store.
-        let targets: Vec<(String, String, Option<usize>)> = {
+        let targets: Vec<FeedTarget> = {
             let lists = self.read();
             lists
                 .subscriptions
                 .iter()
-                .filter(|sub| sub.enabled && sub.kind != ListKind::Unknown)
-                .map(|sub| (sub.id.clone(), sub.url.clone(), sub.last_count))
+                .filter(|sub| sub.enabled && sub.kind != ListKind::Unknown && pick(sub))
+                .map(FeedTarget::of)
                 .collect()
         };
-
-        // Fetch outside the lock so slow downloads never block an edit. Each
-        // fetch is timed so a slow source stands out in the diagnostic log. One
-        // entry per feed: (id, fetched rule count or error, previous count, ms).
-        type FeedResult = (String, Result<usize, String>, Option<usize>, u64);
-        let mut results: Vec<FeedResult> = Vec::with_capacity(targets.len());
-        for (id, url, previous) in &targets {
-            let started = std::time::Instant::now();
-            let result = fetch(url).and_then(|body| {
-                let count = count_rules(&body);
-                self.write_cache(id, &body).map(|()| count)
-            });
-            let took_ms = started.elapsed().as_millis() as u64;
-            results.push((id.clone(), result, *previous, took_ms));
-        }
-
-        let now = now_ms();
-        let mut lists = self.write();
-        for (id, result, _previous, _took) in &results {
-            if let Some(sub) = lists.subscriptions.iter_mut().find(|sub| &sub.id == id) {
-                sub.last_fetched_ms = Some(now);
-                match result {
-                    Ok(count) => {
-                        sub.last_count = Some(*count);
-                        sub.last_error = None;
-                    }
-                    Err(error) => sub.last_error = Some(error.clone()),
-                }
-            }
-        }
-        let _ = self.persist(&lists);
-        self.rebuild(&lists);
-        drop(lists);
-        self.fire_on_change();
-
-        results
-            .into_iter()
-            .map(|(id, result, previous, took_ms)| match result {
-                Ok(count) => RefreshOutcome {
-                    id,
-                    count: Some(count),
-                    previous,
-                    duration_ms: Some(took_ms),
-                    error: None,
-                },
-                Err(error) => RefreshOutcome {
-                    id,
-                    count: None,
-                    previous,
-                    duration_ms: Some(took_ms),
-                    error: Some(error),
-                },
-            })
+        targets
+            .iter()
+            .map(|target| self.refresh_target(target))
             .collect()
     }
 
@@ -1092,55 +1087,80 @@ impl ListStore {
     /// time is exactly the spike that pushes a small box over its limit.
     pub fn refresh_subscription(&self, id: &str) -> Option<RefreshOutcome> {
         let _serialised = self.inner.fetch_lock.lock().expect("fetch lock poisoned");
-        let (url, previous) = {
+        let target = {
             let lists = self.read();
             let sub = lists
                 .subscriptions
                 .iter()
                 .find(|sub| sub.id == id && sub.enabled && sub.kind != ListKind::Unknown)?;
-            (sub.url.clone(), sub.last_count)
+            FeedTarget::of(sub)
         };
+        Some(self.refresh_target(&target))
+    }
 
+    /// Fetch one feed, record its status and, when the cache changed, rebuild
+    /// and fire the change. Caller holds the fetch lock.
+    fn refresh_target(&self, target: &FeedTarget) -> RefreshOutcome {
         let started = std::time::Instant::now();
-        let result = fetch(&url).and_then(|body| {
-            let count = count_rules(&body);
-            self.write_cache(id, &body).map(|()| count)
-        });
+        let result = self.fetch_feed(target);
         let took_ms = started.elapsed().as_millis() as u64;
+        let changed = matches!(result, Ok((_, true)));
 
         let now = now_ms();
-        let mut lists = self.write();
-        if let Some(sub) = lists.subscriptions.iter_mut().find(|sub| sub.id == id) {
-            sub.last_fetched_ms = Some(now);
-            match &result {
-                Ok(count) => {
-                    sub.last_count = Some(*count);
-                    sub.last_error = None;
+        {
+            let mut lists = self.write();
+            if let Some(sub) = lists.subscriptions.iter_mut().find(|s| s.id == target.id) {
+                sub.last_fetched_ms = Some(now);
+                match &result {
+                    Ok((count, _)) => {
+                        sub.last_count = Some(*count);
+                        sub.last_error = None;
+                    }
+                    Err(error) => sub.last_error = Some(error.clone()),
                 }
-                Err(error) => sub.last_error = Some(error.clone()),
+            }
+            let _ = self.persist(&lists);
+            if changed {
+                self.rebuild(&lists);
             }
         }
-        let _ = self.persist(&lists);
-        self.rebuild(&lists);
-        drop(lists);
-        self.fire_on_change();
+        if changed {
+            // Consumers drop the old set of this feed before the next download.
+            self.fire_on_change();
+        }
 
-        Some(match result {
-            Ok(count) => RefreshOutcome {
-                id: id.to_owned(),
-                count: Some(count),
-                previous,
-                duration_ms: Some(took_ms),
-                error: None,
-            },
-            Err(error) => RefreshOutcome {
-                id: id.to_owned(),
-                count: None,
-                previous,
-                duration_ms: Some(took_ms),
-                error: Some(error),
-            },
-        })
+        let (count, error) = match result {
+            Ok((count, _)) => (Some(count), None),
+            Err(error) => (None, Some(error)),
+        };
+        RefreshOutcome {
+            id: target.id.clone(),
+            count,
+            previous: target.previous,
+            duration_ms: Some(took_ms),
+            error,
+        }
+    }
+
+    /// Download a feed into a temp file next to its cache, validate it and
+    /// commit it. Returns the rule count and whether the cache file changed.
+    /// An empty or sharply shrunk download keeps the old cache and errors.
+    fn fetch_feed(&self, target: &FeedTarget) -> Result<(usize, bool), String> {
+        std::fs::create_dir_all(&self.inner.cache_dir).map_err(|e| e.to_string())?;
+        let path = self.cache_file(&target.id);
+        let tmp = path.with_extension("txt.tmp");
+        let result = download_to(&target.url, &tmp, target.kind).and_then(|count| {
+            check_feed_count(count, target.previous, path.exists())?;
+            Ok(count)
+        });
+        let count = match result {
+            Ok(count) => count,
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(error);
+            }
+        };
+        commit_cache(&tmp, &path).map(|changed| (count, changed))
     }
 
     /// Push the current lists into the live blocker. Cheap by design: the
@@ -1151,6 +1171,18 @@ impl ListStore {
     /// its own name — so a block can report the exact list that caught the
     /// query.
     fn rebuild(&self, lists: &UserLists) {
+        // Evict parsed sets of removed or retyped feeds. Disabled block feeds
+        // stay cached: a scope can switch them on.
+        self.inner
+            .block_sets
+            .lock()
+            .expect("parse cache poisoned")
+            .retain(|id, _| {
+                lists
+                    .subscriptions
+                    .iter()
+                    .any(|sub| sub.kind == ListKind::Block && &sub.id == id)
+            });
         let allow = self.merged_allow(lists);
 
         let mut sources: Vec<BlockSource> = Vec::new();
@@ -1193,21 +1225,105 @@ impl ListStore {
         self.inner.cache_dir.join(format!("{id}.txt"))
     }
 
+    #[cfg(test)]
     fn read_cache(&self, id: &str) -> Option<String> {
         std::fs::read_to_string(self.cache_file(id)).ok()
     }
 
-    fn write_cache(&self, id: &str, body: &str) -> Result<(), String> {
+    /// Write a cache file; identical content is left untouched. Returns
+    /// whether the file changed.
+    #[cfg(test)]
+    fn write_cache(&self, id: &str, body: &str) -> Result<bool, String> {
         std::fs::create_dir_all(&self.inner.cache_dir).map_err(|e| e.to_string())?;
         let path = self.cache_file(id);
         let tmp = path.with_extension("txt.tmp");
         std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-        Ok(())
+        commit_cache(&tmp, &path)
     }
 
     fn remove_cache(&self, id: &str) {
         let _ = std::fs::remove_file(self.cache_file(id));
+    }
+}
+
+/// What a refresh needs of one subscription, copied out of the lock.
+struct FeedTarget {
+    id: String,
+    url: String,
+    kind: ListKind,
+    previous: Option<usize>,
+}
+
+impl FeedTarget {
+    fn of(sub: &Subscription) -> Self {
+        Self {
+            id: sub.id.clone(),
+            url: sub.url.clone(),
+            kind: sub.kind,
+            previous: sub.last_count,
+        }
+    }
+}
+
+/// Reject a download that yields no rules or shrank sharply against a cached
+/// previous version: an error page or truncated feed must not replace a good
+/// list.
+fn check_feed_count(count: usize, previous: Option<usize>, has_cache: bool) -> Result<(), String> {
+    if count == 0 {
+        return Err(if has_cache {
+            "feed returned no usable rules; previous list kept".to_owned()
+        } else {
+            "feed returned no usable rules".to_owned()
+        });
+    }
+    if let Some(previous) = previous {
+        if has_cache && previous > SHRINK_GUARD_FLOOR && count.saturating_mul(10) < previous {
+            return Err(format!(
+                "feed shrank from {previous} to {count} rules; previous list kept"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Move `tmp` over `path` unless both hold the same bytes, so an unchanged
+/// feed keeps its stamp and is not parsed again. Returns whether `path`
+/// changed.
+fn commit_cache(tmp: &Path, path: &Path) -> Result<bool, String> {
+    if files_equal(tmp, path) {
+        let _ = std::fs::remove_file(tmp);
+        return Ok(false);
+    }
+    std::fs::rename(tmp, path).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Byte-compare two files in chunks. Any read error counts as different.
+fn files_equal(a: &Path, b: &Path) -> bool {
+    let (Ok(meta_a), Ok(meta_b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if meta_a.len() != meta_b.len() {
+        return false;
+    }
+    let (Ok(file_a), Ok(file_b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    let mut reader_a = io::BufReader::with_capacity(64 * 1024, file_a);
+    let mut reader_b = io::BufReader::with_capacity(64 * 1024, file_b);
+    loop {
+        let (Ok(chunk_a), Ok(chunk_b)) = (reader_a.fill_buf(), reader_b.fill_buf()) else {
+            return false;
+        };
+        if chunk_a.is_empty() || chunk_b.is_empty() {
+            return chunk_a.is_empty() && chunk_b.is_empty();
+        }
+        let n = chunk_a.len().min(chunk_b.len());
+        if chunk_a[..n] != chunk_b[..n] {
+            return false;
+        }
+        reader_a.consume(n);
+        reader_b.consume(n);
     }
 }
 
@@ -1236,14 +1352,6 @@ fn clean_note(note: Option<&str>) -> Option<String> {
     note.map(str::trim)
         .filter(|note| !note.is_empty())
         .map(|note| note.chars().take(MAX_NOTE_LEN).collect())
-}
-
-/// Build a matcher from feed text for the dry-run, paired with its distinct
-/// domain count (the rule total the dashboard shows).
-fn build_candidate(text: &str) -> (DomainSet, usize) {
-    let set = DomainSet::from_rules(text);
-    let count = set.len();
-    (set, count)
 }
 
 /// Hash the inputs of a merged set — the user's entry domains (notes never
@@ -1306,34 +1414,45 @@ fn stream_domain_set(path: &Path) -> Option<DomainSet> {
     Some(set)
 }
 
-/// Count how many lines of `text` parse into a usable rule, without building a
-/// set — cheap enough to run on the largest feeds.
-fn count_rules(text: &str) -> usize {
-    text.lines()
-        .filter(|line| parse_rule(line).is_some())
-        .count()
+/// Whether a feed line is a usable rule for `kind`: an IPv4 address or range
+/// for an IP feed (mirrors the filter crate's IP parser), else a domain rule.
+fn is_feed_rule(line: &str, kind: ListKind) -> bool {
+    if kind != ListKind::BlockIp {
+        return parse_rule(line).is_some();
+    }
+    let line = line.trim();
+    if line.is_empty() || line.starts_with(['#', ';', '!']) {
+        return false;
+    }
+    let Some(token) = line.split_whitespace().next() else {
+        return false;
+    };
+    match token.split_once('/') {
+        Some((addr, prefix)) => {
+            addr.parse::<std::net::Ipv4Addr>().is_ok()
+                && prefix.parse::<u8>().is_ok_and(|prefix| prefix <= 32)
+        }
+        None => token.parse::<std::net::Ipv4Addr>().is_ok(),
+    }
 }
 
-/// Download `url` as text, with a timeout and a size cap.
-fn fetch(url: &str) -> Result<String, String> {
+/// Open `url` for reading, guarded against link-local/metadata targets, with
+/// a timeout and no redirects.
+fn open_feed(url: &str) -> Result<ureq::BodyReader<'static>, String> {
     // SSRF guard: a hand-added subscription URL is fetched by the node itself, so
     // refuse one that aims at the cloud metadata endpoint or another link-local
-    // address before any connection is made.
+    // address before any connection is made. The agent's resolver checks again
+    // on the addresses it actually dials (DNS rebinding).
     if crate::net_guard::host_is_disallowed(url) {
         return Err(
             "feed URL points at a link-local/metadata address and is not allowed".to_owned(),
         );
     }
-    // ureq 3 moved timeouts onto the config; a per-request override keeps the
-    // default agent (and its connection pool) instead of building a fresh one.
     // Redirects are not followed: otherwise a public URL could 302 to the metadata
     // endpoint and slip past the host guard above. A feed that redirects surfaces
     // as a fetch error (shown in the UI) and the operator uses the final URL.
-    let response = ureq::get(url)
-        .config()
-        .timeout_global(Some(FETCH_TIMEOUT))
-        .max_redirects(0)
-        .build()
+    let response = crate::net_guard::guarded_agent(FETCH_TIMEOUT)
+        .get(url)
         .call()
         .map_err(|error| error.to_string())?;
     // With redirects disabled a 3xx is returned rather than followed; treat any
@@ -1343,14 +1462,59 @@ fn fetch(url: &str) -> Result<String, String> {
     if !status.is_success() {
         return Err(format!("feed fetch returned HTTP {}", status.as_u16()));
     }
-    let mut body = String::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(MAX_LIST_BYTES)
-        .read_to_string(&mut body)
-        .map_err(|error| error.to_string())?;
-    Ok(body)
+    Ok(response.into_body().into_reader())
+}
+
+/// Feed `reader` to `on_line` one line at a time (line ending kept), invalid
+/// UTF-8 replaced per line. Errors once more than `limit` bytes arrive, so an
+/// oversized feed fails instead of being cut into a wrong last rule.
+fn stream_lines(
+    reader: impl Read,
+    limit: u64,
+    mut on_line: impl FnMut(&str) -> io::Result<()>,
+) -> Result<(), String> {
+    let mut reader = io::BufReader::new(reader.take(limit.saturating_add(1)));
+    let mut buf = Vec::new();
+    let mut total = 0u64;
+    loop {
+        buf.clear();
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|error| error.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        total += n as u64;
+        if total > limit {
+            return Err(format!(
+                "feed exceeds the {} MiB limit",
+                limit / (1024 * 1024)
+            ));
+        }
+        on_line(&String::from_utf8_lossy(&buf)).map_err(|error| error.to_string())?;
+    }
+}
+
+/// Download `url` into `tmp` line by line, counting usable rules for `kind`.
+/// The body is never held in memory whole.
+fn download_to(url: &str, tmp: &Path, kind: ListKind) -> Result<usize, String> {
+    let reader = open_feed(url)?;
+    write_feed(reader, MAX_LIST_BYTES, tmp, kind)
+}
+
+fn write_feed(reader: impl Read, limit: u64, tmp: &Path, kind: ListKind) -> Result<usize, String> {
+    use std::io::Write;
+    let file = std::fs::File::create(tmp).map_err(|e| e.to_string())?;
+    let mut out = io::BufWriter::new(file);
+    let mut count = 0usize;
+    stream_lines(reader, limit, |line| {
+        if is_feed_rule(line, kind) {
+            count += 1;
+        }
+        out.write_all(line.as_bytes())
+    })?;
+    out.flush().map_err(|e| e.to_string())?;
+    Ok(count)
 }
 
 /// A short, collision-resistant id for a hand-added subscription.
@@ -1947,5 +2111,161 @@ mod tests {
             store.add_subscription("x", "not-a-url", ListKind::Block),
             Err(ListError::InvalidUrl(_))
         ));
+    }
+
+    /// Serve `body()` over HTTP on loopback, one response per connection.
+    fn serve(body: Arc<Mutex<Vec<u8>>>) -> String {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let body = body.lock().unwrap().clone();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        format!("http://{addr}/list.txt")
+    }
+
+    #[test]
+    fn refresh_keeps_unchanged_cache_and_rejects_empty_or_shrunk_feeds() {
+        let (_dir, store, blocker) = store();
+        let body = Arc::new(Mutex::new(b"a.feed.example\nb.feed.example\n".to_vec()));
+        let url = serve(body.clone());
+        let id = store.add_subscription("T", &url, ListKind::Block).unwrap();
+        assert_eq!(store.failed_feeds(), vec![id.clone()], "no cache yet");
+
+        let first = store.refresh_subscription(&id).unwrap();
+        assert_eq!(first.count, Some(2), "{first:?}");
+        assert!(blocker.blocks("a.feed.example"));
+        assert!(store.failed_feeds().is_empty());
+        let stamp = Stamp::of(&store.cache_file(&id)).unwrap();
+        let set = store
+            .block_feed_set(&store.read().subscriptions[0])
+            .unwrap();
+
+        // Same bytes again: file untouched, parsed set reused.
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(store.refresh_all()[0].count, Some(2));
+        assert!(Stamp::of(&store.cache_file(&id)).unwrap() == stamp);
+        let again = store
+            .block_feed_set(&store.read().subscriptions[0])
+            .unwrap();
+        assert!(Arc::ptr_eq(&set, &again));
+
+        // HTML error page: no rules, old cache kept, error recorded.
+        *body.lock().unwrap() = b"<html><body>oops</body></html>\n".to_vec();
+        let outcome = store.refresh_all().remove(0);
+        assert!(outcome.error.is_some(), "{outcome:?}");
+        assert!(blocker.blocks("a.feed.example"), "old list still live");
+        assert_eq!(
+            store.read_cache(&id).unwrap(),
+            "a.feed.example\nb.feed.example\n"
+        );
+        let sub = store.view().subscriptions.remove(0);
+        assert_eq!(sub.last_count, Some(2));
+        assert!(sub.last_error.is_some());
+        assert_eq!(store.failed_feeds(), vec![id.clone()]);
+
+        // Retry of failed feeds picks it up once the source is fine again.
+        *body.lock().unwrap() = b"c.feed.example\n".to_vec();
+        let retried = store.refresh_failed();
+        assert_eq!(retried.len(), 1);
+        assert_eq!(retried[0].count, Some(1));
+        assert!(blocker.blocks("c.feed.example"));
+        assert!(!blocker.blocks("a.feed.example"));
+        assert!(store.refresh_failed().is_empty(), "nothing left to retry");
+    }
+
+    #[test]
+    fn shrink_guard_needs_a_large_previous_and_a_cache() {
+        assert!(check_feed_count(0, None, false).is_err());
+        assert!(check_feed_count(0, Some(5), true).is_err());
+        assert!(check_feed_count(50, Some(5000), true).is_err());
+        assert!(
+            check_feed_count(50, Some(5000), false).is_ok(),
+            "no cache to keep"
+        );
+        assert!(check_feed_count(600, Some(5000), true).is_ok());
+        assert!(
+            check_feed_count(1, Some(900), true).is_ok(),
+            "small feeds may shrink"
+        );
+    }
+
+    #[test]
+    fn oversized_feed_is_an_error_not_a_cut_rule() {
+        let text = b"one.example\ntwo.example\n";
+        let mut lines = Vec::new();
+        let result = stream_lines(&text[..], 15, |line| {
+            lines.push(line.to_owned());
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            lines,
+            vec!["one.example\n"],
+            "the cut line is never handed out"
+        );
+        assert!(stream_lines(&text[..], text.len() as u64, |_| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn invalid_utf8_is_replaced_per_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("feed.tmp");
+        let text = b"good.example\nbad\xff.example\nalso.example\n";
+        let count = write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap();
+        assert_eq!(count, 2);
+        let set = stream_domain_set(&tmp).unwrap();
+        assert!(set.blocks("good.example"));
+        assert!(
+            set.blocks("also.example"),
+            "lines after the bad byte survive"
+        );
+    }
+
+    #[test]
+    fn ip_feed_lines_are_counted_as_ip_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("ip.tmp");
+        let text = b"1.2.3.4\n10.0.0.0/8\n# c\n10.0.0.0/33\nexample.com\n";
+        assert_eq!(
+            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::BlockIp).unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn removing_a_feed_evicts_its_parsed_set() {
+        let (_dir, store, _blocker) = store();
+        let id = store
+            .add_subscription("T", "https://example.invalid/l.txt", ListKind::Block)
+            .unwrap();
+        store.write_cache(&id, "x.evict.example\n").unwrap();
+        store.set_subscription_enabled(&id, true).unwrap();
+        assert!(store.inner.block_sets.lock().unwrap().contains_key(&id));
+        store.remove_subscription(&id).unwrap();
+        assert!(store.inner.block_sets.lock().unwrap().is_empty());
+
+        let restored = store.snapshot();
+        let id = store
+            .add_subscription("U", "https://example.invalid/m.txt", ListKind::Block)
+            .unwrap();
+        store.write_cache(&id, "y.evict.example\n").unwrap();
+        store.set_subscription_enabled(&id, true).unwrap();
+        store.replace(restored).unwrap();
+        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
     }
 }
