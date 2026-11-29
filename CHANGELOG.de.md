@@ -4,6 +4,20 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.52.1] - 2026-11-29
+
+- Behoben: **Alarme für beobachtete Netze kommen einmal.** Im Cluster alarmierte jede Node auch für die
+  Anfragen, die sie von den anderen Nodes übernommen hatte, derselbe Kontakt wurde mehrfach gemeldet.
+  Jede Node prüft jetzt nur ihre eigenen Anfragen.
+- Behoben: **Entscheidung einer anderen Node.** Ein Protokolleintrag, den eine andere Node beantwortet hat,
+  zeigte "Kein Trace gespeichert (älterer Eintrag)". Jetzt steht dort, welche Node entschieden hat und dass
+  der Trace dort liegt.
+- Geändert: **Hilfetexte korrigiert** für Expertenmodus, DoT/DoH-Hostname, automatisches Backup, Zeitzone,
+  Listen-Vorlagen und Sperrseite, und der Button zum Blocken einer einzelnen Domain auf der
+  Privatsphäre-Seite ist richtig beschriftet. Das Image deklariert jetzt auch die Sperrseiten-Ports 80 und 443.
+- Doku: das gesamte Handbuch wurde gegen den aktuellen Stand geprüft, einschließlich des
+  Hauptnode-Modells für die Hochverfügbarkeit.
+
 ## [0.52.0] - 2026-11-29
 
 Grosses Fehler- und Stabilitaets-Release: der gesamte Code wurde bereichsweise geprueft und jeder Befund

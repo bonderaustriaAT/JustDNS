@@ -3,6 +3,19 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.52.1] - 2026-11-29
+
+- Fixed: **Watched-network alerts are sent once.** In a cluster every node also alerted on the queries it
+  had synced from the other nodes, so the same contact was reported several times. Each node now only
+  checks its own queries.
+- Fixed: **Decision of another node.** Opening a log row that another node answered said "No trace stored
+  (older entry)". It now names the node that decided and that its trace is stored there.
+- Changed: **Corrected help texts** for expert mode, the DoT/DoH hostname, automatic backup, the time zone,
+  list presets and the block page, and the per-domain block button on the Privacy page is labelled
+  correctly. The image now also declares the block-page ports 80 and 443.
+- Docs: the whole handbook was checked against the current release, including the main-node model for
+  high availability.
+
 ## [0.52.0] - 2026-11-29
 
 Large bug and stability release: the whole code base was reviewed area by area and every finding fixed.
