@@ -7,9 +7,11 @@ mod config;
 mod endpoints;
 mod observer;
 mod policy;
+mod upgrade;
 
 use std::env;
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -120,7 +122,21 @@ async fn main() -> ExitCode {
         .ok()
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-    let status = RuntimeStatus::new(version);
+    let status = RuntimeStatus::new(version.clone());
+
+    // Before any store opens: refuse data from a newer release, then stamp ours.
+    let data_dir = config.data_dir.clone().unwrap_or_else(|| {
+        config
+            .config_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    });
+    if let Err(error) = upgrade::check_data_format(&data_dir, &version) {
+        error!(%error, "refusing to start on this data directory");
+        return ExitCode::FAILURE;
+    }
 
     // The environment seeds the editable settings on first run; afterwards the
     // config file is the source of truth. IPv6 is published as a live flag the
@@ -133,6 +149,13 @@ async fn main() -> ExitCode {
     // in its own volume, generated on first boot; load_or_create mints it once and
     // reads it thereafter. A missing key against already-sealed files fails those
     // loads closed below, rather than silently starting empty.
+    if let Err(error) = upgrade::check_key_present(
+        &config.secret_key_path,
+        &[config.config_path.as_path(), config.auth_path.as_path()],
+    ) {
+        error!(%error, "refusing to create a new at-rest secret key");
+        return ExitCode::FAILURE;
+    }
     let sealer = match Sealer::load_or_create(&config.secret_key_path) {
         Ok(sealer) => sealer,
         Err(error) => {
@@ -543,9 +566,7 @@ async fn main() -> ExitCode {
             let upstreams = upstreams_for(settings, overridden, &pinned);
             router.store(Router::from_config(&upstreams, dnssec_validate.clone()));
             tuning.store(Arc::new(cache_tuning_for(settings.speed_profile)));
-            let _serialised = rebuild_lock
-                .lock()
-                .expect("rebuild lock poisoned");
+            let _serialised = rebuild_lock.lock().expect("rebuild lock poisoned");
             rebuild_policies(
                 &engine,
                 &lists_handle,
@@ -822,9 +843,7 @@ fn spawn_schedule_ticker(
             if now_ids != last {
                 last = now_ids;
                 let active = justdns_schedule::active_now(&snapshot, tz);
-                let _serialised = rebuild_lock
-                    .lock()
-                    .expect("rebuild lock poisoned");
+                let _serialised = rebuild_lock.lock().expect("rebuild lock poisoned");
                 policy::rebuild(&engine, &lists, &clients, &settings, &active);
                 info!(
                     open = active.len(),
