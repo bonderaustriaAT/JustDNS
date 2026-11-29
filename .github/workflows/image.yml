@@ -111,6 +111,11 @@ jobs:
           fi
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
+      - name: Expose GitHub Actions cache runtime for sccache
+        # ACTIONS_CACHE_URL / ACTIONS_RESULTS_URL / ACTIONS_RUNTIME_TOKEN exist only
+        # for actions, not in the job env; this step exports them.
+        uses: crazy-max/ghaction-github-runtime@v3
+
       - name: Build and push JustDNS
         # Layer cache makes repeat builds fast: the heavy dependency layer (DuckDB's
         # bundled C++) is reused via the registry :buildcache, and sccache (compiled
@@ -127,7 +132,10 @@ jobs:
           context: .
           build-args: |
             APP_VERSION=${{ github.ref_name }}
+            SCCACHE_GHA_ENABLED=true
+            ACTIONS_CACHE_SERVICE_V2=true
             ACTIONS_CACHE_URL=${{ env.ACTIONS_CACHE_URL }}
+            ACTIONS_RESULTS_URL=${{ env.ACTIONS_RESULTS_URL }}
             ACTIONS_RUNTIME_TOKEN=${{ env.ACTIONS_RUNTIME_TOKEN }}
           tags: ${{ steps.tags.outputs.tags }}
           push: ${{ github.ref_type == 'tag' }}
