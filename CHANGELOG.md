@@ -3,6 +3,42 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.51.0] - 2026-11-29
+
+Large reliability release on the way to 1.0: high availability and updates were checked end to end and
+hardened. Everything migrates on its own on the first start; nothing to do by hand.
+
+- Fixed: **Data outside the volume.** Devices, groups, schedules, the audit log and reports are now kept in
+  `/data` for every install (`docker run`, Unraid, Portainer), not only with our compose file. Before, these
+  files lived inside the container and were lost on every update. Installs without Docker move the old
+  files into the data directory automatically on first start.
+- Fixed: **Missing `/keys` mount.** The `docker run` examples now mount `/keys`. If the key is missing but the
+  configuration is already encrypted, JustDNS stops with a clear message instead of creating a new key.
+- Fixed: **Unreadable state files are kept.** A damaged `ha.json` or `reports.json` is set aside as
+  `.bad-<time>` instead of being overwritten; HA then starts switched off.
+- Fixed: **Joining a cluster with a fresh node** no longer overwrites the cluster with its defaults.
+- Fixed: **Removing and rejoining nodes.** A removed node can rejoin from either side; a node that left is no
+  longer pulled back in silently. Removing the main node clears the designation, so the other nodes are not
+  left read-only. A node that joins another cluster forgets its old main node.
+- Fixed: **Requests and logins on followers.** Unblock requests raised on a follower now reach the main
+  node, and a recovery code used on a follower stays used everywhere.
+- Fixed: **Long offline nodes.** A node that was down for more than 30 days takes the cluster's state once
+  when it returns, so entries deleted meanwhile do not come back.
+- Fixed: **Edits during a sync** are no longer lost, and a crash in the middle of a sync no longer turns
+  the merged state into a local edit.
+- Fixed: **Rolling updates.** An older node keeps data it cannot read from a newer one and passes it on
+  unchanged instead of deleting it; unknown list types from a newer release no longer stop the start.
+- Fixed: **Backups in a cluster without a main node** are written by one node only, so the history on the
+  share is not cut short.
+- New: **Clock skew is named.** If two nodes' clocks differ by more than 60 s, the HA view says so instead
+  of showing an auth error.
+- New: **Join hint.** The join step says that a cluster with a main node always hands its configuration to
+  the joining node.
+- New: **Data format marker** (`/data/.justdns-format`), so future releases can refuse a rollback that
+  would damage data. Query-log writes now survive a rollback to this version or later.
+- Rollback note: going back below v0.48.1 cannot read `ha.json`, and below v0.47 cannot read IP feeds. In a
+  cluster, update the followers before the main node.
+
 ## [0.50.0] - 2026-11-29
 
 - Fixed: **A removed node now really leaves the cluster.** Removing a node on the main node used to drop

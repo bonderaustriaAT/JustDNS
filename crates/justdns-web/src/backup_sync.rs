@@ -124,7 +124,10 @@ impl SmbTransport {
             body.push_str(&format!("\ndomain = {}", self.domain));
         }
         std::fs::write(&path, body.as_bytes()).map_err(|error| {
-            scrub(&format!("Anmeldedatei nicht schreibbar: {error}"), &self.password)
+            scrub(
+                &format!("Anmeldedatei nicht schreibbar: {error}"),
+                &self.password,
+            )
         })?;
         #[cfg(unix)]
         {
@@ -496,15 +499,16 @@ fn mark_attempt(state: &AppState) {
 /// Start the scheduler thread: it wakes periodically and, when auto-backup is on
 /// and this node is the primary (or standalone), runs a backup once the configured
 /// interval has elapsed since the last one. Mirrors the other `serve()` background
-/// loops. Only the primary backs up so a cluster does not write N copies at once; a
-/// manual "back up now" is allowed on any node.
+/// loops. Only one node per cluster backs up (see `runs_cluster_backup`) so a
+/// cluster does not write N copies at once; a manual "back up now" is allowed on
+/// any node.
 pub fn spawn_scheduler(state: AppState) {
     std::thread::spawn(move || {
         // A short warm-up so the stores and config are up before the first check.
         std::thread::sleep(Duration::from_secs(90));
         loop {
             let cfg = state.config.get().backup_sync;
-            if cfg.enabled && crate::cluster_role(&state).is_primary {
+            if cfg.enabled && crate::runs_cluster_backup(&state) {
                 let interval_ms = u64::from(cfg.interval_hours.max(1)) * 3_600_000;
                 let due = cfg.last_run_ms == 0
                     || crate::now_ms().saturating_sub(cfg.last_run_ms) >= interval_ms;

@@ -509,6 +509,15 @@ struct Persisted {
     /// after it (re-pulling the boundary millisecond, which the store dedups).
     #[serde(default)]
     query_watermarks: BTreeMap<String, i64>,
+    /// Entities from the cluster this build cannot read (a newer release's
+    /// collection or field). Passed through unchanged in our snapshot, so they are
+    /// neither applied nor turned into deletions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    foreign: BTreeMap<String, Collection>,
+    /// The merged ledger of a sync whose apply had not finished. A crash in that
+    /// window then keeps the merge's stamps instead of claiming it as a local edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_ledger: Option<Ledger>,
     /// Legacy single-peer field from before multi-node support. Read from an older
     /// `ha.json` and folded into `peers` on load; never written back.
     #[serde(default, rename = "peer", skip_serializing)]
@@ -784,6 +793,18 @@ impl Ha {
         })
     }
 
+    /// For a token that is sealed under our key but too old or too new: the clock
+    /// difference in ms. `None` for a valid or a foreign token.
+    pub fn peer_auth_skew_ms(&self, header: &str) -> Option<i64> {
+        let sealed = base64::engine::general_purpose::STANDARD
+            .decode(header.trim())
+            .ok()?;
+        let plaintext = self.open_from_peer(&sealed)?;
+        let claim: AuthClaim = serde_json::from_slice(&plaintext).ok()?;
+        let diff = claim.ts_ms as i64 - now_ms() as i64;
+        (diff.unsigned_abs() > PEER_AUTH_MAX_SKEW_MS).then_some(diff)
+    }
+
     /// Whether HA is switched on.
     pub fn enabled(&self) -> bool {
         self.state.read().expect("ha state not poisoned").enabled
@@ -824,18 +845,69 @@ impl Ha {
         self.env_key.is_some()
     }
 
-    /// The current ledger.
-    pub fn ledger(&self) -> Ledger {
+    /// Replace the ledger (after a merge) and persist.
+    pub fn set_ledger(&self, ledger: Ledger) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        state.ledger = ledger;
+        state.pending_ledger = None;
+        drop(state);
+        self.save();
+    }
+
+    /// Persist the merged ledger before applying it (see `pending_ledger`).
+    pub fn set_pending_ledger(&self, ledger: Option<Ledger>) {
+        self.state
+            .write()
+            .expect("ha state not poisoned")
+            .pending_ledger = ledger;
+        self.save();
+    }
+
+    /// The ledger to restamp `collections` against. Normally the committed one.
+    /// After a crash mid-apply a pending (merged) ledger is left over: its entry is
+    /// taken only where the live content already matches it (that part was
+    /// applied), everything else keeps the committed entry, so neither half is
+    /// mistaken for a local edit. Used once, then cleared.
+    pub fn ledger_for_refresh(&self, collections: &BTreeMap<String, Collection>) -> Ledger {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        let mut prev = state.ledger.clone();
+        let Some(pending) = state.pending_ledger.take() else {
+            return prev;
+        };
+        drop(state);
+        for (key, entry) in pending {
+            let live = split_key(&key).and_then(|(collection, id)| {
+                collections
+                    .get(collection)
+                    .and_then(|entities| entities.get(id))
+            });
+            let applied = match live {
+                Some(value) => !entry.deleted && hash_entity(value) == entry.hash,
+                None => entry.deleted,
+            };
+            if applied {
+                prev.insert(key, entry);
+            }
+        }
+        prev
+    }
+
+    /// Entities this build cannot read, passed through as they are.
+    pub fn foreign(&self) -> BTreeMap<String, Collection> {
         self.state
             .read()
             .expect("ha state not poisoned")
-            .ledger
+            .foreign
             .clone()
     }
 
-    /// Replace the ledger (after a merge) and persist.
-    pub fn set_ledger(&self, ledger: Ledger) {
-        self.state.write().expect("ha state not poisoned").ledger = ledger;
+    pub fn set_foreign(&self, foreign: BTreeMap<String, Collection>) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if state.foreign == foreign {
+            return;
+        }
+        state.foreign = foreign;
+        drop(state);
         self.save();
     }
 
@@ -905,6 +977,7 @@ impl Ha {
             state.peers.clear();
             state.roster.retain(|node_id, _| node_id == &self_id);
             state.detached = true;
+            state.foreign.clear();
             if let Some(own) = own {
                 state.roster.insert(self_id.clone(), own);
             }
@@ -1319,7 +1392,7 @@ impl Ha {
             added_at_ms: now_ms(),
             peer_node_id: Some(node_id.to_owned()),
             peer_version: None,
-            last_sync_ms: None,
+            last_sync_ms: Some(now_ms()),
             last_error: None,
         });
         state.roster.insert(
@@ -1355,6 +1428,7 @@ impl Ha {
         let self_id = state.node_id.clone();
         state.roster.retain(|node_id, _| node_id == &self_id);
         state.detached = true;
+        state.foreign.clear();
         drop(state);
         self.save();
     }
@@ -2086,6 +2160,97 @@ mod tests {
         let sealed = node.seal_for_peer(stale.as_bytes()).expect("sealed");
         let header = base64::engine::general_purpose::STANDARD.encode(sealed);
         assert!(node.verify_peer_auth(&header).is_none(), "stale rejected");
+    }
+
+    #[test]
+    fn a_skewed_but_genuine_token_is_told_apart() {
+        let node = keyed_node("n", "http://n:8080", "cluster-key");
+        let skewed = serde_json::json!({
+            "tsMs": now_ms() - 120_000,
+            "nodeId": "n",
+        })
+        .to_string();
+        let sealed = node.seal_for_peer(skewed.as_bytes()).expect("sealed");
+        let header = base64::engine::general_purpose::STANDARD.encode(sealed);
+        let skew = node.peer_auth_skew_ms(&header).expect("skew detected");
+        assert!(skew < -60_000);
+        let fresh = node.peer_auth_header().expect("header");
+        assert!(
+            node.peer_auth_skew_ms(&fresh).is_none(),
+            "a valid token is no skew"
+        );
+        let stranger = keyed_node("s", "http://s:8080", "other-key");
+        assert!(
+            stranger.peer_auth_skew_ms(&header).is_none(),
+            "foreign key is no skew"
+        );
+    }
+
+    #[test]
+    fn a_pending_ledger_counts_only_where_it_was_applied() {
+        let ha = me_with_peer();
+        let entry = |hash: u64, at_ms: u64, node: &str| LedgerEntry {
+            hash,
+            at_ms,
+            node: node.to_owned(),
+            deleted: false,
+        };
+        let applied = serde_json::json!({"v": "new"});
+        let not_applied = serde_json::json!({"v": "old"});
+        let mut committed = Ledger::new();
+        committed.insert("rewrite/a".into(), entry(1, 10, "me"));
+        committed.insert(
+            "rewrite/b".into(),
+            entry(hash_entity(&not_applied), 10, "me"),
+        );
+        ha.set_ledger(committed);
+        let mut pending = Ledger::new();
+        pending.insert("rewrite/a".into(), entry(hash_entity(&applied), 50, "peer"));
+        pending.insert("rewrite/b".into(), entry(99, 50, "peer"));
+        ha.set_pending_ledger(Some(pending));
+
+        let mut live: BTreeMap<String, Collection> = BTreeMap::new();
+        let rewrites = live.entry("rewrite".into()).or_default();
+        rewrites.insert("a".into(), applied);
+        rewrites.insert("b".into(), not_applied);
+        let prev = ha.ledger_for_refresh(&live);
+        assert_eq!(
+            prev["rewrite/a"].node, "peer",
+            "applied half keeps the merge's stamp"
+        );
+        assert_eq!(
+            prev["rewrite/b"].node, "me",
+            "unapplied half keeps the committed stamp"
+        );
+        let again = ha.ledger_for_refresh(&live);
+        assert_eq!(again["rewrite/a"].hash, 1, "used once");
+    }
+
+    #[test]
+    fn a_legacy_plaintext_state_file_upgrades_in_place() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        // v0.48.0 shape: plaintext, single legacy `peer`, no roster fields.
+        let legacy = serde_json::json!({
+            "nodeId": "legacy-node-1",
+            "enabled": true,
+            "syncKey": "old-cluster-key",
+            "peer": {"url": "http://10.0.0.2:8080", "addedAtMs": 5, "peerNodeId": "p2"},
+            "ledger": {"rewrite/nas.home": {"hash": 1, "atMs": 9, "node": "legacy-node-1", "deleted": false}}
+        });
+        std::fs::write(Ha::state_path(&dir), legacy.to_string()).unwrap();
+        let sealer = Sealer::ephemeral();
+        let ha = Ha::from_env_at(&dir, "v0.0.0", sealer.clone());
+        assert_eq!(ha.node_id(), "legacy-node-1", "node id survives");
+        assert_eq!(ha.peers().len(), 1, "legacy peer folded in");
+        assert!(ha.status().key_set);
+        assert!(ha.enabled());
+        let raw = std::fs::read(Ha::state_path(&dir)).unwrap();
+        assert!(is_sealed(&raw), "re-sealed on first start");
+        drop(ha);
+        let again = Ha::from_env_at(&dir, "v0.0.0", sealer);
+        assert_eq!(again.node_id(), "legacy-node-1");
+        assert_eq!(again.peers()[0].url, "http://10.0.0.2:8080");
     }
 
     #[test]

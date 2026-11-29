@@ -1551,6 +1551,7 @@ const de = {
   "ha.connect.preferPeer": "der Cluster",
   "ha.connect.preferHint":
     "Dieser Knoten wurde getrennt eingerichtet. Beim Beitritt entscheidet diese Wahl einmalig jeden echten Konflikt (gleiche Einstellung, Liste, Gruppe, Gerätename, Benutzer …). Standard ist „der Cluster“: dieser Knoten übernimmt dessen Konfiguration. Was nur hier existiert, bleibt immer erhalten. Danach gilt: Die jeweils neuere Änderung gewinnt.",
+  "ha.connect.primaryHint": "Hat der Cluster schon eine Hauptnode, übernimmt dieser Knoten immer deren Konfiguration und Konten, unabhängig von dieser Wahl.",
   "ha.connect.action": "Beitreten",
   "ha.connect.failed": "Beitritt fehlgeschlagen: {error}",
 
@@ -3314,6 +3315,7 @@ const en: Catalog = {
   "ha.connect.preferPeer": "the cluster",
   "ha.connect.preferHint":
     "This node was set up separately. On joining, this choice settles every real conflict once (the same setting, list, group, device name, user …). The default is “the cluster”: this node adopts its configuration. Anything that exists only here is always kept. After that, the more recent change wins.",
+  "ha.connect.primaryHint": "If the cluster already has a main node, this node always takes over its configuration and accounts, whatever you pick here.",
   "ha.connect.action": "Join",
   "ha.connect.failed": "Join failed: {error}",
 

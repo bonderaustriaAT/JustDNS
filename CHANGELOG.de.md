@@ -4,6 +4,45 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.51.0] - 2026-11-29
+
+Grosses Stabilitaets-Release auf dem Weg zu 1.0: Hochverfuegbarkeit und Updates wurden durchgehend geprueft
+und gehaertet. Alles migriert beim ersten Start von selbst, von Hand ist nichts zu tun.
+
+- Behoben: **Daten ausserhalb des Volumes.** Geraete, Gruppen, Zeitplaene, Audit-Log und Berichte liegen jetzt
+  bei jeder Installation (`docker run`, Unraid, Portainer) in `/data`, nicht nur mit unserer Compose-Datei.
+  Vorher lagen sie im Container und gingen bei jedem Update verloren. Installationen ohne Docker verschieben
+  die alten Dateien beim ersten Start automatisch ins Datenverzeichnis.
+- Behoben: **Fehlender `/keys`-Mount.** Die `docker run`-Beispiele mounten jetzt `/keys`. Fehlt der Schluessel,
+  die Konfiguration ist aber schon verschluesselt, stoppt JustDNS mit klarer Meldung statt einen neuen
+  Schluessel zu erzeugen.
+- Behoben: **Unlesbare Zustandsdateien bleiben erhalten.** Eine beschaedigte `ha.json` oder `reports.json` wird
+  als `.bad-<Zeit>` aufbewahrt statt ueberschrieben; HA startet dann ausgeschaltet.
+- Behoben: **Beitritt einer frischen Node** ueberschreibt den Cluster nicht mehr mit ihren Standardwerten.
+- Behoben: **Entfernen und Wiederaufnehmen von Nodes.** Eine entfernte Node kann von beiden Seiten wieder
+  beitreten; eine ausgetretene Node wird nicht mehr still zurueckgeholt. Wird die Hauptnode entfernt, wird
+  die Eintragung geloescht, die anderen Nodes bleiben nicht schreibgeschuetzt. Eine Node, die einem anderen
+  Cluster beitritt, vergisst ihre alte Hauptnode.
+- Behoben: **Anfragen und Logins auf Followern.** Freigabe-Anfragen auf einem Follower kommen bei der Hauptnode
+  an, und ein dort benutzter Recovery-Code bleibt ueberall verbraucht.
+- Behoben: **Lange offline.** Eine Node, die ueber 30 Tage weg war, uebernimmt beim Zurueckkommen einmalig den
+  Stand des Clusters, damit zwischenzeitlich Geloeschtes nicht wiederkommt.
+- Behoben: **Aenderungen waehrend eines Syncs** gehen nicht mehr verloren, und ein Absturz mitten im Sync macht
+  den uebernommenen Stand nicht mehr zur lokalen Aenderung.
+- Behoben: **Updates im Cluster nacheinander.** Eine aeltere Node behaelt Daten einer neueren, die sie nicht
+  lesen kann, und reicht sie unveraendert weiter statt sie zu loeschen; unbekannte Listentypen einer neueren
+  Version verhindern den Start nicht mehr.
+- Behoben: **Backups im Cluster ohne Hauptnode** schreibt nur noch eine Node, damit der Verlauf auf dem Share
+  nicht verkuerzt wird.
+- Neu: **Uhrzeit-Abweichung wird benannt.** Weichen die Uhren zweier Nodes um mehr als 60 s ab, zeigt die
+  HA-Ansicht das statt eines Auth-Fehlers.
+- Neu: **Hinweis beim Beitritt.** Der Beitrittsschritt sagt, dass ein Cluster mit Hauptnode der neuen Node
+  immer seine Konfiguration gibt.
+- Neu: **Datenformat-Marker** (`/data/.justdns-format`), damit kuenftige Versionen einen schaedlichen Rollback
+  ablehnen koennen. Query-Log-Schreiben uebersteht jetzt einen Rollback auf diese oder eine neuere Version.
+- Rollback-Hinweis: unter v0.48.1 ist `ha.json` nicht lesbar, unter v0.47 keine IP-Listen. Im Cluster zuerst
+  die Follower, dann die Hauptnode aktualisieren.
+
 ## [0.50.0] - 2026-11-29
 
 - Behoben: **Entfernte Node verlaesst den Cluster wirklich.** Wurde auf der Hauptnode eine Node entfernt,
