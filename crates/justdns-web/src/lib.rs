@@ -78,10 +78,6 @@ const SESSION_COOKIE: &str = "justdns_session";
 const DEFAULT_QUERY_LIMIT: usize = 50;
 /// Upper bound on how many recent queries a caller may request at once.
 const MAX_QUERY_LIMIT: usize = 500;
-/// How many distinct client addresses the explorer scans when turning a device-
-/// or group-filter into a concrete `client IN (…)` set. Far above any real home
-/// or small-office client count, so the set is complete in practice.
-const MAX_FILTER_CLIENTS: usize = 50_000;
 /// How many of a peer's query-log events to pull per HA sync cycle. Bounds the
 /// per-round transfer; a large backlog is caught up over several cycles.
 const HA_QUERY_PULL_LIMIT: usize = 5_000;
@@ -3889,16 +3885,19 @@ fn now_ms() -> u64 {
 /// and freeze it, resolving device names from the current catalogue. The DuckDB
 /// read is blocking, so callers already off the async executor (the scheduler
 /// thread) call it directly; the async handler wraps it in `spawn_blocking`.
-fn generate_report(state: &AppState, period: ReportPeriod, from_ms: i64, to_ms: i64) -> Report {
-    let aggregate = state
-        .store
-        .period_report(from_ms, to_ms, REPORT_TOP_N)
-        .unwrap_or_default();
+/// A failed read stores nothing, so the window stays due and is retried.
+fn generate_report(
+    state: &AppState,
+    period: ReportPeriod,
+    from_ms: i64,
+    to_ms: i64,
+) -> Result<Report, justdns_store::StoreError> {
+    let aggregate = state.store.period_report(from_ms, to_ms, REPORT_TOP_N)?;
     let resolver = ClientResolver::new(state.clients.view());
     let summary = ReportSummary::from_period(aggregate, &resolver);
-    state
+    Ok(state
         .reports
-        .add(Report::new(period, from_ms, to_ms, summary))
+        .add(Report::new(period, from_ms, to_ms, summary)))
 }
 
 /// Generate any report whose window has come due and is not already stored. Run
@@ -3915,8 +3914,10 @@ fn run_due_reports(state: &AppState) {
         now,
         state.reports.latest_from(ReportPeriod::Daily),
     ) {
-        generate_report(state, ReportPeriod::Daily, from, to);
-        info!(from, to, "generated daily report");
+        match generate_report(state, ReportPeriod::Daily, from, to) {
+            Ok(_) => info!(from, to, "generated daily report"),
+            Err(error) => warn!(%error, from, to, "daily report failed; retrying next tick"),
+        }
     }
     if let Some((from, to)) = due_weekly(
         reports,
@@ -3924,8 +3925,10 @@ fn run_due_reports(state: &AppState) {
         now,
         state.reports.latest_from(ReportPeriod::Weekly),
     ) {
-        generate_report(state, ReportPeriod::Weekly, from, to);
-        info!(from, to, "generated weekly report");
+        match generate_report(state, ReportPeriod::Weekly, from, to) {
+            Ok(_) => info!(from, to, "generated weekly report"),
+            Err(error) => warn!(%error, from, to, "weekly report failed; retrying next tick"),
+        }
     }
 }
 
@@ -4001,6 +4004,7 @@ async fn reports_run(
     let report =
         tokio::task::spawn_blocking(move || generate_report(&state_for_gen, period, from, to))
             .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     record(
         &state,
@@ -7786,10 +7790,10 @@ async fn privacy_block(
     Ok(Json(PrivacyBlockResult { added }))
 }
 
-/// How many events the "where answers resolve" scan reads at most over its
-/// window, and how many networks / devices the drill-downs carry — busiest first,
-/// enough for the view without an unbounded payload.
-const NETWORK_SCAN_LIMIT: usize = 200_000;
+/// How many (client, answer addresses) groups the "where answers resolve" scan
+/// reads at most over its window (busiest first), and how many networks / devices
+/// the drill-downs carry, enough for the view without an unbounded payload.
+const NETWORK_SCAN_LIMIT: usize = 50_000;
 const NETWORK_TOP: usize = 60;
 const NETWORK_TOP_DEVICES: usize = 50;
 
@@ -7886,25 +7890,15 @@ async fn privacy_networks(
     let to_ms = now_ms() as i64;
     let from_ms = to_ms - span_ms;
 
-    // Scan the durable window for events (with their answer addresses). DuckDB
-    // reads are blocking, so keep them off the async executor.
-    let filter = QueryFilter {
-        before: None,
-        start_ms: Some(from_ms),
-        end_ms: Some(to_ms),
-        sources: Vec::new(),
-        record_type: None,
-        response_code: None,
-        resolver: None,
-        origin: None,
-        clients: None,
-        needle: None,
-        phishing: None,
-        limit: NETWORK_SCAN_LIMIT,
-    };
+    // Counts per (client, answer addresses), grouped in SQL; geo lookups run
+    // after the reader lock is released. Blocking read, off the executor.
     let store_for_read = store.clone();
-    let rows = match tokio::task::spawn_blocking(move || store_for_read.history(&filter)).await {
-        Ok(Ok((rows, _))) => rows,
+    let rows = match tokio::task::spawn_blocking(move || {
+        store_for_read.address_counts(from_ms, to_ms, NETWORK_SCAN_LIMIT)
+    })
+    .await
+    {
+        Ok(Ok(rows)) => rows,
         Ok(Err(error)) => {
             warn!(%error, "network attribution scan failed");
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
@@ -7923,18 +7917,19 @@ async fn privacy_networks(
     let mut total_contacts = 0u64;
 
     for row in &rows {
-        let client = row.event.client;
+        let client = row.client;
+        let hits = row.count;
         // One query counts once per distinct network it resolved into, so a name
         // answered by several addresses in one ASN is not over-counted (matching
         // the per-query tracker view and the log's own network badges).
-        for info in distinct_networks(&db, &row.event.addresses) {
-            total_contacts += 1;
+        for info in distinct_networks(&db, &row.addresses) {
+            total_contacts += hits;
             let net = per_network.entry(info.clone()).or_default();
-            net.contacts += 1;
-            *net.devices.entry(client).or_default() += 1;
+            net.contacts += hits;
+            *net.devices.entry(client).or_default() += hits;
             let dev = per_device.entry(client).or_default();
-            dev.contacts += 1;
-            *dev.networks.entry(info).or_default() += 1;
+            dev.contacts += hits;
+            *dev.networks.entry(info).or_default() += hits;
         }
     }
 
@@ -8374,8 +8369,21 @@ async fn queries_history(
     let client_filter: Option<Vec<String>> = if device_target.is_some() || group_id.is_some() {
         let resolver = ClientResolver::new(clients.view());
         let store_for_clients = store.clone();
-        let observed = match tokio::task::spawn_blocking(move || {
-            store_for_clients.distinct_clients(MAX_FILTER_CLIENTS)
+        // Uncapped scan (cached ~60s in the store), matched while streaming.
+        let matched = match tokio::task::spawn_blocking(move || {
+            store_for_clients.clients_matching(|client| {
+                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
+                    return false;
+                };
+                match resolver.resolve(ip) {
+                    Some(device) => match (&device_target, &group_id) {
+                        (Some(target), _) => &device.target == target,
+                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
+                        (None, None) => false,
+                    },
+                    None => false,
+                }
+            })
         })
         .await
         {
@@ -8389,22 +8397,6 @@ async fn queries_history(
                 Vec::new()
             }
         };
-        let matched = observed
-            .into_iter()
-            .filter(|client| {
-                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
-                    return false;
-                };
-                match resolver.resolve(ip) {
-                    Some(device) => match (&device_target, &group_id) {
-                        (Some(target), _) => &device.target == target,
-                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
-                        (None, None) => false,
-                    },
-                    None => false,
-                }
-            })
-            .collect::<Vec<_>>();
         Some(matched)
     } else {
         None
