@@ -142,15 +142,28 @@ jobs:
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max
 
+      - name: Work out the updater tags
+        # Every release tag publishes :vX.Y.Z(-rcN) so a sidecar can be pinned;
+        # :latest moves only on a real release, never on a pre-release.
+        id: updater_tags
+        run: |
+          U="$IMAGE-updater"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            case "${{ github.ref_name }}" in
+              *-*) TAGS="$U:${{ github.ref_name }}" ;;
+              *)   TAGS="$U:latest,$U:${{ github.ref_name }}" ;;
+            esac
+          else
+            TAGS="$U:latest"
+          fi
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
+
       - name: Build and push the updater sidecar
-        # Version-neutral; always :latest. Same publish rule as above.
         uses: docker/build-push-action@v6
         with:
           context: deploy/updater
-          tags: ${{ env.IMAGE }}-updater:latest
-          # Version-neutral :latest sidecar: publish only on a real release tag,
-          # never on a pre-release (a canary reuses the current :latest sidecar).
-          push: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+          tags: ${{ steps.updater_tags.outputs.tags }}
+          push: ${{ github.ref_type == 'tag' }}
           cache-from: type=gha,scope=updater
           cache-to: type=gha,mode=max,scope=updater
 
