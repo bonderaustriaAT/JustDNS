@@ -4201,6 +4201,20 @@ async fn restore_backup(
     let prev_lists = lists.snapshot();
     let prev_settings = config.get();
 
+    // Exported backups carry the write-only secrets blanked: keep the live value
+    // for an empty one instead of wiping it. The auto-backup config is node-side
+    // and managed through its own endpoints, so it stays as it is.
+    let mut backup = backup;
+    let restored = &mut backup.settings;
+    if restored.notifications.webhook_url.is_empty() {
+        restored.notifications.webhook_url = prev_settings.notifications.webhook_url.clone();
+    }
+    if restored.metrics_token.is_empty() {
+        restored.metrics_token = prev_settings.metrics_token.clone();
+    }
+    restored.backup_sync = prev_settings.backup_sync.clone();
+    sanitize_phishing(&mut restored.phishing);
+
     let applied = (move || -> Result<(), (StatusCode, String)> {
         rewrites
             .replace_all(backup.rewrites, backup.aliases)
