@@ -10,6 +10,10 @@ exceptions for one device or group, see [policies](policies.md).
 
 ## The three things on this page
 
+In the sidebar, **Block/Allow** opens into two sub-pages: **Your own lists by URL**
+holds *Always allow*, *Always block* and the feeds you add by URL; **Ready-made
+lists** holds the catalogue.
+
 ### 1. Always allow
 
 Domains on this list are **never** blocked — even if an active block list would block
@@ -20,6 +24,9 @@ by mistake.
 - An entry automatically covers all subdomains: `example.com` also allows
   `www.example.com`. To allow just one host, enter exactly that host
   (`login.example.com`).
+- A name needs at least one dot; a bare name like `nas` is rejected. A name typed
+  with umlauts (`bücher.example`) is stored in its ASCII form (punycode,
+  `xn--bcher-kva.example`), which is the form queries arrive in, so it matches.
 
 **An allow always wins over a block.** It is the strongest rule in the system.
 
@@ -33,24 +40,40 @@ Same subdomain rule applies (`tracker.example` also blocks `ads.tracker.example`
 A **subscription** is an external block list (a "feed") that JustDNS downloads and
 keeps updated — for example the curated
 [Hagezi](https://github.com/hagezi/dns-blocklists) lists. The **catalogue** offers a
-set of ready-to-use feeds; switch one on and JustDNS fetches it.
+set of ready-to-use feeds (Hagezi, OISD, StevenBlack, Frogeye, URLhaus, Phishing
+Army and our own lists); switch one on and JustDNS fetches it at once. None is on
+by default. A filter bar narrows the catalogue by category: *Ads*, *Security*,
+*Threat IPs*, *Telemetry*, *Bypass* and *Allow*. The newly-registered-domain (NRD)
+lists are not in this catalogue; they are switched on the
+[phishing protection](phishing.md) page.
 
 Each catalogue entry shows a **false-positive risk** (1 = negligible … 5 = high) so
 you can judge how aggressive it is before turning it on. Some entries also carry a
-**"Recommended"** badge — the sensible default picks when you would rather not weigh
-every entry (currently *Hagezi Normal* for blocking ads/trackers, *Hagezi Threat
-Intelligence* for security protection, and the *JustDNS DACH supplement* for
-German-language reach-measurement trackers). You can also add your own feed by URL.
+**"Recommended"** badge, the sensible default picks when you would rather not weigh
+every entry: currently *Hagezi Normal* for blocking ads/trackers, *Hagezi Threat
+Intelligence* for security protection, *JustDNS DACH* for German-language
+reach-measurement trackers and *JustDNS Threat-IPs* (see
+[Response-IP lists](#response-ip-lists-block-by-answer-address)).
 
-Click **Refresh all lists** to re-download every feed now; otherwise they refresh on
-their own schedule.
+You can also add your own feed by URL under **Your own lists by URL**: a name
+(optional), the URL (`http://` or `https://`) and its kind (**Block list**,
+**Allow** or **IP block list**), then **Subscribe**. JustDNS downloads it right
+away. A feed may be a plain list with one domain per line, a hosts file
+(`0.0.0.0 ads.example.com tracker.example.com`, every name on the line counts) or
+Adblock-style host rules (`||ads.example.com^`). Lines starting with `#` or `!` and
+a trailing ` # comment` are ignored.
 
-**Test before you commit.** Each catalogue preset and every URL block feed carries a
-**Test** button that measures the list against your own [query log](query-log.md)
-over the last day or week, without turning anything on. It shows how many queries the
-list would newly block, broken down by device and by domain, and flags any names you
-explicitly allow that it would catch — so you see the effect and the collateral
-before committing. Allow feeds have no Test button, since allowing nothing blocks.
+Click **Refresh all lists** to re-download every feed now; otherwise they refresh
+every 12 hours. A feed whose download failed is retried on its own after 5, then
+15, then every 60 minutes until it works again.
+
+**Test before you commit.** Each catalogue block list and every URL block feed
+carries a **Test** button that measures the list against your own
+[query log](query-log.md) over the last 24 hours or 7 days, without turning
+anything on. It shows how many queries the list would newly block, broken down by
+device and by domain, and flags any names you explicitly allow that it would catch,
+so you see the effect and the collateral before committing. Allow feeds and IP
+block lists have no Test button.
 
 ## Response-IP lists (block by answer address)
 
@@ -71,7 +94,8 @@ same bad address.
   `threat-ip`, so you can tell an answer-IP block from a name block.
 
 Response-IP lists are **global** (they apply to every client) and currently cover
-**IPv4** answers. A domain on your Always-allow list does **not** override a
+**IPv4** answers. An `AAAA` answer is refused too when the same name's `A` answer,
+already in the cache, hits the list, so the block is not bypassed over IPv6. A domain on your Always-allow list does **not** override a
 response-IP block: the address is the threat.
 
 To stop a single flagged address inside a large shared CDN from taking a major
@@ -87,11 +111,11 @@ still caught by the ordinary name block.
 Two block sets ship inside JustDNS and are controlled by simple switches under
 [Settings](settings.md), not here:
 
-- **Ads & trackers**
-- **Malware & phishing**
+- **Block ads & trackers**
+- **Block malware** (phishing, malware and fraud domains)
 
 They behave like any other list in the [policy](policies.md) editor, where they
-appear as `Ads & trackers` and `Malware`.
+appear under their built-in names `Werbung & Tracker` and `Schadsoftware`.
 
 ## Good to know
 
@@ -119,5 +143,37 @@ block check can still have its answer refused on its resolved address.
 
 **Feeds on disk.** Subscriptions are cached under the `/data` volume so the blocker is
 populated immediately on startup with no network round-trip; a scheduled refresh (and
-the **Refresh all** button) re-fetches them. Your list configuration persists across
-restarts and image updates.
+the **Refresh all lists** button) re-fetches them. Your list configuration persists
+across restarts and image updates.
+
+**Refresh and safety rules.** The first background refresh runs 30 seconds after
+start, then every 12 hours; failed feeds get their own retry after 5, 15 and then
+every 60 minutes until the next full pass. A download is written to a temporary file
+next to the cache and only replaces it when it passes these checks:
+
+- **Empty feed:** a download with no usable rule (an error page, say) is refused
+  and the last good copy stays in use.
+- **Sharp shrink:** a feed that had more than 1,000 rules and now has fewer than a
+  tenth of them is refused the same way.
+- **Size limit:** a feed larger than 64 MiB fails with an error instead of being
+  cut off; a single download may take at most 120 seconds.
+- **Unchanged feed:** an identical download leaves the cache untouched and causes
+  no rebuild.
+
+A refused or failed download marks the feed's row with **Refresh failed** while the
+last good copy keeps working.
+
+**Fetch guard (SSRF).** Feed URLs are fetched by the node itself, so JustDNS refuses
+targets in the link-local range (including the cloud metadata address
+`169.254.169.254` and IPv6 `fe80::/10`), known cloud metadata endpoints, the
+unspecified and the broadcast address. A host name is resolved and every address is
+checked, again on the addresses actually dialled. Loopback and private LAN addresses
+stay allowed, so a self-hosted mirror works. Redirects are not followed: a feed that
+redirects fails, and you enter its final URL instead.
+
+**Parsing.** Domain feeds accept bare domains, hosts lines (the address is dropped,
+every following name is kept, `localhost`, `localhost.localdomain` and
+`broadcasthost` are skipped) and `||domain^` rules. Lines with a path, port,
+option or partial wildcard are skipped, so a malformed line never becomes an
+over-broad rule. IP block lists accept single IPv4 addresses and IPv4 CIDR ranges
+(`/0` to `/32`); lines starting with `#`, `;` or `!` are comments.

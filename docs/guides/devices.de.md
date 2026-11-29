@@ -10,7 +10,10 @@ zeigen. Ein Gerät zu benennen ist außerdem der erste Schritt, um ihm eigene
 
 ## Die Geräteliste
 
-Öffne **Geräte**. Du siehst zwei Arten von Zeilen:
+Öffne **Geräte**. Zuerst kommen die [Gruppen](policies.de.md); darunter folgt der
+Bereich **Geräte** mit dem Formular zum Hinzufügen und der zugeklappten Liste
+**Benannte & gesehene Geräte** (zum Öffnen anklicken). Die Liste enthält zwei Arten
+von Zeilen, die zuletzt gesehenen zuerst:
 
 - **Benannte Geräte**, die du angelegt hast.
 - **Gesehene, aber unbenannte Clients** — Adressen, die zuletzt DNS-Abfragen gestellt
@@ -52,14 +55,17 @@ Namen auf — praktisch für ein Gastnetz oder ein IoT-VLAN. Hat eine einzelne A
 ## Bearbeiten oder entfernen
 
 - **Bearbeiten** lässt dich Adresse, Name, Art, Notiz, [Gruppe und Regeln](policies.de.md)
-  ändern.
-- **Entfernen** macht aus dem Gerät wieder eine unbenannte Sichtung — es stoppt die
-  Abfragen nicht, es vergisst nur den Namen.
+  ändern; **Aktualisieren** speichert.
+- **Entfernen** (nach der Rückfrage *Gerät löschen?*) macht aus dem Gerät wieder eine
+  unbenannte Sichtung — es stoppt die Abfragen nicht, es vergisst nur den Namen,
+  zusammen mit seiner Gruppen-Zuordnung und seinen eigenen Regeln.
 
 ## Gut zu wissen
 
-- „Gerade aktiv“ heißt, eine Abfrage wurde innerhalb eines Fensters gesehen, das du
-  unter [Einstellungen](settings.de.md) ändern kannst (Standard 5 Minuten).
+- „Gerade aktiv“ heißt, eine Abfrage wurde innerhalb des **Aktiv-Fensters** gesehen,
+  das du unter [Einstellungen](settings.de.md) ändern kannst (Standard 5 Minuten).
+- Ein Name ist Pflicht; eine Adresse muss eine gültige IPv4- oder IPv6-Adresse oder ein
+  CIDR-Bereich sein (`/0` bis `/32` für IPv4, `/0` bis `/128` für IPv6).
 - Benannte Geräte stecken in deiner [Sicherung](backup.de.md).
 
 ---
@@ -74,4 +80,7 @@ und kanonisch gespeichert (eine maskierte CIDR-Basis, eine kanonische IP), sodas
 Datei und UI genau das zurückspielen, was der Matcher nutzt. Die Zuordnung eines
 Clients zu einem Gerät nutzt Longest-Prefix, also schlägt ein exaktes `/32` jeden
 Bereich und ein `/24` schlägt ein `/16` — dieselbe Mechanik, die auch die
-[Richtlinien](policies.de.md) nutzen, um zu entscheiden, welche Regeln gelten.
+[Richtlinien](policies.de.md) nutzen, um zu entscheiden, welche Regeln gelten. Ein
+Client, der JustDNS als IPv4-gemappte IPv6-Adresse erreicht (`::ffff:192.168.20.10`,
+üblich bei Dual-Stack-Sockets), trifft den reinen IPv4-Eintrag, und ein Eintrag in
+dieser gemappten Form trifft den IPv4-Client.
