@@ -132,6 +132,46 @@
   text-transform: none;
 }
 
+.stepToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+}
+
+.stepToggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.editTag {
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+  font-weight: 500;
+  color: var(--signal-strong, var(--signal));
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.stepToggle:hover .editTag,
+.stepToggle:focus-visible .editTag,
+.step[data-open] .editTag {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .editTag {
+    opacity: 1;
+  }
+}
+
 .stepForm {
   margin-block-start: var(--space-3);
   max-inline-size: 42rem;

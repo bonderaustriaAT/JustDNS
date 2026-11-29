@@ -23,11 +23,19 @@
 }
 
 .mark {
-  inline-size: 13px;
-  block-size: 13px;
-  border-radius: 50%;
-  background: var(--signal);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 22%, transparent);
+  inline-size: 24px;
+  block-size: 24px;
+  flex: none;
+  border-radius: 6px;
+  background:
+    radial-gradient(
+      circle closest-side,
+      var(--signal) 0 21%,
+      transparent 22% 50%,
+      var(--signal) 51% 66%,
+      transparent 67%
+    ),
+    #0f2b2a;
 }
 
 .wordmark {

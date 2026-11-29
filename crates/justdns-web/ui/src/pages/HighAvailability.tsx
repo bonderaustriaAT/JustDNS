@@ -121,22 +121,27 @@ function Header({ nodeId }: { nodeId: string | null }) {
 }
 
 /** One step shell: a numbered marker that becomes a check when done, a title, and
- *  the step's body only while it is the active step (done and upcoming steps stay
- *  collapsed). */
+ *  the step's body only while it is open. A done step's title reopens it, so a
+ *  wrong value can be corrected without starting over. */
 function Step({
   index,
   state,
+  open,
+  onToggle,
   title,
   children,
 }: {
   index: number;
   state: "done" | "active" | "upcoming";
+  open: boolean;
+  onToggle?: () => void;
   title: string;
   children?: React.ReactNode;
 }) {
   const { t } = useI18n();
+  const canReopen = state === "done" && onToggle;
   return (
-    <section className={styles.step} data-state={state}>
+    <section className={styles.step} data-state={state} data-open={open || undefined}>
       <div className={styles.marker} aria-hidden="true">
         {state === "done" ? (
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -148,37 +153,64 @@ function Step({
       </div>
       <div className={styles.stepBody}>
         <h2 className={styles.stepTitle}>
-          {title}
-          {state === "done" && <span className={styles.doneTag}>{t("ha.stepDone")}</span>}
+          {canReopen ? (
+            <button
+              type="button"
+              className={styles.stepToggle}
+              aria-expanded={open}
+              onClick={onToggle}
+            >
+              {title}
+              <span className={styles.doneTag}>{t("ha.stepDone")}</span>
+              <span className={styles.editTag}>{open ? t("ha.stepClose") : t("ha.stepEdit")}</span>
+            </button>
+          ) : (
+            title
+          )}
         </h2>
-        {state === "active" && <div className={styles.stepForm}>{children}</div>}
+        {open && <div className={styles.stepForm}>{children}</div>}
       </div>
     </section>
   );
 }
 
 /** The guided set-up: enable → shared key → own address → join, each step
- *  unlocking the next. A node sits at the join step until it is pointed at another
- *  node (or another node joins it), then the view switches to the cluster list. */
+ *  unlocking the next. A done step can be reopened to correct it. A node sits at
+ *  the join step until it is pointed at another node (or another node joins it),
+ *  then the view switches to the cluster list. */
 function Wizard({ status, reload }: { status: HaStatus; reload: () => Promise<void> }) {
   const { t } = useI18n();
   // The first unfinished step is the active one.
   const active = !status.enabled ? 1 : !status.keySet ? 2 : !status.selfUrl ? 3 : 4;
+  // A reopened done step; null shows the active step.
+  const [reopened, setReopened] = useState<number | null>(null);
+  const shown = reopened !== null && reopened < active ? reopened : active;
   const stepState = (n: number): "done" | "active" | "upcoming" =>
     n < active ? "done" : n === active ? "active" : "upcoming";
+  const toggle = (n: number) => () => setReopened((cur) => (cur === n ? null : n));
+  const save = async () => {
+    await reload();
+    setReopened(null);
+  };
+  const props = (n: number) => ({
+    index: n,
+    state: stepState(n),
+    open: n === shown,
+    onToggle: toggle(n),
+  });
 
   return (
     <div className={styles.steps}>
-      <Step index={1} state={stepState(1)} title={t("ha.enable.title")}>
-        <EnableStep status={status} reload={reload} />
+      <Step {...props(1)} title={t("ha.enable.title")}>
+        <EnableStep status={status} reload={save} />
       </Step>
-      <Step index={2} state={stepState(2)} title={t("ha.key.title")}>
-        <KeyStep status={status} reload={reload} />
+      <Step {...props(2)} title={t("ha.key.title")}>
+        <KeyStep status={status} reload={save} />
       </Step>
-      <Step index={3} state={stepState(3)} title={t("ha.address.title")}>
-        <AddressStep status={status} reload={reload} />
+      <Step {...props(3)} title={t("ha.address.title")}>
+        <AddressStep status={status} reload={save} />
       </Step>
-      <Step index={4} state={stepState(4)} title={t("ha.connect.title")}>
+      <Step {...props(4)} title={t("ha.connect.title")}>
         <ConnectStep reload={reload} />
       </Step>
     </div>

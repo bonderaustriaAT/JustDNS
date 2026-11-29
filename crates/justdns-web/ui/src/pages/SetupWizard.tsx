@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError, api, type SpeedProfile } from "../lib/api";
 import { bytesToBase64, looksEncrypted } from "../lib/backupFile";
@@ -19,6 +19,21 @@ const RETENTIONS = [7, 30, 90, 365];
 
 /// Which way the user starts: a fresh guided setup, or restoring a backup file.
 type Mode = "fresh" | "restore";
+
+const MODE_ICONS: Record<Mode, ReactNode> = {
+  fresh: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+      <path d="M19 16v4M17 18h4" />
+    </svg>
+  ),
+  restore: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3" />
+    </svg>
+  ),
+};
 
 /// The wizard's steps depend on the chosen mode. The first screen is always the
 /// mode choice; both modes then create the admin account (a backup carries no
@@ -221,12 +236,30 @@ export function SetupWizard() {
                   data-active={mode === option || undefined}
                   onClick={() => chooseMode(option)}
                 >
-                  <span className={styles.choiceTitle}>{t(`wizard.mode.${option}` as MessageKey)}</span>
-                  <span className={styles.choiceText}>
-                    {t(`wizard.mode.${option}Desc` as MessageKey)}
+                  <span className={styles.choiceIcon} aria-hidden="true">
+                    {MODE_ICONS[option]}
                   </span>
+                  <span className={styles.choiceBody}>
+                    <span className={styles.choiceTitle}>{t(`wizard.mode.${option}` as MessageKey)}</span>
+                    <span className={styles.choiceText}>
+                      {t(`wizard.mode.${option}Desc` as MessageKey)}
+                    </span>
+                  </span>
+                  <svg
+                    className={styles.choiceArrow}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
                 </button>
               ))}
+              <p className={styles.choiceHint}>{t("wizard.mode.loginHint")}</p>
             </div>
           )}
 
