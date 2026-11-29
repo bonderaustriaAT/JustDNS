@@ -744,9 +744,23 @@ manifest-src 'self'";
 /// to configure. No `Strict-Transport-Security` yet — the dashboard is commonly
 /// reached over plain HTTP, and HSTS there would be a foot-gun; it belongs with
 /// serving the dashboard over HTTPS by default.
+///
+/// Also the cross-site request guard ([`cross_site_rejection`]) and
+/// `Cache-Control: no-store` on every API response (some carry secrets: MFA
+/// setup, admin settings, backups).
 async fn security_headers(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
+    let is_api = request.uri().path().starts_with("/api/");
+    let mut response = match cross_site_rejection(&request) {
+        Some(rejected) => rejected,
+        None => next.run(request).await,
+    };
     let headers = response.headers_mut();
+    if is_api && !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
@@ -770,6 +784,48 @@ async fn security_headers(request: Request, next: Next) -> Response {
         ),
     );
     response
+}
+
+/// CSRF guard for state-changing `/api/` requests (login and setup included).
+/// Refused when the browser says the request is cross-site: `Sec-Fetch-Site`
+/// other than `same-origin`/`none`, or (older browsers, no `Sec-Fetch-Site`) an
+/// `Origin` that matches neither `Host` nor `X-Forwarded-Host`. Requests without
+/// either header (curl, scripts, HA peers with `X-Ha-Auth`) pass: a browser
+/// always sends one of them on a cross-site write.
+fn cross_site_rejection(request: &Request) -> Option<Response> {
+    if matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    ) || !request.uri().path().starts_with("/api/")
+    {
+        return None;
+    }
+    let headers = request.headers();
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let refused = if let Some(site) = headers.get("sec-fetch-site") {
+        !matches!(site.to_str(), Ok("same-origin" | "none"))
+    } else if let Some(origin) = headers.get(header::ORIGIN) {
+        let origin_host = origin
+            .to_str()
+            .ok()
+            .and_then(|o| o.split_once("://"))
+            .map(|(_, rest)| rest.trim_end_matches('/'));
+        let matches_host = |candidate: Option<&str>| {
+            candidate.is_some_and(|h| origin_host.is_some_and(|o| o.eq_ignore_ascii_case(h.trim())))
+        };
+        let authority = request.uri().authority().map(|a| a.as_str());
+        let forwarded = text("x-forwarded-host").and_then(|v| v.split(',').next());
+        !(matches_host(text("host")) || matches_host(authority) || matches_host(forwarded))
+    } else {
+        false
+    };
+    refused.then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "cross-site request refused".to_owned(),
+        )
+            .into_response()
+    })
 }
 
 fn router(state: AppState) -> Router {
@@ -1285,7 +1341,15 @@ fn auth_error(error: AuthError) -> (StatusCode, String) {
         AuthError::Hash(_)
         | AuthError::Io { .. }
         | AuthError::Parse { .. }
-        | AuthError::Decrypt { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+        | AuthError::Decrypt { .. }
+        | AuthError::PlaintextRefused { .. } => {
+            // Paths and env names go to the log, not the client.
+            warn!(%error, "account store error");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error, see the server log".to_owned(),
+            );
+        }
     };
     (status, error.to_string())
 }
@@ -3588,6 +3652,7 @@ struct TlsSettingsBody {
 
 async fn put_tls(
     State(state): State<AppState>,
+    identity: Identity,
     Json(body): Json<TlsSettingsBody>,
 ) -> Result<Json<TlsStatus>, (StatusCode, String)> {
     if state.certs.is_none() {
@@ -3603,6 +3668,11 @@ async fn put_tls(
         .config
         .set(settings)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "tls.update")
+            .detail(format!("dot={} doh={}", body.dot_enabled, body.doh_enabled)),
+    );
     Ok(Json(tls_status(&state)))
 }
 
