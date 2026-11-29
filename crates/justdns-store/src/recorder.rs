@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 
@@ -376,20 +376,62 @@ struct State {
 /// A bounded, lock-guarded view of recent query activity.
 pub struct Recorder {
     capacity: usize,
+    /// Trim reads to the wall-clock day (off for fixed-time tests).
+    wall_clock: bool,
     state: Mutex<State>,
 }
 
 impl Recorder {
     /// Create a recorder that keeps at most `capacity` recent events.
     pub fn new(capacity: usize) -> Self {
+        Self::build(capacity, false)
+    }
+
+    /// Like [`Self::new`], but the day figures only count hours inside the last
+    /// wall-clock day, so an idle node does not keep showing stale hours.
+    pub fn with_wall_clock(capacity: usize) -> Self {
+        Self::build(capacity, true)
+    }
+
+    fn build(capacity: usize, wall_clock: bool) -> Self {
         Self {
             capacity: capacity.max(1),
+            wall_clock,
             state: Mutex::new(State {
                 recent: VecDeque::new(),
                 stats: Stats::default(),
                 activity: VecDeque::new(),
             }),
         }
+    }
+
+    /// Lock the state; a panic elsewhere never makes the view unreadable.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Oldest hour start still inside the day window, or `None` without a wall
+    /// clock. Covers the current hour plus the 23 before it.
+    pub(crate) fn day_floor_ms(&self) -> Option<i64> {
+        if !self.wall_clock {
+            return None;
+        }
+        let now = crate::duck::wall_now_ms();
+        Some(now - now.rem_euclid(HOUR_MS) - (ACTIVITY_HOURS as i64 - 1) * HOUR_MS)
+    }
+
+    /// The kept hours inside the day window.
+    fn window<'a>(&self, state: &'a State) -> impl Iterator<Item = &'a HourBucket> + use<'a> {
+        let floor = self.day_floor_ms().unwrap_or(i64::MIN);
+        state
+            .activity
+            .iter()
+            .filter(move |bucket| bucket.hour_ms >= floor)
+    }
+
+    /// How many recent events the ring keeps.
+    pub(crate) fn capacity(&self) -> usize {
+        self.capacity
     }
 
     /// Seed the view from the durable log on startup so a restart continues the
@@ -406,7 +448,7 @@ impl Recorder {
         stats: Stats,
         activity: Vec<HourBucket>,
     ) {
-        let mut state = self.state.lock().expect("recorder lock poisoned");
+        let mut state = self.lock();
         state.stats = stats;
         state.activity = activity.into_iter().collect();
         let mut ring: VecDeque<QueryEvent> = recent_newest_first.into_iter().rev().collect();
@@ -418,7 +460,7 @@ impl Recorder {
 
     /// Record a handled query, evicting the oldest event once full.
     pub fn record(&self, event: QueryEvent) {
-        let mut state = self.state.lock().expect("recorder lock poisoned");
+        let mut state = self.lock();
 
         state.stats.total += 1;
         match event.source {
@@ -461,7 +503,7 @@ impl Recorder {
 
     /// The most recent events, newest first, up to `limit`.
     pub fn recent(&self, limit: usize) -> Vec<QueryEvent> {
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
         state.recent.iter().rev().take(limit).cloned().collect()
     }
 
@@ -469,7 +511,7 @@ impl Recorder {
     /// `needle` (case-insensitive), newest first, up to `limit`.
     pub fn search(&self, needle: &str, limit: usize) -> Vec<QueryEvent> {
         let needle = needle.to_lowercase();
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
         state
             .recent
             .iter()
@@ -485,16 +527,14 @@ impl Recorder {
 
     /// A snapshot of the running totals.
     pub fn stats(&self) -> Stats {
-        self.state.lock().expect("recorder lock poisoned").stats
+        self.lock().stats
     }
 
     /// Hourly activity, oldest hour first — the plain per-hour counts the
     /// activity chart draws, projected from the richer internal buckets.
     pub fn activity(&self) -> Vec<ActivityBucket> {
-        let state = self.state.lock().expect("recorder lock poisoned");
-        state
-            .activity
-            .iter()
+        let state = self.lock();
+        self.window(&state)
             .map(|bucket| ActivityBucket {
                 hour_ms: bucket.hour_ms,
                 count: bucket.count,
@@ -506,12 +546,12 @@ impl Recorder {
     /// blocked, and the handling-time figures across every query (mean, median,
     /// p95), cache hits included.
     pub fn day_stats(&self) -> DayStats {
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
         let mut total = 0u64;
         let mut blocked = 0u64;
         let mut duration_sum = 0u64;
         let mut hist = [0u64; LATENCY_BINS];
-        for bucket in &state.activity {
+        for bucket in self.window(&state) {
             total += bucket.count;
             blocked += bucket.blocked;
             duration_sum += bucket.duration_sum_ms;
@@ -536,9 +576,9 @@ impl Recorder {
     /// The busiest clients over the kept hours, most queries first, up to `n`.
     /// Counts are summed across the hourly buckets.
     pub fn top_clients(&self, n: usize) -> Vec<ClientCount> {
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
         let mut totals: HashMap<IpAddr, u64> = HashMap::new();
-        for bucket in &state.activity {
+        for bucket in self.window(&state) {
             for (&client, &count) in &bucket.clients {
                 *totals.entry(client).or_insert(0) += count;
             }
@@ -558,9 +598,9 @@ impl Recorder {
     /// broken by name so the order is stable. Empty when the client has no
     /// recorded lookups in the kept window.
     pub fn top_domains_for_client(&self, client: IpAddr, n: usize) -> Vec<DomainCount> {
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
         let mut totals: HashMap<String, u64> = HashMap::new();
-        for bucket in &state.activity {
+        for bucket in self.window(&state) {
             if let Some(domains) = bucket.client_domains.get(&client) {
                 for (domain, &count) in domains {
                     *totals.entry(domain.clone()).or_insert(0) += count;
@@ -584,9 +624,9 @@ impl Recorder {
     /// label for a stable order. Up to `n` entries; empty when no query was
     /// forwarded in the kept window.
     pub fn resolver_stats(&self, n: usize) -> Vec<ResolverStat> {
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
         let mut merged: HashMap<String, ResolverAccum> = HashMap::new();
-        for bucket in &state.activity {
+        for bucket in self.window(&state) {
             for (resolver, accum) in &bucket.resolvers {
                 let entry = merged
                     .entry(resolver.clone())
@@ -632,13 +672,13 @@ impl Recorder {
     /// back to the most recent hour bucket it is in. Used by the devices view to
     /// list and age clients.
     pub fn client_activity(&self) -> Vec<ClientActivity> {
-        let state = self.state.lock().expect("recorder lock poisoned");
+        let state = self.lock();
 
         // Query counts and a coarse last-seen (the hour start) from the buckets,
         // which span the whole kept day.
         let mut totals: HashMap<IpAddr, u64> = HashMap::new();
         let mut last_seen: HashMap<IpAddr, i64> = HashMap::new();
-        for bucket in &state.activity {
+        for bucket in self.window(&state) {
             for (&client, &count) in &bucket.clients {
                 *totals.entry(client).or_insert(0) += count;
                 let seen = last_seen.entry(client).or_insert(bucket.hour_ms);
@@ -646,7 +686,8 @@ impl Recorder {
             }
         }
         // Refine last-seen with the exact timestamps still in the recent ring.
-        for event in &state.recent {
+        let floor = self.day_floor_ms().unwrap_or(i64::MIN);
+        for event in state.recent.iter().filter(|event| event.at_ms >= floor) {
             let seen = last_seen.entry(event.client).or_insert(event.at_ms);
             *seen = (*seen).max(event.at_ms);
             // A client only in the ring (not yet in a bucket, e.g. right at an
@@ -857,6 +898,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn wall_clock_drops_hours_older_than_a_day() {
+        let recorder = Recorder::with_wall_clock(100);
+        let now = crate::duck::wall_now_ms();
+        recorder.record(event(now - 30 * HOUR_MS, QuerySource::Upstream, 0));
+        recorder.record(event(now, QuerySource::Blocked, 0));
+        assert_eq!(recorder.day_stats().total, 1, "stale hour not counted");
+        assert_eq!(recorder.activity().len(), 1);
+        assert_eq!(recorder.top_clients(10).first().map(|c| c.count), Some(1));
+        assert_eq!(recorder.stats().total, 2, "lifetime totals unaffected");
     }
 
     #[test]
