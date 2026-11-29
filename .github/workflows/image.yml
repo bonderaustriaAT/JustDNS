@@ -133,6 +133,7 @@ jobs:
           build-args: |
             APP_VERSION=${{ github.ref_name }}
             SCCACHE_GHA_ENABLED=true
+            ACTIONS_CACHE_SERVICE_V2=true
             ACTIONS_CACHE_URL=${{ env.ACTIONS_CACHE_URL }}
             ACTIONS_RESULTS_URL=${{ env.ACTIONS_RESULTS_URL }}
             ACTIONS_RUNTIME_TOKEN=${{ env.ACTIONS_RUNTIME_TOKEN }}
