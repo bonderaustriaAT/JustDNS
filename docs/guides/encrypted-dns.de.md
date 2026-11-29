@@ -16,23 +16,28 @@ verschlüsselten Kanal:
 Verschlüsselt wird dabei nur die Strecke zwischen deinen Geräten und JustDNS. Was
 JustDNS mit einer Anfrage macht — Filterung, deine Geräte- und Gruppenregeln,
 Cache, die Upstream-Abfrage — ist genau dasselbe wie bei einer Klartext-Anfrage
-auf Port 53. Die Strecke zu den *Upstream*-Resolvern verschlüsselt JustDNS ohnehin
-schon; dies verschlüsselt zusätzlich die *Client*-Seite.
+auf Port 53. Die Strecke zu den *Upstream*-Resolvern ist eine eigene Einstellung
+(*Upstream verschlüsseln* in der Gruppe *JustDNS → Upstream-Resolver*; die
+mitgelieferten Vorgaben DNS4EU und Quad9 nutzen DoT); dies verschlüsselt zusätzlich
+die *Client*-Seite.
 
 Zu finden unter **Einstellungen → Verschlüsselung** (dazu oben auf der
-Einstellungsseite den **Experten-Modus** einschalten), in der Gruppe *Deine Geräte
+Einstellungsseite den **Expertenmodus** einschalten), in der Gruppe *Deine Geräte
 → JustDNS*. Beide Endpunkte sind **aus**, bis du sie einschaltest.
 
 ## Einrichten
 
 1. **Hostnamen wählen.** Trage den Namen ein, unter dem deine Geräte JustDNS
    erreichen, etwa `dns.fritz.box` oder `dns.home`. Dieser Name steht im
-   Zertifikat und muss exakt der Name sein, den die Geräte ansprechen.
+   Zertifikat und muss exakt der Name sein, den die Geräte ansprechen. Ohne
+   Hostnamen lassen sich DoT und DoH nicht einschalten.
 2. **Hostnamen auf JustDNS zeigen lassen** — im Netzwerk. Am einfachsten über
    einen [DNS-Rewrite](rewrites.de.md), der diesen Namen mit der IP-Adresse von
    JustDNS beantwortet; manche Router erlauben auch einen lokalen Hostnamen-Eintrag.
-3. **Je Endpunkt ein Zertifikat wählen** (siehe unten) und bei einem
-   selbstsignierten dessen **CA herunterladen** und auf jedem Gerät installieren.
+3. **Je Endpunkt ein Zertifikat wählen** (siehe unten). Ein geänderter Hostname
+   stellt ein vorhandenes Zertifikat nicht neu aus: Erzeuge auf der Seite
+   Zertifikate eines für den neuen Namen. Bei einem selbstsignierten dessen **CA
+   herunterladen** und auf jedem Gerät installieren.
 4. **DoT und/oder DoH einschalten.** Die Endpunkte starten sofort — ohne Neustart.
 5. **Geräte auf den Endpunkt zeigen lassen**, wie unter *Endpunkte zum Einrichten*
    angezeigt.
@@ -40,8 +45,9 @@ Einstellungsseite den **Experten-Modus** einschalten), in der Gruppe *Deine Ger�
 ## Das Zertifikat
 
 Eine verschlüsselte Verbindung braucht ein Zertifikat, dem das Gerät vertraut. DoT
-und DoH haben je ein **Zertifikats-Dropdown**: wähle einen Eintrag aus dem
-[Zertifikatsspeicher](certificates.de.md). Du kannst beide auf dasselbe Zertifikat
+und DoH haben je ein **Zertifikats-Dropdown** (*Zertifikat für DoT* / *Zertifikat
+für DoH*): wähle einen Eintrag aus dem [Zertifikatsspeicher](certificates.de.md) oder
+*Standard (automatisch erzeugt)* für den Speicher-Standard. Du kannst beide auf dasselbe Zertifikat
 zeigen lassen oder jedem ein eigenes geben.
 
 Die Zertifikate selbst werden auf der Seite **Zertifikate** (System → Zertifikate)
@@ -50,7 +56,10 @@ dein eigenes **hoch**, gibst ihm einen Namen, **erneuerst** es bei Fälligkeit a
 und Stelle und **lädst die CA** eines selbstsignierten herunter, um sie auf deinen
 Geräten zu installieren. Eine frische Installation hat bereits ein selbstsigniertes
 Zertifikat namens **Standard**, das beide Endpunkte nutzen, bis du etwas anderes
-wählst. Den vollen Ablauf beschreibt die
+wählst. Es wird beim ersten Start für den dann gesetzten Hostnamen erzeugt; bei einer
+neuen Installation ist der meist leer (das Zertifikat gilt dann nur für
+`localhost`), erzeuge also ein Zertifikat für deinen Hostnamen, sobald du ihn
+eingetragen hast. Den vollen Ablauf beschreibt die
 [Zertifikate-Anleitung](certificates.de.md).
 
 Ein Zertifikat hier zu wählen speichert nur deine **Auswahl**; auf dieser Seite wird
@@ -72,7 +81,15 @@ DoT auf 853. Bei selbstsigniertem Zertifikat zuerst die CA installieren (unten).
 **Ein Browser (Firefox, Chrome):** in der Einstellung für sicheres DNS / DoH einen
 benutzerdefinierten Anbieter wählen und die DoH-URL einfügen.
 
-**Systemweites DoH (Windows 11, macOS, iOS):** akzeptieren eine DoH-URL in den
+**iOS / iPadOS:** iOS hat keinen Schalter „Privates DNS“. Nutze **Profil laden
+(.mobileconfig)** unter *Endpunkte zum Einrichten* (dafür muss der Hostname gesetzt
+sein) und installiere das Profil über Einstellungen → Allgemein → VPN &
+Geräteverwaltung. Das Profil zeigt das Gerät auf den DoT-Endpunkt. Es ist nicht
+signiert, daher zeigt iOS bei der Installation einmalig den Hinweis „nicht
+überprüft“. Mit einem öffentlich vertrauenswürdigen Zertifikat ist keine
+CA-Installation nötig; bei einem selbstsignierten zuerst der CA vertrauen.
+
+**Systemweites DoH (Windows 11, macOS):** akzeptieren eine DoH-URL in den
 Netzwerkeinstellungen oder über ein Konfigurationsprofil. Bei selbstsigniertem
 Zertifikat muss das System zuerst der CA vertrauen.
 
@@ -87,7 +104,18 @@ ist RFC 8484 — ein einzelner `GET`/`POST /dns-query`-Endpunkt mit
 JustDNS selbst; es gibt keinen Reverse-Proxy, also ist die **vom Policy-Modul
 gesehene Client-IP die echte Geräteadresse** — Geräte- und Gruppenregeln greifen
 unverändert. DoH-Antworten tragen ein `Cache-Control: max-age` gleich der
-kleinsten Record-TTL der Antwort.
+kleinsten Record-TTL der Antwort. Ein `GET` trägt die Anfrage base64url-kodiert im
+Parameter `dns`; ein `POST`-Body ist auf 65.535 Byte begrenzt, ein größerer wird
+abgewiesen, bevor er vollständig gelesen ist.
+
+**Grenzen und Timeouts.** Jeder Listener (DoT, DoH und einfaches TCP auf 53) nimmt
+höchstens **512** offene Verbindungen gleichzeitig an. Ein TLS-Handshake muss in
+**5 s** fertig sein, DoH-Anfrage-Header müssen in **10 s** ankommen, und eine
+Verbindung ohne Lese- oder Schreibfortschritt wird nach **15 s** geschlossen. HTTP/2
+erlaubt 64 gleichzeitige Streams je Verbindung. Ein Fehler auf einer Verbindung hält
+den Listener nie an. Hinter den Endpunkten hat jede Upstream-Anfrage **2 s** und eine
+ganze Auflösung über alle versuchten Upstreams **4 s**; danach bekommt der Client
+**SERVFAIL** statt einer hängenden Anfrage.
 
 **Ports.** DoT lauscht standardmäßig auf `0.0.0.0:853`, DoH auf `0.0.0.0:8443`
 (überschreibbar mit `JUSTDNS_DOT_LISTEN` / `JUSTDNS_DOH_LISTEN`). Das Container-Image
@@ -105,7 +133,9 @@ installierst die CA also nur einmal. Schlüssel liegen **nicht** in einer
 [Konfigurations-Sicherung](backup.de.md) (eine Sicherung enthält die An/Aus-Schalter,
 den Hostnamen und die Auswahlen, nicht die private Identität des Servers); nach dem
 Einspielen auf einer frischen Maschine die Zertifikate auf der Zertifikate-Seite neu
-erzeugen oder erneut hochladen.
+erzeugen oder erneut hochladen. In einem [Cluster](high-availability.de.md) werden die
+Zertifikate selbst zwischen den Nodes abgeglichen, jede Node behält aber ihren
+eigenen Hostnamen und ihre eigene DoT/DoH-Auswahl.
 
 **Die selbstsignierte CA installieren.** Lade sie zuerst auf der
 [Zertifikate-Seite](certificates.de.md) herunter — die Datei ist nach dem Zertifikat
@@ -138,5 +168,6 @@ curl --http2 -H 'content-type: application/dns-message' \
 
 **Sicherheitshinweise.** Der private Schlüssel wird nur für den Eigentümer lesbar
 geschrieben (`0600`). Ein hochgeladenes Zertifikat/Schlüssel-Paar wird vor der
-Übernahme geprüft. Weil JustDNS TLS terminiert, vertraut es für die Client-IP nie
+Übernahme geprüft, und eine Erneuerung wird zuerst in temporäre Dateien geschrieben
+und dann an ihren Platz umbenannt. Weil JustDNS TLS terminiert, vertraut es für die Client-IP nie
 einem `X-Forwarded-For`-Header, sondern nimmt die echte TLS-Peer-Adresse.

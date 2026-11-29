@@ -44,8 +44,8 @@ is the union of the global list, its group's list and its own.
   edge, so a device talking to a marked country or network stands out while you scroll.
 - **As an alert** (optional, off by default): turn on **Watched country/network contacted**
   under Notifications, and JustDNS posts to your webhook when a recent answer resolved into a
-  watched network. It is evaluated node-locally with a per-network cooldown so a persistent
-  contact alerts at most once an hour, and it respects each client's effective watch set
+  watched network. It is evaluated node-locally with a cooldown per device and network, so
+  a persistent contact alerts at most once an hour, and it respects each client's effective watch set
   (global, group and device).
 
 ## For the technically curious

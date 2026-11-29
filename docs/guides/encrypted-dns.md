@@ -14,9 +14,10 @@ devices reach JustDNS over an encrypted channel instead:
 
 This encrypts the link between your devices and JustDNS only. What JustDNS does
 with a query — filtering, your per-device and per-group rules, caching, the
-upstream lookup — is exactly the same as for a plain port-53 query. JustDNS
-already encrypts the hop to its *upstream* resolvers; this adds encryption on the
-*client* side too.
+upstream lookup — is exactly the same as for a plain port-53 query. The hop to the
+*upstream* resolvers is a separate setting (*Encrypt upstream* in the *JustDNS →
+upstream resolvers* group; the shipped DNS4EU and Quad9 defaults use DoT); this adds
+encryption on the *client* side too.
 
 You find it under **Settings → Encryption** (turn on **Expert mode** at the top of
 the settings page to reveal it), in the *Your devices → JustDNS* group. Both
@@ -26,28 +27,35 @@ endpoints are **off** until you turn them on.
 
 1. **Pick a hostname.** Enter the name your devices will use to reach JustDNS, for
    example `dns.fritz.box` or `dns.home`. This name goes into the certificate, so
-   it must be the exact name the devices dial.
+   it must be the exact name the devices dial. DoT and DoH cannot be switched on
+   without a hostname.
 2. **Make the hostname resolve to JustDNS** on your network. The simplest way is a
    [DNS rewrite](rewrites.md) that answers that name with JustDNS's own IP address;
    some routers also let you add a local hostname directly.
-3. **Choose a certificate** for each endpoint (see below), and for a self-signed
-   one, **download its CA** and install it on each device.
+3. **Choose a certificate** for each endpoint (see below). Changing the hostname
+   does not re-issue an existing certificate: generate one for the new name on the
+   Certificates page. For a self-signed one, **download its CA** and install it on
+   each device.
 4. **Turn on DoT and/or DoH.** The endpoints start immediately — no restart.
 5. **Point your devices at the endpoint** shown under *Endpoints to set up*.
 
 ## The certificate
 
 An encrypted connection needs a certificate the device trusts. DoT and DoH each
-have a **certificate dropdown**: pick any entry from the
-[certificate store](certificates.md). You can point both at the same certificate or
-give each its own.
+have a **certificate dropdown** (*Certificate for DoT* / *Certificate for DoH*):
+pick any entry from the [certificate store](certificates.md), or *Default
+(auto-generated)* for the store default. You can point both at the same certificate
+or give each its own.
 
 The certificates themselves are created and managed on the **Certificates** page
 (System → Certificates) — there you **generate** a self-signed one or **upload**
 your own, give it a name, **renew** it in place when it is due, and **download the
 CA** of a self-signed one to install on your devices. A fresh install already has a
 self-signed certificate named **Standard** that both endpoints use until you choose
-otherwise. See the [certificates guide](certificates.md) for the full workflow.
+otherwise. It is minted at the first start for the hostname set then, which on a new
+install is usually empty (the certificate then only covers `localhost`), so generate
+a certificate for your hostname once you have entered it. See the
+[certificates guide](certificates.md) for the full workflow.
 
 Picking a certificate here stores only your **choice**; nothing is uploaded on this
 page, and renewing a certificate on the Certificates page is served live without
@@ -68,9 +76,16 @@ self-signed certificate you must install the CA first (below).
 **A browser (Firefox, Chrome):** in the browser's secure-DNS / DoH setting, choose
 a custom provider and paste the DoH URL.
 
-**Whole-system DoH (Windows 11, macOS, iOS):** these accept a DoH URL in their
-network settings or via a configuration profile. On a self-signed setup the system
-must trust the CA first.
+**iOS / iPadOS:** iOS has no "Private DNS" switch. Use **Download profile
+(.mobileconfig)** under *Endpoints to set up* (it needs the hostname to be set) and
+install the profile via Settings → General → VPN & Device Management. The profile
+points the device at the DoT endpoint. It is unsigned, so iOS shows a one-time "not
+verified" note on install. With a publicly trusted certificate no CA install is
+needed; with a self-signed one, trust the CA first.
+
+**Whole-system DoH (Windows 11, macOS):** these accept a DoH URL in their network
+settings or via a configuration profile. On a self-signed setup the system must
+trust the CA first.
 
 ---
 
@@ -82,7 +97,18 @@ single `GET`/`POST /dns-query` endpoint speaking `application/dns-message`, serv
 over HTTP/1.1 or HTTP/2. Both terminate TLS inside JustDNS itself; there is no
 reverse proxy, so the **client IP seen by the policy engine is the real device
 address** and per-device/per-group rules apply unchanged. DoH responses carry a
-`Cache-Control: max-age` equal to the smallest record TTL in the answer.
+`Cache-Control: max-age` equal to the smallest record TTL in the answer. A `GET`
+carries the query base64url-encoded in the `dns` parameter; a `POST` body is limited
+to 65,535 bytes, and a larger one is refused before it is read in full.
+
+**Limits and timeouts.** Each listener (DoT, DoH, and plain TCP on 53) accepts at
+most **512** open connections at a time. A TLS handshake must finish within **5 s**,
+DoH request headers must arrive within **10 s**, and a connection with no read or
+write progress for **15 s** is closed. HTTP/2 allows 64 concurrent streams per
+connection. An error on one connection never stops the listener. Behind the
+endpoints, each upstream query has **2 s**, and a whole lookup across all upstreams
+tried has **4 s**; past that the client gets **SERVFAIL** instead of a hanging
+request.
 
 **Ports.** DoT listens on `0.0.0.0:853` and DoH on `0.0.0.0:8443` by default
 (override with `JUSTDNS_DOT_LISTEN` / `JUSTDNS_DOH_LISTEN`). The container image
@@ -99,7 +125,9 @@ restarts** — a fingerprint stays the same across upgrades, so you install the 
 once. Keys are **not** included in a [configuration backup](backup.md) (a backup
 carries the on/off settings, the hostname and the selections, not the server's
 private identity); after restoring onto a fresh box, generate or re-upload the
-certificates on the Certificates page.
+certificates on the Certificates page. In a [cluster](high-availability.md) the
+certificates themselves are synced between the nodes, but each node keeps its own
+hostname and its own DoT/DoH selection.
 
 **Installing the self-signed CA.** Download it from the
 [Certificates page](certificates.md) first — the file is named after the certificate
@@ -131,6 +159,7 @@ curl --http2 -H 'content-type: application/dns-message' \
 ```
 
 **Security notes.** The private key is written owner-only (`0600`). An uploaded
-certificate/key pair is validated before it replaces the live one. Because JustDNS
+certificate/key pair is validated before it replaces the live one, and a renewal is
+written to temporary files first and renamed into place. Because JustDNS
 terminates TLS, it never trusts an `X-Forwarded-For` header for the client IP — it
 uses the real TLS peer address.
