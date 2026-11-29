@@ -24,6 +24,7 @@ import {
   type TlsStatus,
 } from "../lib/api";
 import { bytesToBase64, looksEncrypted } from "../lib/backupFile";
+import { ICONS } from "../lib/icons";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
@@ -1933,6 +1934,67 @@ function MetricsSection() {
   );
 }
 
+/** The Conditional Forwarding module tile: switch, one-liner, active-rule
+ *  count and a link to its page. */
+function ForwardingModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const on = modules.conditionalForwarding?.enabled ?? false;
+  const [active, setActive] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!on) return;
+    const controller = new AbortController();
+    api
+      .forwarding(controller.signal)
+      .then((view) => setActive(view.rules.filter((rule) => rule.enabled).length))
+      .catch(() => setActive(null));
+    return () => controller.abort();
+  }, [on]);
+
+  return (
+    <div className={styles.moduleTile} data-on={on}>
+      <div className={styles.moduleTileHead}>
+        <div className={styles.moduleIdent}>
+          <span className={styles.moduleIcon} aria-hidden="true">
+            {ICONS.forwarding}
+          </span>
+          <span className={styles.moduleName}>{t("settings.module.forwarding.name")}</span>
+        </div>
+        <Toggle
+          label={t("settings.module.forwarding.name")}
+          checked={on}
+          onChange={(v) => onChange({ ...modules, conditionalForwarding: { enabled: v } })}
+        />
+      </div>
+      <p className={styles.moduleDesc}>{t("settings.module.forwarding.desc")}</p>
+      <div className={styles.moduleFoot}>
+        <span className={styles.moduleStatus}>
+          <span className={styles.moduleDot} data-on={on} />
+          {on ? t("settings.module.stateOn") : t("settings.module.stateOff")}
+          {on && active !== null ? (
+            <span className={styles.moduleChip}>
+              {active === 1
+                ? t("settings.module.forwarding.rulesOne")
+                : t("settings.module.forwarding.rules", { n: active })}
+            </span>
+          ) : null}
+        </span>
+        {on ? (
+          <NavLink to="/conditional-forwarding" className={styles.moduleLink}>
+            {t("settings.module.open")}
+          </NavLink>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function Settings() {
   const { t } = useI18n();
   const { settings, update } = useSettings();
@@ -2142,6 +2204,7 @@ export function Settings() {
                   const modules: ModulesSettings = settings.modules ?? DEFAULT_MODULES;
                   const privacyOn = modules.privacy.enabled;
                   return (
+                    <>
                     <div className={styles.moduleTile} data-on={privacyOn}>
                       <div className={styles.moduleTileHead}>
                         <div className={styles.moduleIdent}>
@@ -2188,6 +2251,11 @@ export function Settings() {
                         ) : null}
                       </div>
                     </div>
+                    <ForwardingModuleTile
+                      modules={modules}
+                      onChange={(next) => update("modules", next)}
+                    />
+                    </>
                   );
                 })()}
               </div>

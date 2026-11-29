@@ -6,6 +6,7 @@ import { blockListLabel } from "../lib/dns";
 import { useI18n } from "../lib/i18n";
 import { OUTCOME_KEY, STAGE_KEY, STAGE_LINK } from "../lib/trace";
 import type { LogRow } from "../lib/useLogs";
+import { ClientName } from "./ClientName";
 import { useAuth } from "../state/auth";
 import styles from "./Logs.module.css";
 
@@ -235,10 +236,25 @@ export function LogDetail({ row }: { row: LogRow }) {
 
       <dl className={styles.detailGrid}>
         <Field label={t("logDetail.domain")} value={row.name} />
-        <Field label={t("logDetail.client")} value={row.client} />
+        <div className={styles.field}>
+          <dt className={styles.fieldLabel}>{t("logDetail.client")}</dt>
+          <dd className={styles.fieldValue}>
+            <span className={styles.client}>
+              <span className={styles.clientIp}>{row.client}</span>
+              <ClientName row={row} />
+            </span>
+          </dd>
+        </div>
         <Field label={t("logDetail.type")} value={row.type} hint={row.typeDesc} />
         <Field label={t("logDetail.response")} value={row.rcode} hint={row.rcodeDesc} />
-        <Field label={t("logDetail.source")} value={row.sourceText} />
+        <Field
+          label={t("logDetail.source")}
+          value={
+            row.forwardedVia
+              ? `${row.sourceText} · ${t("logs.forwardedVia", { name: row.forwardedVia })}`
+              : row.sourceText
+          }
+        />
         {row.phishing
           ? (() => {
               const kindLabel =
