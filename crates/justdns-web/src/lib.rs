@@ -142,7 +142,59 @@ const HA_PEER_THROTTLE_KEY: &str = "ha-peer";
 struct LoginThrottle {
     /// How many failures within the window lock the key.
     max_attempts: u32,
-    inner: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
+    inner: Arc<Mutex<HashMap<String, ThrottleSlot>>>,
+}
+
+/// One throttle key's window: failures, window start, and whether the lock was
+/// already reported (one audit entry per lock window).
+struct ThrottleSlot {
+    count: u32,
+    started: Instant,
+    noticed: bool,
+}
+
+impl ThrottleSlot {
+    fn fresh() -> Self {
+        Self {
+            count: 0,
+            started: Instant::now(),
+            noticed: false,
+        }
+    }
+}
+
+/// Outcome of [`LoginThrottle::try_reserve`].
+#[derive(Debug, PartialEq, Eq)]
+enum Reserve {
+    /// An attempt was counted; refund it on success.
+    Counted,
+    /// Locked. `first` is true once per lock window (log it then only).
+    Locked { first: bool },
+}
+
+/// Longest throttle key kept (bytes), so caller-chosen names cannot bloat the map.
+const MAX_THROTTLE_KEY_BYTES: usize = 160;
+
+/// Clip a throttle key to [`MAX_THROTTLE_KEY_BYTES`] on a char boundary.
+fn throttle_key(key: &str) -> &str {
+    if key.len() <= MAX_THROTTLE_KEY_BYTES {
+        return key;
+    }
+    let mut cut = MAX_THROTTLE_KEY_BYTES;
+    while !key.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &key[..cut]
+}
+
+/// The login throttle key: username plus source address (socket IP; the
+/// dashboard has no trusted-proxy setting), so a stranger cannot lock a user out
+/// from elsewhere.
+fn login_key(username: &str, addr: Option<IpAddr>) -> String {
+    match addr {
+        Some(ip) => format!("{username}|{ip}"),
+        None => format!("{username}|-"),
+    }
 }
 
 impl LoginThrottle {
@@ -162,14 +214,15 @@ impl LoginThrottle {
     /// Whether `key` has used up its attempts for the current window. A window
     /// that has elapsed is reset (and the key forgotten) on the way through.
     fn is_locked(&self, key: &str) -> bool {
+        let key = throttle_key(key);
         let mut map = self.inner.lock().expect("throttle lock poisoned");
         match map.get(key) {
-            Some((count, started)) => {
-                if started.elapsed() > LOGIN_WINDOW {
+            Some(slot) => {
+                if slot.started.elapsed() > LOGIN_WINDOW {
                     map.remove(key);
                     false
                 } else {
-                    *count >= self.max_attempts
+                    slot.count >= self.max_attempts
                 }
             }
             None => false,
@@ -179,22 +232,50 @@ impl LoginThrottle {
     /// Note one failed attempt for `key`, starting a fresh window if the last
     /// one has elapsed.
     fn note_failure(&self, key: &str) {
+        let _ = self.reserve_inner(key, false);
+    }
+
+    /// Check and count one attempt atomically, before the expensive check runs,
+    /// so parallel requests cannot all slip past the budget. Refund on success.
+    fn try_reserve(&self, key: &str) -> Reserve {
+        self.reserve_inner(key, true)
+    }
+
+    fn reserve_inner(&self, key: &str, gate: bool) -> Reserve {
+        let key = throttle_key(key);
         let mut map = self.inner.lock().expect("throttle lock poisoned");
         // A flood of distinct keys (made-up usernames) must not grow the map
         // without bound; sweep what has expired and, still at the cap, skip an
         // unknown fresh key instead of evicting a live one.
         if map.len() >= MAX_THROTTLE_KEYS {
             let now = Instant::now();
-            map.retain(|_, (_, started)| now.duration_since(*started) < LOGIN_WINDOW);
+            map.retain(|_, slot| now.duration_since(slot.started) < LOGIN_WINDOW);
             if map.len() >= MAX_THROTTLE_KEYS && !map.contains_key(key) {
-                return;
+                return Reserve::Counted;
             }
         }
-        let entry = map.entry(key.to_owned()).or_insert((0, Instant::now()));
-        if entry.1.elapsed() > LOGIN_WINDOW {
-            *entry = (0, Instant::now());
+        let slot = map
+            .entry(key.to_owned())
+            .or_insert_with(ThrottleSlot::fresh);
+        if slot.started.elapsed() > LOGIN_WINDOW {
+            *slot = ThrottleSlot::fresh();
         }
-        entry.0 += 1;
+        if gate && slot.count >= self.max_attempts {
+            let first = !slot.noticed;
+            slot.noticed = true;
+            return Reserve::Locked { first };
+        }
+        slot.count += 1;
+        Reserve::Counted
+    }
+
+    /// Give back one reserved attempt (the check it guarded succeeded).
+    fn refund(&self, key: &str) {
+        let key = throttle_key(key);
+        let mut map = self.inner.lock().expect("throttle lock poisoned");
+        if let Some(slot) = map.get_mut(key) {
+            slot.count = slot.count.saturating_sub(1);
+        }
     }
 
     /// Forget a key's attempts after a successful sign-in.
@@ -202,7 +283,7 @@ impl LoginThrottle {
         self.inner
             .lock()
             .expect("throttle lock poisoned")
-            .remove(key);
+            .remove(throttle_key(key));
     }
 }
 
@@ -1219,15 +1300,41 @@ fn internal(message: String) -> (StatusCode, String) {
 /// tens of megabytes; running it on an async worker would let a handful of
 /// parallel requests stall every other connection on the box. A panic in the
 /// task surfaces as a 500 rather than taking the handler down.
+///
+/// A global gate caps how many run at once (each Argon2 run holds ~19 MiB), so
+/// a flood of unauthenticated logins cannot exhaust memory. The permit moves
+/// into the task, so a dropped request does not free its slot early. A caller
+/// that waits too long gets 503.
 async fn blocking<T, F>(task: F) -> Result<T, (StatusCode, String)>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    tokio::task::spawn_blocking(task)
+    let gate = ARGON_GATE
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(ARGON_PERMITS)))
+        .clone();
+    let permit = tokio::time::timeout(ARGON_WAIT, gate.acquire_owned())
         .await
-        .map_err(|error| internal(format!("background task failed: {error}")))
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "server busy, try again shortly".to_owned(),
+            )
+        })?
+        .map_err(|_| internal("hashing gate closed".to_owned()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        task()
+    })
+    .await
+    .map_err(|error| internal(format!("background task failed: {error}")))
 }
+
+/// Concurrent Argon2 runs allowed (see [`blocking`]).
+const ARGON_PERMITS: usize = 3;
+/// Longest wait for an Argon2 slot before answering 503.
+const ARGON_WAIT: Duration = Duration::from_secs(15);
+static ARGON_GATE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
 
 /// The calling socket's address, when the server was built with connection
 /// info. Extracting softly (rather than via [`axum::extract::ConnectInfo`])
@@ -1259,6 +1366,16 @@ fn is_private_source(ip: IpAddr) -> bool {
     }
 }
 
+/// Env switch allowing first-run setup through a reverse proxy.
+const TRUST_PROXY_SETUP_ENV: &str = "JUSTDNS_TRUST_PROXY_SETUP";
+
+/// Whether a request came through a proxy that announced itself.
+fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    ["x-forwarded-for", "forwarded", "x-real-ip"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
+
 /// Read a boolean environment switch: present and anything but `0`, `false` or
 /// empty counts as on.
 fn env_flag(name: &str) -> bool {
@@ -1272,16 +1389,37 @@ fn env_flag(name: &str) -> bool {
 /// claim is also restricted to local/private source addresses: a fresh instance
 /// that reaches the internet before its admin does cannot be claimed by a
 /// stranger who gets there first.
+///
+/// Behind a reverse proxy the socket address is the proxy's own (private), so
+/// the check above would pass for anyone on the internet. A request carrying
+/// forwarding headers is therefore refused, unless the operator sets
+/// `JUSTDNS_TRUST_PROXY_SETUP=true` (proxy only reachable from the LAN, or setup
+/// done on purpose through it).
 async fn auth_setup(
     State(state): State<AppState>,
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
+    headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
     if addr.is_some_and(|ip| !is_private_source(ip)) {
         return Err((
             StatusCode::FORBIDDEN,
             "first-run setup is only available from the local network".into(),
+        ));
+    }
+    if has_forwarding_headers(&headers) && !env_flag(TRUST_PROXY_SETUP_ENV) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "first-run setup through a reverse proxy is disabled; open the dashboard \
+             directly from the local network (or set JUSTDNS_TRUST_PROXY_SETUP=true)"
+                .into(),
+        ));
+    }
+    if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username or password is too long".into(),
         ));
     }
     let users = state.users.clone();
@@ -1302,50 +1440,96 @@ async fn auth_setup(
     ))
 }
 
-/// Step one of signing in: check the username and password. On success the
-/// response says whether the login is finished or a second factor is still
-/// needed (a code, or first setting MFA up). Repeated failures are throttled
-/// per username and per source address.
-async fn auth_login(
-    State(state): State<AppState>,
-    jar: CookieJar,
-    ClientAddr(addr): ClientAddr,
-    Json(creds): Json<Credentials>,
-) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
-    if state.throttle.is_locked(&creds.username) {
-        record(
-            &state,
-            AuditEntry::failure(&creds.username, "login.throttled").target(&creds.username),
-        );
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many attempts, try again in a few minutes".into(),
-        ));
-    }
-    let ip_key = addr.map(|ip| format!("ip:{ip}"));
-    if let Some(key) = &ip_key {
-        if state.ip_throttle.is_locked(key) {
+/// Reserve one login/second-factor attempt: the per-address budget first, then
+/// the (username, address) pair. A lock is audited once per window, as `system`.
+fn reserve_login_attempt(
+    state: &AppState,
+    ip_key: Option<&str>,
+    pair_key: &str,
+    username: &str,
+) -> Result<(), (StatusCode, String)> {
+    if let Some(key) = ip_key {
+        if let Reserve::Locked { first } = state.ip_throttle.try_reserve(key) {
+            if first {
+                record(
+                    state,
+                    AuditEntry::failure("system", "login.throttled")
+                        .target(username)
+                        .detail("address"),
+                );
+            }
             return Err((
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many attempts from this address, try again in a few minutes".into(),
             ));
         }
     }
+    if let Reserve::Locked { first } = state.throttle.try_reserve(pair_key) {
+        if let Some(key) = ip_key {
+            state.ip_throttle.refund(key);
+        }
+        if first {
+            record(
+                state,
+                AuditEntry::failure("system", "login.throttled").target(username),
+            );
+        }
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again in a few minutes".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Give back an attempt reserved by [`reserve_login_attempt`].
+fn refund_login_attempt(state: &AppState, ip_key: Option<&str>, pair_key: &str) {
+    if let Some(key) = ip_key {
+        state.ip_throttle.refund(key);
+    }
+    state.throttle.refund(pair_key);
+}
+
+/// Step one of signing in: check the username and password. On success the
+/// response says whether the login is finished or a second factor is still
+/// needed (a code, or first setting MFA up). Repeated failures are throttled
+/// per (username, source address) pair and per source address; the attempt is
+/// reserved before hashing and refunded when the password is right.
+async fn auth_login(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    ClientAddr(addr): ClientAddr,
+    Json(creds): Json<Credentials>,
+) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
+    // Oversized input is refused before it costs anything.
+    if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username or password is too long".into(),
+        ));
+    }
+    let ip_key = addr.map(|ip| format!("ip:{ip}"));
+    let pair_key = login_key(&creds.username, addr);
+    reserve_login_attempt(&state, ip_key.as_deref(), &pair_key, &creds.username)?;
 
     // The Argon2 verification is deliberately off the async runtime (see
     // `blocking`), so a flood of login requests cannot stall the box.
     let users = state.users.clone();
     let username = creds.username.clone();
     let password = creds.password.clone();
-    let verified = blocking(move || users.verify(&username, &password)).await?;
-    let Some(username) = verified else {
-        state.throttle.note_failure(&creds.username);
-        if let Some(key) = &ip_key {
-            state.ip_throttle.note_failure(key);
+    let verified = match blocking(move || users.verify(&username, &password)).await {
+        Ok(verified) => verified,
+        Err(error) => {
+            // Not a guess (busy or failed task): give the attempt back.
+            refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+            return Err(error);
         }
+    };
+    let Some(username) = verified else {
+        // The attempt was already counted by the reservation above.
         record(
             &state,
-            AuditEntry::failure(&creds.username, "login.failure")
+            AuditEntry::failure("system", "login.failure")
                 .target(&creds.username)
                 .detail("password"),
         );
@@ -1354,6 +1538,7 @@ async fn auth_login(
             "invalid username or password".into(),
         ));
     };
+    refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
 
     // The password was right. Does this user still need a second factor?
     if state.users.mfa_enabled(&username) {
@@ -1382,10 +1567,7 @@ async fn auth_login(
     }
 
     // No second factor needed — finish here.
-    state.throttle.clear(&username);
-    if let Some(key) = &ip_key {
-        state.ip_throttle.clear(key);
-    }
+    state.throttle.clear(&pair_key);
     let token = state.sessions.create(&username);
     record(
         &state,
@@ -1411,28 +1593,20 @@ async fn auth_mfa(
     let Some((username, SessionState::PendingMfa)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending login".into()));
     };
-    if state.throttle.is_locked(&username) {
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many attempts, try again in a few minutes".into(),
-        ));
+    // Recovery codes are short; anything longer is junk.
+    if body.code.len() > 64 {
+        return Err((StatusCode::BAD_REQUEST, "invalid code".into()));
     }
     let ip_key = addr.map(|ip| format!("ip:{ip}"));
-    if let Some(key) = &ip_key {
-        if state.ip_throttle.is_locked(key) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many attempts from this address, try again in a few minutes".into(),
-            ));
-        }
-    }
+    let pair_key = login_key(&username, addr);
+    reserve_login_attempt(&state, ip_key.as_deref(), &pair_key, &username)?;
 
     // Checking a recovery code hashes it against every stored code hash, so the
     // attempt runs on the blocking pool like the password check.
     let code = body.code.trim().to_owned();
     let users = state.users.clone();
     let for_task = username.clone();
-    let method = blocking(move || {
+    let method = match blocking(move || {
         if users.verify_totp(&for_task, &code) {
             Some("mfa")
         } else if users.consume_recovery(&for_task, &code) {
@@ -1441,15 +1615,18 @@ async fn auth_mfa(
             None
         }
     })
-    .await?;
-    let Some(method) = method else {
-        state.throttle.note_failure(&username);
-        if let Some(key) = &ip_key {
-            state.ip_throttle.note_failure(key);
+    .await
+    {
+        Ok(method) => method,
+        Err(error) => {
+            refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+            return Err(error);
         }
+    };
+    let Some(method) = method else {
         record(
             &state,
-            AuditEntry::failure(&username, "login.failure")
+            AuditEntry::failure("system", "login.failure")
                 .target(&username)
                 .detail("mfa"),
         );
@@ -1458,10 +1635,8 @@ async fn auth_mfa(
 
     let token = cookie_token(&jar).expect("pending session had a cookie");
     state.sessions.promote(&token);
-    state.throttle.clear(&username);
-    if let Some(key) = &ip_key {
-        state.ip_throttle.clear(key);
-    }
+    refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+    state.throttle.clear(&pair_key);
     record(
         &state,
         AuditEntry::success(&username, "login.success")
