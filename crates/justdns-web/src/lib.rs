@@ -4681,12 +4681,54 @@ fn merge_config(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> ha::Merg
     }
 }
 
-/// Collections that change on whichever node a client or user happens to reach,
-/// not through the (follower-gated) admin API: access requests raised on a node's
-/// block page and accounts updated by a login (a used recovery code). Mirroring
-/// would drop a follower's write and let a used recovery code work again, so these
-/// merge last-writer-wins in both directions even under a main node.
-const NODE_SIDE_COLLECTIONS: [&str; 2] = ["accessRequest", "user"];
+/// Collections written on whichever node a client happens to reach, not through
+/// the (follower-gated) admin API: access requests raised on a node's block page.
+/// Mirroring would drop a follower's request, so these merge last-writer-wins in
+/// both directions even under a main node.
+const NODE_SIDE_COLLECTIONS: [&str; 1] = ["accessRequest"];
+
+/// Recovery codes used on any node stay used. A login on a follower removes a code
+/// from that node's copy; the account itself keeps following the main node, but
+/// when either side's code list is a strict subset of the kept one (codes were
+/// consumed, not regenerated), the smaller list wins.
+fn carry_consumed_recovery(
+    merged: &mut ha::Merged,
+    local: &ha::SyncSnapshot,
+    remote: &ha::SyncSnapshot,
+) {
+    fn codes(user: &serde_json::Value) -> Option<Vec<String>> {
+        user.get("mfa")?.get("recovery")?.as_array().map(|codes| {
+            codes
+                .iter()
+                .filter_map(|c| c.as_str().map(str::to_owned))
+                .collect()
+        })
+    }
+    let Some(users) = merged.collections.get_mut("user") else {
+        return;
+    };
+    for (name, user) in users.iter_mut() {
+        let Some(mut kept) = codes(user) else {
+            continue;
+        };
+        for side in [local, remote] {
+            let Some(other) = side
+                .collections
+                .get("user")
+                .and_then(|users| users.get(name))
+                .and_then(codes)
+            else {
+                continue;
+            };
+            if other.len() < kept.len() && other.iter().all(|code| kept.contains(code)) {
+                kept = other;
+            }
+        }
+        if let Some(recovery) = user.get_mut("mfa").and_then(|mfa| mfa.get_mut("recovery")) {
+            *recovery = serde_json::Value::from(kept);
+        }
+    }
+}
 
 fn merge_node_side_writes(
     merged: &mut ha::Merged,
@@ -4716,11 +4758,6 @@ fn merge_node_side_writes(
     };
     let (local_part, remote_part) = (only(local), only(remote));
     let mut part = ha::merge(&local_part, &remote_part);
-    ha_reconcile_mfa(
-        &mut part.collections,
-        &local_part.collections,
-        &remote_part.collections,
-    );
     for name in NODE_SIDE_COLLECTIONS {
         merged.collections.remove(name);
         if let Some(entities) = part.collections.remove(name) {
@@ -4733,6 +4770,7 @@ fn merge_node_side_writes(
             .any(|name| key.starts_with(&format!("{name}/")))
     });
     merged.ledger.extend(part.ledger);
+    carry_consumed_recovery(merged, local, remote);
 }
 
 /// Apply a merged set of collections to the live stores, reusing the same
@@ -4897,6 +4935,20 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
     // Everything from the local refresh to the apply runs under the sync lock and
     // after the fetch, so an edit made while the fetch was in flight is part of the
     // local side instead of being reverted by a stale capture.
+    if !sync_peer_config(state, &remote)? {
+        return Ok(());
+    }
+
+    // Stage C: pull this peer's own query-log events and union them into our
+    // durable log, incrementally by a per-peer watermark. Best-effort — a failed
+    // or partial pull just resumes next cycle — so it never fails the config sync.
+    sync_peer_queries(state, &remote.node_id, &peer.url);
+    Ok(())
+}
+
+/// The locked part of a peer sync: roster, refresh, merge, apply. `Ok(false)` when
+/// the peer's roster showed we were removed and we left.
+fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool, String> {
     let _guard = ha_sync_guard();
 
     // Learn the peer's roster so new members become visible to the auto-mesh, and
@@ -4906,7 +4958,7 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
     if state.ha.detached() {
         // The peer's roster says we were removed: we just left, so stop here.
         ha_forget_designation(state);
-        return Ok(());
+        return Ok(false);
     }
     ha_clear_removed_primary(state);
     state.ha.note_peer_version(&remote.node_id, &remote.version);
@@ -4925,7 +4977,7 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
         version: state.ha.version(),
         roster: state.ha.roster(),
     };
-    let merged = merge_config(&local, &remote);
+    let merged = merge_config(&local, remote);
 
     // Only touch the stores when the merge actually changed local state, so a
     // steady state does not reload lists or rewrite the config every cycle.
@@ -4935,12 +4987,7 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
     let mut ledger = merged.ledger;
     ha::prune_tombstones(&mut ledger, now_ms(), ha::TOMBSTONE_RETAIN_MS);
     state.ha.set_ledger(ledger);
-
-    // Stage C: pull this peer's own query-log events and union them into our
-    // durable log, incrementally by a per-peer watermark. Best-effort — a failed
-    // or partial pull just resumes next cycle — so it never fails the config sync.
-    sync_peer_queries(state, &remote.node_id, &peer.url);
-    Ok(())
+    Ok(true)
 }
 
 /// Pull one peer's query-log events since our watermark and ingest them. Bounded
@@ -5241,16 +5288,17 @@ fn cluster_role(state: &AppState) -> ClusterRole {
         };
     }
     let my_id = state.ha.node_id();
-    // Writable unless a live primary is actually reachable through the cluster: a
-    // node with HA off or without peers stands alone, and a primary that was
-    // removed (tombstoned) or never was a member here cannot lock the rest.
-    let primary_live = state
+    // A node with HA off or without peers stands alone, and a primary that was
+    // removed (tombstoned) cannot lock the rest; otherwise follow the designation.
+    let primary_removed = state
         .ha
         .roster()
         .get(&primary_id)
-        .is_some_and(|member| !member.deleted);
-    let is_primary =
-        primary_id == my_id || !state.ha.enabled() || state.ha.peers().is_empty() || !primary_live;
+        .is_some_and(|member| member.deleted);
+    let is_primary = primary_id == my_id
+        || !state.ha.enabled()
+        || state.ha.peers().is_empty()
+        || primary_removed;
     let primary_url = if primary_id == my_id {
         state.ha.status().self_url
     } else {
@@ -6188,19 +6236,21 @@ async fn ha_connect(
         HaPrefer::Local => ha::JoinMode::Win,
         HaPrefer::Peer => ha::JoinMode::Adopt,
     };
-    let hello = {
+    {
         let _guard = ha_sync_guard();
-        if mode == ha::JoinMode::Adopt {
+        // A standalone node joining another cluster drops a designation left over
+        // from an earlier one; a node already in a cluster keeps its own.
+        if mode == ha::JoinMode::Adopt && state.ha.peers().is_empty() {
             ha_forget_designation(&state);
         }
         // Stamp the current config into the ledger first: a fresh node has never
         // been refreshed, and the join restamp only acts on what the ledger holds.
         ha_refresh(&state);
-        state
-            .ha
-            .connect(&request.url, mode)
-            .map_err(|error| (StatusCode::BAD_GATEWAY, error))?
-    };
+    }
+    let hello = state
+        .ha
+        .connect(&request.url, mode)
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error))?;
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.connect"),
@@ -10496,12 +10546,19 @@ mod tests {
             node.config.set(settings).unwrap();
         }
 
+        let with_codes = |cols: &mut BTreeMap<String, ha::Collection>, codes: &[&str]| {
+            cols.get_mut("user").unwrap().get_mut("admin").unwrap()["mfa"] =
+                serde_json::json!({"secret": "s", "confirmed": true, "recovery": codes});
+        };
+        let mut cols_a = ha_collections(&primary);
+        with_codes(&mut cols_a, &["h1", "h2", "h3"]);
         let mut cols_b = ha_collections(&follower);
+        with_codes(&mut cols_b, &["h1", "h3"]); // h2 used on the follower
         cols_b.entry("accessRequest".into()).or_default().insert(
             "req1".into(),
             serde_json::json!({"id": "req1", "domain": "x.example", "clientIp": "10.0.0.7"}),
         );
-        let snap_a = snap_at("a", &ha_collections(&primary), 100);
+        let snap_a = snap_at("a", &cols_a, 100);
         let snap_b = snap_at("b", &cols_b, 900);
 
         let on_follower = merge_config(&snap_b, &snap_a);
@@ -10509,14 +10566,25 @@ mod tests {
             on_follower.collections["accessRequest"].contains_key("req1"),
             "an access request raised on the follower is kept"
         );
+        let admin = &on_follower.collections["user"]["admin"];
         assert_eq!(
-            on_follower.collections["user"]["admin"], cols_b["user"]["admin"],
-            "the follower's newer account change (a used recovery code) is not reverted"
+            admin["password_hash"], cols_a["user"]["admin"]["password_hash"],
+            "the account itself still follows the main node"
+        );
+        assert_eq!(
+            admin["mfa"]["recovery"],
+            serde_json::json!(["h1", "h3"]),
+            "a recovery code used on the follower stays used"
         );
         let on_primary = merge_config(&snap_a, &snap_b);
         assert!(
             on_primary.collections["accessRequest"].contains_key("req1"),
             "and it reaches the primary"
+        );
+        assert_eq!(
+            on_primary.collections["user"]["admin"]["mfa"]["recovery"],
+            serde_json::json!(["h1", "h3"]),
+            "the used code is gone on the main node too"
         );
         assert_eq!(
             on_follower.collections["settings"], snap_a.collections["settings"],

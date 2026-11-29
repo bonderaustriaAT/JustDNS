@@ -520,6 +520,11 @@ struct Persisted {
     /// connect, so a peer that missed the departure cannot pull us back in.
     #[serde(default)]
     detached: bool,
+    /// When this node last joined explicitly (an Adopt or Win connect). The proof
+    /// of a rejoin: only a join newer than a removal undoes it, an address edit
+    /// does not.
+    #[serde(default)]
+    joined_at_ms: u64,
     /// Last time the sync loop ran on this node. A gap beyond the tombstone window
     /// means we were down long enough that peers pruned deletions we never saw.
     #[serde(default)]
@@ -592,7 +597,7 @@ struct AuthClaim {
 pub struct PeerAuth {
     pub node_id: String,
     pub self_url: Option<String>,
-    /// Stamp of the caller's own roster entry; 0 from an older peer.
+    /// When the caller last joined explicitly; 0 from an older peer.
     pub self_at_ms: u64,
 }
 
@@ -640,9 +645,6 @@ impl Ha {
         let path = Self::state_path(data_dir);
         let mut state = load_state(&path, &sealer).unwrap_or_default();
         fold_legacy_peer(&mut state);
-        state.adopt_pending = state.last_alive_ms > 0
-            && !state.peers.is_empty()
-            && now_ms().saturating_sub(state.last_alive_ms) > TOMBSTONE_RETAIN_MS;
         if let Some(env_id) = env_nonempty("JUSTDNS_NODE_ID") {
             state.node_id = env_id;
         }
@@ -746,12 +748,11 @@ impl Ha {
     fn peer_auth_header(&self) -> Option<String> {
         let (node_id, self_url, self_at_ms) = {
             let state = self.state.read().expect("ha state not poisoned");
-            let own = state
-                .roster
-                .get(&state.node_id)
-                .filter(|member| !member.deleted)
-                .map_or(0, |member| member.at_ms);
-            (state.node_id.clone(), state.self_url.clone(), own)
+            (
+                state.node_id.clone(),
+                state.self_url.clone(),
+                state.joined_at_ms,
+            )
         };
         let blob = serde_json::json!({
             "tsMs": now_ms(),
@@ -892,7 +893,10 @@ impl Ha {
         // A tombstone of us at or after our own entry means another member removed
         // us: leave instead of resurrecting. A rejoin goes through `connect`, which
         // restamps our own entry, so an older tombstone loses there.
-        if merged.get(&self_id).is_some_and(|member| member.deleted) {
+        let removed = merged
+            .get(&self_id)
+            .is_some_and(|member| member.deleted && member.at_ms >= state.joined_at_ms);
+        if removed {
             let own = state
                 .roster
                 .get(&self_id)
@@ -1198,16 +1202,18 @@ impl Ha {
         // An explicit join restamps our own entry, so a tombstone from an earlier
         // removal loses, and ends a detached state. The auto-mesh never does this.
         if mode != JoinMode::Join {
-            let node = state.node_id.clone();
-            let url = state.self_url.clone().unwrap_or_default();
-            state.roster.insert(
-                node,
-                RosterMember {
-                    url,
-                    at_ms: now,
-                    deleted: false,
-                },
-            );
+            if let Some(url) = state.self_url.clone() {
+                let node = state.node_id.clone();
+                state.roster.insert(
+                    node,
+                    RosterMember {
+                        url,
+                        at_ms: now,
+                        deleted: false,
+                    },
+                );
+            }
+            state.joined_at_ms = now;
             state.detached = false;
         }
         // Learn the peer's address into the roster too, so it propagates onward.
@@ -1330,10 +1336,11 @@ impl Ha {
     /// own entry is newer than the removal (we rejoined since).
     pub fn removed_by_peer(&self, at_ms: u64) {
         let state = self.state.read().expect("ha state not poisoned");
-        let rejoined = state
-            .roster
-            .get(&state.node_id)
-            .is_some_and(|own| !own.deleted && own.at_ms > at_ms);
+        let rejoined = state.joined_at_ms > at_ms
+            || state
+                .roster
+                .get(&state.node_id)
+                .is_some_and(|own| !own.deleted && own.at_ms > at_ms);
         drop(state);
         if !rejoined {
             self.leave();
@@ -1357,12 +1364,19 @@ impl Ha {
         self.state.read().expect("ha state not poisoned").detached
     }
 
-    /// Record that the sync loop ran now; persisted with the next save.
+    /// Record that the sync loop ran now; persisted with the next save. A gap past
+    /// the tombstone window since the previous run (a restart after long downtime,
+    /// or HA switched off for weeks) arms a one-time adopt.
     pub fn mark_alive(&self) {
-        self.state
-            .write()
-            .expect("ha state not poisoned")
-            .last_alive_ms = now_ms();
+        let now = now_ms();
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if state.last_alive_ms > 0
+            && !state.peers.is_empty()
+            && now.saturating_sub(state.last_alive_ms) > TOMBSTONE_RETAIN_MS
+        {
+            state.adopt_pending = true;
+        }
+        state.last_alive_ms = now;
     }
 
     /// Take the "down past the tombstone window" flag: true once, then cleared.
@@ -2565,8 +2579,15 @@ mod tests {
             ha.save();
         }
         let ha = Ha::from_env_at(&dir, "v0.0.0", sealer);
+        assert!(
+            !ha.take_adopt_pending(),
+            "armed by the sync loop, not by loading"
+        );
+        ha.mark_alive();
         assert!(ha.take_adopt_pending());
         assert!(!ha.take_adopt_pending(), "only once");
+        ha.mark_alive();
+        assert!(!ha.take_adopt_pending(), "no gap on the next cycle");
     }
 
     #[test]
