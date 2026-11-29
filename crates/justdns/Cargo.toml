@@ -21,6 +21,8 @@ justdns-schedule = { path = "../justdns-schedule" }
 justdns-store = { path = "../justdns-store" }
 justdns-web = { path = "../justdns-web" }
 arc-swap = "1.7.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.145"
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tracing = "0.1"

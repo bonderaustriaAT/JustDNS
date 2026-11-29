@@ -48,4 +48,8 @@ pub enum ListKind {
     /// [`IpSet`]: justdns_filter::IpSet
     #[serde(rename = "blockip")]
     BlockIp,
+    /// A kind written by a newer release. Kept on disk as written, ignored by
+    /// every set. Only produced when loading a subscription, never from the API.
+    #[serde(skip)]
+    Unknown,
 }

@@ -179,7 +179,7 @@ der *System*-Seite des Dashboards — siehe [JustDNS aktualisieren](docs/guides/
 > One-Click-Update aber nicht verfügbar, weil es das Sidecar braucht:
 >
 > ```bash
-> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data ghcr.io/bonderaustriaat/justdns:latest
+> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
 > ```
 
 ### Docker Hub
@@ -190,7 +190,7 @@ demselben Build gespiegelt (identischer Digest), du kannst also aus der Registry
 ziehen, die dir lieber ist. Einzelner Container:
 
 ```bash
-docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data docker.io/bonderosa/justdns:latest
+docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
 ```
 
 Für das Zwei-Container-Bundle über Docker Hub zeigst du das App-Image in deiner

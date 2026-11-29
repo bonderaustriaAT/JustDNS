@@ -413,6 +413,7 @@ function ConnectStep({ reload }: { reload: () => Promise<void> }) {
         </button>
       </div>
       <p className={styles.hint}>{t("ha.connect.preferHint")}</p>
+      <p className={styles.hint}>{t("ha.connect.primaryHint")}</p>
 
       {error && <p className={styles.fieldError}>{error}</p>}
       <button className={styles.buttonPrimary} type="submit" disabled={busy || url.trim().length === 0}>

@@ -1,0 +1,11 @@
+{
+  "rewrites": [
+    { "name": "nas.home", "ips": ["192.168.20.5"], "aliases": [] },
+    { "name": "media.home", "ips": [], "aliases": ["server"], "enabled": false },
+    { "name": "legacy.home", "ips": ["192.168.20.7", "fd00::7"] },
+    { "name": "app.home", "ips": [], "aliases": ["server"] }
+  ],
+  "aliases": [
+    { "name": "server", "ips": ["192.168.20.9"] }
+  ]
+}

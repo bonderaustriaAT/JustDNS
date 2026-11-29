@@ -68,6 +68,28 @@ const MIGRATIONS: &str = "\
     ALTER TABLE queries ADD COLUMN IF NOT EXISTS reason VARCHAR DEFAULT '';
     ALTER TABLE queries ADD COLUMN IF NOT EXISTS trace VARCHAR DEFAULT '';";
 
+/// The columns every write fills, by name. Named, not positional, so a log that
+/// a newer build extended with more columns still takes writes from this one
+/// (the extra columns get their defaults), which keeps a rollback working.
+const INSERT_COLUMNS: [&str; 16] = [
+    "at_ms",
+    "client",
+    "name",
+    "record_type",
+    "response_code",
+    "source",
+    "duration_ms",
+    "answers",
+    "addresses",
+    "resolver",
+    "dnssec",
+    "origin",
+    "phishing",
+    "block_reason",
+    "reason",
+    "trace",
+];
+
 /// The columns read for the list and the hot-view rehydration. `reason` (the
 /// one-glance tag category) is here; `trace` is deliberately not, so a list read
 /// never pulls the heavy per-query trace into memory. The trace is read on its
@@ -215,14 +237,16 @@ impl DuckStore {
         self.insert_rows(rows.iter().map(|(event, origin)| (event, origin.as_str())))
     }
 
-    /// Append rows, each with its own `origin`. The appender needs a value for
-    /// every column in order, so `origin` is written explicitly (DuckDB does not
-    /// apply the column default through the appender).
+    /// Append rows, each with its own `origin`, through an appender bound to
+    /// [`INSERT_COLUMNS`] by name.
     fn insert_rows<'a, I>(&self, rows: I) -> Result<(), StoreError>
     where
         I: IntoIterator<Item = (&'a QueryEvent, &'a str)>,
     {
         let mut appender = self.conn.appender("queries")?;
+        for column in INSERT_COLUMNS {
+            appender.add_column(column)?;
+        }
         let mut any = false;
         for (event, origin) in rows {
             any = true;
@@ -1122,6 +1146,84 @@ mod tests {
             let _ = std::fs::remove_file(&self.path);
             let _ = std::fs::remove_file(self.path.with_extension("duckdb.wal"));
         }
+    }
+
+    /// The first release's column set, before any migration.
+    const OLD_SCHEMA: &str = "CREATE TABLE queries (
+        at_ms         BIGINT  NOT NULL,
+        client        VARCHAR NOT NULL,
+        name          VARCHAR NOT NULL,
+        record_type   INTEGER NOT NULL,
+        response_code INTEGER NOT NULL,
+        source        VARCHAR NOT NULL,
+        duration_ms   BIGINT  NOT NULL,
+        answers       INTEGER NOT NULL
+    );";
+
+    fn columns(store: &DuckStore) -> Vec<String> {
+        let mut stmt = store
+            .conn
+            .prepare("SELECT column_name FROM information_schema.columns WHERE table_name = 'queries' ORDER BY ordinal_position")
+            .unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn old_column_set_is_migrated_and_still_reads_and_writes() {
+        let db = TempDb::new();
+        {
+            let conn = Connection::open(&db.path).unwrap();
+            conn.execute_batch(OLD_SCHEMA).unwrap();
+            conn.execute(
+                "INSERT INTO queries VALUES (1000, '192.168.20.10', 'old.test.', 1, 0, 'upstream', 7, 1)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let store = DuckStore::open(&db.path).unwrap();
+        let cols = columns(&store);
+        for column in INSERT_COLUMNS {
+            assert!(
+                cols.iter().any(|c| c == column),
+                "missing {column}: {cols:?}"
+            );
+        }
+
+        let mut fresh = event(2000, QuerySource::Cache, 0);
+        fresh.name = "new.test.".to_owned();
+        fresh.resolver = Some("9.9.9.9".to_owned());
+        store.insert_batch(&[fresh]).unwrap();
+
+        let rows = store.recent(10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "new.test.");
+        assert_eq!(rows[0].resolver.as_deref(), Some("9.9.9.9"));
+        assert_eq!(rows[1].name, "old.test.");
+        assert_eq!(rows[1].duration_ms, 7);
+        assert!(rows[1].addresses.is_empty());
+        assert_eq!(rows[1].resolver, None);
+    }
+
+    #[test]
+    fn writes_survive_a_column_added_by_a_newer_build() {
+        let store = DuckStore::open_in_memory().unwrap();
+        store
+            .conn
+            .execute_batch("ALTER TABLE queries ADD COLUMN future_col VARCHAR DEFAULT 'x';")
+            .unwrap();
+        store
+            .insert_batch(&[event(1, QuerySource::Upstream, 0)])
+            .unwrap();
+        assert_eq!(store.recent(5).unwrap().len(), 1);
+        let future: String = store
+            .conn
+            .query_row("SELECT future_col FROM queries", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(future, "x");
     }
 
     #[test]

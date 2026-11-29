@@ -1,0 +1,145 @@
+# Upgrade + rollback test with the published images.
+# Old image seeds data on named volumes, new image must keep it (auth, rewrite,
+# device, nodeId), then the old image runs again on the same volumes.
+# Runs after a successful tag build of the image workflow, or manually.
+name: Upgrade test
+
+on:
+  workflow_run:
+    workflows: ["Image (ghcr.io + Docker Hub mirror)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Old tag (empty: previous stable tag below 'to')"
+        required: false
+        default: ""
+      to:
+        description: "New tag, e.g. v0.50.0"
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: upgrade-test-${{ github.event.inputs.to || github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/bonderaustriaat/justdns
+
+jobs:
+  upgrade:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve tags
+        id: tags
+        env:
+          IN_FROM: ${{ github.event.inputs.from }}
+          IN_TO: ${{ github.event.inputs.to || github.event.workflow_run.head_branch }}
+        run: |
+          chmod +x scripts/upgrade-test.sh
+          to="$IN_TO"
+          from="$IN_FROM"
+          [ -n "$from" ] || from=$(scripts/upgrade-test.sh resolve-from "$to")
+          [ -n "$from" ] && [ -n "$to" ] || { echo "missing from/to"; exit 1; }
+          [ "$from" != "$to" ] || { echo "from == to ($to)"; exit 1; }
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+          echo "to=$to" >> "$GITHUB_OUTPUT"
+          echo "Upgrade $from -> $to" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pull images
+        env:
+          FROM: ${{ steps.tags.outputs.from }}
+          TO: ${{ steps.tags.outputs.to }}
+        run: |
+          docker pull "$IMAGE:$FROM"
+          docker pull "$IMAGE:$TO"
+
+      - name: Create volumes
+        run: |
+          docker volume create justdns-data
+          docker volume create justdns-keys
+
+      - name: Old image, seed data
+        env:
+          FROM: ${{ steps.tags.outputs.from }}
+        run: |
+          s=scripts/upgrade-test.sh
+          $s start "$IMAGE:$FROM"
+          $s wait
+          $s setup
+          $s login
+          $s seed
+          $s verify
+          $s check-logs
+          $s stop
+
+      - name: Upgrade to new image
+        env:
+          TO: ${{ steps.tags.outputs.to }}
+        run: |
+          s=scripts/upgrade-test.sh
+          $s start "$IMAGE:$TO"
+          $s wait
+          $s login
+          $s verify
+          $s check-logs
+          $s stop
+
+      - name: Format marker after upgrade
+        id: marker
+        env:
+          TO: ${{ steps.tags.outputs.to }}
+        run: |
+          m=$(scripts/upgrade-test.sh format-marker "$IMAGE:$TO")
+          echo "marker=${m:-none}"
+          echo "marker=${m:-none}" >> "$GITHUB_OUTPUT"
+
+      - name: Rollback to old image
+        # Old images predate the format marker, so a failed rollback is a warning for now.
+        id: rollback
+        continue-on-error: true
+        env:
+          FROM: ${{ steps.tags.outputs.from }}
+        run: |
+          s=scripts/upgrade-test.sh
+          $s start "$IMAGE:$FROM"
+          $s wait
+          $s login
+          $s verify
+          $s check-logs
+
+      - name: Rollback result
+        if: always()
+        env:
+          OUTCOME: ${{ steps.rollback.outcome }}
+          MARKER: ${{ steps.marker.outputs.marker }}
+        run: |
+          echo "Rollback: $OUTCOME (format marker: ${MARKER:-none})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "::warning::rollback $OUTCOME (format marker: ${MARKER:-none})"
+            scripts/upgrade-test.sh logs
+          fi
+
+      - name: Dump logs on failure
+        if: failure()
+        run: scripts/upgrade-test.sh logs
+
+      - name: Cleanup
+        if: always()
+        run: |
+          scripts/upgrade-test.sh stop
+          docker volume rm -f justdns-data justdns-keys || true

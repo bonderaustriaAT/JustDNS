@@ -1,0 +1,10 @@
+{
+  "allow": ["allowed-bare.test", { "domain": "allowed-noted.test", "note": "bank login" }],
+  "block": ["blocked-bare.test", { "domain": "blocked-noted.test", "note": "kids" }],
+  "subscriptions": [
+    { "id": "sub-allow", "name": "Allow feed", "url": "https://example.invalid/allow.txt", "kind": "allow", "enabled": true },
+    { "id": "sub-block", "name": "Block feed", "url": "https://example.invalid/block.txt", "kind": "block", "enabled": false, "lastFetchedMs": 1700000000000, "lastCount": 3 },
+    { "id": "preset-nrd", "name": "NRD", "url": "https://example.invalid/nrd.txt", "kind": "warn", "enabled": true, "preset": "nrd" },
+    { "id": "sub-ip", "name": "Threat IPs", "url": "https://example.invalid/ips.txt", "kind": "blockip", "enabled": true, "lastError": "timeout" }
+  ]
+}
