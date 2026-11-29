@@ -1,4 +1,6 @@
-# JustDNS
+<p align="center"><img src="docs/assets/logo.svg" width="120" alt="JustDNS-Logo"></p>
+
+<h1 align="center">JustDNS</h1>
 
 **Das DNS deines ganzen Netzwerks — gefiltert, verschlüsselt und selbst gehostet.**
 
