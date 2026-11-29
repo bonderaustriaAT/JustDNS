@@ -76,6 +76,14 @@ export const ICONS: Record<string, ReactNode> = {
       <circle cx="12" cy="11.2" r="1" fill="currentColor" stroke="none" />
     </svg>
   ),
+  forwarding: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="5" cy="12" r="2.2" />
+      <path d="M7.2 12H11c2 0 3-1 4-2.5L16.5 7" />
+      <path d="M11 12c2 0 3 1 4 2.5l1.5 2.5" />
+      <path d="M14 7h3v3M14 17h3v-3" />
+    </svg>
+  ),
   rewrites: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M4 7h11l-3-3M4 7l3 3" />

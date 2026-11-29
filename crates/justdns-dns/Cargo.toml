@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 justdns-filter = { path = "../justdns-filter" }
 justdns-rewrite = { path = "../justdns-rewrite" }
+justdns-clients = { path = "../justdns-clients" }
+justdns-config = { path = "../justdns-config" }
 arc-swap = "1.7.1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 # `dnssec-ring` pulls in the ring-backed DNSSEC validator (DNSKEY/DS/RRSIG,

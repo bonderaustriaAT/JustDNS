@@ -66,6 +66,10 @@ export interface LogRow {
   client: string;
   /** The device name of the client, when one is set. */
   deviceName?: string;
+  /** Client name from a forwarding PTR lookup, only when no device name. */
+  ptrName?: string;
+  /** Rule name of a conditionally forwarded answer (`forward:<name>`). */
+  forwardedVia?: string;
   name: string;
   /** The raw stored name (with trailing dot), as the trace lookup needs it to
    *  match the durable row; `name` is the display form. */
@@ -122,6 +126,10 @@ function toLogRow(row: QueryRow, lang: Lang, fmt: ReturnType<typeof formatters>)
     fullTime: fmt.dateTime.format(row.at_ms),
     client: row.client,
     deviceName: row.device_name,
+    ptrName: row.device_name ? undefined : (row.ptrName ?? undefined),
+    forwardedVia: row.resolver?.startsWith("forward:")
+      ? row.resolver.slice("forward:".length)
+      : undefined,
     name: displayName(row.name),
     rawName: row.name,
     type: recordTypeLabel(row.record_type),

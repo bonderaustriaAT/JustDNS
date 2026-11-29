@@ -1641,6 +1641,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "justdns-clients",
+ "justdns-config",
  "justdns-filter",
  "justdns-rewrite",
  "moka",

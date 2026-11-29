@@ -25,6 +25,7 @@ use justdns_clients::{ClientResolver, ClientStore};
 use justdns_config::{ConfigStore, CustomTransport, CustomUpstream, Settings, SpeedProfile};
 use justdns_dns::cache::{CacheTuning, DnsCache};
 use justdns_dns::cert_store::CertStore;
+use justdns_dns::forward::Forwarder;
 use justdns_dns::observer::QueryObserver;
 use justdns_dns::pipeline::{BlockPageTarget, Pipeline, PipelineOptions};
 use justdns_dns::router::{Router, SharedRouter};
@@ -359,9 +360,19 @@ async fn main() -> ExitCode {
         // redoes the policies, the phishing NRD set and both IP sets.
         lists.on_change(move || rebuilds.request(Rebuild::ALL));
     }
+    // Conditional Forwarding: compiled once here, then republished on every
+    // settings or device change (cheap, skipped when nothing relevant changed).
+    let forwarder = Arc::new(Forwarder::new());
+    publish_forwarding(&forwarder, &config_store.get(), &clients);
     {
         let rebuilds = rebuilds.clone();
-        clients.on_change(move || rebuilds.request(Rebuild::POLICIES));
+        let forwarder = forwarder.clone();
+        let config = config_store.clone();
+        let store = clients.clone();
+        clients.on_change(move || {
+            publish_forwarding(&forwarder, &config.get(), &store);
+            rebuilds.request(Rebuild::POLICIES);
+        });
     }
     {
         let rebuilds = rebuilds.clone();
@@ -417,7 +428,8 @@ async fn main() -> ExitCode {
     .with_observer(observer)
     .with_policy_engine(policy_engine.clone())
     .with_phishing_detector(phishing_detector.clone())
-    .with_rewriter(rewriter.clone());
+    .with_rewriter(rewriter.clone())
+    .with_forwarder(forwarder.clone());
     let server = Server::new(pipeline);
 
     // Encrypted client-DNS (DoT/DoH). The TLS material lives on the data volume
@@ -496,6 +508,8 @@ async fn main() -> ExitCode {
         let block_page = block_page.clone();
         let dnssec_validate = dnssec_validate.clone();
         let rebuilds = rebuilds.clone();
+        let forwarder = forwarder.clone();
+        let forward_clients = clients.clone();
         // Mirror of the settings the engine was last reconfigured from. Seeded with
         // the startup settings (the engine above is already built from them), so the
         // first real change decides whether a rebuild is needed.
@@ -514,6 +528,7 @@ async fn main() -> ExitCode {
             if let Some(block_page) = &block_page {
                 block_page.apply(&settings.block_page);
             }
+            publish_forwarding(&forwarder, settings, &forward_clients);
 
             // The config store fires this on *every* save. The policy and phishing
             // rebuilds below re-materialize the enabled feeds (millions of domains)
@@ -610,7 +625,7 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), sealer.clone()) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone()) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;
@@ -829,7 +844,18 @@ fn only_non_engine_fields_changed(prev: &Settings, next: &Settings) -> bool {
     // the heavy feed rebuild either.
     probe.encrypted_dns = next.encrypted_dns.clone();
     probe.block_page = next.block_page.clone();
+    // Forwarding rules are published on their own (cheap table swap).
+    probe.forwarding = next.forwarding.clone();
     &probe == next
+}
+
+/// Publish the Conditional Forwarding table from the settings and devices.
+fn publish_forwarding(forwarder: &Forwarder, settings: &Settings, clients: &ClientStore) {
+    forwarder.publish(
+        &settings.forwarding.rules,
+        settings.modules.conditional_forwarding.enabled,
+        clients.snapshot(),
+    );
 }
 
 /// Rebuild the per-client policies for the current stores, folding in the
@@ -1365,6 +1391,15 @@ mod tests {
         only_module.modules.privacy.enabled = true;
         only_module.modules.privacy.chaff_intensity = 40;
         assert!(only_non_engine_fields_changed(&base, &only_module));
+
+        // Forwarding rules swap their own table; no feed rebuild.
+        let mut only_forwarding = base.clone();
+        only_forwarding.modules.conditional_forwarding.enabled = true;
+        only_forwarding
+            .forwarding
+            .rules
+            .push(justdns_config::ForwardRule::default());
+        assert!(only_non_engine_fields_changed(&base, &only_forwarding));
 
         // An identical save is a no-op and need not rebuild either.
         assert!(only_non_engine_fields_changed(&base, &base.clone()));

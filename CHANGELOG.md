@@ -3,6 +3,19 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.53.0] - 2026-11-30
+
+- New: **Conditional Forwarding module.** Send chosen zones or networks to DNS servers of your own: local device
+  names to the router (e.g. `fritz.box`), reverse lookups for your LAN, company/VPN/Active Directory domains, or
+  Tailscale. Each rule has one to four target servers tried in order (DNS, DoT or DoH), applies to all clients or
+  to chosen devices and groups, and decides per rule whether filtering and DNSSEC checking apply. Templates
+  (FRITZ!Box, OPNsense/pfSense, UniFi, Tailscale, Active Directory, router), a test dialog and a short guide help
+  with the setup. Turn it on under Settings, Modules.
+- New: **Device names from reverse lookups.** With a network rule, the log shows the name of a client that has no
+  name of its own, marked PTR. Names are only looked up for private addresses and never stored permanently.
+- The module is off by default; nothing changes until you switch it on. Rules sync to every node from the main
+  node.
+
 ## [0.52.1] - 2026-11-29
 
 - Fixed: **Watched-network alerts are sent once.** In a cluster every node also alerted on the queries it

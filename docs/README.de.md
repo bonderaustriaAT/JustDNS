@@ -28,6 +28,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Blockierte Dienste](guides/blocked-services.de.md) | Ganze Dienste (TikTok, YouTube, …) mit einem Schalter sperren, global oder je Ebene |
 | [Block-Seite](guides/block-page.de.md) | Einem geblockten Gerät eine erklärende Seite über HTTP und HTTPS zeigen statt einer leeren Fehlermeldung |
 | [Freigabe-Anfragen](guides/access-requests.de.md) | Ein geblocktes Gerät kann eine Freigabe anfragen; freigeben pro Gerät, Gruppe oder für alle |
+| [Conditional Forwarding](guides/conditional-forwarding.de.md) | Zonen und Netze an eigene DNS-Server weiterleiten (Router, Firma, Tailscale), mit Namen im Protokoll |
 | [Geräte](guides/devices.de.md) | Gib den Clients im Netzwerk sprechende Namen |
 | [Richtlinien pro Gerät & Gruppe](guides/policies.de.md) | Gib einem Gerät oder einer Gruppe eigene Filterregeln |
 | [Zeitpläne](guides/schedules.de.md) | Filterung nach wiederkehrendem Wochenplan pausieren oder verschärfen |

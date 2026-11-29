@@ -153,9 +153,15 @@ fn build_trace(record: &QueryRecord) -> (Option<ReasonCategory>, QueryTrace) {
         return (reason, QueryTrace { paused, steps });
     }
 
-    // A delivered answer. The protective gates ran unless blocking was paused.
+    // A delivered answer. The protective gates ran unless blocking was paused
+    // or an unfiltered forwarding rule skipped them.
     let mut reason = None;
-    if !paused {
+    let gated = !paused
+        && record
+            .forward
+            .as_ref()
+            .is_none_or(|forward| forward.filtered);
+    if gated {
         steps.push(step(TraceStage::NameBlock, TraceOutcome::Pass, None));
         match &record.phishing {
             Some(hit) => {
@@ -170,15 +176,24 @@ fn build_trace(record: &QueryRecord) -> (Option<ReasonCategory>, QueryTrace) {
         }
     }
 
-    let source_detail = match record.source {
-        AnswerSource::Cache => Some("Cache".to_owned()),
-        AnswerSource::Upstream => record.resolver.clone(),
-        AnswerSource::Local => Some("lokal".to_owned()),
-        _ => None,
+    let source_detail = match (record.source, &record.forward) {
+        (AnswerSource::Cache, Some(forward)) => {
+            Some(format!("Cache (Conditional Forwarding: {})", forward.rule))
+        }
+        (AnswerSource::Upstream, Some(forward)) => Some(match &forward.via {
+            Some(via) => format!("Conditional Forwarding: {} via {via}", forward.rule),
+            None => format!("Conditional Forwarding: {}", forward.rule),
+        }),
+        (source, _) => match source {
+            AnswerSource::Cache => Some("Cache".to_owned()),
+            AnswerSource::Upstream => record.resolver.clone(),
+            AnswerSource::Local => Some("lokal".to_owned()),
+            _ => None,
+        },
     };
     steps.push(step(TraceStage::Source, TraceOutcome::Info, source_detail));
 
-    if !paused
+    if gated
         && matches!(record.source, AnswerSource::Cache | AnswerSource::Upstream)
         && !record.addresses.is_empty()
     {
@@ -263,7 +278,38 @@ mod tests {
             block_reason: None,
             block_stage: Some(BlockStage::NameBlock),
             paused: false,
+            forward: None,
         }
+    }
+
+    #[test]
+    fn forwarded_answer_names_rule_and_target_in_the_source_step() {
+        let mut record = sample();
+        record.source = AnswerSource::Upstream;
+        record.block_stage = None;
+        record.resolver = Some("forward:Fritz".to_owned());
+        record.forward = Some(justdns_dns::observer::ForwardTrace {
+            rule: "Fritz".to_owned(),
+            via: Some("192.168.178.1".to_owned()),
+            filtered: true,
+        });
+        let (_, trace) = build_trace(&record);
+        let source = trace
+            .steps
+            .iter()
+            .find(|s| s.stage == TraceStage::Source)
+            .unwrap();
+        assert_eq!(
+            source.detail.as_deref(),
+            Some("Conditional Forwarding: Fritz via 192.168.178.1")
+        );
+        assert!(trace.steps.iter().any(|s| s.stage == TraceStage::NameBlock));
+
+        // Unfiltered: the protective gates did not run.
+        record.forward.as_mut().unwrap().filtered = false;
+        let (_, trace) = build_trace(&record);
+        assert!(!trace.steps.iter().any(|s| s.stage == TraceStage::NameBlock));
+        assert!(!trace.steps.iter().any(|s| s.stage == TraceStage::Phishing));
     }
 
     #[tokio::test]
@@ -353,7 +399,10 @@ mod tests {
         let (_reason, trace) = build_trace(&record);
         assert!(trace.paused);
         assert!(
-            !trace.steps.iter().any(|step| step.stage == TraceStage::NameBlock),
+            !trace
+                .steps
+                .iter()
+                .any(|step| step.stage == TraceStage::NameBlock),
             "the protective gates are skipped while paused"
         );
         assert_eq!(trace.steps.last().unwrap().stage, TraceStage::Answer);

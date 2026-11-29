@@ -212,6 +212,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const { canEdit, isAdmin, isPrimary, primaryUrl } = useAuth();
   const { settings } = useSettings();
   const location = useLocation();
+  // Module pages only show in the nav while their module is on.
+  const cfOn = settings.modules?.conditionalForwarding?.enabled ?? false;
 
   // The slide-in navigation drawer (mobile only).
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -283,7 +285,8 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/geraete") ||
     path.startsWith("/listen") ||
     path.startsWith("/zeitplaene") ||
-    path.startsWith("/rewrites");
+    path.startsWith("/rewrites") ||
+    path.startsWith("/conditional-forwarding");
   const needsAdmin = path.startsWith("/einstellungen") || path.startsWith("/zertifikate");
   // On a read-only follower every page is read-only — except the HA page itself,
   // which stays usable so the follower can be repaired or take over a dead primary.
@@ -378,6 +381,13 @@ export function Shell({ children }: { children: ReactNode }) {
               {isAdmin && <NavRow to="/dienste" icon="services" label={t("nav.services")} />}
               <NavRow to="/zeitplaene" icon="schedules" label={t("nav.schedules")} />
               <NavRow to="/rewrites" icon="rewrites" label={t("nav.rewrites")} />
+              {cfOn && (
+                <NavRow
+                  to="/conditional-forwarding"
+                  icon="forwarding"
+                  label={t("nav.forwarding")}
+                />
+              )}
             </NavSection>
 
             <NavSection label={t("nav.sectionSystem")}>

@@ -28,6 +28,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Blocked services](guides/blocked-services.md) | Block whole services (TikTok, YouTube, …) with one switch, globally or per scope |
 | [Block page](guides/block-page.md) | Show a blocked device an explaining page over HTTP and HTTPS, instead of an empty error |
 | [Access requests](guides/access-requests.md) | Let a blocked device ask for a site to be unblocked, and release it per device, group or everyone |
+| [Conditional forwarding](guides/conditional-forwarding.md) | Send zones and networks to your own DNS servers (router, company, Tailscale), with names in the log |
 | [Devices](guides/devices.md) | Give your network's clients friendly names |
 | [Per-device & per-group policies](guides/policies.md) | Give a device or a group its own filtering rules |
 | [Schedules](guides/schedules.md) | Pause or tighten filtering on a recurring weekly timetable |
