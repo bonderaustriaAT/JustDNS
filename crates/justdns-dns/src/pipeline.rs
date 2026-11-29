@@ -7,15 +7,18 @@
 //! straight away; a miss goes to the [`Router`], and the upstream's answer is
 //! cached before it is returned. IPv6 answers are suppressed unless enabled.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
+use hickory_proto::ProtoError;
 use hickory_proto::op::DnsResponse;
-use hickory_proto::op::{Message, MessageType, Query, ResponseCode};
+use hickory_proto::op::{Edns, Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::rdata::{A, AAAA, CNAME};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 use justdns_filter::{IpBlocker, PhishingDetector, PhishingHit, PhishingMode, PolicyEngine};
@@ -23,7 +26,7 @@ use justdns_rewrite::Rewriter;
 
 use crate::cache::{CacheHit, CacheKey, CachedEntry, CachedResponse, DnsCache};
 use crate::observer::{AnswerSource, BlockStage, DnssecStatus, QueryObserver, QueryRecord};
-use crate::router::Resolve;
+use crate::router::{Resolve, Resolved};
 use crate::safesearch;
 
 /// Negative answers without an SOA are cached this long (seconds).
@@ -36,6 +39,11 @@ const REWRITE_TTL: u32 = 300;
 /// TTL on a null-IP answer for a blocked name. Short, so switching a block off
 /// (or allowing the name) takes effect almost at once.
 const BLOCK_TTL: u32 = 10;
+/// UDP payload size advertised in the EDNS OPT of a reply (DNS flag day 2020).
+const EDNS_PAYLOAD: u16 = 1232;
+
+/// One upstream lookup shared by every query for the same key while it runs.
+type Flight = Shared<BoxFuture<'static, Result<Resolved, ProtoError>>>;
 
 /// Options the pipeline reads while handling a query. `ipv6_enabled` is a
 /// shared flag rather than a plain bool so the config store can flip it at
@@ -192,9 +200,12 @@ pub struct Pipeline<R> {
     policy_engine: Option<Arc<PolicyEngine>>,
     phishing: Option<Arc<PhishingDetector>>,
     rewriter: Option<Arc<Rewriter>>,
-    /// Keys with a background refresh in flight, so however many clients hit a
-    /// stale or near-expiry entry at once, only one of them forwards upstream.
-    refreshing: Arc<Mutex<HashSet<CacheKey>>>,
+    /// Upstream lookups in flight, per key: concurrent misses and refreshes for
+    /// the same name share one upstream query. Bounded by the listeners'
+    /// in-flight limits, each entry removed when its lookup ends.
+    inflight: Arc<Mutex<HashMap<CacheKey, Flight>>>,
+    /// The DNSSEC switch as last seen, to clear the cache when it flips.
+    dnssec_seen: AtomicBool,
 }
 
 impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
@@ -202,12 +213,13 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         Self {
             cache,
             router,
-            options,
             observer: None,
             policy_engine: None,
             phishing: None,
             rewriter: None,
-            refreshing: Arc::new(Mutex::new(HashSet::new())),
+            inflight: Arc::new(Mutex::new(HashMap::new())),
+            dnssec_seen: AtomicBool::new(options.dnssec_validate.load(Ordering::Relaxed)),
+            options,
         }
     }
 
@@ -250,12 +262,31 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     pub async fn handle(&self, request: &Message, client: IpAddr) -> Message {
         let start = Instant::now();
 
+        // An IPv4-mapped IPv6 peer (dual-stack socket) is the IPv4 client.
+        let client = client.to_canonical();
+
         let mut response = Message::query();
         response.metadata.id = request.id;
         response.metadata.message_type = MessageType::Response;
         response.metadata.op_code = request.op_code;
         response.metadata.recursion_desired = request.recursion_desired;
         response.metadata.recursion_available = true;
+
+        // RFC 6891: a request with OPT gets OPT back; DO is echoed (RFC 3225).
+        let dnssec_ok = request
+            .edns
+            .as_ref()
+            .is_some_and(|edns| edns.flags().dnssec_ok);
+        if request.edns.is_some() {
+            let mut edns = Edns::new();
+            edns.set_max_payload(EDNS_PAYLOAD).set_dnssec_ok(dnssec_ok);
+            response.set_edns(edns);
+        }
+
+        if request.op_code != OpCode::Query {
+            response.metadata.response_code = ResponseCode::NotImp;
+            return response;
+        }
 
         let Some(query) = request.queries.first().cloned() else {
             // No question to answer, so nothing meaningful to record either.
@@ -264,7 +295,10 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         };
         response.add_query(query.clone());
 
-        let name = query.name().to_string();
+        // One lowercase ASCII form per query for every rule match and the log:
+        // `Name`'s Display decodes `xn--` labels to Unicode, which ASCII rules
+        // never match.
+        let name = query.name().to_ascii().to_ascii_lowercase();
         // Compute the phishing verdict once, up front: it decides whether to block
         // and is recorded on the query whatever the answer source. A warn-mode hit
         // leaves the answer untouched; a block-mode hit refuses it in `answer`.
@@ -274,7 +308,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             .and_then(|detector| detector.check(&name));
 
         let mut answered = self
-            .answer(&query, &mut response, client, phishing.as_ref())
+            .answer(&query, &name, &mut response, client, phishing.as_ref())
             .await;
 
         // A user's own rewrite is trusted and exempt from the phishing block, so a
@@ -362,7 +396,8 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             });
         }
 
-        response
+        // RRSIG/NSEC only for clients that asked for DNSSEC records (RFC 4035).
+        response.maybe_strip_dnssec_records(dnssec_ok)
     }
 
     /// Fill `response` with the answer to `query` for `client` and report where
@@ -370,6 +405,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     async fn answer(
         &self,
         query: &Query,
+        name: &str,
         response: &mut Message,
         client: IpAddr,
         phishing: Option<&PhishingHit>,
@@ -378,7 +414,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // lookup — and owns the name for every record type. A user's own rewrite
         // is trusted, so it is exempt from the phishing block below.
         if let Some(rewriter) = &self.rewriter {
-            if let Some(ips) = rewriter.lookup(&query.name().to_string()) {
+            if let Some(ips) = rewriter.lookup(name) {
                 self.answer_rewrite(query, response, &ips);
                 return Answered::local(AnswerSource::Rewrite);
             }
@@ -396,7 +432,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // blocked host fails at once) or NXDOMAIN (the name simply does not exist).
         if !blocking_paused {
             if let Some(engine) = &self.policy_engine {
-                if engine.blocks(client, &query.name().to_string()) {
+                if engine.blocks(client, name) {
                     self.write_block_answer(query, response);
                     return Answered::blocked(BlockStage::NameBlock);
                 }
@@ -435,6 +471,13 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 
         let key = CacheKey::new(query.name(), query.query_type());
 
+        // Answers cached under the other DNSSEC setting are dropped, so a
+        // switch to validation never serves an unvalidated cached answer.
+        let validate = self.options.dnssec_validate.load(Ordering::Relaxed);
+        if self.dnssec_seen.swap(validate, Ordering::Relaxed) != validate {
+            self.cache.clear();
+        }
+
         if let Some(hit) = self.cache.get(&key).await {
             let CacheHit {
                 response: cached,
@@ -455,8 +498,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         }
 
         let (resolver, dnssec) = match self
-            .router
-            .resolve(query.name().clone(), query.query_type())
+            .flight(key, query.name().clone(), query.query_type())
             .await
         {
             Ok(resolved) => {
@@ -478,13 +520,11 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                     );
                     response.metadata.response_code = ResponseCode::ServFail;
                 } else {
+                    // Cached by the flight itself.
                     response.metadata.response_code = resolved.response.response_code;
                     for record in &resolved.response.answers {
                         response.add_answer(record.clone());
                     }
-                    self.cache
-                        .insert(key, entry_from_response(&resolved.response))
-                        .await;
                 }
                 (resolved.resolver, resolved.dnssec)
             }
@@ -519,7 +559,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         let Some(hit) = self.cache.get(&key).await else {
             return false;
         };
-        let CachedResponse::Positive(records) = hit.response else {
+        let CachedResponse::Positive(records, _) = hit.response else {
             return false;
         };
         records.iter().any(|record| match &record.data {
@@ -572,7 +612,9 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         }
         let engine = self.policy_engine.as_ref()?;
         let cloaked = response.answers.iter().any(|record| match &record.data {
-            RData::CNAME(CNAME(target)) => engine.blocks(client, &target.to_string()),
+            RData::CNAME(CNAME(target)) => {
+                engine.blocks(client, &target.to_ascii().to_ascii_lowercase())
+            }
             _ => false,
         });
         if !cloaked {
@@ -586,37 +628,47 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     }
 
     /// Refresh `key` from upstream in the background and store the fresh answer,
-    /// so the serving path never waits on it. At most one refresh per key runs at
-    /// a time; concurrent triggers for the same name are dropped.
+    /// so the serving path never waits on it. Joins a lookup already in flight.
     fn spawn_refresh(&self, key: CacheKey, name: Name, record_type: RecordType) {
-        if !self
-            .refreshing
-            .lock()
-            .expect("refresh set is not poisoned")
-            .insert(key.clone())
-        {
-            // A refresh for this name is already in flight.
-            return;
+        drop(self.flight(key, name, record_type));
+    }
+
+    /// The upstream lookup for `key`: joins one already in flight, else starts
+    /// one. The lookup runs as its own task, so it finishes, caches its answer
+    /// and leaves the in-flight map even when every waiter has gone. A Bogus
+    /// answer is never cached (see the miss path).
+    fn flight(&self, key: CacheKey, name: Name, record_type: RecordType) -> Flight {
+        let mut inflight = self.inflight.lock().expect("in-flight map is not poisoned");
+        if let Some(flight) = inflight.get(&key) {
+            return flight.clone();
         }
 
         let cache = self.cache.clone();
         let router = self.router.clone();
-        let refreshing = self.refreshing.clone();
-        tokio::spawn(async move {
-            if let Ok(resolved) = router.resolve(name, record_type).await {
-                // Never refresh the cache with a bogus answer (see the miss
-                // path): a failed-validation answer must not be served later.
+        let map = self.inflight.clone();
+        let task_key = key.clone();
+        let task = tokio::spawn(async move {
+            let result = router.resolve(name, record_type).await;
+            if let Ok(resolved) = &result {
                 if resolved.dnssec != Some(DnssecStatus::Bogus) {
                     cache
-                        .insert(key.clone(), entry_from_response(&resolved.response))
+                        .insert(task_key.clone(), entry_from_response(&resolved.response))
                         .await;
                 }
             }
-            refreshing
-                .lock()
-                .expect("refresh set is not poisoned")
-                .remove(&key);
+            map.lock()
+                .expect("in-flight map is not poisoned")
+                .remove(&task_key);
+            result
         });
+        let flight = async move {
+            task.await
+                .unwrap_or_else(|error| Err(ProtoError::from(error.to_string())))
+        }
+        .boxed()
+        .shared();
+        inflight.insert(key, flight.clone());
+        flight
     }
 
     /// Answer a blocked `query` with the null IP: `0.0.0.0` for an A query, `::`
@@ -817,15 +869,20 @@ fn entry_from_response(upstream: &DnsResponse) -> CachedEntry {
             Duration::from_secs(negative_ttl(upstream)),
         )
     } else {
+        // A zero TTL is skipped by the cache.
         let ttl = answers.iter().map(|record| record.ttl).min().unwrap_or(0);
-        CachedEntry::positive(answers.to_vec(), Duration::from_secs(u64::from(ttl)))
+        CachedEntry::positive_with_code(
+            answers.to_vec(),
+            upstream.response_code,
+            Duration::from_secs(u64::from(ttl)),
+        )
     }
 }
 
 fn apply_cached(response: &mut Message, hit: CachedResponse) {
     match hit {
-        CachedResponse::Positive(records) => {
-            response.metadata.response_code = ResponseCode::NoError;
+        CachedResponse::Positive(records, code) => {
+            response.metadata.response_code = code;
             for record in records {
                 response.add_answer(record);
             }
@@ -913,6 +970,8 @@ mod tests {
             ip: Ipv4Addr,
         },
         Empty(ResponseCode),
+        /// A CNAME to `target` with NXDOMAIN: the chain ends at a missing name.
+        CnameNx { target: &'static str },
         Fail,
     }
 
@@ -925,6 +984,7 @@ mod tests {
         dnssec: Option<DnssecStatus>,
         calls: Arc<AtomicUsize>,
         resolver: Option<Arc<str>>,
+        delay: Option<Duration>,
     }
 
     impl Mock {
@@ -935,7 +995,14 @@ mod tests {
                 dnssec: None,
                 calls: Arc::new(AtomicUsize::new(0)),
                 resolver: Some(Arc::from("mock-resolver")),
+                delay: None,
             }
+        }
+
+        /// Answer only after `delay`, so concurrent queries overlap.
+        fn with_delay(mut self, delay: Duration) -> Self {
+            self.delay = Some(delay);
+            self
         }
 
         /// Answer with records carrying `ttl` seconds instead of the default, so
@@ -960,6 +1027,9 @@ mod tests {
             _record_type: RecordType,
         ) -> Result<Resolved, ProtoError> {
             self.calls.fetch_add(1, Ordering::Relaxed);
+            if let Some(delay) = self.delay {
+                tokio::time::sleep(delay).await;
+            }
             let mut message = Message::query();
             message.metadata.message_type = MessageType::Response;
             match &self.reply {
@@ -983,6 +1053,14 @@ mod tests {
                 }
                 Reply::Empty(code) => {
                     message.metadata.response_code = *code;
+                }
+                Reply::CnameNx { target } => {
+                    message.metadata.response_code = ResponseCode::NXDomain;
+                    message.add_answer(Record::from_rdata(
+                        name,
+                        self.ttl,
+                        RData::CNAME(CNAME(Name::from_ascii(target).unwrap())),
+                    ));
                 }
                 Reply::Fail => return Err(ProtoError::from("mock failure")),
             }
@@ -1172,10 +1250,10 @@ mod tests {
 
     #[tokio::test]
     async fn stale_hit_is_served_and_refreshed_in_background() {
-        // A zero-TTL answer is stale the moment it is cached, so the second query
-        // serves it from the stale copy and kicks off exactly one background
+        // A one-second answer is inside its prefetch lead at once, so the second
+        // query is served from cache and kicks off exactly one background
         // refresh instead of making the client wait on upstream.
-        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34))).with_ttl(0);
+        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34))).with_ttl(1);
         let calls = mock.calls.clone();
         let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
         let pipe = Pipeline::new(DnsCache::new(100), router, PipelineOptions::default());
@@ -1185,10 +1263,10 @@ mod tests {
         pipe.handle(&req, CLIENT).await;
         assert_eq!(calls.load(Ordering::Relaxed), 1);
 
-        // Second query is answered straight from the stale entry, and a refresh
-        // is spawned behind it.
+        // Second query is answered straight from the cache, and a refresh is
+        // spawned behind it.
         let stale = pipe.handle(&req, CLIENT).await;
-        assert_eq!(stale.answers.len(), 1, "stale answer is still served");
+        assert_eq!(stale.answers.len(), 1, "cached answer is served");
 
         // The background refresh reaches upstream once more (call 2).
         for _ in 0..200 {
@@ -1202,6 +1280,162 @@ mod tests {
             2,
             "a stale hit refreshes exactly once in the background"
         );
+    }
+
+    #[tokio::test]
+    async fn punycode_block_rule_matches_the_ascii_name() {
+        use justdns_filter::{BlockCategory, BlockSource, DomainSet, Policy};
+        let engine = PolicyEngine::new();
+        engine.publish(
+            Policy::new(
+                Arc::new(DomainSet::new()),
+                DomainSet::new(),
+                vec![BlockSource {
+                    category: BlockCategory::Custom,
+                    label: "idn".into(),
+                    set: Arc::new(DomainSet::from_rules("xn--mnchen-3ya.example\n")),
+                }],
+            ),
+            vec![],
+        );
+        let observer = Arc::new(Recording::default());
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let pipe = pipe
+            .with_policy_engine(Arc::new(engine))
+            .with_observer(observer.clone());
+
+        let blocked = pipe
+            .handle(&request("WWW.xn--MNCHEN-3ya.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(blocked.response_code, ResponseCode::NXDomain);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let seen = observer.seen.lock().unwrap();
+        assert_eq!(seen[0].name, "www.xn--mnchen-3ya.example.");
+        assert_eq!(seen[0].source, AnswerSource::Blocked);
+    }
+
+    #[tokio::test]
+    async fn punycode_lookalike_is_caught_through_the_pipeline() {
+        use justdns_filter::{PhishingConfig, PhishingKind};
+        let detector = Arc::new(PhishingDetector::new());
+        detector.configure(PhishingConfig {
+            enabled: true,
+            homoglyph_mode: PhishingMode::Block,
+            ..PhishingConfig::default()
+        });
+        let observer = Arc::new(Recording::default());
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let pipe = pipe
+            .with_phishing_detector(detector)
+            .with_observer(observer.clone());
+
+        let response = pipe
+            .handle(&request("xn--pypal-4ve.com.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(response.response_code, ResponseCode::NXDomain);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let seen = observer.seen.lock().unwrap();
+        let hit = seen[0].phishing.as_ref().expect("phishing hit");
+        assert!(matches!(hit.kind, PhishingKind::Punycode { .. }), "{:?}", hit.kind);
+    }
+
+    #[tokio::test]
+    async fn concurrent_misses_share_one_upstream_query() {
+        let mock =
+            Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34))).with_delay(Duration::from_millis(50));
+        let calls = mock.calls.clone();
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
+        let pipe = Arc::new(Pipeline::new(
+            DnsCache::new(100),
+            router,
+            PipelineOptions::default(),
+        ));
+        let req = request("example.com.", RecordType::A);
+
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let pipe = pipe.clone();
+            let req = req.clone();
+            tasks.push(tokio::spawn(async move { pipe.handle(&req, CLIENT).await }));
+        }
+        for task in tasks {
+            let response = task.await.unwrap();
+            assert_eq!(response.answers.len(), 1);
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "one upstream query");
+    }
+
+    #[tokio::test]
+    async fn zero_ttl_answer_is_not_cached() {
+        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34))).with_ttl(0);
+        let calls = mock.calls.clone();
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
+        let pipe = Pipeline::new(DnsCache::new(100), router, PipelineOptions::default());
+        let req = request("example.com.", RecordType::A);
+
+        pipe.handle(&req, CLIENT).await;
+        let second = pipe.handle(&req, CLIENT).await;
+        assert_eq!(second.answers[0].ttl, 0);
+        assert_eq!(calls.load(Ordering::Relaxed), 2, "TTL 0 always goes upstream");
+    }
+
+    #[tokio::test]
+    async fn cached_cname_to_nxdomain_keeps_the_rcode() {
+        let (pipe, calls) = pipeline(
+            Reply::CnameNx {
+                target: "gone.example.",
+            },
+            PipelineOptions::default(),
+        );
+        let req = request("alias.example.", RecordType::A);
+
+        let first = pipe.handle(&req, CLIENT).await;
+        assert_eq!(first.response_code, ResponseCode::NXDomain);
+        let cached = pipe.handle(&req, CLIENT).await;
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "served from cache");
+        assert_eq!(cached.response_code, ResponseCode::NXDomain);
+        assert_eq!(cached.answers.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn edns_request_gets_an_opt_back() {
+        let (pipe, _calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let mut req = request("example.com.", RecordType::A);
+        let mut edns = Edns::new();
+        edns.set_max_payload(4096).set_dnssec_ok(true);
+        req.set_edns(edns);
+
+        let response = pipe.handle(&req, CLIENT).await;
+        let opt = response.edns.as_ref().expect("OPT in the reply");
+        assert!(opt.flags().dnssec_ok, "DO echoed");
+        assert_eq!(opt.max_payload(), EDNS_PAYLOAD);
+
+        let plain = pipe
+            .handle(&request("example.com.", RecordType::A), CLIENT)
+            .await;
+        assert!(plain.edns.is_none());
+    }
+
+    #[tokio::test]
+    async fn non_query_opcode_is_notimp() {
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let mut req = request("example.com.", RecordType::A);
+        req.metadata.op_code = OpCode::Update;
+        let response = pipe.handle(&req, CLIENT).await;
+        assert_eq!(response.response_code, ResponseCode::NotImp);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]
