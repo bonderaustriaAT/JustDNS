@@ -12,18 +12,22 @@ use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use hickory_proto::op::Message;
+use hickory_proto::op::{Message, MessageType};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
+use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
-use tracing::warn;
+use tracing::{debug, warn};
 
+use crate::net::{self, IdleTimeout};
 use crate::pipeline::Pipeline;
 use crate::router::Resolve;
 use crate::tls::TlsManager;
 
 /// A UDP datagram large enough for an EDNS-advertised buffer.
 const UDP_RECV_BUFFER: usize = 4096;
+/// UDP queries answered at once; datagrams beyond this are dropped.
+const MAX_UDP_IN_FLIGHT: usize = 2048;
 
 pub struct Server<R> {
     pipeline: Arc<Pipeline<R>>,
@@ -61,13 +65,29 @@ async fn serve_udp<R>(socket: Arc<UdpSocket>, pipeline: Arc<Pipeline<R>>) -> io:
 where
     R: Resolve + Send + Sync + 'static,
 {
+    let in_flight = Arc::new(Semaphore::new(MAX_UDP_IN_FLIGHT));
     loop {
         let mut buffer = [0u8; UDP_RECV_BUFFER];
-        let (len, peer) = socket.recv_from(&mut buffer).await?;
+        let (len, peer) = match socket.recv_from(&mut buffer).await {
+            Ok(received) => received,
+            // Windows reports an ICMP port-unreachable for an earlier reply as a
+            // reset on the next receive.
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => continue,
+            Err(error) => {
+                warn!(%error, "UDP receive failed, retrying");
+                tokio::time::sleep(net::ERROR_BACKOFF).await;
+                continue;
+            }
+        };
+        let Ok(permit) = in_flight.clone().try_acquire_owned() else {
+            debug!(%peer, "UDP in-flight limit reached, dropping query");
+            continue;
+        };
         let request = buffer[..len].to_vec();
         let socket = socket.clone();
         let pipeline = pipeline.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             if let Some(reply) = handle_datagram(&pipeline, &request, peer.ip()).await {
                 if let Err(error) = socket.send_to(&reply, peer).await {
                     warn!(%peer, %error, "failed to send UDP reply");
@@ -81,10 +101,13 @@ async fn serve_tcp<R>(listener: TcpListener, pipeline: Arc<Pipeline<R>>) -> io::
 where
     R: Resolve + Send + Sync + 'static,
 {
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let pipeline = pipeline.clone();
         tokio::spawn(async move {
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
             if let Err(error) = handle_stream(stream, &pipeline, peer.ip()).await {
                 warn!(%peer, %error, "TCP connection ended on error");
             }
@@ -110,6 +133,10 @@ where
             return None;
         }
     };
+    // Never answer a response (reflection loop between resolvers).
+    if request.message_type == MessageType::Response {
+        return None;
+    }
 
     let max_payload = usize::from(request.max_payload());
     let response = pipeline.handle(&request, client).await;
@@ -136,18 +163,26 @@ where
     R: Resolve + Send + Sync + 'static,
 {
     let listener = TcpListener::bind(addr).await?;
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let pipeline = pipeline.clone();
         let acceptor = TlsAcceptor::from(tls.dot_config());
         tokio::spawn(async move {
-            let stream = match acceptor.accept(stream).await {
-                Ok(stream) => stream,
-                Err(error) => {
-                    warn!(%peer, %error, "DoT TLS handshake failed");
-                    return;
-                }
-            };
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
+            let stream =
+                match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        warn!(%peer, %error, "DoT TLS handshake failed");
+                        return;
+                    }
+                    Err(_) => {
+                        debug!(%peer, "DoT TLS handshake timed out");
+                        return;
+                    }
+                };
             if let Err(error) = handle_stream(stream, &pipeline, peer.ip()).await {
                 warn!(%peer, %error, "DoT connection ended on error");
             }
@@ -174,13 +209,14 @@ where
             // The normal end of a connection, waiting for the next message: a clean
             // close is `UnexpectedEof`, but many clients just drop the idle socket
             // with a TCP RST (`ConnectionReset`/`ConnectionAborted`) instead of a
-            // graceful shutdown. Neither is an error worth warning about.
+            // graceful shutdown. The idle timeout (`TimedOut`) ends it the same way.
             Err(error)
                 if matches!(
                     error.kind(),
                     ErrorKind::UnexpectedEof
                         | ErrorKind::ConnectionReset
                         | ErrorKind::ConnectionAborted
+                        | ErrorKind::TimedOut
                 ) =>
             {
                 return Ok(());
@@ -198,6 +234,9 @@ where
                 return Ok(());
             }
         };
+        if request.message_type == MessageType::Response {
+            return Ok(());
+        }
 
         let response = pipeline.handle(&request, client).await;
         let Ok(encoded) = response.to_vec() else {
@@ -368,6 +407,15 @@ mod tests {
         handle_stream(ResetOnRead, &pipe, CLIENT)
             .await
             .expect("a reset between messages is a clean close, not an error");
+    }
+
+    #[tokio::test]
+    async fn response_packets_are_not_answered() {
+        let pipe = pipeline(1);
+        let mut message = Message::from_vec(&request_bytes(RecordType::A)).unwrap();
+        message.metadata.message_type = MessageType::Response;
+        let bytes = message.to_vec().unwrap();
+        assert!(handle_datagram(&pipe, &bytes, CLIENT).await.is_none());
     }
 
     #[tokio::test]

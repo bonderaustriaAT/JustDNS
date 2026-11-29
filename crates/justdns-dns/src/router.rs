@@ -11,6 +11,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use hickory_proto::ProtoError;
@@ -73,6 +74,12 @@ pub trait Resolve {
         name: Name,
         record_type: RecordType,
     ) -> impl Future<Output = Result<Resolved, ProtoError>> + Send;
+
+    /// Whether this resolver is believed reachable. Fallback mode tries
+    /// unhealthy resolvers last.
+    fn is_healthy(&self) -> bool {
+        true
+    }
 }
 
 impl Resolve for UpstreamClient {
@@ -80,7 +87,15 @@ impl Resolve for UpstreamClient {
         let (response, dnssec) = self.query(name, record_type).await?;
         Ok(Resolved::new(response, Some(self.label()), dnssec))
     }
+
+    fn is_healthy(&self) -> bool {
+        UpstreamClient::is_healthy(self)
+    }
 }
+
+/// Upper bound on one routed lookup across every upstream tried; past it the
+/// query fails (SERVFAIL) instead of hanging the client.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// A rule routing a domain (and its subdomains) to a specific resolver.
 struct Route<R> {
@@ -175,15 +190,20 @@ impl Router<UpstreamClient> {
 /// [`SharedRouter`] wraps one for live reconfiguration.
 impl<R: Resolve + Sync> Resolve for Router<R> {
     async fn resolve(&self, name: Name, record_type: RecordType) -> Result<Resolved, ProtoError> {
-        match self.mode {
-            UpstreamMode::Racing => self.race(&self.pool, name, record_type).await,
-            UpstreamMode::Fallback => self.sequential(&self.pool, name, record_type).await,
-            UpstreamMode::LoadBalanced => self.balanced(name, record_type).await,
-            UpstreamMode::RuleBased => match self.route_for(&name) {
-                Some(resolver) => resolver.resolve(name, record_type).await,
-                None => self.race(&self.pool, name, record_type).await,
-            },
-        }
+        let lookup = async {
+            match self.mode {
+                UpstreamMode::Racing => self.race(&self.pool, name, record_type).await,
+                UpstreamMode::Fallback => self.sequential(&self.pool, name, record_type).await,
+                UpstreamMode::LoadBalanced => self.balanced(name, record_type).await,
+                UpstreamMode::RuleBased => match self.route_for(&name) {
+                    Some(resolver) => resolver.resolve(name, record_type).await,
+                    None => self.race(&self.pool, name, record_type).await,
+                },
+            }
+        };
+        tokio::time::timeout(RESOLVE_TIMEOUT, lookup)
+            .await
+            .unwrap_or_else(|_| Err(ProtoError::from("upstream lookup timed out")))
     }
 }
 
@@ -210,7 +230,8 @@ impl<R: Resolve + Sync> Router<R> {
             .map(|(resolved, _)| resolved)
     }
 
-    /// Query resolvers in order, moving on only when one fails.
+    /// Query resolvers in order, moving on only when one fails. Healthy
+    /// resolvers go first, unhealthy ones last, each group in configured order.
     async fn sequential(
         &self,
         pool: &[R],
@@ -218,7 +239,9 @@ impl<R: Resolve + Sync> Router<R> {
         record_type: RecordType,
     ) -> Result<Resolved, ProtoError> {
         let mut last_error = ProtoError::from("no upstreams configured");
-        for resolver in pool {
+        let healthy = pool.iter().filter(|resolver| resolver.is_healthy());
+        let unhealthy = pool.iter().filter(|resolver| !resolver.is_healthy());
+        for resolver in healthy.chain(unhealthy) {
             match resolver.resolve(name.clone(), record_type).await {
                 Ok(resolved) => return Ok(resolved),
                 Err(error) => last_error = error,
@@ -311,6 +334,7 @@ mod tests {
         fail: bool,
         delay: Option<Duration>,
         calls: Arc<AtomicUsize>,
+        healthy: bool,
     }
 
     impl Mock {
@@ -320,6 +344,7 @@ mod tests {
                 fail: false,
                 delay: None,
                 calls: Arc::new(AtomicUsize::new(0)),
+                healthy: true,
             }
         }
 
@@ -329,11 +354,17 @@ mod tests {
                 fail: true,
                 delay: None,
                 calls: Arc::new(AtomicUsize::new(0)),
+                healthy: true,
             }
         }
 
         fn slow(mut self, delay: Duration) -> Self {
             self.delay = Some(delay);
+            self
+        }
+
+        fn unhealthy(mut self) -> Self {
+            self.healthy = false;
             self
         }
     }
@@ -362,6 +393,10 @@ mod tests {
                 Some(label),
                 None,
             ))
+        }
+
+        fn is_healthy(&self) -> bool {
+            self.healthy
         }
     }
 
@@ -436,6 +471,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(marker_of(&response), Ipv4Addr::new(2, 2, 2, 2));
+    }
+
+    #[tokio::test]
+    async fn fallback_tries_an_unhealthy_upstream_last() {
+        let down = Mock::ok(Ipv4Addr::new(1, 1, 1, 1)).unhealthy();
+        let down_calls = down.calls.clone();
+        let router = Router::new(
+            UpstreamMode::Fallback,
+            vec![down, Mock::ok(Ipv4Addr::new(2, 2, 2, 2))],
+        );
+
+        let response = router
+            .resolve(query("example.com."), RecordType::A)
+            .await
+            .unwrap();
+        assert_eq!(marker_of(&response), Ipv4Addr::new(2, 2, 2, 2));
+        assert_eq!(down_calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hanging_lookup_times_out() {
+        let router = Router::new(
+            UpstreamMode::Fallback,
+            vec![Mock::ok(Ipv4Addr::new(1, 1, 1, 1)).slow(Duration::from_secs(60))],
+        );
+        assert!(
+            router
+                .resolve(query("example.com."), RecordType::A)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

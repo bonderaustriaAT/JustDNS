@@ -18,18 +18,19 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
 use hickory_proto::op::Message;
-use http_body_util::{BodyExt, Full};
+use hickory_proto::op::MessageType;
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{CACHE_CONTROL, CONTENT_TYPE};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto;
+use hyper_util::rt::TokioIo;
 use std::io;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 
+use crate::net::{self, IdleTimeout};
 use crate::pipeline::Pipeline;
 use crate::router::Resolve;
 use crate::tls::TlsManager;
@@ -52,20 +53,28 @@ where
     R: Resolve + Send + Sync + 'static,
 {
     let listener = TcpListener::bind(addr).await?;
-    let builder = Arc::new(auto::Builder::new(TokioExecutor::new()));
+    let builder = Arc::new(net::http_builder());
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let acceptor = TlsAcceptor::from(tls.doh_config());
         let pipeline = pipeline.clone();
         let builder = builder.clone();
         tokio::spawn(async move {
-            let stream = match acceptor.accept(stream).await {
-                Ok(stream) => stream,
-                Err(error) => {
-                    warn!(%peer, %error, "DoH TLS handshake failed");
-                    return;
-                }
-            };
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
+            let stream =
+                match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        warn!(%peer, %error, "DoH TLS handshake failed");
+                        return;
+                    }
+                    Err(_) => {
+                        debug!(%peer, "DoH TLS handshake timed out");
+                        return;
+                    }
+                };
             let client = peer.ip();
             let service = service_fn(move |req| {
                 let pipeline = pipeline.clone();
@@ -109,8 +118,8 @@ where
     };
 
     let request = match Message::from_vec(&query) {
-        Ok(request) => request,
-        Err(_) => return status(StatusCode::BAD_REQUEST),
+        Ok(request) if request.message_type == MessageType::Query => request,
+        _ => return status(StatusCode::BAD_REQUEST),
     };
 
     let response = pipeline.handle(&request, client).await;
@@ -135,15 +144,12 @@ fn dns_param(query: Option<&str>) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(encoded).ok()
 }
 
-/// Read a POST body up to [`MAX_BODY`] bytes, rejecting anything larger.
+/// Read a POST body up to [`MAX_BODY`] bytes, rejecting anything larger
+/// without buffering it.
 async fn collect_body(body: Incoming) -> Option<Vec<u8>> {
-    let collected = body.collect().await.ok()?.to_bytes();
-    if collected.len() > MAX_BODY {
-        return None;
-    }
-    Some(collected.to_vec())
+    let collected = Limited::new(body, MAX_BODY).collect().await.ok()?;
+    Some(collected.to_bytes().to_vec())
 }
-
 /// The smallest record TTL in the response, used as the HTTP `max-age`. An
 /// answer with no records (NXDOMAIN, errors) caches for zero seconds.
 fn min_ttl(response: &Message) -> u32 {

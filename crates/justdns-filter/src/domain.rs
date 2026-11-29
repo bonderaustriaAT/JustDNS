@@ -43,9 +43,9 @@ impl DomainSet {
     /// line-by-line from disk: the file's full text never has to sit in memory
     /// next to the set it fills.
     pub fn add_rule(&mut self, line: &str) {
-        if let Some(domain) = parse_rule(line) {
+        for_each_rule(line, |domain| {
             self.domains.insert(domain);
-        }
+        });
     }
 
     /// Number of distinct domains in the set.
@@ -71,22 +71,33 @@ impl DomainSet {
         if self.domains.is_empty() {
             return None;
         }
-        let name = normalise(name);
-        if name.is_empty() {
+        self.matching_normalised(&normalise(name))
+            .map(str::to_owned)
+    }
+
+    /// [`matching`](Self::matching) for a name already passed through
+    /// [`normalise`], so a caller checking many sets normalises once.
+    pub(crate) fn matching_normalised<'a>(&self, name: &'a str) -> Option<&'a str> {
+        if self.domains.is_empty() || name.is_empty() {
             return None;
         }
 
         // Check the full name, then each parent suffix: for `a.b.example.com`
         // try `a.b.example.com`, `b.example.com`, `example.com`, `com`.
-        let mut candidate = name.as_str();
+        let mut candidate = name;
         loop {
             if self.domains.contains(candidate) {
-                return Some(candidate.to_owned());
+                return Some(candidate);
             }
             // No dot left means no parent suffix to try, so nothing matched.
             let dot = candidate.find('.')?;
             candidate = &candidate[dot + 1..];
         }
+    }
+
+    /// [`blocks`](Self::blocks) for an already normalised name.
+    pub(crate) fn blocks_normalised(&self, name: &str) -> bool {
+        self.matching_normalised(name).is_some()
     }
 }
 
@@ -99,43 +110,75 @@ impl DomainSet {
 ///
 /// Blank lines and comments (`#` or `!`) yield `None`, as do lines that do not
 /// look like a plain host name (anything with a path, wildcard or option is
-/// left for a richer rule engine in a later milestone).
+/// left for a richer rule engine in a later milestone). A hosts line naming
+/// several hosts yields the first; [`DomainSet::add_rule`] keeps them all.
 pub fn parse_rule(line: &str) -> Option<String> {
-    let line = line.trim();
+    let mut first = None;
+    for_each_rule(line, |domain| {
+        if first.is_none() {
+            first = Some(domain);
+        }
+    });
+    first
+}
+
+/// Every domain on one rule line, in order. Strips a UTF-8 BOM and an inline
+/// ` # comment`; a hosts line yields each host after the address.
+fn for_each_rule(line: &str, mut emit: impl FnMut(String)) {
+    let line = strip_inline_comment(line.trim_start_matches('\u{FEFF}')).trim();
     if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
-        return None;
+        return;
     }
 
     // Adblock host rule: ||domain^ (no path, no options).
     if let Some(rest) = line.strip_prefix("||") {
         let domain = rest.strip_suffix('^').unwrap_or(rest);
-        return accept_host(domain);
+        if let Some(domain) = accept_host(domain) {
+            emit(domain);
+        }
+        return;
     }
 
-    // Hosts-file line: an address followed by one or more names. Take the last
-    // field so `0.0.0.0 ads.example.com` yields the name, and drop the
+    // Hosts-file line: an address followed by one or more names, minus the
     // loopback aliases a hosts file usually carries.
     let mut fields = line.split_whitespace();
-    let first = fields.next()?;
-    let host = match fields.next_back() {
-        Some(last) => {
-            if is_ip_like(first) {
-                last
-            } else {
-                // More than one field but no leading address: not a host line.
-                return None;
-            }
-        }
-        None => first,
+    let Some(first) = fields.next() else {
+        return;
     };
-
-    if matches!(
-        host,
-        "localhost" | "localhost.localdomain" | "broadcasthost"
-    ) {
-        return None;
+    let mut hosts = fields.peekable();
+    if hosts.peek().is_none() {
+        if let Some(domain) = accept_host(first) {
+            emit(domain);
+        }
+        return;
     }
-    accept_host(host)
+    // More than one field but no leading address: not a host line.
+    if !is_ip_like(first) {
+        return;
+    }
+    for host in hosts {
+        if matches!(
+            host,
+            "localhost" | "localhost.localdomain" | "broadcasthost"
+        ) {
+            continue;
+        }
+        if let Some(domain) = accept_host(host) {
+            emit(domain);
+        }
+    }
+}
+
+/// Cut a `#` comment that follows whitespace. A `#` inside a token (adblock
+/// `##` cosmetic rules) is left alone, so such a line stays unparseable.
+fn strip_inline_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'#' && index > 0 && bytes[index - 1].is_ascii_whitespace() {
+            return &line[..index];
+        }
+    }
+    line
 }
 
 /// Accept `host` as a block rule if it is a plausible domain name, returning it
@@ -159,7 +202,7 @@ fn accept_host(host: &str) -> Option<String> {
 
 /// Lower-case `name` and strip a trailing dot and a leading `*.` wildcard so
 /// stored rules and queried names compare directly.
-fn normalise(name: &str) -> String {
+pub(crate) fn normalise(name: &str) -> String {
     let name = name.trim().trim_end_matches('.');
     let name = name.strip_prefix("*.").unwrap_or(name);
     name.to_ascii_lowercase()
@@ -255,6 +298,43 @@ mod tests {
         assert_eq!(parse_rule("ads example com bad"), None);
         assert_eq!(parse_rule("-bad.example.com"), None);
         assert_eq!(parse_rule("bad-.example.com"), None);
+    }
+
+    #[test]
+    fn hosts_line_inline_comment_is_cut() {
+        assert_eq!(
+            parse_rule("0.0.0.0 ads.example.com # tracker"),
+            Some("ads.example.com".into())
+        );
+        assert_eq!(
+            parse_rule("ads.example.com\t# note"),
+            Some("ads.example.com".into())
+        );
+        // A cosmetic adblock rule is not turned into a domain block.
+        assert_eq!(parse_rule("example.com##.banner"), None);
+    }
+
+    #[test]
+    fn hosts_line_keeps_every_host() {
+        let set = DomainSet::from_rules("0.0.0.0 a.example b.example c.example # three\n");
+        assert_eq!(set.len(), 3);
+        assert!(set.blocks("a.example"));
+        assert!(set.blocks("b.example"));
+        assert!(set.blocks("c.example"));
+        assert_eq!(
+            parse_rule("127.0.0.1 localhost a.example"),
+            Some("a.example".into())
+        );
+    }
+
+    #[test]
+    fn utf8_bom_is_stripped() {
+        let set = DomainSet::from_rules("\u{FEFF}first.example\nsecond.example\n");
+        assert!(set.blocks("first.example"));
+        assert_eq!(
+            parse_rule("\u{FEFF}0.0.0.0 bom.example"),
+            Some("bom.example".into())
+        );
     }
 
     #[test]

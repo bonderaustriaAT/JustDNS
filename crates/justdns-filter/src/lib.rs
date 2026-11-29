@@ -179,18 +179,19 @@ impl Blocker {
     /// list is checked first and overrides every block list; a bundled category
     /// whose flag is off never blocks.
     pub fn classify(&self, name: &str) -> Option<BlockCategory> {
-        if self.allow.load().blocks(name) {
+        let name = &domain::normalise(name);
+        if self.allow.load().blocks_normalised(name) {
             return None;
         }
-        if self.malware_on.load(Ordering::Relaxed) && self.malware.blocks(name) {
+        if self.malware_on.load(Ordering::Relaxed) && self.malware.blocks_normalised(name) {
             return Some(BlockCategory::Malware);
         }
         for source in self.custom.load().iter() {
-            if source.set.blocks(name) {
+            if source.set.blocks_normalised(name) {
                 return Some(BlockCategory::Custom);
             }
         }
-        if self.ads_on.load(Ordering::Relaxed) && self.ads.blocks(name) {
+        if self.ads_on.load(Ordering::Relaxed) && self.ads.blocks_normalised(name) {
             return Some(BlockCategory::AdsTrackers);
         }
         None
@@ -208,29 +209,30 @@ impl Blocker {
     ///
     /// [`classify`]: Self::classify
     pub fn explain(&self, name: &str) -> Option<BlockMatch> {
-        if self.allow.load().blocks(name) {
+        let name = &domain::normalise(name);
+        if self.allow.load().blocks_normalised(name) {
             return None;
         }
-        if let Some(rule) = self.malware.matching(name) {
+        if let Some(rule) = self.malware.matching_normalised(name) {
             return Some(BlockMatch {
                 category: BlockCategory::Malware,
-                rule,
+                rule: rule.to_owned(),
                 list: None,
             });
         }
         for source in self.custom.load().iter() {
-            if let Some(rule) = source.set.matching(name) {
+            if let Some(rule) = source.set.matching_normalised(name) {
                 return Some(BlockMatch {
                     category: BlockCategory::Custom,
-                    rule,
+                    rule: rule.to_owned(),
                     list: Some(source.label.clone()),
                 });
             }
         }
-        if let Some(rule) = self.ads.matching(name) {
+        if let Some(rule) = self.ads.matching_normalised(name) {
             return Some(BlockMatch {
                 category: BlockCategory::AdsTrackers,
-                rule,
+                rule: rule.to_owned(),
                 list: None,
             });
         }
@@ -316,13 +318,14 @@ impl Policy {
     /// Whether `name` is allow-listed under this policy: the scope's own
     /// additions first, then the shared base.
     fn allows(&self, name: &str) -> bool {
-        self.allow_extra.blocks(name) || self.allow.blocks(name)
+        self.allow_extra.blocks_normalised(name) || self.allow.blocks_normalised(name)
     }
 
     /// The category that blocks `name`, or `None` if it is allowed or on no
     /// list. The allow sets are checked first and override every block source and
     /// a pause. A pause then blocks everything else as [`BlockCategory::Custom`].
     pub fn classify(&self, name: &str) -> Option<BlockCategory> {
+        let name = &domain::normalise(name);
         if self.allows(name) {
             return None;
         }
@@ -331,7 +334,7 @@ impl Policy {
         }
         self.block_sources
             .iter()
-            .find(|source| source.set.blocks(name))
+            .find(|source| source.set.blocks_normalised(name))
             .map(|source| source.category)
     }
 
@@ -344,6 +347,7 @@ impl Policy {
     /// and — for a custom source — the list's display name. The allow sets still
     /// win, so an allow-listed name explains to `None`.
     pub fn explain(&self, name: &str) -> Option<BlockMatch> {
+        let name = &domain::normalise(name);
         if self.allows(name) {
             return None;
         }
@@ -355,10 +359,10 @@ impl Policy {
             });
         }
         for source in &self.block_sources {
-            if let Some(rule) = source.set.matching(name) {
+            if let Some(rule) = source.set.matching_normalised(name) {
                 return Some(BlockMatch {
                     category: source.category,
-                    rule,
+                    rule: rule.to_owned(),
                     list: match source.category {
                         BlockCategory::Custom => Some(source.label.clone()),
                         _ => None,
@@ -451,6 +455,8 @@ impl Resolved {
     /// The policy that governs `client`: an exact device match first, then the
     /// most specific range containing it, otherwise the global default.
     fn policy_for(&self, client: IpAddr) -> &Policy {
+        // An IPv4-mapped IPv6 peer is the IPv4 device.
+        let client = client.to_canonical();
         if let Some(policy) = self.by_ip.get(&client) {
             return policy;
         }
@@ -751,6 +757,20 @@ mod tests {
         // ... while everyone else still falls to the global default.
         assert!(engine.blocks(other, "ads.example"));
         assert!(!engine.blocks(other, "games.example"));
+    }
+
+    #[test]
+    fn engine_matches_an_ipv4_mapped_client_to_its_ipv4_device() {
+        let engine = PolicyEngine::new();
+        let device = policy(
+            "",
+            vec![source(BlockCategory::Custom, "Kids", "games.example\n")],
+        );
+        let matcher = justdns_clients::parse_target("192.168.20.10").unwrap();
+        engine.publish(policy("", vec![]), vec![(matcher, device)]);
+
+        let mapped = "::ffff:192.168.20.10".parse().unwrap();
+        assert!(engine.blocks(mapped, "games.example"));
     }
 
     #[test]

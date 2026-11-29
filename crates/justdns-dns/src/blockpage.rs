@@ -49,12 +49,13 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{CONTENT_TYPE, HOST, HeaderMap, HeaderValue, LOCATION};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto;
+use hyper_util::rt::TokioIo;
 use rustls::ServerConfig;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tracing::debug;
+
+use crate::net::{self, IdleTimeout};
 
 /// The most a `POST /request-access` body may be, in bytes. The form carries only
 /// a domain and a short reason, so anything larger is refused unread.
@@ -159,13 +160,16 @@ pub async fn serve_http(
     sink: SharedSink,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
-    let builder = Arc::new(auto::Builder::new(TokioExecutor::new()));
+    let builder = Arc::new(net::http_builder());
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let content = content.clone();
         let sink = sink.clone();
         let builder = builder.clone();
         tokio::spawn(async move {
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
             let service = service_fn(move |req| {
                 let content = content.clone();
                 let sink = sink.clone();
@@ -190,22 +194,30 @@ pub async fn serve_https(
     sink: SharedSink,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
-    let builder = Arc::new(auto::Builder::new(TokioExecutor::new()));
+    let builder = Arc::new(net::http_builder());
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let acceptor = TlsAcceptor::from(tls.load_full());
         let content = content.clone();
         let sink = sink.clone();
         let builder = builder.clone();
         tokio::spawn(async move {
-            let stream = match acceptor.accept(stream).await {
-                Ok(stream) => stream,
-                Err(error) => {
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
+            let stream =
+                match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                    Ok(Ok(stream)) => stream,
                     // A client aborting at the certificate warning is routine.
-                    debug!(%peer, %error, "block-page TLS handshake failed");
-                    return;
-                }
-            };
+                    Ok(Err(error)) => {
+                        debug!(%peer, %error, "block-page TLS handshake failed");
+                        return;
+                    }
+                    Err(_) => {
+                        debug!(%peer, "block-page TLS handshake timed out");
+                        return;
+                    }
+                };
             let service = service_fn(move |req| {
                 let content = content.clone();
                 let sink = sink.clone();
