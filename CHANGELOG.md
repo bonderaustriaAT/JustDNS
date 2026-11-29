@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.49.3] - 2026-11-29
+
+- Changed: **Feature guide (Ctrl+K) as a compact command list.** Wider palette, one line per hit (icon, name,
+  short description), grouped by area, selected row highlighted, key hints at the bottom. Fixes the search
+  field and list sticking out of the dialog and the bright scrollbar; on phones nothing overflows anymore.
+
 ## [0.49.2] - 2026-11-28
 
 - Changed: **Update check runs on its own now.** The background check that looks for a newer release used
