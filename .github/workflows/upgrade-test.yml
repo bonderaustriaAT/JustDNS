@@ -1,13 +1,21 @@
 # Upgrade + rollback test with the published images.
 # Old image seeds data on named volumes, new image must keep it (auth, rewrite,
 # device, nodeId), then the old image runs again on the same volumes.
-# Runs after a successful tag build of the image workflow, or manually.
+# Called by the image workflow after every successful tag build, or manually.
 name: Upgrade test
 
 on:
-  workflow_run:
-    workflows: ["Image (ghcr.io + Docker Hub mirror)"]
-    types: [completed]
+  workflow_call:
+    inputs:
+      from:
+        description: "Old tag (empty: previous stable tag below 'to')"
+        type: string
+        required: false
+        default: ""
+      to:
+        description: "New tag, e.g. v0.50.0"
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       from:
@@ -22,20 +30,14 @@ permissions:
   contents: read
   packages: read
 
-concurrency:
-  group: upgrade-test-${{ github.event.inputs.to || github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
-
 env:
   IMAGE: ghcr.io/bonderaustriaat/justdns
 
 jobs:
   upgrade:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
+    concurrency:
+      group: upgrade-test-${{ inputs.to }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -47,8 +49,8 @@ jobs:
       - name: Resolve tags
         id: tags
         env:
-          IN_FROM: ${{ github.event.inputs.from }}
-          IN_TO: ${{ github.event.inputs.to || github.event.workflow_run.head_branch }}
+          IN_FROM: ${{ inputs.from }}
+          IN_TO: ${{ inputs.to }}
         run: |
           chmod +x scripts/upgrade-test.sh
           to="$IN_TO"

@@ -183,3 +183,15 @@ jobs:
           push: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
           cache-from: type=gha,scope=harvester
           cache-to: type=gha,mode=max,scope=harvester
+
+  # Upgrade + rollback test against the images just pushed (previous stable tag
+  # -> this tag, then back). Called directly so it runs on every release tag.
+  upgrade-test:
+    needs: image
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/upgrade-test.yml
+    with:
+      to: ${{ github.ref_name }}
