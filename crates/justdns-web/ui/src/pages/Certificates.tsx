@@ -9,6 +9,7 @@ import { WriteGuard } from "../components/WriteGuard";
 import { ApiError, api, type CertListItem } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
+import { saveBlob } from "../lib/saveBlob";
 import styles from "./Certificates.module.css";
 
 /** Certificates within this many days of expiry get a "soon" badge, so an
@@ -264,14 +265,7 @@ export function Certificates() {
   async function downloadCa(cert: CertListItem) {
     try {
       const blob = await api.downloadCertCa(cert.id);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `${cert.name || cert.id}-ca.pem`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, `${cert.name || cert.id}-ca.pem`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t("certs.saveError"));
     }

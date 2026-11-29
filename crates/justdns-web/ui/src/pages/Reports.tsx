@@ -16,6 +16,7 @@ import {
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
+import { saveBlob } from "../lib/saveBlob";
 import { useSettings } from "../state/settings";
 import styles from "./Reports.module.css";
 
@@ -26,17 +27,6 @@ function hourLabel(h: number): string {
   return `${String(h).padStart(2, "0")}:00`;
 }
 
-/** Trigger a browser download for a report file the API handed back as a Blob. */
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
 
 /** Scheduled reports (administrators only): choose the daily/weekly cadence,
  *  generate one on demand, and view or download the stored summaries. Numbers
