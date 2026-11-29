@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, type ClusterNodePhase, type ClusterUpdatePhase, type ClusterUpdateState, type UpdateInfo } from "./api";
 import { downloadRestore } from "./downloadRestore";
+import { reloadToNewVersion } from "./swUpdate";
 import { useI18n } from "./i18n";
 import type { MessageKey } from "./messages";
 
@@ -30,6 +31,8 @@ export const CLUSTER_NODE_PHASE_KEY: Record<ClusterNodePhase, MessageKey> = {
 
 /** How often to poll the cluster-update status while a run is active. */
 const POLL_MS = 3_000;
+/** Pause between "done" and the reload into the new version. */
+const RELOAD_DELAY_MS = 2_500;
 
 /** The shared cluster-update flow: the live run state, a backup password typed
  *  twice (so a typo in a non-recoverable password is caught), a background
@@ -108,6 +111,20 @@ export function useClusterUpdate(enabled = true): ClusterUpdate {
   }, [enabled]);
 
   const running = state?.phase === "running" || state?.phase === "updatingPrimary";
+
+  // A run seen in this tab finished: load the new UI. An old "done" from the
+  // first fetch does not trigger it.
+  const sawRunning = useRef(false);
+  const finished = state?.phase === "done";
+  useEffect(() => {
+    if (running) sawRunning.current = true;
+    if (!finished || !sawRunning.current) return;
+    const timer = window.setTimeout(() => {
+      sawRunning.current = false;
+      void reloadToNewVersion();
+    }, RELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [running, finished]);
 
   // Poll only while a run is active, so an idle, done or aborted panel does not
   // keep hitting the server. Starting a run flips `running`, which restarts this.

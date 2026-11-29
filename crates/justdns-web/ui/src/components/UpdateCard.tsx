@@ -11,12 +11,15 @@ import {
 import { useI18n } from "../lib/i18n";
 import { useClusterUpdate } from "../lib/useClusterUpdate";
 import { downloadRestore } from "../lib/downloadRestore";
+import { reloadToNewVersion } from "../lib/swUpdate";
 import { ClusterUpdateProgress } from "./ClusterUpdateProgress";
 import { ConfirmDialog } from "./ConfirmDialog";
 import styles from "./UpdateCard.module.css";
 
 /** How often to poll progress while an update runs. */
 const POLL_MS = 2_000;
+/** Pause between "done" and the reload into the new version. */
+const RELOAD_DELAY_MS = 2_500;
 
 type Flow =
   | { kind: "idle" }
@@ -179,6 +182,15 @@ export function UpdateCard() {
       clearInterval(timer);
     };
   }, [running]);
+
+  // Update done: load the new UI (SW update + reload), after the success line
+  // had a moment on screen.
+  const done = flow.kind === "done";
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => void reloadToNewVersion(), RELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [done]);
 
   const openDialog = useCallback(() => {
     setDownloaded(false);
