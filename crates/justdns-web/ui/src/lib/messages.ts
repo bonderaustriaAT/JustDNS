@@ -1448,7 +1448,7 @@ const de = {
   "nav.ha": "Hochverfügbarkeit",
   "ha.title": "Hochverfügbarkeit",
   "ha.lead":
-    "Betreibe bis zu vier JustDNS-Knoten, die synchron bleiben. Alle Knoten sind gleichwertig und beschreibbar: eine Änderung auf einem Knoten erscheint nach kurzer Zeit auf allen anderen. Richte jeden Knoten getrennt ein, aktiviere die Hochverfügbarkeit mit demselben Schlüssel und verbinde einen neuen Knoten mit einem beliebigen bestehenden — den Rest vermascht JustDNS selbst.",
+    "Betreibe bis zu vier JustDNS-Knoten, die synchron bleiben. Verwaltet wird auf der Hauptnode: Änderungen dort erscheinen nach kurzer Zeit auf allen anderen, die übrigen Knoten sind nur lesbar (diese Seite bleibt auf ihnen bedienbar). Ohne festgelegte Hauptnode ist jeder Knoten beschreibbar. Richte jeden Knoten getrennt ein, aktiviere die Hochverfügbarkeit mit demselben Schlüssel und verbinde einen neuen Knoten mit einem beliebigen bestehenden, den Rest vermascht JustDNS selbst.",
   "ha.loadFailed": "Der HA-Status konnte nicht geladen werden.",
 
   "reports.title": "Berichte",
@@ -3216,7 +3216,7 @@ const en: Catalog = {
   "nav.ha": "High availability",
   "ha.title": "High availability",
   "ha.lead":
-    "Run up to four JustDNS nodes that stay in sync. All nodes are equal and writable: a change on one node appears on all the others a short while later. Set up each node separately, turn high availability on with the same key, and connect a new node to any existing one — JustDNS meshes the rest itself.",
+    "Run up to four JustDNS nodes that stay in sync. You manage the cluster on the main node: changes there appear on all the others a short while later, and the other nodes are read-only (this page stays usable on them). Without a designated main node, every node is writable. Set up each node separately, turn high availability on with the same key, and connect a new node to any existing one; JustDNS meshes the rest itself.",
   "ha.loadFailed": "The HA status could not be loaded.",
 
   "reports.title": "Reports",

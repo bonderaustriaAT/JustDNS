@@ -8,10 +8,17 @@ Hochverfügbarkeit betreibst du **bis zu vier JustDNS-Knoten**, die synchron ble
 so kann jeder für sich antworten, und du kannst einen abschalten, ohne dass das Netz
 es merkt.
 
-Alle Knoten sind **gleichwertig**: Jeder ist beschreibbar, und eine Änderung auf
-einem fließt zu allen anderen. Es gibt keinen festen Primary. JustDNS hält die
-Konfigurationen synchron und zeigt dir den Zustand jedes Knotens; es schwenkt den
-Verkehr aber **nicht** selbst um (siehe
+Ein Cluster läuft im Normalfall mit einer **Hauptnode**. Du legst sie einmal auf der
+Seite Hochverfügbarkeit fest (**Zur Hauptnode machen**) und verwaltest ab dann alles
+dort: Jede Änderung auf der Hauptnode fließt zu allen anderen. Die übrigen Knoten sind
+**nur-lesende Follower**. Sie beantworten DNS, öffnen ihr Dashboard und bleiben
+synchron, weisen aber Änderungen ab; nur ihre Seite Hochverfügbarkeit bleibt bedienbar,
+damit du den Cluster reparieren oder von einem Follower aus übernehmen kannst. Solange
+keine Hauptnode festgelegt ist, ist jeder Knoten beschreibbar und Änderungen werden in
+beide Richtungen zusammengeführt (siehe
+[Den ganzen Cluster von einer Node aus verwalten](#den-ganzen-cluster-von-einer-node-aus-verwalten)).
+JustDNS hält die Konfigurationen synchron und zeigt dir den Zustand jedes Knotens; es
+schwenkt den Verkehr aber **nicht** selbst um (siehe
 [Warum es kein automatisches Failover gibt](#warum-es-kein-automatisches-failover-gibt)).
 
 Die Knoten bilden ein **vollständiges Mesh**: Jeder gleicht direkt mit jedem anderen
@@ -27,11 +34,16 @@ verbindest.
 
 Alles, was du im Dashboard einstellst:
 
-- **Einstellungen** — alle Servereinstellungen (Resolver, DNSSEC, Tempo-Profil …).
+- **Einstellungen** — alle Servereinstellungen (Resolver, DNSSEC, Tempo-Profil, das
+  Ziel des automatischen Backups …).
 - **Listen** — deine Allow- und Block-Einträge und deine Feed-Abos.
 - **Rewrites** — DNS-Rewrites und die Adressobjekte, auf die sie verweisen.
 - **Geräte und Gruppen** — benannte Clients, ihre Gruppen und die Richtlinien je Ebene.
 - **Zeitpläne** — die wiederkehrenden Zeitfenster.
+- **Freigabe-Anfragen**: Anfragen, die auf der Block-Seite irgendeines Knotens
+  gestellt werden, damit die Hauptnode die Warteschlange aller Knoten sieht. Eine auf
+  einem Follower gestellte Anfrage erreicht die Hauptnode, und Freigeben oder Verwerfen
+  dort räumt sie überall ab.
 - **Zertifikate** — der ganze [Zertifikatsspeicher](certificates.de.md),
   **inklusive der privaten Schlüssel**, sodass ein Zertifikat, das du auf einem Knoten
   anlegst, hochlädst oder erneuerst, auf allen vorhanden ist (sein Schlüssel reist nur
@@ -39,13 +51,18 @@ Alles, was du im Dashboard einstellst:
   Zertifikatsauswahl der Block-Seite wird mitgeteilt; die DoT/DoH-Auswahl bleibt
   knotenlokal, weil jeder Knoten seinen eigenen Hostnamen bedient.
 - **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor
-  (TOTP-Secret und Wiederherstellungscodes). So gelten dieselben Logins — inklusive
-  erzwungener MFA — auf jedem Knoten. Bestätigte MFA gilt als „klebrig": Hat ein
-  Knoten sie für ein Konto, behält der Abgleich sie und trägt sie auf die anderen
-  Knoten — eine versehentlich ältere Kopie kann die Zwei-Faktor-Anmeldung also nie
-  still abschalten. Der Kompromiss ist bewusst: **Um MFA von einem Konto zu
-  entfernen, lösche sie auf jedem Knoten**, sonst spielt ein Knoten, der sie noch
-  hat, sie beim nächsten Abgleich wieder ein.
+  (TOTP-Secret und Wiederherstellungscodes). So gelten dieselben Logins, inklusive
+  erzwungener MFA, auf jedem Knoten. Mit einer Hauptnode folgen die Konten der
+  Hauptnode: Passwort oder MFA änderst du dort (ein Follower weist Kontoänderungen ab,
+  weil der nächste Abgleich sie wieder zurücksetzen würde). Anmelden auf einem Follower
+  funktioniert wie gewohnt, und ein auf einem Follower verbrauchter
+  Wiederherstellungscode bleibt auf jedem Knoten verbraucht. Ohne Hauptnode gilt
+  bestätigte MFA als „klebrig": Hat ein Knoten sie für ein Konto, behält der Abgleich
+  sie und trägt sie auf die anderen Knoten, eine versehentlich ältere Kopie kann die
+  Zwei-Faktor-Anmeldung also nie still abschalten. Der Kompromiss ist bewusst: **In
+  einem Cluster ohne Hauptnode musst du MFA auf jedem Knoten löschen, um sie von einem
+  Konto zu entfernen**, sonst spielt ein Knoten, der sie noch hat, sie beim nächsten
+  Abgleich wieder ein.
 
 - **Protokoll / Statistik-Historie** — jeder Knoten zieht auch die
   **Protokolleinträge der anderen Knoten**, sodass der *Protokoll*-Explorer auf jedem
@@ -80,12 +97,12 @@ Dann auf **jedem** Knoten:
 
 1. **Öffne *Hochverfügbarkeit*** in der Seitenleiste (nur für Admins).
 2. **Schalte die Hochverfügbarkeit ein** (Schritt 1 des Assistenten).
-3. **Setze den gemeinsamen Schlüssel** (Schritt 2) — ein langes, zufälliges Geheimnis.
-   Er muss auf **jedem Knoten exakt gleich** sein; damit weisen sie sich gegenseitig
-   aus. Alternativ pinnst du ihn über eine Umgebungsvariable (siehe unten). Wie auch
-   immer du ihn setzt: Ein Knoten bewahrt ihn **im Ruhezustand verschlüsselt** auf,
-   zusammen mit seinen übrigen Geheimnissen (siehe
-   [Verschlüsselung im Ruhezustand](secrets-at-rest.de.md)).
+3. **Setze den gemeinsamen Schlüssel** (Schritt 2): ein langes, zufälliges Geheimnis
+   (mindestens 16 Zeichen). Er muss auf **jedem Knoten exakt gleich** sein; damit
+   weisen sie sich gegenseitig aus. Alternativ pinnst du ihn über eine
+   Umgebungsvariable (siehe unten). Wie auch immer du ihn setzt: Ein Knoten bewahrt ihn
+   **im Ruhezustand verschlüsselt** auf, zusammen mit seinen übrigen Geheimnissen
+   (siehe [Verschlüsselung im Ruhezustand](secrets-at-rest.de.md)).
 4. **Setze die eigene Adresse dieses Knotens** (Schritt 3) — die Web-Adresse, unter der
    die anderen Knoten ihn erreichen (z. B. `http://192.168.20.5:8080`). Sie ist aus der
    Adresse vorausgefüllt, über die du die Seite aufgerufen hast. Sie wird im Cluster
@@ -102,49 +119,73 @@ selbst in die Cluster-Ansicht.
 
 Sobald ein Knoten vermascht ist, wird die Seite zur **Knotenliste**: dieser Knoten und
 jeder Partner, je mit Ampel, Adresse, Version und Zeitpunkt des letzten Abgleichs, dazu
-Knöpfe für **sofortigen Abgleich** und **Cluster verlassen** sowie ein Entfernen je
-Partner (das × auf seiner Karte).
+die Knöpfe **Jetzt synchronisieren** und **Cluster verlassen** sowie **Knoten
+entfernen** je Partner (das × auf seiner Karte).
+
+Zum Schluss **legst du die Hauptnode fest**: Drücke auf dem Knoten, von dem aus du
+verwalten willst, auf seiner Karte **Zur Hauptnode machen**. Die Festlegung
+synchronisiert sich auf jeden Knoten, und die anderen werden zu nur-lesenden Followern.
 
 ### Einen Knoten entfernen
 
-Einen Partner mit dem **×** entfernen oder selbst den **Cluster verlassen** fragt zuerst
-nach und **benachrichtigt dann die verbleibenden Knoten** — der Knoten verschwindet
+Einen Partner mit dem **×** entfernen oder selbst **Cluster verlassen** fragt zuerst
+nach und **benachrichtigt dann die verbleibenden Knoten**, der Knoten verschwindet also
 mesh-weit auf einmal und bleibt nicht als unerreichbarer Eintrag liegen, den jeder
-Knoten weiter anzusprechen versucht. Das Entfernen bleibt: die Kopie eines anderen
-Knotens kann ihn nicht wieder hereinholen. Einen versehentlich entfernten Knoten holst
-du einfach durch **erneutes Verbinden** zurück (seine Daten auf den anderen Knoten
-bleiben erhalten, der Abgleich konvergiert also günstig). Einen nur **vorübergehend
-offline** stehenden Knoten lässt du stehen — er holt von selbst auf, wenn er
-zurückkommt; entferne ihn erst, wenn er dauerhaft weg ist.
+Knoten weiter anzusprechen versucht. Auch der entfernte Knoten selbst wird direkt
+benachrichtigt und verlässt den Cluster; ist er in dem Moment offline, geht er beim
+nächsten Abgleich, sobald er die Entfernung sieht. Das Entfernen bleibt: Die Kopie
+eines anderen Knotens kann ihn nicht wieder hereinholen, und ein Knoten, der gegangen
+ist, wird nie von selbst zurückgeholt.
+
+Einen versehentlich entfernten Knoten holst du durch **ausdrückliches erneutes
+Beitreten** zurück, von beiden Seiten aus: auf dem entfernten Knoten mit **Beitreten**
+oder indem du seine Adresse auf einem Cluster-Knoten einträgst. Seine Daten auf den
+anderen Knoten bleiben erhalten, der Abgleich konvergiert also günstig. Ein Knoten, der
+gegangen ist, vergisst außerdem seine alte Hauptnode und kann so sauber einem anderen
+Cluster beitreten.
+
+**Wird die Hauptnode entfernt, wird die Festlegung gelöscht**, damit die übrigen Knoten
+nicht nur-lesend zurückbleiben: Sie werden wieder beschreibbar, und du legst mit **Zur
+Hauptnode machen** eine neue Hauptnode fest.
+
+Einen nur **vorübergehend offline** stehenden Knoten lässt du stehen: Er holt von selbst
+auf, wenn er zurückkommt. Entferne ihn erst, wenn er dauerhaft weg ist. Ein Knoten, der
+**länger als 30 Tage** weg war, übernimmt bei seiner Rückkehr einmalig den Stand des
+Clusters, damit zwischenzeitlich gelöschte Einträge nicht zurückkommen.
 
 Für einen **dritten oder vierten** Knoten öffne in der Knotenliste **Weiteren Knoten
 hinzufügen**. Der Assistent führt dich durch und zeigt einen Live-Knotenzähler (z. B.
-*2/4 Knoten*): richte den neuen Knoten ein, schalte HA ein und setze dann — am neuen
-Knoten — denselben **gemeinsamen Schlüssel** (den du hier **anzeigen und kopieren**
-kannst) und trage **eine** Seed-Adresse dieses Clusters ein (der Assistent bietet die
-Adresse dieses Knotens zum Kopieren an). Der neue Knoten vermascht sich dann von selbst
-mit allen, bis zu vier Knoten insgesamt; ab vier meldet der Assistent, dass der Cluster
+*2/4 Knoten*): Richte den neuen Knoten ein, schalte HA ein und setze dann am neuen
+Knoten denselben **gemeinsamen Schlüssel** (**Schlüssel anzeigen** zeigt ihn hier zum
+Kopieren, sobald du dein aktuelles Passwort und, falls aktiv, deinen MFA-Code eingibst)
+und trage **eine** Seed-Adresse dieses Clusters ein (der Assistent bietet die Adresse
+dieses Knotens zum Kopieren an). Der neue Knoten vermascht sich dann von selbst mit
+allen, bis zu vier Knoten insgesamt; ab vier meldet der Assistent, dass der Cluster
 voll ist.
 
 ### Wer beim Beitritt gewinnt
 
 Jeder Knoten wurde getrennt eingerichtet, hat also schon eigene Einstellungen, einen
-eigenen Admin, vielleicht überlappende Listeneinträge. Wenn ein Knoten dem Cluster
-**beitritt**, triffst du für ihn **eine Wahl**: *der Cluster gewinnt* (Standard —
-dieser Knoten übernimmt dessen Konfiguration) oder *dieser Knoten gewinnt* (seine
-Konfiguration setzt sich durch). Diese Wahl entscheidet **jeden echten Konflikt** auf
-einmal — dieselbe Einstellung, denselben Listeneintrag, dieselbe Gruppe, denselben
-Gerätenamen, Benutzer und so weiter.
+eigenen Admin, vielleicht überlappende Listeneinträge.
 
-Was nur auf **einer** Seite existiert, bleibt immer erhalten — ein Beitritt ist eine
-Vereinigung, nie eine Löschung. Nach dem Beitritt konvergieren die Knoten, und ab dann
-gilt die normale Regel: **Die jeweils neuere Änderung gewinnt.** (Genau darum
-überträgt sich eine auf einem Knoten neu eingerichtete MFA auf alle — eine frische
-Einrichtung ist schlicht die neueste Änderung.)
+**Hat der Cluster eine Hauptnode**, übernimmt der beitretende Knoten immer deren
+Konfiguration und Konten, unabhängig von der Wahl im Beitritts-Schritt (der Schritt
+weist darauf hin). Was nur auf dem beitretenden Knoten existiert, bleibt nicht
+erhalten; übertrage es vorher auf die Hauptnode, wenn du es brauchst.
+
+**Hat der Cluster keine Hauptnode**, triffst du beim Beitritt **eine Wahl**: *der
+Cluster* (Standard: dieser Knoten übernimmt dessen Konfiguration) oder *diese Instanz*
+(die Konfiguration dieses Knotens setzt sich durch). Diese Wahl entscheidet **jeden
+echten Konflikt** auf einmal: dieselbe Einstellung, denselben Listeneintrag, dieselbe
+Gruppe, denselben Gerätenamen, Benutzer und so weiter. Was nur auf **einer** Seite
+existiert, bleibt immer erhalten, ein Beitritt ist eine Vereinigung, nie eine Löschung.
+Nach dem Beitritt konvergieren die Knoten, und ab dann gilt die normale Regel: **Die
+jeweils neuere Änderung gewinnt.** (Genau darum überträgt sich eine auf einem Knoten neu
+eingerichtete MFA auf alle: Eine frische Einrichtung ist schlicht die neueste Änderung.)
 
 ### Den Schlüssel per Umgebungsvariable pinnen
 
-Statt den Schlüssel im Assistenten einzutippen, kannst du ihn auf beiden Knoten setzen:
+Statt den Schlüssel im Assistenten einzutippen, kannst du ihn auf jedem Knoten setzen:
 
 ```
 JUSTDNS_SYNC_KEY=<eine lange, zufällige Zeichenkette>
@@ -175,56 +216,70 @@ und verändern (und damit auch MFA aushebeln). Darum:
   verlangt das). Ein kurzer oder erratbarer Schlüssel gibt die Credential-Datenbank preis.
 - **TLS ist jetzt optionale Härtung, keine Pflicht.** Die Nutzlast ist ohnehin
   verschlüsselt; eine HTTPS-Adresse des Partners legt nur eine zweite Schicht darüber.
-- **Bei Verdacht auf einen kompromittierten Schlüssel:** den Schlüssel auf beiden
-  Knoten wechseln **und** alle Passwörter neu setzen — der alte Schlüssel konnte die
-  Hashes bereits kopiert haben.
+- **Den Schlüssel anzuzeigen verlangt dein Passwort.** **Schlüssel anzeigen** fragt nach
+  dem aktuellen Passwort (und bei aktiver MFA nach dem MFA-Code), eine gestohlene Sitzung
+  allein kann ihn also nicht lesen.
+- **Bei Verdacht auf einen kompromittierten Schlüssel:** den Schlüssel auf jedem Knoten
+  wechseln **und** alle Passwörter neu setzen, denn der alte Schlüssel konnte die Hashes
+  bereits kopiert haben.
 
-> **Beim Update beide Knoten aktualisieren.** Die Peer-Verschlüsselung ist ein
-> abgestimmter Schnitt: Ein Knoten dieser Version kann die versiegelten Nutzlasten eines
-> alten Knotens nicht öffnen und umgekehrt. Läuft ein Knoten noch auf einer älteren
-> Version, pausiert der Sync, bis beide aktualisiert sind — die Auflösung läuft die ganze
-> Zeit weiter, nur der Abgleich wartet.
+> **Gemischte Versionen während eines Updates.** Knoten auf verschiedenen Versionen
+> gleichen weiter ab: Ein älterer Knoten behält Daten, die er von einem neueren nicht
+> lesen kann, und reicht sie unverändert weiter, statt sie zu löschen. Aktualisiere die
+> Follower vor der Hauptnode (**Ganzen Cluster aktualisieren** erledigt das für dich).
+> Versionen von vor dem verschlüsselten Peer-Abgleich können mit aktuellen gar nicht
+> sprechen; dort pausiert der Abgleich, bis jeder Knoten aktualisiert ist, die Auflösung
+> läuft die ganze Zeit weiter.
 
 ## Den ganzen Cluster von einer Node aus verwalten
 
-Standardmäßig sind alle Knoten gleichwertig und beschreibbar, und eine Änderung auf einem
-beliebigen Knoten synchronisiert zu den anderen. Willst du lieber an einem Ort verwalten,
-wähle auf der HA-Seite eine **Hauptnode** (den Primary). Ab dann gilt:
+Die **Hauptnode** (der Primary) ist der normale Weg, einen Cluster zu betreiben. Du
+legst sie auf der Seite Hochverfügbarkeit mit **Zur Hauptnode machen** auf der Karte
+dieses Knotens fest. Ab dann gilt:
 
-- **Die Hauptnode ist der Ort zum Verwalten.** Alles, was du dort änderst, synchronisiert
-  wie bisher nach außen.
+- **Die Hauptnode ist der Ort zum Verwalten.** Alles, was du dort änderst,
+  synchronisiert auf jeden Knoten.
 - **Jede andere Node ist eine nur-lesende Follower-Node.** Ihr Dashboard öffnet sich
-  weiterhin – zum Einloggen und Nachsehen beim Debuggen – zeigt aber einen Hinweis mit der
-  Adresse der Hauptnode und weist Änderungen ab. (Die HA-Seite selbst bleibt auf einer
-  Follower-Node bedienbar, damit du den Cluster reparieren oder die Rolle übernehmen
-  kannst.)
-- **Die Einstellungen der Hauptnode gewinnen immer.** Weil Follower nie selbst Änderungen
-  erzeugen, gibt es nichts zu streiten – der Cluster konvergiert auf den Stand der
-  Hauptnode.
+  weiterhin, zum Einloggen und Nachsehen beim Debuggen, zeigt aber einen Hinweis mit der
+  Adresse der Hauptnode und weist Änderungen ab, auch Kontoänderungen. (Die Seite
+  Hochverfügbarkeit selbst bleibt auf einer Follower-Node bedienbar, damit du den Cluster
+  reparieren oder die Rolle übernehmen kannst.)
+- **Die Konfiguration der Hauptnode gewinnt immer.** Follower spiegeln die Konfiguration
+  der Hauptnode als Ganzes, ein veralteter Knoten kann also nie eine Einstellung
+  clusterweit abschalten.
+
+Ohne festgelegte Hauptnode ist jeder Knoten beschreibbar, und eine Änderung auf einem
+beliebigen Knoten synchronisiert per Last-Writer-Wins zu den anderen (der Legacy-Modus).
+In diesen Modus fällt ein Cluster auch zurück, wenn die Hauptnode entfernt wird, weil das
+Entfernen die Festlegung löscht.
 
 Jeder Knoten hat zudem ein paar Einstellungen, die *nie* synchronisieren, weil sie pro
 Knoten verschieden sein müssen: Anzeigename, DoT/DoH-Hostname, welches gespeicherte
 Zertifikat er zeigt und seine Block-Page-Adresse (jeder Knoten zeigt blockierte Namen auf
-sich selbst). Von der HA-Seite der Hauptnode aus setzt du diese jetzt auf **jeder** Node –
-öffne die Karte der Node, bearbeite **Node-Einstellungen** und speichere. Ebenso löst du
-dort ein **Ein-Klick-Update** auf jeder Node aus (sie sichert sich zuerst, verschlüsselt mit
-dem eingegebenen Passwort), sodass du dich nie auf den anderen Knoten einloggen musst.
+sich selbst). Von der Seite Hochverfügbarkeit der Hauptnode aus setzt du diese auf
+**jeder** Node: Öffne die Karte der Node, bearbeite **Node-Einstellungen** und speichere.
+Ebenso löst du dort mit **Node updaten** ein Ein-Klick-Update auf jeder Node aus (sie
+sichert sich zuerst, verschlüsselt mit dem eingegebenen Passwort), sodass du dich nie auf
+den anderen Knoten einloggen musst.
 
 Du kannst von der Hauptnode aus auch den **ganzen Cluster auf einmal** aktualisieren. Auf
-ihrer HA-Seite aktualisiert **Ganzen Cluster aktualisieren** jede Node in sicherer
-Reihenfolge: jeden Follower einzeln, die Hauptnode **zuletzt**. Zur nächsten Node geht es
-erst, wenn die eben aktualisierte wieder läuft und die **neue Version** ausliefert (so ist
-nie mehr als eine Node gleichzeitig unten), und die Hauptnode selbst kommt erst dran, wenn
-alle Follower gesund sind. Jede Node nimmt **dieselbe** Version, sichert sich zuerst
-(verschlüsselt mit dem einen Passwort, das du eingibst), und du musst dich auf keiner Node
-einloggen. Kommt eine Node nicht rechtzeitig zurück, **stoppt der Vorgang und die Hauptnode
-bleibt unangetastet** – du stehst also nie mit dem ganzen Cluster mitten im Update da:
-Node in Ordnung bringen und erneut starten.
+ihrer Seite Hochverfügbarkeit aktualisiert **Ganzen Cluster aktualisieren** jede Node in
+sicherer Reihenfolge: jeden Follower einzeln, die Hauptnode **zuletzt**. Zur nächsten Node
+geht es erst, wenn die eben aktualisierte wieder läuft und die **neue Version** ausliefert
+(so ist nie mehr als eine Node gleichzeitig unten), und die Hauptnode selbst kommt erst
+dran, wenn alle Follower gesund sind. Jede Node nimmt **dieselbe** Version, sichert sich
+zuerst (verschlüsselt mit dem einen Passwort, das du eingibst), und du musst dich auf
+keiner Node einloggen. Kommt eine Node nicht rechtzeitig zurück (oder hat ihr Updater sie
+zurückgerollt), **stoppt der Vorgang und die Hauptnode bleibt unangetastet**, du stehst
+also nie mit dem ganzen Cluster mitten im Update da: Node in Ordnung bringen und erneut
+starten.
 
-Ist die Hauptnode einmal weg, öffne die HA-Seite einer überlebenden Node und wähle **Als
-Hauptnode übernehmen**. Diese Node wird zum Primary und ist wieder beschreibbar. Zurück zum
-alten „alle gleich"-Verhalten kommst du, indem du die Hauptnode leerst – ohne festgelegte
-Hauptnode ist jede Node beschreibbar wie zuvor.
+Ist die Hauptnode einmal weg, öffne die Seite Hochverfügbarkeit einer überlebenden Node
+und wähle **Als Hauptnode übernehmen**. Diese Node wird zum Primary und ist wieder
+beschreibbar. Ist die alte Hauptnode dauerhaft weg, entferne sie danach aus dem Cluster.
+Einen Knopf, der die Festlegung löscht, ohne eine neue Hauptnode zu wählen, gibt es
+nicht; das Entfernen der Hauptnode löscht sie, ebenso die API (`POST /api/ha/primary`
+mit leerer `nodeId`).
 
 ## Beide Knoten bei den Clients eintragen
 
@@ -256,15 +311,31 @@ und er ist erprobt.
 
 ## Für die technisch Neugierigen
 
-**Das Modell ist Last-Writer-Wins mit Tombstones.** Jeder Knoten führt ein kleines
-*Ledger* in `/data/ha.json`: Für jede synchronisierte Entität (Schlüssel
+**Mit einer Hauptnode ist die Hauptnode maßgeblich.** Je Zyklus holt ein Follower den
+Snapshot der Hauptnode und spiegelt deren Konfiguration und Ledger als Ganzes; seine
+eigene Kopie oder die eines anderen Followers gewinnt nie, und gleicht er mit einem
+anderen Follower ab, behält er, was er hat. Genau das hindert einen veralteten Knoten
+daran, eine Einstellung (einen Schutzschalter, das Privacy-Modul, die Festlegung der
+Hauptnode selbst) clusterweit zu löschen, nur weil er etwas anderes mit neuerem Stempel
+speichert. Zwei Dinge werden weiterhin von der Follower-Seite zusammengeführt:
+Freigabe-Anfragen von der Block-Seite eines Followers (Last-Writer-Wins in beide
+Richtungen) und auf einem Follower verbrauchte Wiederherstellungscodes (ist die Code-Liste
+einer Seite eine echte Teilmenge der anderen, gewinnt die kleinere). Danach stellt jeder
+Knoten seine eigenen Identitätsfelder wieder her, das Spiegeln benennt also nie einen
+Knoten um und zeigt seine Zertifikate nie woanders hin.
+
+**Ohne Hauptnode ist das Modell Last-Writer-Wins mit Tombstones.** Jeder Knoten führt ein
+kleines *Ledger* in `/data/ha.json`: Für jede synchronisierte Entität (Schlüssel
 `"<Sammlung>/<ID>"`) vermerkt er einen Inhalts-Hash, den Zeitpunkt, zu dem ihr
 aktueller Zustand gesetzt wurde, und welcher Knoten ihn gesetzt hat. Je Zyklus holt
 ein Knoten das Ledger und die Sammlungen des Partners; pro Schlüssel gewinnt das
 spätere `(Zeitstempel, Knoten-ID)`. Eine Löschung hinterlässt einen **Tombstone** —
 eine datierte Markierung, dass die Entität weg ist —, damit „auf A gelöscht" gegen
 „auf B noch vorhanden" gewinnt, statt dass B sie in der nächsten Runde neu anlegt.
-Tombstones werden nach 30 Tagen entfernt.
+Tombstones werden nach 30 Tagen entfernt. Ein Knoten, der nach mehr als diesen 30 Tagen
+zurückkommt, stempelt sein ganzes Ledger einmalig auf den ältesten Zeitpunkt um, sodass
+beim ersten Merge jeder Konflikt an den Cluster geht und Löschungen, die er nie gesehen
+hat, nicht rückgängig gemacht werden.
 
 **Es konvergiert, weil der Merge symmetrisch und kommutativ ist.** Jeder Knoten zieht
 und mergt jedes Intervall dasselbe gegen jeden seiner Partner, und der Merge ist eine
@@ -288,29 +359,39 @@ einen Knoten entfernen — oder ein Knoten, der geht — markiert seinen Roster-
 entfernt, auf diesen Moment gestempelt, und diese Markierung gewinnt und gossippt
 genauso, sodass eine lebende Kopie auf einem anderen Knoten ihn nicht wiederbeleben kann
 und das Auto-Mesh die Verbindung einstellt. Der entfernende (oder gehende) Knoten meldet
-den Weggang zusätzlich direkt bei den verbleibenden Partnern (`/api/ha/depart`), damit
-er sofort wirkt statt erst beim nächsten Zug; ein in dem Moment nicht erreichbarer
-Partner erfährt es später über den Tombstone. Für seine **eigene** Lebendigkeit ist ein
-Knoten maßgeblich, sodass ein wirklich wiederkehrender Knoten sich neu ankündigt und
-einen alten Tombstone überschreibt.
+den Weggang zusätzlich direkt bei den verbleibenden Partnern und beim entfernten Knoten
+selbst (`/api/ha/depart`), damit er sofort wirkt statt erst beim nächsten Zug; ein in
+dem Moment nicht erreichbarer Partner erfährt es später über den Tombstone. Ein Knoten,
+der gegangen ist oder entfernt wurde, gilt als *abgelöst*: Er verwirft Partner und
+Roster, stoppt das Auto-Mesh und vergisst seine alte Hauptnode. Nur ein ausdrücklicher
+Beitritt stempelt seinen eigenen Roster-Eintrag neu, was den alten Tombstone schlägt und
+den abgelösten Zustand beendet; das Auto-Mesh tut das nie, ein entfernter Knoten wird
+also nie per Gossip zurückgeholt. Unlesbarer Zustand wird nie überschrieben: Eine
+beschädigte `ha.json` wird als `ha.json.bad-<Zeit>` beiseitegelegt und die
+Hochverfügbarkeit startet ausgeschaltet.
 
 **Ein Beitritt ist nur ein einmaliger Zeitstempel-Schub.** Die Wahl „der Cluster /
-dieser Knoten" ist kein eigener Modus: Das gesamte Ledger des beitretenden Knotens wird
+diese Instanz" ist kein eigener Modus: Das gesamte Ledger des beitretenden Knotens wird
 einmalig gestempelt — weit zurück, um den Cluster zu übernehmen, oder auf jetzt, um zu
 gewinnen —, sodass das normale Last-Writer-Wins danach jeden echten Konflikt
 entscheidet, während Einträge, die es nur auf einem Knoten gibt, keinen Gegner haben
 und einfach erhalten bleiben. Automatisch entdeckte Partner stempeln nie um; der Seed
-hat das bereits entschieden.
+hat das bereits entschieden. Ein alleinstehender Knoten, der mit *der Cluster* beitritt,
+verwirft zuerst eine Hauptnode-Festlegung aus einem früheren Cluster, damit der Cluster,
+dem er beitritt, entscheidet, wer die Hauptnode ist. Sobald der beitretende Knoten die
+Hauptnode des Clusters kennt, gilt das maßgebliche Spiegeln von oben, und die Wahl spielt
+keine Rolle mehr.
 
 **MFA wird so zusammengeführt, dass ein Abgleich sie nicht abschalten kann.** Ein
 Benutzerdatensatz wird als Ganzes per Last-Writer-Wins aufgelöst — das konnte, als die
 Knoten erstmals Benutzer synchronisierten, einen Knoten, dessen Kopie einen späteren
-Zeitstempel *ohne* zweiten Faktor trug, allen die MFA nehmen lassen. Darum wird MFA
-eigens zusammengeführt: Hat eine der Seiten einen *bestätigten* Faktor für ein Konto,
-behält ihn der zusammengeführte Datensatz. Die Auswahl ist deterministisch und
-symmetrisch, sodass die Knoten auf „MFA aktiv" konvergieren statt zu flattern. Der
-bewusste, sichere Preis: MFA entfernen propagiert nicht mehr — lösche sie auf jedem
-Knoten.
+Zeitstempel *ohne* zweiten Faktor trug, allen die MFA nehmen lassen. Darum wird MFA in
+einem Cluster ohne Hauptnode eigens zusammengeführt: Hat eine der Seiten einen
+*bestätigten* Faktor für ein Konto, behält ihn der zusammengeführte Datensatz. Die
+Auswahl ist deterministisch und symmetrisch, sodass die Knoten auf „MFA aktiv"
+konvergieren statt zu flattern. Der bewusste, sichere Preis: MFA entfernen propagiert
+dort nicht, lösche sie auf jedem Knoten. Mit einer Hauptnode werden Konten von der
+Hauptnode gespiegelt, MFA auf der Hauptnode zu entfernen propagiert also.
 
 **Das Protokoll synchronisiert sich als append-only Vereinigung.** Ein Query-Event
 wird nie geändert oder gelöscht, es gibt also keinen Konflikt zu lösen: jeder Knoten
@@ -332,6 +413,12 @@ kanonische JSON-Form jeder Entität, nicht Rusts `DefaultHasher` (dessen Ausgabe
 zwischen Builds ändern kann und nie gespeichert werden darf). Nur so kann ein Knoten
 über Neustarts und Versionen hinweg „unverändert" von „bearbeitet" unterscheiden.
 
+**Rollende Updates reichen Unbekanntes durch.** Ein Knoten, der Einträge erhält, die er
+nicht lesen kann (eine Sammlung oder einen Listentyp aus einer neueren Version), legt sie
+beiseite und gibt sie in seinen eigenen Snapshots unverändert weiter, statt sie zu
+löschen, ein Cluster mitten im Update verliert also keine Daten, die die neueren Knoten
+geschrieben haben.
+
 **Die Knoten-Endpunkte authentifizieren und verschlüsseln mit dem gemeinsamen
 Schlüssel, nicht mit einem Login.** Ein Knoten hält keine Dashboard-Sitzung. Aus dem
 gemeinsamen Schlüssel leiten beide Seiten per HKDF-SHA256 denselben AEAD-Schlüssel ab.
@@ -341,26 +428,33 @@ zugleich der Authentizitätsbeweis — der Schlüssel reist nie als Token, und e
 außerhalb eines 60-Sekunden-Fensters wird abgewiesen, was Replays begrenzt. Die
 Antworten von `/api/ha/hello`, `/api/ha/snapshot` und `/api/ha/queries` sind ebenso
 versiegelt, sodass die Nutzlast — Zertifikatsschlüssel, Passwort-Hashes, MFA-Secrets —
-nie im Klartext über die Leitung geht. Die Endpunkte antworten mit **404**, bis die
-Hochverfügbarkeit aktiv *und* ein Schlüssel gesetzt ist — auf einer Instanz, die die
-Funktion nicht nutzt, existiert die Sync-Fläche also gar nicht. Eine bestehende Paarung
-wird bewusst **nicht** verlangt (der Schlüssel ist die Absicherung), sonst könnten sich
-zwei frische Knoten nie zum ersten Mal verbinden. Die Verwaltungs-Endpunkte (aktivieren,
-Schlüssel setzen, verbinden, jetzt abgleichen) liegen hinter dem normalen Admin-Login.
+nie im Klartext über die Leitung geht. Versuche mit falschem Schlüssel werden gebremst,
+der Schlüssel lässt sich also nicht in Leitungsgeschwindigkeit erraten. Die Endpunkte
+antworten mit **404**, bis die Hochverfügbarkeit aktiv *und* ein Schlüssel gesetzt ist —
+auf einer Instanz, die die Funktion nicht nutzt, existiert die Sync-Fläche also gar
+nicht. Eine bestehende Paarung wird bewusst **nicht** verlangt (der Schlüssel ist die
+Absicherung), sonst könnten sich zwei frische Knoten nie zum ersten Mal verbinden. Die
+Verwaltungs-Endpunkte (aktivieren, Schlüssel setzen, Schlüssel anzeigen, verbinden,
+jetzt abgleichen, Hauptnode festlegen) liegen hinter dem normalen Admin-Login.
 
 **Die Hauptnode wird an zwei Stellen durchgesetzt.** Die Knoten-ID des gewählten Primary
-reist in den synchronisierten Einstellungen mit (`cluster.primaryNodeId`), sodass alle
-Knoten übereinstimmen, wer es ist. Auf einer Follower-Node weist der Auth-Guard jeden
-Schreibzugriff (jedes Nicht-GET) mit einem 403 ab, das die Adresse der Hauptnode nennt –
-außer der Fläche für das eigene Konto und `/api/ha`, damit du deinen eigenen Login
-verwalten und den Cluster von einer Follower-Node aus reparieren oder übernehmen kannst.
-Das Dashboard spiegelt dieselbe Regel, indem es seine Bearbeiten-Elemente abschaltet – du
-siehst also eine Nur-Lese-Ansicht statt Knöpfen, die fehlschlagen würden. Weil eine
-Follower-Node nie schreibt, konvergiert Last-Writer-Wins ohnehin auf die Werte der
-Hauptnode; das Gate macht „an einem Ort verwaltet" nur explizit und sichtbar. Eine
-**unbekannte** Knoten-ID als Hauptnode wird abgelehnt, damit der Cluster nie auf einen
-nicht existierenden Primary festgenagelt werden kann (was *jede* Node nur-lesend machen
-würde).
+reist in der synchronisierten Konfiguration (`cluster.primaryNodeId`) als eigener Eintrag
+mit eigenem Stempel (`primarySetAtMs`), der sich nur bei einer ausdrücklichen Änderung
+bewegt (Hauptnode festlegen oder übernehmen, oder das Löschen, wenn die Hauptnode
+entfernt wird). Die neueste ausdrückliche Wahl gewinnt auf jedem Knoten, ein unabhängiges
+Speichern von Einstellungen kann sie also weder verschieben noch löschen. Auf einer
+Follower-Node weist der Auth-Guard jeden Schreibzugriff (jede Anfrage außer GET, HEAD und
+OPTIONS) mit einem 403 ab, das die Adresse der Hauptnode nennt. Ausgenommen ist nur die
+Fläche `/api/ha`, damit du den Cluster von einer Follower-Node aus reparieren oder
+übernehmen kannst; Kontoänderungen sind **nicht** ausgenommen, weil der nächste Abgleich
+den Benutzerbestand des Followers von der Hauptnode ersetzen und sie still rückgängig
+machen würde. Das Dashboard spiegelt dieselbe Regel, indem es seine Bearbeiten-Elemente
+abschaltet, du siehst also eine Nur-Lese-Ansicht statt Knöpfen, die fehlschlagen würden.
+Ein Knoten mit ausgeschalteter Hochverfügbarkeit oder ohne Partner ist immer
+beschreibbar, ebenso jeder Knoten, sobald die festgelegte Hauptnode entfernt wurde (ihr
+Roster-Eintrag ist ein Tombstone), ein Cluster kann sich also nie an einer Hauptnode
+aussperren, die es nicht mehr gibt. Aus demselben Grund wird eine **unbekannte**
+Knoten-ID als Hauptnode abgelehnt.
 
 **Die Fern-Verwaltung der Knoten nutzt den versiegelten Peer-Kanal.** Die vier
 Node-eigenen Felder und das Ein-Klick-Update werden von der Hauptnode über denselben
@@ -381,33 +475,38 @@ Zielversion für den ganzen Lauf und je Follower der Reihe nach: löst das Updat
 über den versiegelten Kanal aus (mit der fixierten Version) und pollt dann deren
 `/api/ha/hello`, bis es genau diese Version meldet – das passiert erst, wenn der Container
 auf dem neuen Image neu erstellt wurde und wieder ausliefert, sodass eine Node, die nur auf
-dem *alten* Image neu gestartet ist, nicht fälschlich als fertig gilt. Erst wenn jeder
-Follower die Zielversion meldet, aktualisiert sich die Hauptnode selbst. Scheitert ein
-Follower oder kommt er nicht im Zeitfenster zurück, bricht der Lauf ab und die Hauptnode
-bleibt unangetastet – der Cluster steht nie mit allen Nodes mitten im Update. Der
-Lauf-Zustand liegt im Speicher der Hauptnode (er wird beim eigenen Update am Ende
-zurückgesetzt); deshalb ist das Dashboard beim letzten Schritt kurz weg – das ist die
-Hauptnode, die sich selbst neu erstellt.
+dem *alten* Image neu gestartet ist (oder von ihrem Updater zurückgerollt wurde), nicht
+fälschlich als fertig gilt. Erst wenn jeder Follower die Zielversion meldet, aktualisiert
+sich die Hauptnode selbst. Scheitert ein Follower oder kommt er nicht im Zeitfenster
+zurück, bricht der Lauf ab und die Hauptnode bleibt unangetastet – der Cluster steht nie
+mit allen Nodes mitten im Update. Der Lauf-Zustand liegt im Speicher der Hauptnode (er
+wird beim eigenen Update am Ende zurückgesetzt); deshalb ist das Dashboard beim letzten
+Schritt kurz weg – das ist die Hauptnode, die sich selbst neu erstellt.
 
 **Der Read-only-Follower ist eine Bequemlichkeit, keine Sicherheitsgrenze zwischen
 Admins.** Die Hauptnode beantwortet „wo wird konfiguriert", nicht „wer darf
 konfigurieren". Da Konten und Rollen mitsynchronisiert werden, ist *jedes* Admin-Konto auf
 jedem Knoten ein vollwertiger Admin: Das read-only Dashboard eines Followers ist der
 alltägliche „hier nicht verwalten"-Hinweis und schützt vor versehentlichen Änderungen,
-aber ein auf einem Follower eingeloggter Admin kann jederzeit **Zur Hauptnode machen**
-drücken – eine bewusste, bestätigte Aktion – und dieser Knoten wird beschreibbar. Behandle
-einen Admin-Login daher als clusterweit und voll privilegiert, egal wo er stattfindet;
-verlass dich nicht auf „ist ja nur ein Follower", um eine Sitzung einzugrenzen. Die echten
+aber ein auf einem Follower eingeloggter Admin kann jederzeit **Als Hauptnode übernehmen**
+drücken, eine bewusste Aktion, und dieser Knoten wird beschreibbar. Behandle einen
+Admin-Login daher als clusterweit und voll privilegiert, egal wo er stattfindet; verlass
+dich nicht auf „ist ja nur ein Follower", um eine Sitzung einzugrenzen. Die echten
 Grenzen sind der Admin-Login selbst und der gemeinsame HA-Schlüssel, nicht das
 Hauptnode-Kennzeichen.
 
-**Uhren-Drift ist wichtig.** Last-Writer-Wins vertraut den Uhren, halte also beide
-Knoten per NTP synchron. Der Knoten-ID-Tiebreak verhindert Flattern, wenn zwei Stempel
-auf genau dieselbe Millisekunde fallen, aber eine stark falsche Uhr kann eine
-veraltete Änderung gewinnen lassen — der übliche Vorbehalt jedes LWW-Systems.
+**Uhren-Drift ist wichtig.** Last-Writer-Wins und die Peer-Tokens vertrauen den Uhren,
+halte also jeden Knoten per NTP synchron. Der Knoten-ID-Tiebreak verhindert Flattern, wenn
+zwei Stempel auf genau dieselbe Millisekunde fallen, aber eine stark falsche Uhr kann eine
+veraltete Änderung gewinnen lassen, der übliche Vorbehalt jedes LWW-Systems. Weichen die
+Uhren zweier Knoten um mehr als 60 Sekunden ab, weist der Partner das Token ab, und die
+Knotenkarte zeigt einen Uhrzeit-Fehler („clock skew over 60 s between this node and the
+peer; check NTP/time sync on both") statt eines Authentifizierungsfehlers.
 
-**Einstellungen mergen als eine Einheit.** Das gesamte Einstellungsobjekt ist ein
-einzelner Ledger-Eintrag; werden also *zwei verschiedene* Einstellungen fast
-gleichzeitig auf den beiden Knoten geändert, verliert der ältere Gesamtstand beide.
-Für ein Paar im Heim- oder Kleinbüro-Einsatz ist das ein vertretbarer Kompromiss; ein
-feinkörnigeres Mergen der Einstellungen ist ein möglicher späterer Schritt.
+**Einstellungen mergen als eine Einheit.** Ohne Hauptnode ist das gesamte
+Einstellungsobjekt ein einzelner Ledger-Eintrag; werden also *zwei verschiedene*
+Einstellungen fast gleichzeitig auf zwei Knoten geändert, verliert der ältere Gesamtstand
+beide. Die Block-Seite und die Festlegung der Hauptnode reisen als eigene Einträge, ein
+unabhängiges Speichern von Einstellungen kann sie also nicht umkippen. Für einen Cluster
+im Heim- oder Kleinbüro-Einsatz ist das ein vertretbarer Kompromiss; mit einer Hauptnode
+stellt sich die Frage nicht, weil nur die Hauptnode bearbeitet.
