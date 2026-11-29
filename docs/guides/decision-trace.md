@@ -68,8 +68,8 @@ In a [high-availability](high-availability.md) cluster, the stored history inclu
 rows of the other nodes, and the **server badge** on the row tells you which node made
 the decision. The full trace is not copied between nodes, though: it stays on the node
 that answered. Opening a row that another node answered shows the reason tag and the
-record as usual, but the Decision section reads "No trace stored". To see that trace,
-open the log on the node named in the badge.
+record as usual, and the Decision section names the node that decided and says that only
+that node stores the trace. To see it, open the log on that node.
 
 ---
 

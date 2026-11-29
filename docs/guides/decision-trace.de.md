@@ -72,8 +72,8 @@ Historie auch die Zeilen der anderen Nodes, und das **Server-Abzeichen** an der 
 sagt dir, welche Node entschieden hat. Der vollständige Trace wird aber nicht zwischen
 den Nodes kopiert: Er bleibt auf der Node, die geantwortet hat. Öffnest du eine Zeile,
 die eine andere Node beantwortet hat, siehst du Grund-Tag und Datensatz wie gewohnt, im
-Abschnitt Entscheidung steht aber „Kein Trace gespeichert“. Für diesen Trace öffne das
-Protokoll auf der Node aus dem Abzeichen.
+Abschnitt Entscheidung nennt die Node, die entschieden hat, und weist darauf hin, dass nur
+diese Node den Trace speichert. Um ihn zu sehen, öffne das Protokoll auf dieser Node.
 
 ---
 
