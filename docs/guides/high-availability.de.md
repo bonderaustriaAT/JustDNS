@@ -34,7 +34,7 @@ verbindest.
 
 Alles, was du im Dashboard einstellst:
 
-- **Einstellungen** — alle Servereinstellungen (Resolver, DNSSEC, Tempo-Profil, das
+- **Einstellungen**: alle Servereinstellungen (Resolver, DNSSEC, Tempo-Profil, das
   Ziel des automatischen Backups …).
 - **Listen** — deine Allow- und Block-Einträge und deine Feed-Abos.
 - **Rewrites** — DNS-Rewrites und die Adressobjekte, auf die sie verweisen.
@@ -430,7 +430,7 @@ Antworten von `/api/ha/hello`, `/api/ha/snapshot` und `/api/ha/queries` sind ebe
 versiegelt, sodass die Nutzlast — Zertifikatsschlüssel, Passwort-Hashes, MFA-Secrets —
 nie im Klartext über die Leitung geht. Versuche mit falschem Schlüssel werden gebremst,
 der Schlüssel lässt sich also nicht in Leitungsgeschwindigkeit erraten. Die Endpunkte
-antworten mit **404**, bis die Hochverfügbarkeit aktiv *und* ein Schlüssel gesetzt ist —
+antworten mit **404**, bis die Hochverfügbarkeit aktiv *und* ein Schlüssel gesetzt ist,
 auf einer Instanz, die die Funktion nicht nutzt, existiert die Sync-Fläche also gar
 nicht. Eine bestehende Paarung wird bewusst **nicht** verlangt (der Schlüssel ist die
 Absicherung), sonst könnten sich zwei frische Knoten nie zum ersten Mal verbinden. Die

@@ -37,7 +37,7 @@ Protokoll-Explorer — nicht nur den gerade betrachteten Knoten.
 Beide Takte sind **standardmäßig aus**. Unter **Zeitplan** lässt sich einschalten:
 
 - **Täglicher Bericht** — Uhrzeit wählen. Deckt den jeweils vorigen vollen Tag ab.
-- **Wöchentlicher Bericht** — Wochentag und Uhrzeit wählen. Deckt die sieben vollen Tage
+- **Wöchentlicher Bericht**: Wochentag und Uhrzeit wählen. Deckt die sieben vollen Tage
   vor diesem Wochentag ab (von Mitternacht sieben Tage vorher bis Mitternacht des
   Lauftags).
 
@@ -52,7 +52,7 @@ Fenster nachgeholt, frühere verpasste entfallen.
 
 Du musst nicht auf den Zeitplan warten. **Tagesbericht erzeugen** bzw. **Wochenbericht
 erzeugen** (unter **Jetzt erzeugen**) erstellt sofort einen Bericht für den letzten
-vollen Tag bzw. die letzten sieben vollen Tage, endend an der jüngsten Mitternacht — praktisch beim ersten Öffnen der
+vollen Tag bzw. die letzten sieben vollen Tage, endend an der jüngsten Mitternacht, praktisch beim ersten Öffnen der
 Seite oder wenn du die Zahlen dieser Woche vor dem Wochenlauf sehen willst. Der neue
 Bericht öffnet sich sofort und erscheint in der Liste darunter. Auf einem Follower im
 Cluster (wenn eine Hauptnode festgelegt ist) wird das Erzeugen abgelehnt; erzeuge ihn

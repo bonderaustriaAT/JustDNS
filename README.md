@@ -96,7 +96,7 @@ leaves your box: no accounts, no cloud.
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="The notifications settings section"><br>
-      <sub><b>Notifications</b> — webhook alerts for a node down, an update, an expiring certificate, a device spike or a watched country or network.</sub>
+      <sub><b>Notifications</b>: webhook alerts for a node down, an update, an expiring certificate, a device spike or a watched country or network.</sub>
     </td>
   </tr>
 </table>

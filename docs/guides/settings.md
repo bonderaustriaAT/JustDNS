@@ -132,7 +132,7 @@ default.
 **Speed profile vs. selection mode.** The speed profile is the single knob most people
 use: it selects a resolver pool and cache aggressiveness (pre-fetching, serve-stale).
 The selection mode (`upstreamMode`) is the finer control over *how* multiple
-resolvers are used — racing them and taking the first answer (lowest latency),
+resolvers are used, racing them and taking the first answer (lowest latency),
 fallback ordering, balancing, or rule-based selection. `encryptUpstream` upgrades the
 built-in pool to DoT; `customUpstreams` replaces the pool entirely with your own
 entries, each with its own transport (plain / DoT / DoH), port and optional TLS server
@@ -154,5 +154,5 @@ save from one browser tab cannot switch off a setting changed elsewhere.
 **Persistence.** All settings live in `config.json` on the `/data` volume, encrypted
 with the master key from `/keys`, and are loaded on startup. Environment variables
 such as `JUSTDNS_IPV6` only seed the file on the first start. Unknown fields are
-ignored, so a config written by a newer or older build still loads — which is how
+ignored, so a config written by a newer or older build still loads, which is how
 retired fields from earlier versions are silently dropped without breaking your file.

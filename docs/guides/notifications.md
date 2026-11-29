@@ -22,7 +22,7 @@ JustDNS delivers over a **webhook** — a URL that receives a message by HTTP PO
 - **Generic / ntfy (JSON)** — a plain `{ "title", "message" }` body. This is what
   [ntfy](https://ntfy.sh), [Gotify](https://gotify.net) and most self-hosted receivers
   accept. The simplest option, and a good default.
-- **ntfy (plain text)** — the message as a plain-text body with the title as a `Title`
+- **ntfy (plain text)**: the message as a plain-text body with the title as a `Title`
   header, matching ntfy's own publish format.
 - **Slack** and **Discord** — their *incoming webhook* format. Create an incoming webhook
   in the channel, paste its URL, and messages land in that channel.

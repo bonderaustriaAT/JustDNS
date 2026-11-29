@@ -6,7 +6,7 @@ The **System & diagnostics** page (in the *System* section of the menu, admin on
 answers one question at a glance:
 **is JustDNS healthy, and if something is wrong, where?** It pairs a snapshot of the
 server's **runtime status** with a live feed of its **diagnostic log** — the
-server's own operational events — so you rarely need to drop to `docker logs`. At the
+server's own operational events, so you rarely need to drop to `docker logs`. At the
 top of the page sits the update card, covered in the [updates guide](updates.md).
 
 This is the **system** log (how the server itself is doing). It is a different thing
@@ -26,7 +26,7 @@ seconds:
 - **Last list refresh** — when the block/allow subscriptions were last fetched, and
   whether that run succeeded. The tile turns red if the last refresh failed.
 - **Cache entries** — how many answers are currently in the response cache.
-- **Active devices** — how many different client addresses appear among the last 1,000
+- **Active devices**: how many different client addresses appear among the last 1,000
   queries this node answered.
 - **Loaded list entries** — the total number of rules loaded, broken down into
   ads/trackers, malware, your own blocks and allow entries.
@@ -87,7 +87,7 @@ the verbosity switch is on *Debug* or *Trace*.
 The diagnostic log is written to three places at once:
 
 - **Standard output** — as before, for `docker logs` and your container platform.
-- **In memory** — a rolling buffer of the most recent 5000 events, which is what the
+- **In memory**: a rolling buffer of the most recent 5000 events, which is what the
   System & diagnostics page shows. It is cleared on restart.
 - **A file on disk** — a rotating daily file, so the log **survives a restart**. In
   the container it lives under `/data/logs` (on the mounted volume), named

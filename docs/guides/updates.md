@@ -11,7 +11,7 @@ rolls back to the previous one by itself.
 ## Seeing that an update is available
 
 Every instance quietly checks GitHub for the latest release tag every thirty minutes
-(no account or token needed — it only reads public tags), and opening the System &
+(no account or token needed, it only reads public tags), and opening the System &
 diagnostics page triggers a fresh check too. When a newer version exists:
 
 - A **green banner** appears at the top of the dashboard for admins, with a link
@@ -67,8 +67,8 @@ single nodes or the whole cluster in a safe order.
 
 ### After the update
 
-Nothing to do. After a successful update the host keeps exactly two images — the
-version you just installed and the one before it — so a manual rollback is always one
+Nothing to do. After a successful update the host keeps exactly two images, the
+version you just installed and the one before it, so a manual rollback is always one
 step away while older images are cleared automatically. The updater prunes them right
 after the update; there is no button to press.
 

@@ -143,7 +143,7 @@ bringen kann. Beides ist gültig; Null-IP ist der sichere Standard.
 **Geschwindigkeitsprofil vs. Auswahlmodus.** Das Geschwindigkeitsprofil ist der eine
 Regler, den die meisten nutzen: Es wählt einen Resolver-Pool und die
 Cache-Aggressivität (Vorab-Erneuerung, Serve-Stale). Der Auswahlmodus
-(`upstreamMode`) ist die feinere Steuerung, *wie* mehrere Resolver genutzt werden — um
+(`upstreamMode`) ist die feinere Steuerung, *wie* mehrere Resolver genutzt werden, um
 die Wette abfragen und die erste Antwort nehmen (geringste Latenz),
 Failover-Reihenfolge, Ausbalancieren oder regelbasierte Auswahl. `encryptUpstream`
 hebt den eingebauten Pool auf DoT; `customUpstreams` ersetzt den Pool ganz durch deine
@@ -168,5 +168,5 @@ keine anderswo geänderte Einstellung abschalten kann.
 verschlüsselt mit dem Hauptschlüssel aus `/keys`, und werden beim Start geladen.
 Umgebungsvariablen wie `JUSTDNS_IPV6` befüllen die Datei nur beim ersten Start.
 Unbekannte Felder werden ignoriert, sodass eine von einem neueren oder älteren Build
-geschriebene Konfiguration weiter lädt — so werden abgeschaffte Felder früherer
+geschriebene Konfiguration weiter lädt, so werden abgeschaffte Felder früherer
 Versionen still verworfen, ohne deine Datei zu beschädigen.

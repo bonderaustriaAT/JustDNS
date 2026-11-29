@@ -53,14 +53,14 @@ eine kurze, feste Kette ab:
 
 1. **Lokale Rewrites** — hast du für einen Namen eine eigene Antwort hinterlegt
    (siehe [Rewrites](guides/rewrites.de.md)), wird sie sofort zurückgegeben.
-2. **Filterung** — der Name wird gegen die Richtlinie geprüft, die für den
+2. **Filterung**: der Name wird gegen die Richtlinie geprüft, die für den
    fragenden Client gilt. Eine **Freigabe** gewinnt immer über eine **Sperre**.
    Welche Listen und Regeln gelten, hängt vom Client ab (siehe
    [Richtlinien](guides/policies.de.md)); standardmäßig bekommt jeder Client die
    **globale Standard-Richtlinie** aus [Einstellungen](guides/settings.de.md) und
    [Listen](guides/lists.de.md). Der [Phishing-Schutz](guides/phishing.de.md) im
    Block-Modus lehnt den Namen ebenfalls hier ab.
-3. **Safe Search** — Suchmaschinen werden auf ihre gefilterten Endpunkte gelenkt.
+3. **Safe Search**: Suchmaschinen werden auf ihre gefilterten Endpunkte gelenkt.
 4. **Cache & Upstream** — alles, was oben nicht beantwortet wurde, wird bei deinen
    Resolvern nachgefragt und die Antwort fürs nächste Mal zwischengespeichert.
 5. **Antwort-Prüfung:** eine aufgelöste Antwort wird doch noch geblockt, wenn ihr

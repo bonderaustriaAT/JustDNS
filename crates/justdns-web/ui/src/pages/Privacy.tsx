@@ -299,7 +299,7 @@ function DomainRow({
           aria-label={t("privacy.blockDomainLabel", { name: domain.name })}
           onClick={onBlock}
         >
-          {t("privacy.block")}
+          {t("privacy.blockDomain")}
         </button>
       )}
     </li>

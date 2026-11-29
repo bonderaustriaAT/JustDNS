@@ -53,14 +53,14 @@ short, fixed pipeline:
 
 1. **Local rewrites** — if you defined your own answer for a name (see
    [rewrites](guides/rewrites.md)), it is returned straight away.
-2. **Filtering** — the name is checked against the policy that applies to the
+2. **Filtering**: the name is checked against the policy that applies to the
    client that asked. An **allow** always wins over a **block**. Which lists and
    rules apply depends on the client (see
    [policies](guides/policies.md)); by default every client gets the
    **global default policy** you set under [Settings](guides/settings.md) and
    [Lists](guides/lists.md). [Phishing protection](guides/phishing.md) in block
    mode refuses the name here too.
-3. **Safe Search** — search engines are steered to their filtered endpoints.
+3. **Safe Search**: search engines are steered to their filtered endpoints.
 4. **Cache & upstream** — anything not answered above is looked up at your
    resolvers and the answer is cached for next time.
 5. **Answer checks:** a resolved answer is blocked after all when its CNAME

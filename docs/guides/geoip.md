@@ -67,7 +67,7 @@ bundled.)
   starts over); the same busy destinations (big CDNs, your resolvers) are mapped once and
   then come for free.
 - Private, loopback, link-local, carrier-grade-NAT, IPv6 ULA and other reserved addresses
-  are recognised locally and never touch the database — they show as local.
+  are recognised locally and never touch the database, they show as local.
 - The database paths are node-local (they come from the environment, not the synced
   settings), so pointing one node at your own files never pushes that path to the rest of a
   high-availability cluster.

@@ -120,7 +120,7 @@ einzigartig, und der Poly1305-Tag sorgt dafür, dass eine manipulierte oder abge
 Datei abgewiesen statt halb zurückgespielt wird. Der Server erkennt das Magic bei der
 Wiederherstellung und fragt nach dem Passwort; eine Datei ohne Magic wird als
 Alt-Klartext-Sicherung behandelt, sodass ältere Exporte weiter funktionieren. Neue
-Abschnitte — Adress-Objekte, Geräte, Gruppen, Zeitpläne — wurden mit Defaults ergänzt,
+Abschnitte, Adress-Objekte, Geräte, Gruppen, Zeitpläne, wurden mit Defaults ergänzt,
 sodass eine ältere Sicherung ohne sie trotzdem zurückkommt (die fehlenden Teile kommen
 einfach leer zurück). Bei der Wiederherstellung wird zuerst jeder Speicher als Snapshot
 festgehalten; Rewrites werden zuerst angewendet, weil sie beim Speichern validiert werden,

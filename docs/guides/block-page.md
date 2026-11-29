@@ -40,10 +40,10 @@ you an [access request](access-requests.md).
 
 ## The server IP (all modes)
 
-Every mode needs **one** thing: the **server IPv4** — the address this JustDNS box
+Every mode needs **one** thing: the **server IPv4**: the address this JustDNS box
 is reachable at on your LAN (e.g. `192.168.20.2`). Blocked `A` queries are answered
 with it, so the browser connects to JustDNS instead of a dead address. **Leave it
-empty and nothing is served** — blocked `A` queries get an empty answer (no
+empty and nothing is served**, blocked `A` queries get an empty answer (no
 address), so the browser has nothing to connect to. Set the **server IPv6** too if
 you use IPv6; otherwise blocked `AAAA` queries also get an empty answer and the
 browser uses the IPv4 page.
@@ -183,7 +183,7 @@ way around this without breaking open the encrypted connection, which JustDNS do
 
 In practice:
 
-- Over plain **HTTP**, every mode is clean — the page shows, or the redirect fires,
+- Over plain **HTTP**, every mode is clean, the page shows, or the redirect fires,
   with no warning.
 - Over **HTTPS to the blocked domain**, the warning appears first in *every* mode.
 - **The win is the *landing* page:** once redirected, the visitor is on your own

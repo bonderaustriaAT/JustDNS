@@ -23,7 +23,7 @@ configure — in the spirit of the other invisible hardening, it costs you nothi
   leaks the page you were on (which can carry addresses or ids) to anywhere you click out
   to.
 - **A locked-down permissions policy.** `Permissions-Policy` switches off the camera,
-  microphone, geolocation and the ad-interest APIs (Topics and FLoC) for the page — the
+  microphone, geolocation and the ad-interest APIs (Topics and FLoC) for the page, the
   dashboard needs none of them.
 - **Cross-site writes are refused.** A request that changes something (login and
   first-time setup included) is rejected when the browser marks it as coming from another

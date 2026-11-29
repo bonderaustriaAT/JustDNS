@@ -95,7 +95,7 @@ Route geschlossen und der normale Login übernimmt. Die Einrichtungs-Anfrage sel
 von einer öffentlichen Quelladresse abgelehnt, ebenso eine Anfrage mit
 `X-Forwarded-For`, `Forwarded` oder `X-Real-IP`, solange `JUSTDNS_TRUST_PROXY_SETUP`
 nicht gesetzt ist. Beide Zweige legen zuerst das Konto an, weil jeder spätere Aufruf
-(Einstellungen speichern, Sicherung wiederherstellen) authentifiziert ist — die
+(Einstellungen speichern, Sicherung wiederherstellen) authentifiziert ist, die
 Wiederherstellung läuft insbesondere als authentifizierte Anfrage gegen denselben
 Endpunkt, den die Einstellungs-Seite nutzt. „Neu einrichten" liest die gespeicherten
 Einstellungen und speichert sie mit nur den Feldern geändert zurück, die der Assistent

@@ -35,7 +35,7 @@ Wenn du die Sperrseite einschaltest, wählst du einen von drei **Modi**:
 
 In jedem Modus ändert sich am Blocken sonst nichts: welche Namen geblockt werden,
 deine Regeln pro Gerät und Gruppe und die Protokolle funktionieren genau wie zuvor.
-Nur die *Antwort* auf einen geblockten Namen ändert sich — von einer toten IP zu
+Nur die *Antwort* auf einen geblockten Namen ändert sich, von einer toten IP zu
 einer, die die Seite ausliefert (oder dorthin weiterleitet). Solange die Sperrseite
 an ist, ersetzt sie die Wahl Null-IP / NXDOMAIN unter *Antwort auf geblockte Domains*.
 
@@ -44,7 +44,7 @@ dir eine [Freigabe-Anfrage](access-requests.de.md) schicken kann.
 
 ## Die Server-IP (alle Modi)
 
-Jeder Modus braucht **eines**: die **Server-IPv4** — die Adresse, unter der diese
+Jeder Modus braucht **eines**: die **Server-IPv4**: die Adresse, unter der diese
 JustDNS-Box im LAN erreichbar ist (z. B. `192.168.20.2`). Geblockte `A`-Anfragen
 werden damit beantwortet, sodass der Browser sich mit JustDNS verbindet statt mit
 einer toten Adresse. **Lässt du sie leer, wird nichts ausgeliefert** — geblockte
@@ -197,7 +197,7 @@ geht das nicht, und das tut JustDNS **nicht**.
 
 In der Praxis:
 
-- Über reines **HTTP** ist jeder Modus sauber — die Seite erscheint bzw. die
+- Über reines **HTTP** ist jeder Modus sauber, die Seite erscheint bzw. die
   Weiterleitung greift, ohne Warnung.
 - Über **HTTPS zur geblockten Domain** erscheint die Warnung in *jedem* Modus zuerst.
 - **Der Gewinn ist die *Landing*-Seite:** nach der Weiterleitung ist der Besucher auf
@@ -307,7 +307,7 @@ der Seite unter deinem eigenen Namen (wo das Zertifikat *passt*) der saubere Weg
 
 **Hochverfügbarkeit.** Der An/Aus-Schalter, Modus (inkl. Reverse-Proxy-Schalter),
 Überschrift, Text, Landing-URL **und die gewählte Zertifikats-id** werden im
-[Cluster](high-availability.de.md) **geteilt** — der
+[Cluster](high-availability.de.md) **geteilt**: der
 Zertifikatsspeicher selbst wird synchronisiert (siehe
 [Zertifikate](certificates.de.md#für-die-technisch-neugierigen)), sodass die id auf jedem Knoten
 dasselbe Zertifikat benennt. Nur die **Server-IPs** bleiben **knotenlokal**: jeder

@@ -87,7 +87,7 @@ closed and the normal login takes over. The setup request itself is refused from
 public source address, and from a request carrying `X-Forwarded-For`, `Forwarded` or
 `X-Real-IP` unless `JUSTDNS_TRUST_PROXY_SETUP` is set. Both branches create the
 account first, because every later call (saving settings, restoring a backup) is
-authenticated — the restore in particular runs as an authenticated request against
+authenticated, the restore in particular runs as an authenticated request against
 the same endpoint the Settings page uses. "Set up fresh" reads the stored settings and
 saves them back with only the fields the wizard exposes changed (instance name, speed
 profile, log retention); the server also changes only the fields a save carries, so

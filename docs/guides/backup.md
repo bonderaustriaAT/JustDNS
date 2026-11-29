@@ -105,7 +105,7 @@ nonce || ciphertext || tag` — the salt makes every download's key unique, and 
 Poly1305 tag means a tampered or truncated file is rejected rather than half-restored.
 The server detects the magic on restore and asks for the password; a file without it is
 treated as a legacy plaintext backup, so older exports keep working. New sections —
-address objects, devices, groups, schedules — were added with defaults, so an older
+address objects, devices, groups, schedules, were added with defaults, so an older
 backup that lacks them still restores (the missing parts simply come back empty). On
 restore, every store is snapshotted first; rewrites are applied first because they
 validate as they are stored, groups are restored together with the devices that

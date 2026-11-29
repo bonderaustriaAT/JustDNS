@@ -72,7 +72,7 @@ Adressobjekte werden in die konkrete Adressmenge jedes Rewrites aufgelöst, soba
 Live-Tabelle neu gebaut wird (bei jeder Änderung an einem Rewrite oder Objekt), sodass
 das Bearbeiten eines Objekts ohne Duplikate auf jedes referenzierende Rewrite
 durchschlägt. Ein Rewrite antwortet mit seinen eigenen Adressen plus denen jedes
-Objekts, auf das es zeigt. Die Referenz wird beim Speichern geprüft — du
+Objekts, auf das es zeigt. Die Referenz wird beim Speichern geprüft, du
 kannst ein Rewrite nicht auf ein nicht existierendes Objekt zeigen lassen und kein
 Objekt löschen, das ein Rewrite noch referenziert. Alles liegt in `rewrites.json` auf
 dem `/data`-Volume.

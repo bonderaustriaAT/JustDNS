@@ -22,7 +22,7 @@ Du verwaltest das alles auf der Seite **Zeitpläne**.
 - **Ziel** — für wen es gilt:
   - **Alle (global)** — das ganze Netzwerk.
   - **Gruppe** — eine Gerätegruppe.
-  - **Gerät** — ein einzelnes benanntes Gerät oder ein benannter Bereich; ein
+  - **Gerät**: ein einzelnes benanntes Gerät oder ein benannter Bereich; ein
     Bereichs-Zeitplan erreicht jedes Gerät darin.
 - **Wirkung** — was es im offenen Fenster tut:
   - **Pause** — sperrt jede Anfrage für das Ziel. Deine **Immer-erlauben**-Liste
@@ -85,7 +85,7 @@ genau das, was „Schulnächte" bedeutet. Die Seite zeigt in diesem Fall einen
 5. Wähle ein **Ziel**: alle, eine Gruppe oder ein Gerät.
 6. Wähle die **Wirkung**:
    - **Pause** — mehr ist nicht einzustellen.
-   - **Listen/Domains** — der Richtlinien-Editor erscheint; schalte Listen und
+   - **Listen/Domains**: der Richtlinien-Editor erscheint; schalte Listen und
      Dienste ein/aus und ergänze Immer-erlauben-/Immer-sperren-Domains, genau wie auf der
      Geräte-Seite.
 7. Klicke auf **Anlegen**.
@@ -116,7 +116,7 @@ restliche Tag bleibt unberührt, und andere Geräte sehen die Regel nie.
 ## Gut zu wissen
 
 - Ein Zeitplan, der auf eine gelöschte Gruppe zeigt, bewirkt einfach nichts, bis du
-  ihn korrigierst oder entfernst — die Auflösung bricht nie ab. Ein Geräte-Zeitplan
+  ihn korrigierst oder entfernst, die Auflösung bricht nie ab. Ein Geräte-Zeitplan
   zielt auf eine Adresse, nicht auf den Geräte-Eintrag: Nach dem Entfernen des Geräts
   gilt er für diese Adresse weiter.
 - Alles hier ist in deiner [Sicherung](backup.de.md) enthalten.

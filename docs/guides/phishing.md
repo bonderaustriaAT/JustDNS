@@ -61,8 +61,8 @@ view. Names are shown in their ASCII form there, so a Punycode name appears as
 The newly registered domains arrive as a list subscription, split into time
 windows, each activatable with one click:
 
-- **Last 7 days** — the smallest window, about 40 MB.
-- **Days 8 to 14** — together with the 7-day window, the full last 14 days
+- **Last 7 days**: the smallest window, about 40 MB.
+- **Days 8 to 14**: together with the 7-day window, the full last 14 days
   (about 46 MB).
 - **Days 15 to 21** and **Days 22 to 28** — for broader coverage, if memory
   allows (about 48 MB and 50 MB).
@@ -96,7 +96,7 @@ check sits:
   matched against the brands, so a name that reads harmlessly but decodes to an
   imitation of a brand is caught.
 - **Homoglyph.** For each label of the name, and for each hyphen-separated part of
-  it (so `micros0ft-update.com` is caught too), a "skeleton" is built — a curated,
+  it (so `micros0ft-update.com` is caught too), a "skeleton" is built, a curated,
   compiled confusable table maps lookalike characters to a normal form (`0→o`,
   `1→l`, Cyrillic `а→a`, Greek …). If the skeleton matches that of a protected
   brand but the domain is **not** the brand's real domain, that is a hit. The real

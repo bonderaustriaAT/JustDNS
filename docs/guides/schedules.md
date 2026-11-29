@@ -21,7 +21,7 @@ You manage all of this on the **Schedules** page.
 - **Target** — who it applies to:
   - **Everyone (global)** — the whole network.
   - **Group** — one device group.
-  - **Device** — one named device, or a named range; a range schedule reaches every
+  - **Device**: one named device, or a named range; a range schedule reaches every
     device inside it.
 - **Effect** — what it does while open:
   - **Pause** — block every request for the target. Your **always-allow** list
@@ -80,7 +80,7 @@ what "school nights" means. The page shows an *overnight* note when this applies
 5. Choose a **Target**: everyone, a group, or a device.
 6. Choose the **Effect**:
    - **Pause** — nothing more to set.
-   - **Lists/domains** — the policy editor appears; switch lists and services
+   - **Lists/domains**: the policy editor appears; switch lists and services
      on/off and add always-allow / always-block domains, just like on the Devices
      page.
 7. Click **Create**.
@@ -109,7 +109,7 @@ of the day is unaffected, and other devices never see the rule.
 ## Good to know
 
 - A schedule that points at a deleted group simply does nothing until you fix or
-  remove it — it never breaks resolution. A device schedule targets an address, not
+  remove it, it never breaks resolution. A device schedule targets an address, not
   the device entry: after the device is removed it keeps applying to that address.
 - Everything here is included in your [backup](backup.md).
 - Schedules add no measurable latency: they are folded into ready-made policies,

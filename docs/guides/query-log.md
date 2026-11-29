@@ -95,7 +95,7 @@ The log depends on **Query log** being enabled under [Settings](settings.md). It
 real switch on the recording itself: turn it off and this node stops writing any new
 rows, so the live tail, the explorer and the dashboard statistics all stop gaining
 entries (what is already stored stays until retention drops it). Turn it back on and
-recording resumes on the next query — no restart. There you also set the
+recording resumes on the next query, no restart. There you also set the
 **Retention**: how many days of history to keep (1 to 365, default 7). Older entries
 are dropped automatically, checked once an hour.
 

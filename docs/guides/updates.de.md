@@ -5,13 +5,13 @@
 JustDNS prüft selbstständig auf neue Versionen und zeigt eine neue Ausgabe auf der
 Seite **System & Diagnose** mit Änderungsprotokoll und einem **Jetzt updaten**-Knopf
 an. Ein Klick legt eine Sicherung an, lädt die neue Version und startet den
-Container neu — ohne SSH, ohne `docker`-Befehle. Kommt die neue Version nicht gesund
+Container neu, ohne SSH, ohne `docker`-Befehle. Kommt die neue Version nicht gesund
 hoch, rollt der Updater von selbst auf die vorherige zurück.
 
 ## Erkennen, dass ein Update bereitsteht
 
 Jede Instanz prüft alle dreißig Minuten leise auf GitHub nach dem neuesten Release-Tag
-(kein Konto, kein Token nötig — es werden nur öffentliche Tags gelesen), und das Öffnen
+(kein Konto, kein Token nötig, es werden nur öffentliche Tags gelesen), und das Öffnen
 der Seite System & Diagnose löst ebenfalls eine frische Prüfung aus. Gibt es eine neuere
 Version:
 
@@ -71,7 +71,7 @@ aktualisieren.
 
 ### Nach dem Update
 
-Nichts zu tun. Nach einem erfolgreichen Update liegen auf dem Host genau zwei Images —
+Nichts zu tun. Nach einem erfolgreichen Update liegen auf dem Host genau zwei Images,
 die eben installierte Version und die davor —, ein manuelles Zurückrollen ist also stets
 einen Schritt entfernt, während ältere Images automatisch verschwinden. Der Updater räumt
 sie direkt nach dem Update auf; es gibt keinen Knopf zu drücken.

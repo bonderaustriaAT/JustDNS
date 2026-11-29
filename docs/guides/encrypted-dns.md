@@ -14,7 +14,7 @@ devices reach JustDNS over an encrypted channel instead:
 
 This encrypts the link between your devices and JustDNS only. What JustDNS does
 with a query — filtering, your per-device and per-group rules, caching, the
-upstream lookup — is exactly the same as for a plain port-53 query. The hop to the
+upstream lookup, is exactly the same as for a plain port-53 query. The hop to the
 *upstream* resolvers is a separate setting (*Encrypt upstream* in the *JustDNS →
 upstream resolvers* group; the shipped DNS4EU and Quad9 defaults use DoT); this adds
 encryption on the *client* side too.

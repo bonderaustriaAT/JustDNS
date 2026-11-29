@@ -57,7 +57,7 @@ Namen auf — praktisch für ein Gastnetz oder ein IoT-VLAN. Hat eine einzelne A
 - **Bearbeiten** lässt dich Adresse, Name, Art, Notiz, [Gruppe und Regeln](policies.de.md)
   ändern; **Aktualisieren** speichert.
 - **Entfernen** (nach der Rückfrage *Gerät löschen?*) macht aus dem Gerät wieder eine
-  unbenannte Sichtung — es stoppt die Abfragen nicht, es vergisst nur den Namen,
+  unbenannte Sichtung, es stoppt die Abfragen nicht, es vergisst nur den Namen,
   zusammen mit seiner Gruppen-Zuordnung und seinen eigenen Regeln.
 
 ## Gut zu wissen

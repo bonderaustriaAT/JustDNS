@@ -63,7 +63,7 @@ On the **Account** page, with MFA on:
 
 - **Regenerate recovery codes** — mints a new set and invalidates the old one.
   Confirm with your password.
-- **Turn off** — removes MFA (confirm with your password) and signs out your other
+- **Turn off**: removes MFA (confirm with your password) and signs out your other
   devices. This is unavailable when MFA is **required** for your account.
 
 ## Requiring MFA (administrators)
@@ -204,5 +204,5 @@ over a five-minute window: 10 per username and source address, and 40 per source
 address. Past a limit, further attempts are refused with `429` until the window
 elapses; the first refusal of each window is written to the audit log as
 `login.throttled`. Re-confirming a sensitive action (such as starting MFA setup again)
-has its own budget per user. It resets on restart —
+has its own budget per user. It resets on restart,
 appropriate for a LAN appliance, not a public server.

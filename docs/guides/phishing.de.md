@@ -46,7 +46,7 @@ das DNSSEC-Urteil. Der Client bekommt dieselbe Antwort wie ohne Phishing-Schutz.
 - Die Karte **Neu registrierte Domains** hat einen eigenen Schalter
   (*NRD-Warnung aktiv*), ein **Warnen/Blockieren**-Segment und die
   **NRD-Listen** zum Anklicken (siehe unten). Je mehr Fenster aktiv sind, desto
-  weiter reicht die Abdeckung — und desto mehr Arbeitsspeicher kostet die Liste.
+  weiter reicht die Abdeckung, und desto mehr Arbeitsspeicher kostet die Liste.
 - Ein **Webhook-Schalter** (*Webhook-Alarm bei Treffern*) meldet Treffer
   zusätzlich über die globalen [Benachrichtigungen](notifications.de.md). Er lässt
   sich erst einschalten, wenn unter Einstellungen ein Webhook eingerichtet ist.
@@ -69,8 +69,8 @@ angefragt wurde.
 Die neu registrierten Domains kommen als Listen-Abo, aufgeteilt in Zeitfenster,
 jedes mit einem Klick aktivierbar:
 
-- **Letzte 7 Tage** — das kleinste Fenster, rund 40 MB.
-- **Tage 8 bis 14** — zusammen mit dem 7-Tage-Fenster die vollen letzten 14 Tage
+- **Letzte 7 Tage**: das kleinste Fenster, rund 40 MB.
+- **Tage 8 bis 14**: zusammen mit dem 7-Tage-Fenster die vollen letzten 14 Tage
   (rund 46 MB).
 - **Tage 15 bis 21** und **Tage 22 bis 28** — für breitere Abdeckung, wenn der
   Speicher reicht (rund 48 MB und 50 MB).
@@ -105,7 +105,7 @@ bestehenden Block-Checks:
   ausgeschrieben harmlos aussieht, dekodiert aber eine Marke nachahmt.
 - **Homoglyph.** Für jedes Label des Namens und für jeden durch Bindestrich
   getrennten Teil davon (so fällt auch `micros0ft-update.com` auf) wird ein
-  „Skeleton" gebildet —
+  „Skeleton" gebildet,
   eine kuratierte, kompilierte Confusable-Tabelle bildet verwechselbare Zeichen
   auf eine Normalform ab (`0→o`, `1→l`, kyrillisch `а→a`, griechisch …). Stimmt
   das Skeleton mit dem einer geschützten Marke überein, die Domain ist aber

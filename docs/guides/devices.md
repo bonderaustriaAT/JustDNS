@@ -55,7 +55,7 @@ range also has its own named entry, the exact address wins.
 - **Edit** lets you change the address, name, kind, note, [group and rules](policies.md);
   **Update** saves.
 - **Remove** (after a *Delete device?* confirmation) turns the device back into an
-  unnamed sighting — it does not stop it querying, it just forgets the name, together
+  unnamed sighting, it does not stop it querying, it just forgets the name, together
   with its group assignment and its own rules.
 
 ## Good to know

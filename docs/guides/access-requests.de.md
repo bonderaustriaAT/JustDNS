@@ -20,7 +20,7 @@ Der Knopf erscheint, sobald die Block-Seite weiß, welche Seite gesperrt wurde: 
 lokalen Modus aus der Adresse, die der Browser aufgerufen hat, im Hosted- und
 Reverse-Proxy-Modus aus dem `?d=`-Wert, den die Weiterleitung mitführt. Ohne gesperrte
 Domain geöffnet (etwa die bloße Landing-Adresse) zeigt die Seite keinen Knopf. Für
-einen Namen, der gar nicht gesperrt ist, tut er nichts — so lassen sich keine
+einen Namen, der gar nicht gesperrt ist, tut er nichts, so lassen sich keine
 beliebigen Einträge unterschieben.
 
 Grenzen schützen den öffentlichen Knopf vor Missbrauch:

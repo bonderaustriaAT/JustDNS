@@ -178,5 +178,5 @@ VOLUME /keys
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD port="${JUSTDNS_WEB_LISTEN##*:}"; curl -fs "http://localhost:${port:-8080}/api/health" || exit 1
 
-EXPOSE 53/udp 53/tcp 8080/tcp 853/tcp 8443/tcp
+EXPOSE 53/udp 53/tcp 80/tcp 443/tcp 8080/tcp 853/tcp 8443/tcp
 ENTRYPOINT ["/usr/local/bin/justdns"]

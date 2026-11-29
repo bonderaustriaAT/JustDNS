@@ -13,7 +13,7 @@ Verwaltet wird das alles auf der Seite **Geräte**.
 
 - **Welche Sperrlisten an sind.** Schalte jede eingebaute Kategorie (angezeigt als
   *Werbung & Tracker* und *Schadsoftware*) oder jedes Sperrlisten-Abo **an** oder
-  **aus** — nur für diesen Bereich. Auch global ausgeschaltete Abos stehen hier, damit
+  **aus**: nur für diesen Bereich. Auch global ausgeschaltete Abos stehen hier, damit
   du eine Liste nur für einen Bereich einschalten kannst. Erlauben-Feeds und
   IP-Sperrlisten gelten immer für alle und erscheinen hier nicht.
 - **Welche [Dienste](blocked-services.de.md) gesperrt sind**, mit denselben drei
@@ -77,7 +77,7 @@ Regeln zu geben.
    - **An** — diese Liste hier erzwingen.
    - **Aus** — diese Liste hier abschalten.
 4. **Dienste**: dieselben drei Knöpfe je Dienst.
-5. **Immer erlauben / Immer sperren** — Domains eintippen, eine pro Zeile.
+5. **Immer erlauben / Immer sperren**: Domains eintippen, eine pro Zeile.
 6. Achte auf die Zeile **Hier aktiv**: Sie zeigt die Sperrlisten, die nach dem
    Zusammenfalten wirklich gelten.
 7. Klick **Aktualisieren**.
@@ -99,7 +99,7 @@ jedes Kindes der Gruppe zu. Änderst du die Gruppe einmal, folgt jedes Gerät da
 
 - Ein Gerät wird über seine **IP-Adresse** oder über einen **Bereich** erkannt
   (siehe technischen Hinweis unten). Der genaueste Treffer gewinnt.
-- Eine Gruppe zu löschen löscht ihre Geräte nicht — sie verlieren nur die Zuordnung
+- Eine Gruppe zu löschen löscht ihre Geräte nicht, sie verlieren nur die Zuordnung
   und behalten ihre eigenen Regeln auf der globalen Vorgabe.
 - [Zeitpläne](schedules.de.md) legen zeitabhängige Regeln über all das.
 - Alles hier steckt in deiner [Sicherung](backup.de.md).
@@ -131,7 +131,7 @@ gegenüber dem, was er erbt:
   oder ausgeschaltet werden. Eine Listen-ID ist die ID eines Sperrlisten-Abos, die
   eingebauten `ads` / `malware` oder ein Dienst als `svc:<id>`.
 - `allow` / `block` — einzelne Ad-hoc-Domains.
-- `watchCountries` / `watchAsns` — nur Markierungen im Protokoll, nie Teil der
+- `watchCountries` / `watchAsns`: nur Markierungen im Protokoll, nie Teil der
   Sperr-Richtlinie.
 
 Zur Rebuild-Zeit (beim Start und nach jeder Änderung an Listen, Gruppen, Geräten,

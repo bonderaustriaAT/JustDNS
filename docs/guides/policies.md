@@ -75,7 +75,7 @@ it rules.
    - **On** — force this list on here.
    - **Off** — force this list off here.
 4. **Services**: the same three buttons per service.
-5. **Always allow / Always block** — type domains, one per line.
+5. **Always allow / Always block**: type domains, one per line.
 6. Watch the **Active here** line: it shows the block lists that actually apply once
    everything is folded together.
 7. Click **Update**.
@@ -96,7 +96,7 @@ the group once and every device in it follows.
 
 - A device is matched by its **IP address** or by a **range** (see the technical
   note below). The most specific match wins.
-- Deleting a group does not delete its devices — they only lose the assignment and
+- Deleting a group does not delete its devices, they only lose the assignment and
   keep their own rules on top of the global default.
 - [Schedules](schedules.md) add time-based rules on top of all of this.
 - Everything here is included in your [backup](backup.md).
@@ -126,7 +126,7 @@ inherits:
   parent. A list ID is a block-feed subscription's ID, the built-ins `ads` /
   `malware`, or a service as `svc:<id>`.
 - `allow` / `block` — ad-hoc single domains.
-- `watchCountries` / `watchAsns` — log markers only, never part of the blocking
+- `watchCountries` / `watchAsns`: log markers only, never part of the blocking
   policy.
 
 At rebuild time (on startup and after any change to lists, groups, devices,

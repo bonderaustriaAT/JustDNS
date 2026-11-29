@@ -31,7 +31,7 @@ stays closed, until you turn it on and join the nodes yourself.
 
 Everything you set in the dashboard:
 
-- **Settings** — all server settings (resolvers, DNSSEC, speed profile, the
+- **Settings**: all server settings (resolvers, DNSSEC, speed profile, the
   automatic backup target, …).
 - **Lists** — your allow and block entries, and your feed subscriptions.
 - **Rewrites** — DNS rewrites and the reusable address objects they reference.
@@ -298,7 +298,7 @@ own identity fields, so mirroring never renames a node or repoints its certifica
 a small *ledger* in `/data/ha.json`: for every synced entity (keyed `"<collection>/<id>"`)
 it records a content hash, the time its current state was set, and which node set it.
 Each sync cycle a node pulls the partner's ledger and collections, and for every key the
-later `(timestamp, node-id)` wins. A deletion leaves a **tombstone** — a dated marker that
+later `(timestamp, node-id)` wins. A deletion leaves a **tombstone**: a dated marker that
 the entity is gone — so "deleted on A" beats "still present on B" instead of B
 re-creating it on the next round. Tombstones are pruned after 30 days. A node that comes
 back after more than those 30 days restamps its whole ledger to the oldest stamp once,
@@ -431,7 +431,7 @@ target version does the main node update itself. Any follower that fails or does
 return within the timeout aborts the run with the main node untouched, so the cluster is
 never left with every node mid-update. The run state lives in memory on the main node (it
 resets on the main node's own update at the end), which is why the dashboard briefly goes
-away as the last step — that is the main node recreating itself.
+away as the last step, that is the main node recreating itself.
 
 **The read-only follower is a convenience, not a security boundary between admins.** The
 main node answers "where is config edited", not "who may edit it". Because accounts and

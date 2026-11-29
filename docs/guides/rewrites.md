@@ -70,6 +70,6 @@ Address objects are resolved into each rewrite's concrete address set whenever t
 live table is rebuilt (on every change to a rewrite or an object), so editing an
 object fans out to every referencing rewrite with no duplication. A rewrite answers
 with its own addresses plus those of every object it references. The reference is
-validated on save — you cannot point a rewrite at an object that doesn't exist, and
+validated on save, you cannot point a rewrite at an object that doesn't exist, and
 you cannot delete an object a rewrite still references.
 Everything persists in `rewrites.json` on the `/data` volume.

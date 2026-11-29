@@ -83,7 +83,7 @@ mindestens ein Zertifikat.
 Bei einem selbstsignierten Zertifikat gibt dir **CA herunterladen** die lokale CA
 im PEM-Format. Installiere sie als vertrauenswürdige Stelle auf jedem Gerät, das
 ohne Warnung verbinden soll. Ein hochgeladenes Zertifikat hat keine JustDNS-CA, der
-Knopf erscheint dort also nicht — diese Geräte vertrauen ihm über die von dir
+Knopf erscheint dort also nicht, diese Geräte vertrauen ihm über die von dir
 hochgeladene Ausstellerin.
 
 ---

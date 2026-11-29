@@ -18,7 +18,7 @@ obtained elsewhere.
 ## What a stored certificate is
 
 Each entry has a **name** you choose, a **type**, and the facts read from the
-certificate itself — its subject, the names it is valid for, its expiry (*Valid
+certificate itself, its subject, the names it is valid for, its expiry (*Valid
 until*, with an *expires soon* badge in the last 30 days and *expired* after), and a
 SHA-256 fingerprint. The **Used by** column shows which features currently select
 it (DoT, DoH, or the block page while it is switched on), so you can see at a glance

@@ -38,7 +38,7 @@ just the node you happen to be looking at.
 Both cadences are **off by default**. Under **Schedule** you can switch on:
 
 - **Daily report** — pick the hour it runs at. It covers the previous full day.
-- **Weekly report** — pick the weekday and the hour. It covers the seven full days
+- **Weekly report**: pick the weekday and the hour. It covers the seven full days
   before that weekday (from midnight seven days earlier up to midnight of the run day).
 
 The clock used is the time zone from [Settings](settings.md), so "06:00" means six in the
@@ -52,7 +52,7 @@ missed ones are skipped.
 
 You do not have to wait for the schedule. **Generate daily report** or **Generate
 weekly report** (under **Generate now**) produces a report straight away for the last
-full day or the last seven full days, ending at the most recent midnight — useful the first time you open the
+full day or the last seven full days, ending at the most recent midnight, useful the first time you open the
 page, or when you want this week's numbers before the weekly run. The new report opens
 immediately and joins the list below. On a cluster follower (when a main node is
 designated), generating is refused; do it on the main node.
