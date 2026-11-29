@@ -10,6 +10,7 @@ import {
   type NodeConfig,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useAuth } from "../state/auth";
 import {
   CLUSTER_NODE_PHASE_KEY,
   CLUSTER_PHASE_KEY,
@@ -40,9 +41,12 @@ function peerHealth(peer: HaPeer, intervalSecs: number): Health {
  *  refetch so the panel never flashes empty. */
 function useHaStatus() {
   const { t } = useI18n();
+  const { refresh: refreshAuth } = useAuth();
   const [status, setStatus] = useState<HaStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Every reload (poll and after each HA action) also re-reads the session's
+  // primary flag, so canEdit follows role changes at once.
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       try {
@@ -53,8 +57,9 @@ function useHaStatus() {
         if (signal?.aborted) return;
         setError(err instanceof Error ? err.message : t("ha.loadFailed"));
       }
+      if (!signal?.aborted) await refreshAuth();
     },
-    [t],
+    [t, refreshAuth],
   );
 
   useEffect(() => {
@@ -220,12 +225,16 @@ function Wizard({ status, reload }: { status: HaStatus; reload: () => Promise<vo
 function EnableStep({ status, reload }: { status: HaStatus; reload: () => Promise<void> }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function toggle(next: boolean) {
     setBusy(true);
+    setError(null);
     try {
       await api.haEnable(next);
       await reload();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : t("ha.actionFailed"));
     } finally {
       setBusy(false);
     }
@@ -245,6 +254,7 @@ function EnableStep({ status, reload }: { status: HaStatus; reload: () => Promis
           {status.enabled ? t("ha.enable.on") : t("ha.enable.off")}
         </span>
       </div>
+      {error && <p className={styles.fieldError}>{error}</p>}
     </>
   );
 }
@@ -716,6 +726,8 @@ function Cluster({
   const [leaving, setLeaving] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<HaPeer | null>(null);
   const [synced, setSynced] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   // Cluster-wide health is the worst of the peers, so one node in trouble is not
   // hidden behind the others.
@@ -726,13 +738,19 @@ function Cluster({
   const clusterHealth: Health = worst ?? "pending";
   const nodeCount = status.peers.length + 1;
 
+  const failText = (err: unknown) =>
+    err instanceof Error && err.message ? err.message : t("ha.actionFailed");
+
   async function syncNow() {
     setBusy(true);
     setSynced(false);
+    setActionError(null);
     try {
       await api.haSyncNow();
       setSynced(true);
       await reload();
+    } catch (err) {
+      setActionError(failText(err));
     } finally {
       setBusy(false);
     }
@@ -742,10 +760,13 @@ function Cluster({
     const nodeId = pendingRemove?.peerNodeId;
     if (!nodeId) return;
     setBusy(true);
+    setDialogError(null);
     try {
       await api.haDisconnect(nodeId);
       setPendingRemove(null);
       await reload();
+    } catch (err) {
+      setDialogError(failText(err));
     } finally {
       setBusy(false);
     }
@@ -753,10 +774,13 @@ function Cluster({
 
   async function leave() {
     setBusy(true);
+    setDialogError(null);
     try {
       await api.haDisconnect();
       setLeaving(false);
       await reload();
+    } catch (err) {
+      setDialogError(failText(err));
     } finally {
       setBusy(false);
     }
@@ -783,6 +807,7 @@ function Cluster({
       </div>
 
       {synced && <p className={styles.fieldOk}>{t("ha.synced")}</p>}
+      {actionError && <p className={styles.fieldError}>{actionError}</p>}
 
       <ul className={styles.nodeList}>
         <SelfNode status={status} reload={reload} />
@@ -808,11 +833,15 @@ function Cluster({
         <ConfirmDialog
           title={t("ha.leave")}
           body={t("ha.leaveConfirm")}
+          details={dialogError ? <p className={styles.fieldError}>{dialogError}</p> : undefined}
           confirmLabel={t("ha.leave")}
           cancelLabel={t("ha.cancel")}
           busy={busy}
           onConfirm={leave}
-          onCancel={() => setLeaving(false)}
+          onCancel={() => {
+            setLeaving(false);
+            setDialogError(null);
+          }}
         />
       )}
 
@@ -833,13 +862,17 @@ function Cluster({
                 <li>{t("ha.removeNodeConseqNotify")}</li>
                 <li>{t("ha.removeNodeConseqGhost")}</li>
               </ul>
+              {dialogError && <p className={styles.fieldError}>{dialogError}</p>}
             </div>
           }
           confirmLabel={t("ha.removeNodeAction")}
           cancelLabel={t("ha.cancel")}
           busy={busy}
           onConfirm={confirmRemove}
-          onCancel={() => setPendingRemove(null)}
+          onCancel={() => {
+            setPendingRemove(null);
+            setDialogError(null);
+          }}
         />
       )}
     </div>

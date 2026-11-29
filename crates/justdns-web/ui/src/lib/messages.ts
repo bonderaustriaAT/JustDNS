@@ -1616,6 +1616,7 @@ const de = {
   "ha.node.saved": "Node-Einstellungen gespeichert.",
   "ha.node.loadFailed": "Node-Einstellungen konnten nicht geladen werden.",
   "ha.node.saveFailed": "Speichern fehlgeschlagen.",
+  "ha.actionFailed": "Aktion fehlgeschlagen.",
   "ha.node.updateFailed": "Update konnte nicht ausgelöst werden.",
   "ha.node.updateTitle": "Diese Node updaten",
   "ha.node.updateBody":
@@ -3379,6 +3380,7 @@ const en: Catalog = {
   "ha.node.saved": "Node settings saved.",
   "ha.node.loadFailed": "Could not load the node settings.",
   "ha.node.saveFailed": "Save failed.",
+  "ha.actionFailed": "Action failed.",
   "ha.node.updateFailed": "Could not trigger the update.",
   "ha.node.updateTitle": "Update this node",
   "ha.node.updateBody":

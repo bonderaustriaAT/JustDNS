@@ -47,7 +47,11 @@ interface AuthContextValue {
   completeLogin: () => Promise<void>;
   /// Log out and return to the login screen.
   logout: () => Promise<void>;
+  /// Re-read role and `isPrimary` from the server (after HA role changes).
+  refresh: () => Promise<void>;
 }
+
+const AUTH_POLL_MS = 30_000;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -114,6 +118,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPrimaryUrl(state.primaryUrl ?? null);
   }, []);
 
+  // Re-read role and primary flag (HA role changes). Network errors keep the
+  // current state.
+  const refresh = useCallback(async () => {
+    try {
+      await finalize();
+    } catch {
+      // Unreachable: next poll retries.
+    }
+  }, [finalize]);
+
+  // Poll while signed in, so a follower/primary switch elsewhere shows up.
+  useEffect(() => {
+    if (!authenticated) return;
+    const timer = window.setInterval(() => void refresh(), AUTH_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [authenticated, refresh]);
+
   const setup = useCallback(async (user: string, password: string) => {
     await api.setup(user, password);
     // The first account is always an administrator.
@@ -173,8 +194,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       completeLogin,
       logout,
+      refresh,
     }),
     [
+      refresh,
       status,
       configured,
       authenticated,
