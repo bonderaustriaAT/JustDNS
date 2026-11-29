@@ -158,14 +158,24 @@ export function Phishing() {
     };
   }, []);
 
-  // Persist the whole settings object (debounced), so optional fields like
-  // geoWatch are never dropped by a partial write.
+  // Debounced read-modify-write: only the keys this page owns (phishing,
+  // notifications.onPhishing) go onto the fresh full server object.
   const scheduleSave = useCallback((next: ServerSettings) => {
     if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      api.saveSettings(next).catch(() => {
-        // A failed save leaves the optimistic UI in place; the next edit retries.
-      });
+      api
+        .patchSettings((current) => ({
+          ...current,
+          phishing: next.phishing,
+          notifications: {
+            ...DEFAULT_NOTIFICATIONS,
+            ...current.notifications,
+            onPhishing: next.notifications?.onPhishing ?? false,
+          },
+        }))
+        .catch(() => {
+          // A failed save leaves the optimistic UI in place; the next edit retries.
+        });
     }, SAVE_DEBOUNCE_MS);
   }, []);
 

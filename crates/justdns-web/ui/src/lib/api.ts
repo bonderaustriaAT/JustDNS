@@ -1676,6 +1676,12 @@ export const api = {
   settings: (signal?: AbortSignal) => getJson<ServerSettings>("/api/settings", signal),
   saveSettings: (settings: ServerSettings, signal?: AbortSignal) =>
     putJson<ServerSettings>("/api/settings", settings, signal),
+  /** Read-modify-write: fetch the full current settings, apply `change`, PUT
+   *  the whole object back. Keeps fields edited elsewhere in the meantime. */
+  patchSettings: async (change: (current: ServerSettings) => ServerSettings) => {
+    const current = await getJson<ServerSettings>("/api/settings");
+    return putJson<ServerSettings>("/api/settings", change(current));
+  },
   /** Send a test notification through the saved webhook so the operator can
    *  confirm the channel works. Resolves on 204; the ApiError detail carries
    *  the delivery error (bad URL, HTTP status from the webhook) on failure.

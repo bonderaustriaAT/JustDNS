@@ -540,7 +540,7 @@ function NetworksSection({
     setSettings(updated);
     setSaving(true);
     api
-      .saveSettings(updated)
+      .patchSettings((current) => ({ ...current, geoWatch: next }))
       .then((saved) => setSettings(saved))
       .catch(() => setSettings(previous))
       .finally(() => setSaving(false));
