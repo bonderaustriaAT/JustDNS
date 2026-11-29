@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.49.3] - 2026-11-29
+
+- Geaendert: **Feature-Suche (Strg+K) als kompakte Befehlsliste.** Breitere Palette, eine Zeile pro Treffer
+  (Icon, Name, kurze Beschreibung), gruppiert nach Bereich, markierte Zeile hervorgehoben, Tastenhinweise
+  unten. Behebt Suchfeld und Liste, die aus dem Dialog ragten, und die helle Scrollleiste; am Handy laeuft
+  nichts mehr ueber den Rand.
+
 ## [0.49.2] - 2026-11-28
 
 - Geaendert: **Update-Pruefung laeuft jetzt von selbst.** Die Hintergrund-Pruefung, die nach einer neueren

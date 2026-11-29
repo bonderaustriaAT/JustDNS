@@ -1665,7 +1665,9 @@ const de = {
   "guide.noResults": "Nichts gefunden.",
   "guide.moreInfo": "Mehr dazu",
   "guide.newBadge": "Neu",
-  "guide.openHint": "In der Liste navigieren mit ↑ und ↓, öffnen mit Eingabe.",
+  "guide.hintMove": "wählen",
+  "guide.hintOpen": "öffnen",
+  "guide.hintClose": "schließen",
   "feat.guide.title": "Alles entdecken",
   "feat.guide.desc":
     "Die durchsuchbare Übersicht über jedes Feature dieser Box: Suche nach Namen oder Stichwort, springe direkt hin, lies den passenden Leitfaden.",
@@ -3422,7 +3424,9 @@ const en: Catalog = {
   "guide.noResults": "Nothing found.",
   "guide.moreInfo": "Learn more",
   "guide.newBadge": "New",
-  "guide.openHint": "Move with ↑ and ↓, open with Enter.",
+  "guide.hintMove": "select",
+  "guide.hintOpen": "open",
+  "guide.hintClose": "close",
   "feat.guide.title": "Explore everything",
   "feat.guide.desc":
     "The searchable index of every feature on this box: find by name or keyword, jump straight there, read the matching guide.",
