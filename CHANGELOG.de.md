@@ -4,6 +4,18 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.49.5] - 2026-11-29
+
+- Behoben: **Hauptnode verschwindet nicht mehr.** Hatte die Hauptnode selbst ihre Eintragung verloren,
+  synchronisierte sie weiter "keine Hauptnode", die anderen Nodes uebernahmen das und die Eintragung war
+  clusterweit weg. Jetzt gewinnt auf jeder Node immer die neueste ausdrueckliche Wahl, der Cluster heilt
+  sich beim naechsten Sync selbst.
+- Behoben: **Warnungen "could not persist HA state".** Zwei gleichzeitige Speichervorgaenge teilten sich
+  eine Temp-Datei; jetzt laufen sie nacheinander, kein HA-Zustand geht mehr verloren.
+- Behoben: **HA-Zustand ausserhalb des Volumes.** Das Image setzt jetzt `JUSTDNS_DATA_DIR=/data`, damit
+  Setups ohne unsere Compose-Datei (Unraid, `docker run`) `ha.json` und die Node-ID ueber Updates behalten.
+- Behoben: **GeoIP fehlte in 0.49.4.** Die mitgelieferten DB-IP-Datenbanken werden wieder geladen.
+
 ## [0.49.4] - 2026-11-29
 
 - Behoben: **Release-Image baut wieder.** Das Image zu 0.49.3 wurde nie veroeffentlicht, weil der

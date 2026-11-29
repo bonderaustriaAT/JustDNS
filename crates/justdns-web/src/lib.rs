@@ -1251,9 +1251,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientAddr {
 fn is_private_source(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
-        IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
-        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
 }
 
@@ -1729,7 +1727,9 @@ async fn account_mfa_regenerate_recovery(
             return Err((StatusCode::UNAUTHORIZED, "password is incorrect".into()));
         }
         let codes = justdns_auth::mfa::generate_recovery_codes();
-        users.replace_recovery(&username, &codes).map_err(auth_error)?;
+        users
+            .replace_recovery(&username, &codes)
+            .map_err(auth_error)?;
         Ok(codes)
     })
     .await??;
@@ -1826,7 +1826,12 @@ async fn reset_user_password(
     let users = state.users.clone();
     let target = username.clone();
     let new_password = body.new_password.clone();
-    blocking(move || users.set_password(&target, &new_password).map_err(auth_error)).await??;
+    blocking(move || {
+        users
+            .set_password(&target, &new_password)
+            .map_err(auth_error)
+    })
+    .await??;
     state.sessions.remove_user(&username);
     record(
         &state,
@@ -4566,18 +4571,57 @@ fn cluster_of(side: &BTreeMap<String, ha::Collection>) -> Cluster {
 /// explicit primary change (see `ha_set_primary`), never on an ordinary settings
 /// save, so an unrelated save can neither move nor clear the designation.
 fn effective_primary(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> String {
-    let l = cluster_of(&local.collections);
-    let r = cluster_of(&remote.collections);
-    let winner = if r.primary_set_at_ms > l.primary_set_at_ms {
-        r
-    } else if r.primary_set_at_ms < l.primary_set_at_ms {
-        l
-    } else if !r.primary_node_id.is_empty() {
+    let (l, r) = (
+        cluster_of(&local.collections),
+        cluster_of(&remote.collections),
+    );
+    let winner = if remote_designation_wins(&l, &r) {
         r
     } else {
         l
     };
     winner.primary_node_id.trim().to_owned()
+}
+
+/// Whether the peer's primary designation beats the local one: newer
+/// `primary_set_at_ms` first, on a tie a non-empty id.
+fn remote_designation_wins(l: &Cluster, r: &Cluster) -> bool {
+    match r.primary_set_at_ms.cmp(&l.primary_set_at_ms) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => !r.primary_node_id.is_empty(),
+    }
+}
+
+/// Carry the winning primary designation into `merged`, whichever side's config
+/// it otherwise keeps. Without this a primary that lost its own designation kept
+/// its empty one, and the follower mirroring it cleared the primary cluster-wide.
+fn adopt_winning_designation(
+    merged: &mut ha::Merged,
+    local: &ha::SyncSnapshot,
+    remote: &ha::SyncSnapshot,
+) {
+    let (l, r) = (
+        cluster_of(&local.collections),
+        cluster_of(&remote.collections),
+    );
+    let source = if remote_designation_wins(&l, &r) {
+        remote
+    } else {
+        local
+    };
+    let Ok(value) = serde_json::to_value(cluster_of(&source.collections)) else {
+        return;
+    };
+    merged
+        .collections
+        .entry("cluster".to_owned())
+        .or_default()
+        .insert("cluster".to_owned(), value);
+    let key = ha::entity_key("cluster", "cluster");
+    if let Some(entry) = source.ledger.get(&key) {
+        merged.ledger.insert(key, entry.clone());
+    }
 }
 
 /// Resolve one sync cycle's configuration. When a primary (main node) is designated
@@ -4602,18 +4646,22 @@ fn merge_config(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> ha::Merg
         // The peer is the primary: adopt its whole config (collections and ledger).
         // `ha_apply` restores this node's own identity fields afterward, so mirroring
         // never renames the node or repoints its certificates.
-        ha::Merged {
+        let mut merged = ha::Merged {
             collections: remote.collections.clone(),
             ledger: remote.ledger.clone(),
-        }
+        };
+        adopt_winning_designation(&mut merged, local, remote);
+        merged
     } else {
         // Either this node is the primary, or the peer is another follower: keep this
         // node's own config and never adopt a non-primary's over it. A follower
         // receives the primary's config when it syncs against the primary itself.
-        ha::Merged {
+        let mut merged = ha::Merged {
             collections: local.collections.clone(),
             ledger: local.ledger.clone(),
-        }
+        };
+        adopt_winning_designation(&mut merged, local, remote);
+        merged
     }
 }
 
@@ -6311,10 +6359,8 @@ async fn start_update(
     let for_task = state.clone();
     let password = body.password.clone();
     let requested_by = identity.username.clone();
-    let target = blocking(move || {
-        perform_update(&for_task, &path, &password, &requested_by, None)
-    })
-    .await??;
+    let target = blocking(move || perform_update(&for_task, &path, &password, &requested_by, None))
+        .await??;
     record(
         &state,
         AuditEntry::success(&identity.username, "update.start").target(&target),
@@ -10150,6 +10196,33 @@ mod tests {
         assert_eq!(
             from_a.collections["settings"]["settings"]["phishing"]["enabled"], true,
             "the follower's stale off cannot clear the primary's protection"
+        );
+    }
+
+    #[tokio::test]
+    async fn primary_that_lost_its_designation_relearns_it_from_follower() {
+        // Primary "a" has no designation locally (lost), follower "b" still names "a".
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let node_a = test_state(store_a);
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let node_b = test_state(store_b);
+        let mut b = node_b.config.get();
+        b.cluster.primary_node_id = "a".into();
+        b.cluster.primary_set_at_ms = 500;
+        node_b.config.set(b).unwrap();
+
+        let snap_a = snap_at("a", &ha_collections(&node_a), 900);
+        let snap_b = snap_at("b", &ha_collections(&node_b), 100);
+
+        let from_a = merge_config(&snap_a, &snap_b);
+        assert_eq!(
+            from_a.collections["cluster"]["cluster"]["primaryNodeId"],
+            "a"
+        );
+        let from_b = merge_config(&snap_b, &snap_a);
+        assert_eq!(
+            from_b.collections["cluster"]["cluster"]["primaryNodeId"], "a",
+            "the follower keeps the designation instead of mirroring the empty one"
         );
     }
 
