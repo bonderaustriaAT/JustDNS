@@ -8,6 +8,7 @@ pub mod cache;
 pub mod cert_store;
 pub mod client;
 pub mod doh;
+pub mod net;
 pub mod observer;
 pub mod pipeline;
 pub mod router;

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
+import { WriteGuard } from "../components/WriteGuard";
+import { useAuth } from "../state/auth";
 import {
   EffectiveLists,
   PolicyDeltaEditor,
@@ -82,6 +84,7 @@ function lastSeen(ms: number | undefined, t: ReturnType<typeof useI18n>["t"]): s
 
 export function Clients() {
   const { t, locale } = useI18n();
+  const { canEdit } = useAuth();
   const nf = useRef(new Intl.NumberFormat(locale));
   nf.current = new Intl.NumberFormat(locale);
 
@@ -182,7 +185,11 @@ export function Clients() {
 
       {error && <p className={styles.banner}>{error}</p>}
 
-      {view && <GroupsSection view={view} run={run} pending={pending} />}
+      {view && (
+        <WriteGuard>
+          <GroupsSection view={view} run={run} pending={pending} />
+        </WriteGuard>
+      )}
 
       <section className={styles.devices}>
         <h2 className={styles.sectionTitle}>
@@ -190,6 +197,7 @@ export function Clients() {
           <InfoHint label={t("clients.devicesTitle")} text={t("clients.hint")} />
         </h2>
 
+        <WriteGuard>
         <form className={styles.addForm} onSubmit={submitAdd}>
           <div className={styles.addRow}>
             <input
@@ -235,6 +243,7 @@ export function Clients() {
             autoComplete="off"
           />
         </form>
+        </WriteGuard>
 
         <p className={styles.windowHint}>
           {t("clients.activeWindowHint", { minutes: activeMinutes })}
@@ -333,7 +342,7 @@ export function Clients() {
                           {t("clients.topDomains")}
                         </button>
                       )}
-                      {row.known ? (
+                      {!canEdit ? null : row.known ? (
                         <>
                           <button
                             type="button"

@@ -195,12 +195,18 @@ export function useLogs(
       }
     }
 
-    load();
-    const timer = live ? setInterval(load, LIVE_REFRESH_MS) : undefined;
+    // Next poll only after the previous one finished: no overlap, no
+    // out-of-order responses.
+    let timer: number | undefined;
+    const tick = async () => {
+      await load();
+      if (active && live) timer = window.setTimeout(tick, LIVE_REFRESH_MS);
+    };
+    void tick();
     return () => {
       active = false;
       controller.abort();
-      if (timer) clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
     // `lang`/`locale` are in the deps so the labels and the time formatting are
     // rebuilt in the new language when the user switches. `geoCountry`/`geoAsn`
@@ -263,6 +269,8 @@ export function useHistory(filter: HistoryFilter, enabled: boolean): HistoryStat
     const epoch = (epochRef.current += 1);
     const controller = new AbortController();
     setLoading(true);
+    // A superseded loadMore drops its result without resetting this.
+    setLoadingMore(false);
     setError(null);
     (async () => {
       try {

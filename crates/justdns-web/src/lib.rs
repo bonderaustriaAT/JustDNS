@@ -59,6 +59,7 @@ mod backup_sync;
 mod geo_watch;
 mod ha;
 mod ha_crypto;
+pub mod liveness;
 mod metrics;
 mod notify;
 mod privacy_module;
@@ -78,10 +79,6 @@ const SESSION_COOKIE: &str = "justdns_session";
 const DEFAULT_QUERY_LIMIT: usize = 50;
 /// Upper bound on how many recent queries a caller may request at once.
 const MAX_QUERY_LIMIT: usize = 500;
-/// How many distinct client addresses the explorer scans when turning a device-
-/// or group-filter into a concrete `client IN (…)` set. Far above any real home
-/// or small-office client count, so the set is complete in practice.
-const MAX_FILTER_CLIENTS: usize = 50_000;
 /// How many of a peer's query-log events to pull per HA sync cycle. Bounds the
 /// per-round transfer; a large backlog is caught up over several cycles.
 const HA_QUERY_PULL_LIMIT: usize = 5_000;
@@ -117,6 +114,10 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 /// this is the backstop, and a fresh unknown key past it is quietly not
 /// counted rather than a live one being evicted.
 const MAX_THROTTLE_KEYS: usize = 4096;
+/// Longest username a login accepts (bytes, as the account store checks).
+const MAX_USERNAME_BYTES: usize = 64;
+/// Longest password a login accepts (bytes, as the account store checks).
+const MAX_PASSWORD_BYTES: usize = 1024;
 
 /// Smallest sync key the wizard accepts. The key alone authorises the peer
 /// snapshot, which from HA Stage B carries every password hash and TOTP secret,
@@ -138,7 +139,59 @@ const HA_PEER_THROTTLE_KEY: &str = "ha-peer";
 struct LoginThrottle {
     /// How many failures within the window lock the key.
     max_attempts: u32,
-    inner: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
+    inner: Arc<Mutex<HashMap<String, ThrottleSlot>>>,
+}
+
+/// One throttle key's window: failures, window start, and whether the lock was
+/// already reported (one audit entry per lock window).
+struct ThrottleSlot {
+    count: u32,
+    started: Instant,
+    noticed: bool,
+}
+
+impl ThrottleSlot {
+    fn fresh() -> Self {
+        Self {
+            count: 0,
+            started: Instant::now(),
+            noticed: false,
+        }
+    }
+}
+
+/// Outcome of [`LoginThrottle::try_reserve`].
+#[derive(Debug, PartialEq, Eq)]
+enum Reserve {
+    /// An attempt was counted; refund it on success.
+    Counted,
+    /// Locked. `first` is true once per lock window (log it then only).
+    Locked { first: bool },
+}
+
+/// Longest throttle key kept (bytes), so caller-chosen names cannot bloat the map.
+const MAX_THROTTLE_KEY_BYTES: usize = 160;
+
+/// Clip a throttle key to [`MAX_THROTTLE_KEY_BYTES`] on a char boundary.
+fn throttle_key(key: &str) -> &str {
+    if key.len() <= MAX_THROTTLE_KEY_BYTES {
+        return key;
+    }
+    let mut cut = MAX_THROTTLE_KEY_BYTES;
+    while !key.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &key[..cut]
+}
+
+/// The login throttle key: username plus source address (socket IP; the
+/// dashboard has no trusted-proxy setting), so a stranger cannot lock a user out
+/// from elsewhere.
+fn login_key(username: &str, addr: Option<IpAddr>) -> String {
+    match addr {
+        Some(ip) => format!("{username}|{ip}"),
+        None => format!("{username}|-"),
+    }
 }
 
 impl LoginThrottle {
@@ -158,14 +211,15 @@ impl LoginThrottle {
     /// Whether `key` has used up its attempts for the current window. A window
     /// that has elapsed is reset (and the key forgotten) on the way through.
     fn is_locked(&self, key: &str) -> bool {
+        let key = throttle_key(key);
         let mut map = self.inner.lock().expect("throttle lock poisoned");
         match map.get(key) {
-            Some((count, started)) => {
-                if started.elapsed() > LOGIN_WINDOW {
+            Some(slot) => {
+                if slot.started.elapsed() > LOGIN_WINDOW {
                     map.remove(key);
                     false
                 } else {
-                    *count >= self.max_attempts
+                    slot.count >= self.max_attempts
                 }
             }
             None => false,
@@ -175,22 +229,50 @@ impl LoginThrottle {
     /// Note one failed attempt for `key`, starting a fresh window if the last
     /// one has elapsed.
     fn note_failure(&self, key: &str) {
+        let _ = self.reserve_inner(key, false);
+    }
+
+    /// Check and count one attempt atomically, before the expensive check runs,
+    /// so parallel requests cannot all slip past the budget. Refund on success.
+    fn try_reserve(&self, key: &str) -> Reserve {
+        self.reserve_inner(key, true)
+    }
+
+    fn reserve_inner(&self, key: &str, gate: bool) -> Reserve {
+        let key = throttle_key(key);
         let mut map = self.inner.lock().expect("throttle lock poisoned");
         // A flood of distinct keys (made-up usernames) must not grow the map
         // without bound; sweep what has expired and, still at the cap, skip an
         // unknown fresh key instead of evicting a live one.
         if map.len() >= MAX_THROTTLE_KEYS {
             let now = Instant::now();
-            map.retain(|_, (_, started)| now.duration_since(*started) < LOGIN_WINDOW);
+            map.retain(|_, slot| now.duration_since(slot.started) < LOGIN_WINDOW);
             if map.len() >= MAX_THROTTLE_KEYS && !map.contains_key(key) {
-                return;
+                return Reserve::Counted;
             }
         }
-        let entry = map.entry(key.to_owned()).or_insert((0, Instant::now()));
-        if entry.1.elapsed() > LOGIN_WINDOW {
-            *entry = (0, Instant::now());
+        let slot = map
+            .entry(key.to_owned())
+            .or_insert_with(ThrottleSlot::fresh);
+        if slot.started.elapsed() > LOGIN_WINDOW {
+            *slot = ThrottleSlot::fresh();
         }
-        entry.0 += 1;
+        if gate && slot.count >= self.max_attempts {
+            let first = !slot.noticed;
+            slot.noticed = true;
+            return Reserve::Locked { first };
+        }
+        slot.count += 1;
+        Reserve::Counted
+    }
+
+    /// Give back one reserved attempt (the check it guarded succeeded).
+    fn refund(&self, key: &str) {
+        let key = throttle_key(key);
+        let mut map = self.inner.lock().expect("throttle lock poisoned");
+        if let Some(slot) = map.get_mut(key) {
+            slot.count = slot.count.saturating_sub(1);
+        }
     }
 
     /// Forget a key's attempts after a successful sign-in.
@@ -198,7 +280,7 @@ impl LoginThrottle {
         self.inner
             .lock()
             .expect("throttle lock poisoned")
-            .remove(key);
+            .remove(throttle_key(key));
     }
 }
 
@@ -445,9 +527,9 @@ pub async fn serve(
     {
         let update = update.clone();
         let config = config.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("update-check", None, move || {
             std::thread::sleep(Duration::from_secs(15));
-            loop {
+            move || {
                 if config.get().update_checks {
                     update.refresh();
                 }
@@ -533,11 +615,11 @@ pub async fn serve(
     // being down never blocks the sync among the rest (the mesh stays converged).
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("ha-sync", None, move || {
             let interval = state.ha.interval();
             // A short warm-up so the stores and listeners are up before first sync.
             std::thread::sleep(Duration::from_secs(10));
-            loop {
+            move || {
                 if state.ha.enabled() {
                     sync_mesh(&state);
                 }
@@ -552,9 +634,9 @@ pub async fn serve(
     // so it never races the appender. Runs on its own thread, like the checkers.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("log-prune", None, move || {
             std::thread::sleep(Duration::from_secs(45));
-            loop {
+            move || {
                 let days = i64::from(state.config.get().log_retention_days.max(1));
                 state.store.prune(now_ms() as i64 - days * MS_PER_DAY);
                 std::thread::sleep(RETENTION_PRUNE_INTERVAL);
@@ -568,9 +650,9 @@ pub async fn serve(
     // this does nothing until the admin turns one on.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("reports", None, move || {
             std::thread::sleep(Duration::from_secs(30));
-            loop {
+            move || {
                 run_due_reports(&state);
                 std::thread::sleep(REPORT_CHECK_INTERVAL);
             }
@@ -589,7 +671,7 @@ pub async fn serve(
     // recorded hit is already queryable.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("alerts", None, move || {
             let store = state.store.clone();
             let evaluator = notify::AlertEvaluator::new(
                 state.config.clone(),
@@ -603,7 +685,7 @@ pub async fn serve(
             // Let the node settle before the first pass (a nudge can cut it short).
             let mut seen = store.alert_generation();
             store.wait_for_alert(&mut seen, Duration::from_secs(15));
-            loop {
+            move || {
                 store.flush_blocking();
                 evaluator.evaluate();
                 store.wait_for_alert(&mut seen, ALERT_CHECK_INTERVAL);
@@ -659,9 +741,23 @@ manifest-src 'self'";
 /// to configure. No `Strict-Transport-Security` yet — the dashboard is commonly
 /// reached over plain HTTP, and HSTS there would be a foot-gun; it belongs with
 /// serving the dashboard over HTTPS by default.
+///
+/// Also the cross-site request guard ([`cross_site_rejection`]) and
+/// `Cache-Control: no-store` on every API response (some carry secrets: MFA
+/// setup, admin settings, backups).
 async fn security_headers(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
+    let is_api = request.uri().path().starts_with("/api/");
+    let mut response = match cross_site_rejection(&request) {
+        Some(rejected) => rejected,
+        None => next.run(request).await,
+    };
     let headers = response.headers_mut();
+    if is_api && !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
@@ -685,6 +781,48 @@ async fn security_headers(request: Request, next: Next) -> Response {
         ),
     );
     response
+}
+
+/// CSRF guard for state-changing `/api/` requests (login and setup included).
+/// Refused when the browser says the request is cross-site: `Sec-Fetch-Site`
+/// other than `same-origin`/`none`, or (older browsers, no `Sec-Fetch-Site`) an
+/// `Origin` that matches neither `Host` nor `X-Forwarded-Host`. Requests without
+/// either header (curl, scripts, HA peers with `X-Ha-Auth`) pass: a browser
+/// always sends one of them on a cross-site write.
+fn cross_site_rejection(request: &Request) -> Option<Response> {
+    if matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    ) || !request.uri().path().starts_with("/api/")
+    {
+        return None;
+    }
+    let headers = request.headers();
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let refused = if let Some(site) = headers.get("sec-fetch-site") {
+        !matches!(site.to_str(), Ok("same-origin" | "none"))
+    } else if let Some(origin) = headers.get(header::ORIGIN) {
+        let origin_host = origin
+            .to_str()
+            .ok()
+            .and_then(|o| o.split_once("://"))
+            .map(|(_, rest)| rest.trim_end_matches('/'));
+        let matches_host = |candidate: Option<&str>| {
+            candidate.is_some_and(|h| origin_host.is_some_and(|o| o.eq_ignore_ascii_case(h.trim())))
+        };
+        let authority = request.uri().authority().map(|a| a.as_str());
+        let forwarded = text("x-forwarded-host").and_then(|v| v.split(',').next());
+        !(matches_host(text("host")) || matches_host(authority) || matches_host(forwarded))
+    } else {
+        false
+    };
+    refused.then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "cross-site request refused".to_owned(),
+        )
+            .into_response()
+    })
 }
 
 fn router(state: AppState) -> Router {
@@ -832,7 +970,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/status", get(ha_status))
         .route("/api/ha/enable", post(ha_enable))
         .route("/api/ha/key", put(ha_set_key))
-        .route("/api/ha/key/reveal", get(ha_reveal_key))
+        .route("/api/ha/key/reveal", post(ha_reveal_key))
         .route("/api/ha/address", put(ha_set_address))
         .route("/api/ha/peers", post(ha_connect).delete(ha_disconnect))
         .route("/api/ha/sync", post(ha_sync_now))
@@ -1200,7 +1338,15 @@ fn auth_error(error: AuthError) -> (StatusCode, String) {
         AuthError::Hash(_)
         | AuthError::Io { .. }
         | AuthError::Parse { .. }
-        | AuthError::Decrypt { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+        | AuthError::Decrypt { .. }
+        | AuthError::PlaintextRefused { .. } => {
+            // Paths and env names go to the log, not the client.
+            warn!(%error, "account store error");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error, see the server log".to_owned(),
+            );
+        }
     };
     (status, error.to_string())
 }
@@ -1215,15 +1361,41 @@ fn internal(message: String) -> (StatusCode, String) {
 /// tens of megabytes; running it on an async worker would let a handful of
 /// parallel requests stall every other connection on the box. A panic in the
 /// task surfaces as a 500 rather than taking the handler down.
+///
+/// A global gate caps how many run at once (each Argon2 run holds ~19 MiB), so
+/// a flood of unauthenticated logins cannot exhaust memory. The permit moves
+/// into the task, so a dropped request does not free its slot early. A caller
+/// that waits too long gets 503.
 async fn blocking<T, F>(task: F) -> Result<T, (StatusCode, String)>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    tokio::task::spawn_blocking(task)
+    let gate = ARGON_GATE
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(ARGON_PERMITS)))
+        .clone();
+    let permit = tokio::time::timeout(ARGON_WAIT, gate.acquire_owned())
         .await
-        .map_err(|error| internal(format!("background task failed: {error}")))
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "server busy, try again shortly".to_owned(),
+            )
+        })?
+        .map_err(|_| internal("hashing gate closed".to_owned()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        task()
+    })
+    .await
+    .map_err(|error| internal(format!("background task failed: {error}")))
 }
+
+/// Concurrent Argon2 runs allowed (see [`blocking`]).
+const ARGON_PERMITS: usize = 3;
+/// Longest wait for an Argon2 slot before answering 503.
+const ARGON_WAIT: Duration = Duration::from_secs(15);
+static ARGON_GATE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
 
 /// The calling socket's address, when the server was built with connection
 /// info. Extracting softly (rather than via [`axum::extract::ConnectInfo`])
@@ -1255,6 +1427,16 @@ fn is_private_source(ip: IpAddr) -> bool {
     }
 }
 
+/// Env switch allowing first-run setup through a reverse proxy.
+const TRUST_PROXY_SETUP_ENV: &str = "JUSTDNS_TRUST_PROXY_SETUP";
+
+/// Whether a request came through a proxy that announced itself.
+fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    ["x-forwarded-for", "forwarded", "x-real-ip"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
+
 /// Read a boolean environment switch: present and anything but `0`, `false` or
 /// empty counts as on.
 fn env_flag(name: &str) -> bool {
@@ -1268,16 +1450,37 @@ fn env_flag(name: &str) -> bool {
 /// claim is also restricted to local/private source addresses: a fresh instance
 /// that reaches the internet before its admin does cannot be claimed by a
 /// stranger who gets there first.
+///
+/// Behind a reverse proxy the socket address is the proxy's own (private), so
+/// the check above would pass for anyone on the internet. A request carrying
+/// forwarding headers is therefore refused, unless the operator sets
+/// `JUSTDNS_TRUST_PROXY_SETUP=true` (proxy only reachable from the LAN, or setup
+/// done on purpose through it).
 async fn auth_setup(
     State(state): State<AppState>,
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
+    headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
     if addr.is_some_and(|ip| !is_private_source(ip)) {
         return Err((
             StatusCode::FORBIDDEN,
             "first-run setup is only available from the local network".into(),
+        ));
+    }
+    if has_forwarding_headers(&headers) && !env_flag(TRUST_PROXY_SETUP_ENV) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "first-run setup through a reverse proxy is disabled; open the dashboard \
+             directly from the local network (or set JUSTDNS_TRUST_PROXY_SETUP=true)"
+                .into(),
+        ));
+    }
+    if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username or password is too long".into(),
         ));
     }
     let users = state.users.clone();
@@ -1298,50 +1501,96 @@ async fn auth_setup(
     ))
 }
 
-/// Step one of signing in: check the username and password. On success the
-/// response says whether the login is finished or a second factor is still
-/// needed (a code, or first setting MFA up). Repeated failures are throttled
-/// per username and per source address.
-async fn auth_login(
-    State(state): State<AppState>,
-    jar: CookieJar,
-    ClientAddr(addr): ClientAddr,
-    Json(creds): Json<Credentials>,
-) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
-    if state.throttle.is_locked(&creds.username) {
-        record(
-            &state,
-            AuditEntry::failure(&creds.username, "login.throttled").target(&creds.username),
-        );
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many attempts, try again in a few minutes".into(),
-        ));
-    }
-    let ip_key = addr.map(|ip| format!("ip:{ip}"));
-    if let Some(key) = &ip_key {
-        if state.ip_throttle.is_locked(key) {
+/// Reserve one login/second-factor attempt: the per-address budget first, then
+/// the (username, address) pair. A lock is audited once per window, as `system`.
+fn reserve_login_attempt(
+    state: &AppState,
+    ip_key: Option<&str>,
+    pair_key: &str,
+    username: &str,
+) -> Result<(), (StatusCode, String)> {
+    if let Some(key) = ip_key {
+        if let Reserve::Locked { first } = state.ip_throttle.try_reserve(key) {
+            if first {
+                record(
+                    state,
+                    AuditEntry::failure("system", "login.throttled")
+                        .target(username)
+                        .detail("address"),
+                );
+            }
             return Err((
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many attempts from this address, try again in a few minutes".into(),
             ));
         }
     }
+    if let Reserve::Locked { first } = state.throttle.try_reserve(pair_key) {
+        if let Some(key) = ip_key {
+            state.ip_throttle.refund(key);
+        }
+        if first {
+            record(
+                state,
+                AuditEntry::failure("system", "login.throttled").target(username),
+            );
+        }
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again in a few minutes".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Give back an attempt reserved by [`reserve_login_attempt`].
+fn refund_login_attempt(state: &AppState, ip_key: Option<&str>, pair_key: &str) {
+    if let Some(key) = ip_key {
+        state.ip_throttle.refund(key);
+    }
+    state.throttle.refund(pair_key);
+}
+
+/// Step one of signing in: check the username and password. On success the
+/// response says whether the login is finished or a second factor is still
+/// needed (a code, or first setting MFA up). Repeated failures are throttled
+/// per (username, source address) pair and per source address; the attempt is
+/// reserved before hashing and refunded when the password is right.
+async fn auth_login(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    ClientAddr(addr): ClientAddr,
+    Json(creds): Json<Credentials>,
+) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
+    // Oversized input is refused before it costs anything.
+    if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username or password is too long".into(),
+        ));
+    }
+    let ip_key = addr.map(|ip| format!("ip:{ip}"));
+    let pair_key = login_key(&creds.username, addr);
+    reserve_login_attempt(&state, ip_key.as_deref(), &pair_key, &creds.username)?;
 
     // The Argon2 verification is deliberately off the async runtime (see
     // `blocking`), so a flood of login requests cannot stall the box.
     let users = state.users.clone();
     let username = creds.username.clone();
     let password = creds.password.clone();
-    let verified = blocking(move || users.verify(&username, &password)).await?;
-    let Some(username) = verified else {
-        state.throttle.note_failure(&creds.username);
-        if let Some(key) = &ip_key {
-            state.ip_throttle.note_failure(key);
+    let verified = match blocking(move || users.verify(&username, &password)).await {
+        Ok(verified) => verified,
+        Err(error) => {
+            // Not a guess (busy or failed task): give the attempt back.
+            refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+            return Err(error);
         }
+    };
+    let Some(username) = verified else {
+        // The attempt was already counted by the reservation above.
         record(
             &state,
-            AuditEntry::failure(&creds.username, "login.failure")
+            AuditEntry::failure("system", "login.failure")
                 .target(&creds.username)
                 .detail("password"),
         );
@@ -1350,6 +1599,7 @@ async fn auth_login(
             "invalid username or password".into(),
         ));
     };
+    refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
 
     // The password was right. Does this user still need a second factor?
     if state.users.mfa_enabled(&username) {
@@ -1378,10 +1628,7 @@ async fn auth_login(
     }
 
     // No second factor needed — finish here.
-    state.throttle.clear(&username);
-    if let Some(key) = &ip_key {
-        state.ip_throttle.clear(key);
-    }
+    state.throttle.clear(&pair_key);
     let token = state.sessions.create(&username);
     record(
         &state,
@@ -1407,28 +1654,20 @@ async fn auth_mfa(
     let Some((username, SessionState::PendingMfa)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending login".into()));
     };
-    if state.throttle.is_locked(&username) {
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many attempts, try again in a few minutes".into(),
-        ));
+    // Recovery codes are short; anything longer is junk.
+    if body.code.len() > 64 {
+        return Err((StatusCode::BAD_REQUEST, "invalid code".into()));
     }
     let ip_key = addr.map(|ip| format!("ip:{ip}"));
-    if let Some(key) = &ip_key {
-        if state.ip_throttle.is_locked(key) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many attempts from this address, try again in a few minutes".into(),
-            ));
-        }
-    }
+    let pair_key = login_key(&username, addr);
+    reserve_login_attempt(&state, ip_key.as_deref(), &pair_key, &username)?;
 
     // Checking a recovery code hashes it against every stored code hash, so the
     // attempt runs on the blocking pool like the password check.
     let code = body.code.trim().to_owned();
     let users = state.users.clone();
     let for_task = username.clone();
-    let method = blocking(move || {
+    let method = match blocking(move || {
         if users.verify_totp(&for_task, &code) {
             Some("mfa")
         } else if users.consume_recovery(&for_task, &code) {
@@ -1437,15 +1676,18 @@ async fn auth_mfa(
             None
         }
     })
-    .await?;
-    let Some(method) = method else {
-        state.throttle.note_failure(&username);
-        if let Some(key) = &ip_key {
-            state.ip_throttle.note_failure(key);
+    .await
+    {
+        Ok(method) => method,
+        Err(error) => {
+            refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+            return Err(error);
         }
+    };
+    let Some(method) = method else {
         record(
             &state,
-            AuditEntry::failure(&username, "login.failure")
+            AuditEntry::failure("system", "login.failure")
                 .target(&username)
                 .detail("mfa"),
         );
@@ -1454,10 +1696,8 @@ async fn auth_mfa(
 
     let token = cookie_token(&jar).expect("pending session had a cookie");
     state.sessions.promote(&token);
-    state.throttle.clear(&username);
-    if let Some(key) = &ip_key {
-        state.ip_throttle.clear(key);
-    }
+    refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+    state.throttle.clear(&pair_key);
     record(
         &state,
         AuditEntry::success(&username, "login.success")
@@ -1500,17 +1740,19 @@ async fn auth_enroll_confirm(
     let Some((username, SessionState::PendingEnroll)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending enrolment".into()));
     };
-    if !state.users.verify_totp(&username, body.code.trim()) {
+    if !state
+        .users
+        .confirm_enrollment(&username, body.code.trim())
+        .map_err(auth_error)?
+    {
         record(
             &state,
             AuditEntry::failure(&username, "mfa.enable").target(&username),
         );
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    state.users.confirm_mfa(&username).map_err(auth_error)?;
     let token = cookie_token(&jar).expect("pending session had a cookie");
     state.sessions.promote(&token);
-    state.throttle.clear(&username);
     record(
         &state,
         AuditEntry::success(&username, "mfa.enable").target(&username),
@@ -1628,14 +1870,127 @@ async fn change_own_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What a sensitive action asks of an already signed-in user.
+#[derive(Clone, Copy)]
+enum ReauthNeeds {
+    /// The password, or a current TOTP code.
+    PasswordOrCode,
+    /// The password, plus a current TOTP code when MFA is active.
+    PasswordAndCode,
+}
+
+/// Re-check a signed-in user before a sensitive action. Failures count against a
+/// per-user budget so a hijacked session cannot guess the password at line rate.
+/// Refusal is 403 (not 401), so the UI does not treat it as a lost session.
+async fn reauthenticate(
+    state: &AppState,
+    username: &str,
+    password: Option<String>,
+    code: Option<String>,
+    needs: ReauthNeeds,
+) -> Result<(), (StatusCode, String)> {
+    let key = format!("reauth:{username}");
+    if state.throttle.is_locked(&key) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again in a few minutes".into(),
+        ));
+    }
+    let code = code.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+    let password = password.filter(|p| !p.is_empty());
+    let mfa_on = state.users.mfa_enabled(username);
+    let ok = match needs {
+        ReauthNeeds::PasswordOrCode => {
+            let code_ok = mfa_on
+                && code
+                    .as_deref()
+                    .is_some_and(|c| state.users.verify_totp(username, c));
+            code_ok || verify_password_gated(state, username, password).await?
+        }
+        ReauthNeeds::PasswordAndCode => {
+            let password_ok = verify_password_gated(state, username, password).await?;
+            password_ok
+                && (!mfa_on
+                    || code
+                        .as_deref()
+                        .is_some_and(|c| state.users.verify_totp(username, c)))
+        }
+    };
+    if ok {
+        return Ok(());
+    }
+    state.throttle.note_failure(&key);
+    Err((
+        StatusCode::FORBIDDEN,
+        if mfa_on {
+            "password or code is incorrect".into()
+        } else {
+            "password is incorrect".into()
+        },
+    ))
+}
+
+/// Verify `password` for `username` on the gated Argon2 pool; a missing
+/// password is simply wrong.
+async fn verify_password_gated(
+    state: &AppState,
+    username: &str,
+    password: Option<String>,
+) -> Result<bool, (StatusCode, String)> {
+    let Some(password) = password else {
+        return Ok(false);
+    };
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Ok(false);
+    }
+    let users = state.users.clone();
+    let username = username.to_owned();
+    blocking(move || users.verify_password(&username, &password)).await
+}
+
+/// Optional re-authentication for starting a new MFA enrolment while MFA is
+/// already active: the current password or a current code.
+#[derive(Deserialize, Default)]
+struct MfaBeginBody {
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Begin enrolling oneself in MFA voluntarily. Returns the secret, QR and
-/// recovery codes to show once; MFA is not active until confirmed. The
-/// recovery-code hashing runs on the blocking pool, like every other Argon2
-/// computation the handlers trigger.
+/// recovery codes to show once; MFA is not active until confirmed. With MFA
+/// already active, the request must carry the current password or a valid code,
+/// and the active factor stays in force until the new one is confirmed. The
+/// recovery-code hashing runs on the blocking pool.
 async fn account_mfa_begin(
     State(state): State<AppState>,
     identity: Identity,
+    body: axum::body::Bytes,
 ) -> Result<Json<MfaSetupPayload>, (StatusCode, String)> {
+    if state.users.mfa_enabled(&identity.username) {
+        let body: MfaBeginBody = if body.iter().all(u8::is_ascii_whitespace) {
+            MfaBeginBody::default()
+        } else {
+            serde_json::from_slice(&body)
+                .map_err(|_| (StatusCode::BAD_REQUEST, "invalid request body".to_owned()))?
+        };
+        if let Err(error) = reauthenticate(
+            &state,
+            &identity.username,
+            body.password,
+            body.code,
+            ReauthNeeds::PasswordOrCode,
+        )
+        .await
+        {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "mfa.enable").target(&identity.username),
+            );
+            return Err(error);
+        }
+    }
     let for_task = state.clone();
     let name = identity.username.clone();
     let payload = blocking(move || begin_enrollment(&for_task, &name)).await??;
@@ -1650,14 +2005,11 @@ async fn account_mfa_confirm(
 ) -> Result<StatusCode, (StatusCode, String)> {
     if !state
         .users
-        .verify_totp(&identity.username, body.code.trim())
+        .confirm_enrollment(&identity.username, body.code.trim())
+        .map_err(auth_error)?
     {
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    state
-        .users
-        .confirm_mfa(&identity.username)
-        .map_err(auth_error)?;
     record(
         &state,
         AuditEntry::success(&identity.username, "mfa.enable").target(&identity.username),
@@ -3297,6 +3649,7 @@ struct TlsSettingsBody {
 
 async fn put_tls(
     State(state): State<AppState>,
+    identity: Identity,
     Json(body): Json<TlsSettingsBody>,
 ) -> Result<Json<TlsStatus>, (StatusCode, String)> {
     if state.certs.is_none() {
@@ -3312,6 +3665,11 @@ async fn put_tls(
         .config
         .set(settings)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "tls.update")
+            .detail(format!("dot={} doh={}", body.dot_enabled, body.doh_enabled)),
+    );
     Ok(Json(tls_status(&state)))
 }
 
@@ -3840,6 +4198,20 @@ async fn restore_backup(
     let prev_lists = lists.snapshot();
     let prev_settings = config.get();
 
+    // Exported backups carry the write-only secrets blanked: keep the live value
+    // for an empty one instead of wiping it. The auto-backup config is node-side
+    // and managed through its own endpoints, so it stays as it is.
+    let mut backup = backup;
+    let restored = &mut backup.settings;
+    if restored.notifications.webhook_url.is_empty() {
+        restored.notifications.webhook_url = prev_settings.notifications.webhook_url.clone();
+    }
+    if restored.metrics_token.is_empty() {
+        restored.metrics_token = prev_settings.metrics_token.clone();
+    }
+    restored.backup_sync = prev_settings.backup_sync.clone();
+    sanitize_phishing(&mut restored.phishing);
+
     let applied = (move || -> Result<(), (StatusCode, String)> {
         rewrites
             .replace_all(backup.rewrites, backup.aliases)
@@ -3852,7 +4224,7 @@ async fn restore_backup(
             .map_err(schedule_error)?;
         lists.replace(backup.lists).map_err(list_error)?;
         config
-            .set(backup.settings)
+            .update(|current| *current = backup.settings)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         Ok(())
     })();
@@ -3864,7 +4236,14 @@ async fn restore_backup(
         let _ = clients.replace(prev_clients, prev_groups);
         let _ = schedules.replace(prev_schedules);
         let _ = lists.replace(prev_lists);
-        let _ = config.set(prev_settings);
+        // Keep backup run status written meanwhile, roll back the rest.
+        let _ = config.update(|current| {
+            let backup_sync = std::mem::take(&mut current.backup_sync);
+            *current = prev_settings;
+            current.backup_sync.last_run_ms = backup_sync.last_run_ms;
+            current.backup_sync.last_ok = backup_sync.last_ok;
+            current.backup_sync.last_error = backup_sync.last_error;
+        });
         warn!(error = %error.1, "backup restore failed; rolled back");
         return Err(error);
     }
@@ -3889,16 +4268,19 @@ fn now_ms() -> u64 {
 /// and freeze it, resolving device names from the current catalogue. The DuckDB
 /// read is blocking, so callers already off the async executor (the scheduler
 /// thread) call it directly; the async handler wraps it in `spawn_blocking`.
-fn generate_report(state: &AppState, period: ReportPeriod, from_ms: i64, to_ms: i64) -> Report {
-    let aggregate = state
-        .store
-        .period_report(from_ms, to_ms, REPORT_TOP_N)
-        .unwrap_or_default();
+/// A failed read stores nothing, so the window stays due and is retried.
+fn generate_report(
+    state: &AppState,
+    period: ReportPeriod,
+    from_ms: i64,
+    to_ms: i64,
+) -> Result<Report, justdns_store::StoreError> {
+    let aggregate = state.store.period_report(from_ms, to_ms, REPORT_TOP_N)?;
     let resolver = ClientResolver::new(state.clients.view());
     let summary = ReportSummary::from_period(aggregate, &resolver);
-    state
+    Ok(state
         .reports
-        .add(Report::new(period, from_ms, to_ms, summary))
+        .add(Report::new(period, from_ms, to_ms, summary)))
 }
 
 /// Generate any report whose window has come due and is not already stored. Run
@@ -3915,8 +4297,10 @@ fn run_due_reports(state: &AppState) {
         now,
         state.reports.latest_from(ReportPeriod::Daily),
     ) {
-        generate_report(state, ReportPeriod::Daily, from, to);
-        info!(from, to, "generated daily report");
+        match generate_report(state, ReportPeriod::Daily, from, to) {
+            Ok(_) => info!(from, to, "generated daily report"),
+            Err(error) => warn!(%error, from, to, "daily report failed; retrying next tick"),
+        }
     }
     if let Some((from, to)) = due_weekly(
         reports,
@@ -3924,8 +4308,10 @@ fn run_due_reports(state: &AppState) {
         now,
         state.reports.latest_from(ReportPeriod::Weekly),
     ) {
-        generate_report(state, ReportPeriod::Weekly, from, to);
-        info!(from, to, "generated weekly report");
+        match generate_report(state, ReportPeriod::Weekly, from, to) {
+            Ok(_) => info!(from, to, "generated weekly report"),
+            Err(error) => warn!(%error, from, to, "weekly report failed; retrying next tick"),
+        }
     }
 }
 
@@ -4001,6 +4387,7 @@ async fn reports_run(
     let report =
         tokio::task::spawn_blocking(move || generate_report(&state_for_gen, period, from, to))
             .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     record(
         &state,
@@ -4281,25 +4668,32 @@ fn autofill_block_page_ips(state: &AppState) {
         return;
     };
 
-    let mut settings = state.config.get();
-    if !settings.block_page.enabled {
-        return;
-    }
-    let changed = match ip {
-        std::net::IpAddr::V4(_) if settings.block_page.server_ipv4.trim().is_empty() => {
-            settings.block_page.server_ipv4 = ip.to_string();
-            true
+    let fill = |block_page: &mut justdns_config::BlockPage| -> bool {
+        if !block_page.enabled {
+            return false;
         }
-        std::net::IpAddr::V6(_) if settings.block_page.server_ipv6.trim().is_empty() => {
-            settings.block_page.server_ipv6 = ip.to_string();
-            true
+        match ip {
+            std::net::IpAddr::V4(_) if block_page.server_ipv4.trim().is_empty() => {
+                block_page.server_ipv4 = ip.to_string();
+                true
+            }
+            std::net::IpAddr::V6(_) if block_page.server_ipv6.trim().is_empty() => {
+                block_page.server_ipv6 = ip.to_string();
+                true
+            }
+            _ => false,
         }
-        _ => false,
     };
-    if !changed {
+    // Cheap pre-check, so a no-op never takes the write lock or saves.
+    if !fill(&mut state.config.get().block_page) {
         return;
     }
-    match state.config.set(settings) {
+    let mut changed = false;
+    let result = state.config.update(|settings| {
+        changed = fill(&mut settings.block_page);
+    });
+    match result {
+        Ok(()) if !changed => {}
         Ok(()) => {
             tracing::info!(%ip, "filled the block-page server IP from the cluster address")
         }
@@ -6321,16 +6715,47 @@ struct HaKeyReveal {
     key: Option<String>,
 }
 
+/// Re-authentication for revealing the sync key: the current password, plus a
+/// current TOTP code when the admin has MFA on.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HaRevealRequest {
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Reveal the shared sync key so an admin can copy it when joining a new node.
-/// Admin-only (the whole `/api/ha` surface is), and never returns an env-pinned
-/// key. The reveal is audited so looking up the credential leaves a trace.
-async fn ha_reveal_key(State(state): State<AppState>, identity: Identity) -> Json<HaKeyReveal> {
+/// Admin-only (the whole `/api/ha` surface is), never returns an env-pinned key,
+/// and needs the password (and MFA code) again: the key unlocks every password
+/// hash and TOTP secret, so a stolen session alone must not yield it. Audited.
+async fn ha_reveal_key(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(request): Json<HaRevealRequest>,
+) -> Result<Json<HaKeyReveal>, (StatusCode, String)> {
+    if let Err(error) = reauthenticate(
+        &state,
+        &identity.username,
+        request.password,
+        request.code,
+        ReauthNeeds::PasswordAndCode,
+    )
+    .await
+    {
+        record(
+            &state,
+            AuditEntry::failure(&identity.username, "ha.key.reveal"),
+        );
+        return Err(error);
+    }
     let key = state.ha.revealable_key();
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.key.reveal"),
     );
-    Json(HaKeyReveal { key })
+    Ok(Json(HaKeyReveal { key }))
 }
 
 #[derive(Deserialize)]
@@ -6419,8 +6844,7 @@ async fn ha_connect(
 /// removed (its roster entry is a tombstone). Stamped now, so the clearing wins
 /// over the old designation everywhere and the remaining nodes sync again.
 fn ha_clear_removed_primary(state: &AppState) {
-    let mut settings = state.config.get();
-    let primary = settings.cluster.primary_node_id.trim().to_owned();
+    let primary = state.config.primary_node_id().trim().to_owned();
     if primary.is_empty() || primary == state.ha.node_id() {
         return;
     }
@@ -6432,9 +6856,14 @@ fn ha_clear_removed_primary(state: &AppState) {
     if !removed {
         return;
     }
-    settings.cluster.primary_node_id.clear();
-    settings.cluster.primary_set_at_ms = now_ms() as i64;
-    if let Err(error) = state.config.set(settings) {
+    let result = state.config.update(|settings| {
+        // Only clear if the designation is still the removed node.
+        if settings.cluster.primary_node_id.trim() == primary {
+            settings.cluster.primary_node_id.clear();
+            settings.cluster.primary_set_at_ms = now_ms() as i64;
+        }
+    });
+    if let Err(error) = result {
         warn!(%error, "could not clear the removed main node designation");
     }
 }
@@ -6442,13 +6871,15 @@ fn ha_clear_removed_primary(state: &AppState) {
 /// Drop a main-node designation carried over from an earlier cluster, stamped as
 /// the oldest possible, so the cluster being joined decides who the main node is.
 fn ha_forget_designation(state: &AppState) {
-    let mut settings = state.config.get();
-    if settings.cluster.primary_node_id.is_empty() && settings.cluster.primary_set_at_ms == 0 {
+    let cluster = state.config.get().cluster;
+    if cluster.primary_node_id.is_empty() && cluster.primary_set_at_ms == 0 {
         return;
     }
-    settings.cluster.primary_node_id.clear();
-    settings.cluster.primary_set_at_ms = 0;
-    if let Err(error) = state.config.set(settings) {
+    let result = state.config.update(|settings| {
+        settings.cluster.primary_node_id.clear();
+        settings.cluster.primary_set_at_ms = 0;
+    });
+    if let Err(error) = result {
         warn!(%error, "could not clear the previous main node designation");
     }
 }
@@ -6745,7 +7176,11 @@ async fn start_update(
     identity: Identity,
     Json(body): Json<StartUpdate>,
 ) -> Result<Json<UpdateView>, (StatusCode, String)> {
-    let path = std::path::PathBuf::from(&body.backup_path);
+    // Only a new file under <data>/backups/; never an overwrite or a symlink.
+    let path = state
+        .update
+        .user_backup_path(&body.backup_path)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     // The safety backup is password-sealed (Argon2id), and the update check
     // itself does file I/O: run the whole thing on the blocking pool.
     let for_task = state.clone();
@@ -6837,18 +7272,43 @@ fn redact_settings_secrets(settings: &mut Settings) {
 async fn put_settings(
     State(state): State<AppState>,
     identity: Identity,
-    Json(mut settings): Json<Settings>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Settings>, (StatusCode, String)> {
-    sanitize_phishing(&mut settings.phishing);
-    // The auto-backup config (share credentials, schedule and status) is managed
-    // only through its own `/api/backup/sync` endpoints; the general settings save
-    // does not carry it (the UI omits it), so keep the stored value instead of
-    // letting an omitted field reset it to defaults.
-    settings.backup_sync = state.config.get().backup_sync;
+    let Some(changes) = body.as_object().cloned() else {
+        return Err((StatusCode::BAD_REQUEST, "settings must be a JSON object".to_owned()));
+    };
+    // Only the fields the request carries change; everything it leaves out keeps
+    // its stored value instead of falling back to a default. A client that only
+    // knows part of the settings (an older UI, a script) can then never switch
+    // off a protection it did not send. The auto-backup config and the main node
+    // designation have their own endpoints and are never changed here.
+    let mut failure = None;
     state
         .config
-        .set(settings)
+        .update(|current| {
+            let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(&*current) else {
+                failure = Some("settings could not be read".to_owned());
+                return;
+            };
+            merged.extend(changes);
+            match serde_json::from_value::<Settings>(serde_json::Value::Object(merged)) {
+                Ok(_) if failure.is_some() => {}
+                Ok(settings) if justdns_schedule::validate_tz(&settings.timezone).is_err() => {
+                    failure = Some(format!("unknown time zone: {}", settings.timezone));
+                }
+                Ok(mut settings) => {
+                    sanitize_phishing(&mut settings.phishing);
+                    settings.backup_sync = std::mem::take(&mut current.backup_sync);
+                    settings.cluster = std::mem::take(&mut current.cluster);
+                    *current = settings;
+                }
+                Err(error) => failure = Some(error.to_string()),
+            }
+        })
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if let Some(error) = failure {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, error));
+    }
     record(
         &state,
         AuditEntry::success(&identity.username, "settings.update"),
@@ -7786,10 +8246,10 @@ async fn privacy_block(
     Ok(Json(PrivacyBlockResult { added }))
 }
 
-/// How many events the "where answers resolve" scan reads at most over its
-/// window, and how many networks / devices the drill-downs carry — busiest first,
-/// enough for the view without an unbounded payload.
-const NETWORK_SCAN_LIMIT: usize = 200_000;
+/// How many (client, answer addresses) groups the "where answers resolve" scan
+/// reads at most over its window (busiest first), and how many networks / devices
+/// the drill-downs carry, enough for the view without an unbounded payload.
+const NETWORK_SCAN_LIMIT: usize = 50_000;
 const NETWORK_TOP: usize = 60;
 const NETWORK_TOP_DEVICES: usize = 50;
 
@@ -7886,25 +8346,15 @@ async fn privacy_networks(
     let to_ms = now_ms() as i64;
     let from_ms = to_ms - span_ms;
 
-    // Scan the durable window for events (with their answer addresses). DuckDB
-    // reads are blocking, so keep them off the async executor.
-    let filter = QueryFilter {
-        before: None,
-        start_ms: Some(from_ms),
-        end_ms: Some(to_ms),
-        sources: Vec::new(),
-        record_type: None,
-        response_code: None,
-        resolver: None,
-        origin: None,
-        clients: None,
-        needle: None,
-        phishing: None,
-        limit: NETWORK_SCAN_LIMIT,
-    };
+    // Counts per (client, answer addresses), grouped in SQL; geo lookups run
+    // after the reader lock is released. Blocking read, off the executor.
     let store_for_read = store.clone();
-    let rows = match tokio::task::spawn_blocking(move || store_for_read.history(&filter)).await {
-        Ok(Ok((rows, _))) => rows,
+    let rows = match tokio::task::spawn_blocking(move || {
+        store_for_read.address_counts(from_ms, to_ms, NETWORK_SCAN_LIMIT)
+    })
+    .await
+    {
+        Ok(Ok(rows)) => rows,
         Ok(Err(error)) => {
             warn!(%error, "network attribution scan failed");
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
@@ -7923,18 +8373,19 @@ async fn privacy_networks(
     let mut total_contacts = 0u64;
 
     for row in &rows {
-        let client = row.event.client;
+        let client = row.client;
+        let hits = row.count;
         // One query counts once per distinct network it resolved into, so a name
         // answered by several addresses in one ASN is not over-counted (matching
         // the per-query tracker view and the log's own network badges).
-        for info in distinct_networks(&db, &row.event.addresses) {
-            total_contacts += 1;
+        for info in distinct_networks(&db, &row.addresses) {
+            total_contacts += hits;
             let net = per_network.entry(info.clone()).or_default();
-            net.contacts += 1;
-            *net.devices.entry(client).or_default() += 1;
+            net.contacts += hits;
+            *net.devices.entry(client).or_default() += hits;
             let dev = per_device.entry(client).or_default();
-            dev.contacts += 1;
-            *dev.networks.entry(info).or_default() += 1;
+            dev.contacts += hits;
+            *dev.networks.entry(info).or_default() += hits;
         }
     }
 
@@ -8374,8 +8825,21 @@ async fn queries_history(
     let client_filter: Option<Vec<String>> = if device_target.is_some() || group_id.is_some() {
         let resolver = ClientResolver::new(clients.view());
         let store_for_clients = store.clone();
-        let observed = match tokio::task::spawn_blocking(move || {
-            store_for_clients.distinct_clients(MAX_FILTER_CLIENTS)
+        // Uncapped scan (cached ~60s in the store), matched while streaming.
+        let matched = match tokio::task::spawn_blocking(move || {
+            store_for_clients.clients_matching(|client| {
+                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
+                    return false;
+                };
+                match resolver.resolve(ip) {
+                    Some(device) => match (&device_target, &group_id) {
+                        (Some(target), _) => &device.target == target,
+                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
+                        (None, None) => false,
+                    },
+                    None => false,
+                }
+            })
         })
         .await
         {
@@ -8389,22 +8853,6 @@ async fn queries_history(
                 Vec::new()
             }
         };
-        let matched = observed
-            .into_iter()
-            .filter(|client| {
-                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
-                    return false;
-                };
-                match resolver.resolve(ip) {
-                    Some(device) => match (&device_target, &group_id) {
-                        (Some(target), _) => &device.target == target,
-                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
-                        (None, None) => false,
-                    },
-                    None => false,
-                }
-            })
-            .collect::<Vec<_>>();
         Some(matched)
     } else {
         None
@@ -8561,13 +9009,24 @@ async fn dnssec(
 struct HealthResponse {
     status: &'static str,
     uptime_secs: u64,
+    /// Stale critical loops or components flagged down; 503 when non-empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failing: Vec<&'static str>,
 }
 
-async fn health(State(status): State<Arc<RuntimeStatus>>) -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok",
+async fn health(State(status): State<Arc<RuntimeStatus>>) -> (StatusCode, Json<HealthResponse>) {
+    let failing = liveness::global().report().failing;
+    let code = if failing.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let body = HealthResponse {
+        status: if failing.is_empty() { "ok" } else { "degraded" },
         uptime_secs: status.uptime_secs(),
-    })
+        failing,
+    };
+    (code, Json(body))
 }
 
 #[derive(Deserialize)]
@@ -9652,6 +10111,39 @@ mod tests {
             cluster_role(&state).is_primary,
             "a removed node must not lock itself out"
         );
+    }
+
+    #[tokio::test]
+    async fn a_partial_settings_save_keeps_everything_it_did_not_send() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        state
+            .config
+            .update(|s| {
+                s.phishing.enabled = true;
+                s.cluster.primary_node_id = "keep-me".into();
+            })
+            .unwrap();
+        let app = router(state.clone());
+        let put = |body: &'static str| {
+            Request::put("/api/settings")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = send(&app, put(r#"{"ipv6":true,"cluster":{"primaryNodeId":"","primarySetAtMs":9}}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let saved = state.config.get();
+        assert!(saved.ipv6, "the sent field changed");
+        assert!(saved.phishing.enabled, "an unsent protection stays on");
+        assert_eq!(saved.cluster.primary_node_id, "keep-me", "the designation is not changed here");
+
+        let res = send(&app, put(r#"{"timezone":"Mars/Olympus"}"#)).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_ne!(state.config.get().timezone, "Mars/Olympus");
     }
 
     #[tokio::test]
@@ -12754,5 +13246,305 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    // ---- Auth hardening -----------------------------------------------------
+
+    fn login_req(user: &str, pass: &str, ip: Option<[u8; 4]>) -> Request<Body> {
+        let mut req = Request::post("/api/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "username": user, "password": pass }).to_string(),
+            ))
+            .unwrap();
+        if let Some(ip) = ip {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(SocketAddr::from((ip, 40000))));
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn cross_site_writes_are_refused_but_scripts_and_same_origin_pass() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let app = router(state);
+        let body = r#"{"username":"admin","password":"hunter2hunter2"}"#;
+        let post = |extra: &[(&str, &str)]| {
+            let mut b = Request::post("/api/auth/login")
+                .header("content-type", "application/json")
+                .header("host", "dns.local:8080");
+            for (k, v) in extra {
+                b = b.header(*k, *v);
+            }
+            b.body(Body::from(body)).unwrap()
+        };
+
+        let res = send(&app, post(&[("sec-fetch-site", "cross-site")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, post(&[("origin", "https://evil.example")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, post(&[("origin", "null")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = send(&app, post(&[("sec-fetch-site", "same-origin")])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = send(&app, post(&[("origin", "http://dns.local:8080")])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // Rewritten Host behind a proxy: X-Forwarded-Host still matches.
+        let res = send(
+            &app,
+            post(&[
+                ("origin", "https://dns.example"),
+                ("x-forwarded-host", "dns.example"),
+            ]),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // curl / scripts: no browser headers at all.
+        let res = send(&app, post(&[])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // A peer call (no browser headers, key header) is never hit by the guard.
+        let res = send(
+            &app,
+            Request::post("/api/ha/depart")
+                .header("x-ha-auth", "whatever")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_ne!(res.status(), StatusCode::FORBIDDEN);
+        // Reads are never blocked.
+        let res = send(
+            &app,
+            Request::get("/api/auth/state")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn api_responses_are_not_cached() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let app = router(test_state(store));
+        let res = send(
+            &app,
+            Request::get("/api/auth/state").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+    }
+
+    #[tokio::test]
+    async fn setup_through_a_reverse_proxy_is_refused() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let users = state.users.clone();
+        let app = router(state);
+        for header_name in ["x-forwarded-for", "forwarded", "x-real-ip"] {
+            let res = send(
+                &app,
+                Request::post("/api/auth/setup")
+                    .header("content-type", "application/json")
+                    .header(header_name, "203.0.113.9")
+                    .body(Body::from(
+                        r#"{"username":"admin","password":"hunter2hunter2"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{header_name}");
+        }
+        assert!(!users.is_configured());
+    }
+
+    #[tokio::test]
+    async fn oversized_login_input_is_refused_before_hashing() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let audit = state.audit.clone();
+        let app = router(state);
+        let long_name = "a".repeat(MAX_USERNAME_BYTES + 1);
+        let res = send(&app, login_req(&long_name, "x", None)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let long_pass = "p".repeat(MAX_PASSWORD_BYTES + 1);
+        let res = send(&app, login_req("admin", &long_pass, None)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(audit.is_empty(), "nothing logged for junk input");
+    }
+
+    #[tokio::test]
+    async fn lockout_is_per_user_and_address_and_logged_once() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let audit = state.audit.clone();
+        let app = router(state);
+        let attacker = Some([198, 51, 100, 7]);
+        for _ in 0..MAX_LOGIN_ATTEMPTS {
+            let res = send(&app, login_req("admin", "wrongpass1", attacker)).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+        for _ in 0..5 {
+            let res = send(&app, login_req("admin", "hunter2hunter2", attacker)).await;
+            assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        let throttled = audit
+            .recent(100)
+            .into_iter()
+            .filter(|e| e.action == "login.throttled")
+            .count();
+        assert_eq!(throttled, 1, "one audit entry per lock window");
+        assert!(
+            audit
+                .recent(100)
+                .iter()
+                .filter(|e| e.action.starts_with("login."))
+                .all(|e| e.actor == "system")
+        );
+
+        // The real admin on another address is not locked out.
+        let res = send(
+            &app,
+            login_req("admin", "hunter2hunter2", Some([10, 0, 0, 2])),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn reservation_is_atomic_and_refundable() {
+        let throttle = LoginThrottle::with_limit(2);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Locked { first: true });
+        assert_eq!(throttle.try_reserve("k"), Reserve::Locked { first: false });
+        throttle.refund("k");
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        // Long keys are clipped, so variants past the cap share one slot.
+        let long_a = format!("{}a", "x".repeat(MAX_THROTTLE_KEY_BYTES));
+        let long_b = format!("{}b", "x".repeat(MAX_THROTTLE_KEY_BYTES));
+        throttle.note_failure(&long_a);
+        throttle.note_failure(&long_b);
+        assert!(throttle.is_locked(&long_a));
+    }
+
+    #[tokio::test]
+    async fn revealing_the_sync_key_needs_the_password() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state);
+        let reveal = |body: &str| {
+            Request::post("/api/ha/key/reveal")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let res = send(
+            &app,
+            Request::get("/api/ha/key/reveal")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let res = send(&app, reveal("{}")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, reveal(r#"{"password":"wrongpass1"}"#)).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, reveal(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.contains("\"key\""));
+    }
+
+    #[tokio::test]
+    async fn new_mfa_enrolment_over_active_mfa_needs_reauth_and_keeps_it() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let secret = justdns_auth::mfa::generate_secret();
+        let codes = justdns_auth::mfa::generate_recovery_codes();
+        state.users.begin_mfa("admin", &secret, &codes).unwrap();
+        state.users.confirm_mfa("admin").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let users = state.users.clone();
+        let app = router(state);
+        let begin = |body: &'static str| {
+            Request::post("/api/account/mfa/begin")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = send(&app, begin("")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, begin(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // The confirmed factor is still in force.
+        assert!(users.mfa_enabled("admin"));
+        assert!(users.consume_recovery("admin", &codes[0]));
+    }
+
+    #[tokio::test]
+    async fn restore_keeps_live_secrets_the_backup_left_blank() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let mut live = state.config.get();
+        live.notifications.webhook_url = "https://hooks.example/secret".into();
+        live.metrics_token = "metrics-secret-token".into();
+        live.backup_sync.password = "share-pass".into();
+        state.config.set(live).unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let config = state.config.clone();
+        let app = router(state);
+
+        let backup = bytes_of(
+            send(
+                &app,
+                Request::post("/api/backup")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"password":"backup-pass-123"}"#))
+                    .unwrap(),
+            )
+            .await,
+        )
+        .await;
+        let body = serde_json::json!({
+            "file": base64::engine::general_purpose::STANDARD.encode(&backup),
+            "password": "backup-pass-123",
+        })
+        .to_string();
+        let res = send(
+            &app,
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let after = config.get();
+        assert_eq!(
+            after.notifications.webhook_url,
+            "https://hooks.example/secret"
+        );
+        assert_eq!(after.metrics_token, "metrics-secret-token");
+        assert_eq!(after.backup_sync.password, "share-pass");
     }
 }

@@ -6,6 +6,7 @@ import { blockListLabel } from "../lib/dns";
 import { useI18n } from "../lib/i18n";
 import { OUTCOME_KEY, STAGE_KEY, STAGE_LINK } from "../lib/trace";
 import type { LogRow } from "../lib/useLogs";
+import { useAuth } from "../state/auth";
 import styles from "./Logs.module.css";
 
 /** The glyph that leads a trace step, by outcome: a block hit, a warning, a
@@ -207,6 +208,7 @@ function BlockReason({ name }: { name: string }) {
  *  status — the thing worth seeing at a glance — called out at the top. */
 export function LogDetail({ row }: { row: LogRow }) {
   const { t } = useI18n();
+  const { canEdit } = useAuth();
   return (
     <div className={styles.detail}>
       <div
@@ -261,7 +263,7 @@ export function LogDetail({ row }: { row: LogRow }) {
 
       <TraceView row={row} />
 
-      <ListAction name={row.name} blocked={row.isBlocked} />
+      {canEdit ? <ListAction name={row.name} blocked={row.isBlocked} /> : null}
     </div>
   );
 }

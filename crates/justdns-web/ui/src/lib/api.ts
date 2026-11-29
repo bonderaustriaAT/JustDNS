@@ -1518,16 +1518,27 @@ async function putJson<T>(path: string, body: T, signal?: AbortSignal): Promise<
   return response.json() as Promise<T>;
 }
 
+interface SendOptions {
+  /** 401 = wrong credential in the body, not an expired session: no bounce to
+   *  login, the caller shows the error inline. */
+  noAuthBounce?: boolean;
+}
+
 /** Send a guarded mutation (POST/PUT/DELETE). A 401 bounces to login like the
  * read calls; other failures carry the server's message so the UI can show it. */
-async function sendJson<Res>(method: string, path: string, body?: unknown): Promise<Res> {
+async function sendJson<Res>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: SendOptions,
+): Promise<Res> {
   const response = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    if (response.status === 401) onUnauthorized?.();
+    if (response.status === 401 && !options?.noAuthBounce) onUnauthorized?.();
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || `${path} antwortete mit ${response.status}`);
   }
@@ -1665,6 +1676,12 @@ export const api = {
   settings: (signal?: AbortSignal) => getJson<ServerSettings>("/api/settings", signal),
   saveSettings: (settings: ServerSettings, signal?: AbortSignal) =>
     putJson<ServerSettings>("/api/settings", settings, signal),
+  /** Read-modify-write: fetch the full current settings, apply `change`, PUT
+   *  the whole object back. Keeps fields edited elsewhere in the meantime. */
+  patchSettings: async (change: (current: ServerSettings) => ServerSettings) => {
+    const current = await getJson<ServerSettings>("/api/settings");
+    return putJson<ServerSettings>("/api/settings", change(current));
+  },
   /** Send a test notification through the saved webhook so the operator can
    *  confirm the channel works. Resolves on 204; the ApiError detail carries
    *  the delivery error (bad URL, HTTP status from the webhook) on failure.
@@ -1903,18 +1920,28 @@ export const api = {
   account: (signal?: AbortSignal) => getJson<AccountInfo>("/api/account", signal),
   /** Change one's own password after proving the current one. */
   changeOwnPassword: (currentPassword: string, newPassword: string) =>
-    sendJson<void>("PUT", "/api/account/password", { currentPassword, newPassword }),
+    sendJson<void>(
+      "PUT",
+      "/api/account/password",
+      { currentPassword, newPassword },
+      { noAuthBounce: true },
+    ),
   /** Begin enrolling oneself in MFA; returns the secret/QR/recovery to show once. */
   accountMfaBegin: () => sendJson<MfaSetup>("POST", "/api/account/mfa/begin"),
   /** Confirm one's own enrolment with a code, turning MFA on. */
   accountMfaConfirm: (code: string) =>
-    sendJson<void>("POST", "/api/account/mfa/confirm", { code }),
+    sendJson<void>("POST", "/api/account/mfa/confirm", { code }, { noAuthBounce: true }),
   /** Turn one's own MFA off (refused when MFA is required for the account). */
   accountMfaDisable: (password: string) =>
-    sendJson<void>("POST", "/api/account/mfa/disable", { password }),
+    sendJson<void>("POST", "/api/account/mfa/disable", { password }, { noAuthBounce: true }),
   /** Replace one's own recovery codes, after proving the password. */
   accountMfaRegenerateRecovery: (password: string) =>
-    sendJson<RecoveryCodes>("POST", "/api/account/mfa/recovery", { password }),
+    sendJson<RecoveryCodes>(
+      "POST",
+      "/api/account/mfa/recovery",
+      { password },
+      { noAuthBounce: true },
+    ),
 
   // --- User management (admin only) ---
   /** Every account, for the admin's user-management view. */
@@ -2024,9 +2051,16 @@ export const api = {
   haClusterUpdateStatus: (signal?: AbortSignal) =>
     getJson<ClusterUpdateState>("/api/ha/cluster-update", signal),
   /** Reveal the shared sync key so an admin can copy it to a new node. Returns
-   *  `null` when no key is set or the key is pinned by the environment. */
-  haRevealKey: (signal?: AbortSignal) =>
-    getJson<{ key: string | null }>("/api/ha/key/reveal", signal),
+   *  `null` when no key is set or the key is pinned by the environment. Needs
+   *  the current password, plus the MFA code when MFA is on; a wrong one is a
+   *  401 shown inline, not a logout. */
+  haRevealKey: (password: string, code?: string) =>
+    sendJson<{ key: string | null }>(
+      "POST",
+      "/api/ha/key/reveal",
+      code ? { password, code } : { password },
+      { noAuthBounce: true },
+    ),
 
   // --- Access requests (admin only) ---
   /** The pending "ask to unblock this page" queue, newest first. */

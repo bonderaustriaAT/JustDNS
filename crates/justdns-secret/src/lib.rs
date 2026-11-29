@@ -70,10 +70,13 @@ impl KeyType for KeyLen {
 }
 
 /// Holds the master key and derives per-purpose AEAD keys from it. Cheap to
-/// clone (just copies 32 bytes), so every store can keep its own handle.
+/// clone, so every store can keep its own handle.
 #[derive(Clone)]
 pub struct Sealer {
     master: [u8; KEY_LEN],
+    /// Directory of the key file; holds the "was sealed" markers. `None` for an
+    /// ephemeral key.
+    key_dir: Option<PathBuf>,
 }
 
 impl Sealer {
@@ -95,7 +98,10 @@ impl Sealer {
                         path: path.to_path_buf(),
                         len,
                     })?;
-                Ok(Self { master })
+                Ok(Self {
+                    master,
+                    key_dir: key_dir_of(path),
+                })
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Self::generate(path),
             Err(source) => Err(SecretError::Io {
@@ -112,7 +118,10 @@ impl Sealer {
         SystemRandom::new()
             .fill(&mut master)
             .expect("system RNG is available");
-        Self { master }
+        Self {
+            master,
+            key_dir: None,
+        }
     }
 
     fn generate(path: &Path) -> Result<Self, SecretError> {
@@ -130,7 +139,19 @@ impl Sealer {
             .fill(&mut master)
             .expect("system RNG is available");
         write_key_file(path, &master).map_err(io_err)?;
-        Ok(Self { master })
+        Ok(Self {
+            master,
+            key_dir: key_dir_of(path),
+        })
+    }
+
+    /// Marker file in the key directory recording that a file of `purpose` was
+    /// stored sealed once. Lets a store refuse a plaintext file swapped in later.
+    /// `None` for an ephemeral key.
+    pub fn marker_path(&self, purpose: &str) -> Option<PathBuf> {
+        self.key_dir
+            .as_ref()
+            .map(|dir| dir.join(format!(".{purpose}.sealed")))
     }
 
     /// Derive the AEAD key for a named purpose (e.g. `"auth-v1"`), so distinct
@@ -183,6 +204,14 @@ impl Sealer {
         let mut in_out = ciphertext.to_vec();
         let plaintext = key.open_in_place(nonce, Aad::empty(), &mut in_out).ok()?;
         Some(plaintext.to_vec())
+    }
+}
+
+/// The directory holding the key file (`.` for a bare file name).
+fn key_dir_of(path: &Path) -> Option<PathBuf> {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => Some(parent.to_path_buf()),
+        _ => Some(PathBuf::from(".")),
     }
 }
 
@@ -369,6 +398,17 @@ mod tests {
             open_backup("correct horse battery staple", &sealed).unwrap(),
             b"{\"settings\":1}"
         );
+    }
+
+    #[test]
+    fn marker_lives_in_the_key_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let sealer = Sealer::load_or_create(dir.path().join("master.key")).unwrap();
+        assert_eq!(
+            sealer.marker_path("auth-v1"),
+            Some(dir.path().join(".auth-v1.sealed"))
+        );
+        assert_eq!(Sealer::ephemeral().marker_path("auth-v1"), None);
     }
 
     #[test]

@@ -26,6 +26,7 @@ import {
 import { bytesToBase64, looksEncrypted } from "../lib/backupFile";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
+import { saveBlob } from "../lib/saveBlob";
 import {
   useSettings,
   type BlockPageSettings,
@@ -152,15 +153,8 @@ function BackupSection() {
     setExportState("busy");
     try {
       const blob = await api.downloadBackup(exportPw);
-      const url = URL.createObjectURL(blob);
       const stamp = new Date().toISOString().slice(0, 10);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `justdns-backup-${stamp}.jdbak`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, `justdns-backup-${stamp}.jdbak`);
       setExportState("idle");
       setExportPw("");
       setExportPw2("");

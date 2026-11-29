@@ -3,6 +3,43 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.52.0] - 2026-11-29
+
+Large bug and stability release: the whole code base was reviewed area by area and every finding fixed.
+Everything migrates on its own; nothing to do by hand.
+
+- Fixed: **Saving a setting no longer switches others off.** The settings page sent only part of the
+  settings and the server replaced the rest with defaults, so phishing protection, DoT/DoH, blocked services,
+  geo watch and the main node designation could reset. The server now only changes the fields it receives,
+  and the page always saves on top of the latest stored settings.
+- Fixed: **DNS stays up under load and attack.** A single connection error no longer stops the server; TCP,
+  DoT and DoH get timeouts and connection limits, DoH request bodies are size-checked before reading, and
+  UDP work is capped. Slow upstreams answer SERVFAIL after 4 s instead of hanging.
+- Fixed: **Internationalised domains (punycode) are blocked.** Rules for `xn--` names and rules typed with
+  umlauts now match. The query log shows names in their ASCII form.
+- Fixed: **Login hardening.** Parallel logins can no longer exhaust memory, the audit log cannot be flooded
+  by strangers, an account cannot be locked for everyone from one place, cross-site writes are refused,
+  and first-time setup is refused through a reverse proxy unless explicitly allowed.
+- Fixed: **MFA.** Starting MFA setup no longer turns off an active second factor; showing the HA sync key
+  asks for the password again.
+- Fixed: **Schedules and groups.** A schedule on one device keeps the restrictions of the range and group it
+  belongs to.
+- Fixed: **Lists.** A feed that suddenly returns nothing or an error page keeps its last good copy, oversized
+  feeds fail instead of being cut, hosts files with several names or comments per line are read fully,
+  failed downloads are retried within minutes, and unchanged feeds no longer cause a rebuild.
+- Fixed: **Memory.** List refreshes no longer hold every feed twice, removed feeds are freed, and the query
+  log keeps its write buffer bounded when the disk is full.
+- Fixed: **Backups.** Uploads go to a temporary name first, so a broken transfer never replaces a good
+  backup; failed backups are retried sooner and a hanging share times out.
+- Fixed: **Updates.** The updater checks that the new version starts healthy and rolls back to the previous
+  one if not. The health check now reports a stalled background task.
+- Fixed: **Background tasks** recover from errors instead of stopping silently.
+- Fixed: **UI.** Downloads arrive reliably, a wrong password on the account page no longer logs you out,
+  editor pages are read-only on followers, HA errors are shown, and the page reloads into the new version
+  after an update.
+- Changed: a damaged query log file is set aside as `*.corrupt-<time>` and a fresh one is started instead
+  of the server refusing to start.
+
 ## [0.51.0] - 2026-11-29
 
 Large reliability release on the way to 1.0: high availability and updates were checked end to end and

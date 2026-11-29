@@ -161,12 +161,18 @@ export function useOverview(): OverviewState {
       }
     }
 
-    load();
-    const timer = setInterval(load, REFRESH_MS);
+    // Chained: next poll only after the previous finished (no overlap, no
+    // out-of-order samples skewing the rate).
+    let timer: number | undefined;
+    const tick = async () => {
+      await load();
+      if (active) timer = window.setTimeout(tick, REFRESH_MS);
+    };
+    void tick();
     return () => {
       active = false;
       controller.abort();
-      clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
     // `lang` is in the deps so the precomputed source/type labels on the recent
     // rows are rebuilt in the new language when the user switches.

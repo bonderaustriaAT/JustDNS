@@ -6,6 +6,9 @@ import "./styles/global.css";
 import { App } from "./App";
 import { AuthProvider } from "./state/auth";
 import { I18nProvider } from "./lib/i18n";
+import { startPeriodicAppUpdateCheck } from "./lib/swUpdate";
+
+startPeriodicAppUpdateCheck();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

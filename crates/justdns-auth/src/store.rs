@@ -11,6 +11,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use justdns_secret::{Sealer, is_sealed};
@@ -23,6 +24,10 @@ use crate::role::{Role, default_admin};
 /// HKDF purpose label binding the account file's subkey, so it can never be
 /// opened with the subkey of another sealed file.
 const PURPOSE: &str = "auth-v1";
+
+/// Env switch that lets a plaintext `auth.json` load although a sealed one was
+/// seen before (deliberate manual migration only).
+const ALLOW_PLAINTEXT_ENV: &str = "JUSTDNS_ALLOW_PLAINTEXT_MIGRATION";
 
 /// Shortest password every entry point accepts.
 const MIN_PASSWORD_CHARS: usize = 8;
@@ -50,6 +55,18 @@ pub struct Mfa {
     /// first successful verification. Travels with the record across the cluster.
     #[serde(default)]
     pub last_step: Option<u64>,
+    /// A re-enrolment waiting for its first code. The active secret above stays in
+    /// force until this one is confirmed. Absent in files written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<PendingMfa>,
+}
+
+/// A new TOTP secret plus recovery-code hashes, not yet confirmed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PendingMfa {
+    pub secret: String,
+    #[serde(default)]
+    pub recovery: Vec<String>,
 }
 
 /// A single account. The hash is a PHC string (algorithm, parameters and salt
@@ -125,6 +142,13 @@ pub enum AuthError {
          (check JUSTDNS_SECRET_KEY_PATH / the key volume)"
     )]
     Decrypt { path: PathBuf },
+    /// The account file is plaintext although it was stored sealed before: a
+    /// swapped-in file is refused unless the migration switch is set.
+    #[error(
+        "auth plaintext ({path}): this account file was encrypted before, refusing a \
+         plaintext one (set JUSTDNS_ALLOW_PLAINTEXT_MIGRATION=true to migrate on purpose)"
+    )]
+    PlaintextRefused { path: PathBuf },
     /// Setup was attempted when an administrator already exists.
     #[error("an administrator already exists")]
     AlreadyConfigured,
@@ -149,6 +173,8 @@ struct Inner {
     path: PathBuf,
     sealer: Sealer,
     users: RwLock<Vec<User>>,
+    /// Whether the "was sealed" markers are known to exist.
+    marked: AtomicBool,
 }
 
 /// A cheap, cloneable handle to the persistent account list.
@@ -166,13 +192,24 @@ impl UserStore {
     /// The file is encrypted at rest under `sealer`. A legacy plaintext file still
     /// loads — and is re-written encrypted at once, so an existing install upgrades
     /// on the first start of the new version with no action from anyone. A sealed
-    /// file that will not decrypt is an error, not an empty list.
+    /// file that will not decrypt is an error, not an empty list. Once a sealed
+    /// file was seen (marker files), a plaintext one is refused
+    /// ([`AuthError::PlaintextRefused`]) unless `JUSTDNS_ALLOW_PLAINTEXT_MIGRATION`
+    /// is set.
     pub fn load(path: impl Into<PathBuf>, sealer: &Sealer) -> Result<Self, AuthError> {
         let path = path.into();
         let mut needs_migration = false;
+        let mut sealed_on_disk = false;
         let users = match std::fs::read(&path) {
             Ok(bytes) => {
                 let plain = decode(&path, sealer, &bytes, &mut needs_migration)?;
+                sealed_on_disk = !needs_migration;
+                if needs_migration
+                    && marker_paths(&path, sealer).iter().any(|m| m.exists())
+                    && !env_flag(ALLOW_PLAINTEXT_ENV)
+                {
+                    return Err(AuthError::PlaintextRefused { path });
+                }
                 let doc: Document =
                     serde_json::from_slice(&plain).map_err(|source| AuthError::Parse {
                         path: path.clone(),
@@ -194,11 +231,14 @@ impl UserStore {
                 path,
                 sealer: sealer.clone(),
                 users: RwLock::new(users),
+                marked: AtomicBool::new(false),
             }),
         };
         if needs_migration {
             let snapshot = store.read().clone();
             store.persist(&snapshot)?;
+        } else if sealed_on_disk {
+            store.mark_sealed();
         }
         Ok(store)
     }
@@ -395,8 +435,9 @@ impl UserStore {
     // ---- MFA --------------------------------------------------------------
 
     /// Store a freshly generated (still unconfirmed) secret and the hashes of its
-    /// recovery codes, replacing any prior enrolment in progress. The plaintext
-    /// recovery codes are hashed here and never stored in the clear.
+    /// recovery codes. Without active MFA it replaces any enrolment in progress;
+    /// with active MFA the confirmed secret stays and the new one is kept as
+    /// pending until confirmed. Recovery codes are stored hashed only.
     pub fn begin_mfa(
         &self,
         username: &str,
@@ -405,24 +446,79 @@ impl UserStore {
     ) -> Result<(), AuthError> {
         let recovery = hash_recovery(recovery_plaintext)?;
         let mut users = self.write();
-        find_mut(&mut users, username)?.mfa = Some(Mfa {
-            secret: secret.to_owned(),
-            confirmed: false,
-            recovery,
-            last_step: None,
-        });
+        let user = find_mut(&mut users, username)?;
+        match user.mfa.as_mut() {
+            Some(active) if active.confirmed => {
+                active.pending = Some(PendingMfa {
+                    secret: secret.to_owned(),
+                    recovery,
+                });
+            }
+            _ => {
+                user.mfa = Some(Mfa {
+                    secret: secret.to_owned(),
+                    confirmed: false,
+                    recovery,
+                    last_step: None,
+                    pending: None,
+                });
+            }
+        }
         self.persist(&users)
     }
 
-    /// Mark a user's in-progress enrolment confirmed, enabling MFA for them.
+    /// Mark a user's in-progress enrolment confirmed without a code check (tests,
+    /// tooling). A pending re-enrolment replaces the active secret. User-facing
+    /// flows use [`confirm_enrollment`](Self::confirm_enrollment).
     pub fn confirm_mfa(&self, username: &str) -> Result<(), AuthError> {
         let mut users = self.write();
         let user = find_mut(&mut users, username)?;
         match user.mfa.as_mut() {
-            Some(m) => m.confirmed = true,
+            Some(m) => {
+                if let Some(p) = m.pending.take() {
+                    m.secret = p.secret;
+                    m.recovery = p.recovery;
+                    m.last_step = None;
+                }
+                m.confirmed = true;
+            }
             None => return Err(AuthError::Invalid("no enrolment to confirm".into())),
         }
         self.persist(&users)
+    }
+
+    /// Confirm the enrolment in progress with a code from the NEW secret: the
+    /// pending re-enrolment if there is one, else the unconfirmed first secret.
+    /// `Ok(false)` for a wrong or replayed code; an error when nothing waits.
+    pub fn confirm_enrollment(&self, username: &str, code: &str) -> Result<bool, AuthError> {
+        let mut users = self.write();
+        let user = find_mut(&mut users, username)?;
+        let Some(m) = user.mfa.as_mut() else {
+            return Err(AuthError::Invalid("no enrolment to confirm".into()));
+        };
+        if let Some(pending) = m.pending.as_ref() {
+            let Some(step) = mfa::verify_totp_step(&pending.secret, code) else {
+                return Ok(false);
+            };
+            let pending = m.pending.take().expect("checked above");
+            m.secret = pending.secret;
+            m.recovery = pending.recovery;
+            m.last_step = Some(step);
+            m.confirmed = true;
+        } else if !m.confirmed {
+            let Some(step) = mfa::verify_totp_step(&m.secret, code) else {
+                return Ok(false);
+            };
+            if m.last_step.is_some_and(|last| step <= last) {
+                return Ok(false);
+            }
+            m.last_step = Some(step);
+            m.confirmed = true;
+        } else {
+            return Err(AuthError::Invalid("no enrolment to confirm".into()));
+        }
+        self.persist(&users)?;
+        Ok(true)
     }
 
     /// Remove a user's MFA entirely (an admin reset after a lost device, or a
@@ -468,14 +564,16 @@ impl UserStore {
             .is_some_and(|u| u.mfa_required)
     }
 
-    /// Verify a TOTP `code` against the user's stored secret (confirmed or not,
-    /// so the same call confirms an enrolment and authenticates a login).
+    /// Verify a TOTP `code` against the user's active (confirmed) secret. An
+    /// unconfirmed or pending secret never authenticates; enrolment goes through
+    /// [`confirm_enrollment`](Self::confirm_enrollment).
     pub fn verify_totp(&self, username: &str, code: &str) -> bool {
         let mut users = self.write();
         let Some(mfa) = users
             .iter_mut()
             .find(|u| u.username == username)
             .and_then(|u| u.mfa.as_mut())
+            .filter(|m| m.confirmed)
         else {
             return false;
         };
@@ -494,25 +592,42 @@ impl UserStore {
         true
     }
 
-    /// Check a recovery `code`; on a match remove it (single use) and persist.
-    /// Returns whether a code was consumed.
+    /// Check a recovery `code` against the active MFA; on a match remove it
+    /// (single use) and persist. Returns whether a code was consumed. Hashes are
+    /// copied and verified without the lock; the match is removed under it only
+    /// if still present, so a racing use cannot spend it twice.
     pub fn consume_recovery(&self, username: &str, code: &str) -> bool {
         let candidate = mfa::normalise_recovery(code);
         if candidate.is_empty() {
             return false;
         }
-        let mut users = self.write();
-        let Some(user) = users.iter_mut().find(|u| u.username == username) else {
-            return false;
+        let hashes = {
+            let users = self.read();
+            match users
+                .iter()
+                .find(|u| u.username == username)
+                .and_then(|u| u.mfa.as_ref())
+                .filter(|m| m.confirmed)
+            {
+                Some(m) => m.recovery.clone(),
+                None => return false,
+            }
         };
-        let Some(m) = user.mfa.as_mut() else {
-            return false;
-        };
-        let Some(pos) = m
-            .recovery
-            .iter()
-            .position(|hash| password::verify(&candidate, hash))
+        let Some(matched) = hashes
+            .into_iter()
+            .find(|hash| password::verify(&candidate, hash))
         else {
+            return false;
+        };
+        let mut users = self.write();
+        let Some(m) = users
+            .iter_mut()
+            .find(|u| u.username == username)
+            .and_then(|u| u.mfa.as_mut())
+        else {
+            return false;
+        };
+        let Some(pos) = m.recovery.iter().position(|hash| *hash == matched) else {
             return false;
         };
         m.recovery.remove(pos);
@@ -541,8 +656,43 @@ impl UserStore {
             source,
         })?;
         let sealed = self.inner.sealer.seal(PURPOSE, &json);
-        write_atomic(&self.inner.path, &sealed)
+        write_atomic(&self.inner.path, &sealed)?;
+        self.mark_sealed();
+        Ok(())
     }
+
+    /// Best-effort: write the "was sealed" markers (key dir and next to the file).
+    fn mark_sealed(&self) {
+        if self.inner.marked.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut all = true;
+        for marker in marker_paths(&self.inner.path, &self.inner.sealer) {
+            if !marker.exists() && std::fs::write(&marker, b"sealed\n").is_err() {
+                all = false;
+            }
+        }
+        if all {
+            self.inner.marked.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Where the "was sealed" markers live: next to the account file and in the key
+/// directory (its own volume, so swapping the data volume does not drop it).
+fn marker_paths(path: &Path, sealer: &Sealer) -> Vec<PathBuf> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".sealed");
+    let mut out = vec![path.with_file_name(name)];
+    out.extend(sealer.marker_path(PURPOSE));
+    out
+}
+
+/// Env switch: set and not `0`/`false`/empty.
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| !matches!(v.trim(), "" | "0" | "false"))
+        .unwrap_or(false)
 }
 
 /// Turn the raw file bytes into plaintext JSON. A sealed file is decrypted; a
@@ -882,6 +1032,77 @@ mod tests {
             store.create_admin("eve", "hunter2hunter2"),
             Err(AuthError::AlreadyConfigured)
         ));
+    }
+
+    #[test]
+    fn plaintext_file_is_refused_once_sealed_was_seen() {
+        let (_dir, path) = temp_path();
+        let sealer = Sealer::ephemeral();
+        let store = UserStore::load(&path, &sealer).unwrap();
+        store.create_admin("admin", "hunter2hunter2").unwrap();
+        drop(store);
+
+        // Swap in a plaintext file with an attacker's hash.
+        let hash = password::hash("attackerpass1").unwrap();
+        let legacy = format!(r#"{{"users":[{{"username":"evil","password_hash":{hash:?}}}]}}"#);
+        std::fs::write(&path, legacy).unwrap();
+        assert!(matches!(
+            UserStore::load(&path, &sealer),
+            Err(AuthError::PlaintextRefused { .. })
+        ));
+    }
+
+    #[test]
+    fn reenrolment_keeps_the_active_secret_until_confirmed() {
+        let (_dir, store) = store();
+        store.create_admin("admin", "hunter2hunter2").unwrap();
+        let old = mfa::generate_secret();
+        let codes = mfa::generate_recovery_codes();
+        store.begin_mfa("admin", &old, &codes).unwrap();
+        assert!(
+            store
+                .confirm_enrollment("admin", &mfa::current_code(&old))
+                .unwrap()
+        );
+
+        // A second begin does not replace the confirmed factor.
+        let new = mfa::generate_secret();
+        let new_codes = mfa::generate_recovery_codes();
+        store.begin_mfa("admin", &new, &new_codes).unwrap();
+        assert!(store.mfa_enabled("admin"));
+        assert!(
+            store.consume_recovery("admin", &codes[0]),
+            "old codes still valid"
+        );
+        assert!(
+            !store.consume_recovery("admin", &new_codes[0]),
+            "pending codes not yet"
+        );
+        // A code of the old secret cannot confirm the new one.
+        assert!(
+            !store
+                .confirm_enrollment("admin", &mfa::current_code(&old))
+                .unwrap()
+                || old == new
+        );
+        assert!(
+            store
+                .confirm_enrollment("admin", &mfa::current_code(&new))
+                .unwrap()
+        );
+        assert!(store.consume_recovery("admin", &new_codes[1]));
+        assert!(
+            !store.consume_recovery("admin", &codes[1]),
+            "old codes replaced"
+        );
+    }
+
+    #[test]
+    fn old_mfa_record_without_pending_loads() {
+        let raw = r#"{"secret":"JBSWY3DPEHPK3PXP","confirmed":true,"recovery":[]}"#;
+        let m: Mfa = serde_json::from_str(raw).unwrap();
+        assert!(m.pending.is_none());
+        assert!(!serde_json::to_string(&m).unwrap().contains("pending"));
     }
 
     #[test]

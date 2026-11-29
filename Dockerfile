@@ -31,7 +31,7 @@ FROM rust:1-slim-bookworm AS chef
 # (libnfs-sys runs bindgen against libnfs's headers and links libnfs). The
 # matching libnfs.so is copied into the runtime stage below.
 RUN apt-get update && apt-get install -y g++ mold clang libnfs-dev && rm -rf /var/lib/apt/lists/*
-RUN cargo install cargo-chef sccache --locked
+RUN cargo install cargo-chef@0.1.78 sccache@0.20.1 --locked
 # Link with mold instead of GNU ld. Set after cargo-chef is installed (so its own,
 # already-built binary is unaffected); the planner and build stages inherit it.
 ENV RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
@@ -176,7 +176,7 @@ VOLUME /data
 VOLUME /keys
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD curl -fs http://localhost:8080/api/health || exit 1
+    CMD port="${JUSTDNS_WEB_LISTEN##*:}"; curl -fs "http://localhost:${port:-8080}/api/health" || exit 1
 
 EXPOSE 53/udp 53/tcp 8080/tcp 853/tcp 8443/tcp
 ENTRYPOINT ["/usr/local/bin/justdns"]

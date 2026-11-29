@@ -4,6 +4,44 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.52.0] - 2026-11-29
+
+Grosses Fehler- und Stabilitaets-Release: der gesamte Code wurde bereichsweise geprueft und jeder Befund
+behoben. Alles migriert von selbst, von Hand ist nichts zu tun.
+
+- Behoben: **Speichern einer Einstellung schaltet keine anderen mehr ab.** Die Einstellungsseite schickte nur
+  einen Teil der Einstellungen, der Server setzte den Rest auf Standard; dadurch konnten Phishing-Schutz,
+  DoT/DoH, gesperrte Dienste, Geo-Watch und die Hauptnode zurueckspringen. Der Server aendert jetzt nur die
+  gesendeten Felder, und die Seite speichert immer auf dem neuesten gespeicherten Stand.
+- Behoben: **DNS bleibt unter Last und Angriff erreichbar.** Ein einzelner Verbindungsfehler stoppt den Server
+  nicht mehr; TCP, DoT und DoH haben Timeouts und Verbindungsgrenzen, DoH-Anfragen werden vor dem Lesen auf
+  Groesse geprueft, UDP-Arbeit ist begrenzt. Langsame Upstreams antworten nach 4 s mit SERVFAIL statt zu haengen.
+- Behoben: **Internationale Domains (Punycode) werden geblockt.** Regeln fuer `xn--`-Namen und mit Umlauten
+  eingetragene Regeln greifen jetzt. Das Query-Log zeigt Namen in ASCII-Form.
+- Behoben: **Login-Haertung.** Parallele Logins koennen den Speicher nicht mehr erschoepfen, Fremde koennen das
+  Audit-Log nicht fluten, ein Konto laesst sich nicht mehr von einer Stelle aus fuer alle sperren, Schreibzugriffe
+  von fremden Seiten werden abgelehnt, die Ersteinrichtung ueber einen Reverse Proxy nur noch ausdruecklich.
+- Behoben: **MFA.** MFA-Einrichtung starten schaltet ein aktives MFA nicht mehr ab; der HA-Sync-Schluessel wird
+  nur nach erneuter Passworteingabe angezeigt.
+- Behoben: **Zeitplaene und Gruppen.** Ein Zeitplan auf ein Geraet behaelt die Sperren seines Bereichs und seiner
+  Gruppe.
+- Behoben: **Listen.** Ein Feed, der ploetzlich nichts oder eine Fehlerseite liefert, behaelt seine letzte gute
+  Fassung, zu grosse Feeds schlagen fehl statt abgeschnitten zu werden, Hosts-Dateien mit mehreren Namen oder
+  Kommentaren pro Zeile werden vollstaendig gelesen, fehlgeschlagene Downloads werden nach Minuten wiederholt,
+  unveraenderte Feeds loesen keinen Neuaufbau mehr aus.
+- Behoben: **Speicher.** Listen-Refreshes halten nicht mehr alle Feeds doppelt, entfernte Feeds werden
+  freigegeben, der Query-Log-Puffer bleibt bei voller Platte begrenzt.
+- Behoben: **Backups.** Uploads laufen erst unter einem Zwischennamen, ein abgebrochener Transfer ersetzt nie ein
+  gutes Backup; fehlgeschlagene Backups werden frueher wiederholt, ein haengender Share bricht nach Timeout ab.
+- Behoben: **Updates.** Der Updater prueft, ob die neue Version gesund startet, und rollt sonst auf die vorige
+  zurueck. Der Healthcheck meldet jetzt einen haengenden Hintergrund-Task.
+- Behoben: **Hintergrund-Tasks** erholen sich von Fehlern, statt still stehen zu bleiben.
+- Behoben: **UI.** Downloads kommen zuverlaessig an, ein falsches Passwort auf der Konto-Seite meldet nicht mehr
+  ab, Editor-Seiten sind auf Followern schreibgeschuetzt, HA-Fehler werden angezeigt, nach einem Update laedt die
+  Seite in die neue Version.
+- Geaendert: eine beschaedigte Query-Log-Datei wird als `*.corrupt-<Zeit>` beiseitegelegt und neu begonnen,
+  statt dass der Server nicht startet.
+
 ## [0.51.0] - 2026-11-29
 
 Grosses Stabilitaets-Release auf dem Weg zu 1.0: Hochverfuegbarkeit und Updates wurden durchgehend geprueft

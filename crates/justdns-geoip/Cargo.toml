@@ -6,6 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-maxminddb = "0.33.0"
+maxminddb = { version = "0.33.0", features = ["mmap"] }
 serde = { version = "1.0.229", features = ["derive"] }
 tracing = "0.1"

@@ -23,6 +23,10 @@ use crate::recorder::{HourBucket, LATENCY_BOUNDS_MS, Stats};
 
 /// One hour in milliseconds, used to bucket activity in SQL.
 const HOUR_MS: i64 = 3_600_000;
+/// Width of one retention-prune slice.
+const PRUNE_SLICE_MS: i64 = 6 * HOUR_MS;
+/// History probe windows tried before an unbounded scan (see [`DuckReader::query`]).
+const HISTORY_PROBE_SPANS_MS: [i64; 2] = [24 * HOUR_MS, 7 * 24 * HOUR_MS];
 /// Fallback client address for a log row with an unparseable address.
 const UNKNOWN_CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 
@@ -181,6 +185,9 @@ pub enum StoreError {
     /// An error returned by DuckDB.
     #[error("duckdb: {0}")]
     Duck(#[from] duckdb::Error),
+    /// A local I/O or thread error around the log.
+    #[error("{0}")]
+    Io(String),
 }
 
 /// The persistent query log.
@@ -297,10 +304,40 @@ impl DuckStore {
     /// Delete every row older than `cutoff_ms` (all origins), enforcing the
     /// configured query-log retention window. Returns how many rows were removed.
     pub fn prune_before(&self, cutoff_ms: i64) -> Result<usize, StoreError> {
-        let removed = self
-            .conn
-            .execute("DELETE FROM queries WHERE at_ms < ?", params![cutoff_ms])?;
+        let (removed, _) = self.prune_before_chunked(cutoff_ms, None)?;
         Ok(removed)
+    }
+
+    /// Like [`Self::prune_before`], but in [`PRUNE_SLICE_MS`] slices, oldest first,
+    /// stopping once `budget` has elapsed. Returns the rows removed and whether
+    /// the prune reached `cutoff_ms`; a partial prune is resumed by calling again.
+    pub fn prune_before_chunked(
+        &self,
+        cutoff_ms: i64,
+        budget: Option<std::time::Duration>,
+    ) -> Result<(usize, bool), StoreError> {
+        let started = std::time::Instant::now();
+        let mut removed = 0usize;
+        loop {
+            let oldest: Option<i64> = self.conn.query_row(
+                "SELECT MIN(at_ms) FROM queries WHERE at_ms < ?",
+                params![cutoff_ms],
+                |row| row.get(0),
+            )?;
+            let Some(oldest) = oldest else {
+                return Ok((removed, true));
+            };
+            let upto = oldest.saturating_add(PRUNE_SLICE_MS).min(cutoff_ms);
+            removed += self
+                .conn
+                .execute("DELETE FROM queries WHERE at_ms < ?", params![upto])?;
+            if upto >= cutoff_ms {
+                return Ok((removed, true));
+            }
+            if budget.is_some_and(|budget| started.elapsed() >= budget) {
+                return Ok((removed, false));
+            }
+        }
     }
 
     /// Clone a read-only handle onto the same in-process database. The clone
@@ -367,7 +404,9 @@ impl DuckStore {
     /// per-hour tallies the statistics view needs: blocked count, summed handling
     /// time and per-client counts. Used to rehydrate the hot view on startup so a
     /// restart continues the day's figures instead of counting from zero.
-    pub(crate) fn day_buckets(&self) -> Result<Vec<HourBucket>, StoreError> {
+    /// `since_ms` drops older hours (wall-clock day window); `None` keeps the
+    /// newest 24 hours that saw traffic.
+    pub(crate) fn day_buckets(&self, since_ms: Option<i64>) -> Result<Vec<HourBucket>, StoreError> {
         // Per-hour totals for the most recent 24 hours that saw traffic. The
         // handling-time sum covers every query, cache hits included, matching the
         // hot view. SUM is cast back to BIGINT so it reads as an i64 (DuckDB
@@ -378,10 +417,11 @@ impl DuckStore {
                     COUNT(*),
                     COUNT(*) FILTER (WHERE source = 'blocked'),
                     CAST(COALESCE(SUM(duration_ms), 0) AS BIGINT)
-             FROM queries WHERE origin = '' GROUP BY hour ORDER BY hour DESC LIMIT 24"
+             FROM queries WHERE origin = '' AND at_ms >= ?
+             GROUP BY hour ORDER BY hour DESC LIMIT 24"
         ))?;
         let mut buckets = stmt
-            .query_map([], |row| {
+            .query_map([since_ms.unwrap_or(i64::MIN)], |row| {
                 let mut bucket = HourBucket::new(row.get::<_, i64>(0)?);
                 bucket.count = count(row, 1)?;
                 bucket.blocked = count(row, 2)?;
@@ -587,9 +627,42 @@ impl DuckReader {
     /// most `filter.limit` rows, each paired with its `rowid` so the caller can
     /// form the next page's [`Cursor`]. WHERE clauses are appended only for the
     /// filters that are set, so an otherwise-empty filter reads like `recent`.
+    ///
+    /// Without an explicit `start_ms` the newest page is first looked for in a
+    /// short window below the cursor (or `end_ms`, or now) and only widened when
+    /// that window holds less than a page, so a typical page read skips the full
+    /// scan while the result stays exactly the same.
     pub fn query(&self, filter: &QueryFilter) -> Result<Vec<HistoryRow>, StoreError> {
+        if filter.start_ms.is_some() || filter.limit == 0 {
+            return self.query_window(filter, None);
+        }
+        let anchor = filter
+            .before
+            .map(|(at_ms, _)| at_ms)
+            .or(filter.end_ms)
+            .unwrap_or_else(wall_now_ms);
+        for span in HISTORY_PROBE_SPANS_MS {
+            let rows = self.query_window(filter, Some(anchor.saturating_sub(span)))?;
+            if rows.len() >= filter.limit {
+                return Ok(rows);
+            }
+        }
+        self.query_window(filter, None)
+    }
+
+    /// One history read; `floor_ms` adds an extra inclusive lower bound on `at_ms`.
+    fn query_window(
+        &self,
+        filter: &QueryFilter,
+        floor_ms: Option<i64>,
+    ) -> Result<Vec<HistoryRow>, StoreError> {
         let mut wheres: Vec<String> = Vec::new();
         let mut binds: Vec<Box<dyn ToSql>> = Vec::new();
+
+        if let Some(floor) = floor_ms {
+            wheres.push("at_ms >= ?".to_owned());
+            binds.push(Box::new(floor));
+        }
 
         if let Some((at_ms, rowid)) = filter.before {
             // Expanded tuple comparison `(at_ms, rowid) < (?, ?)`, written out so
@@ -754,21 +827,64 @@ impl DuckReader {
         Ok(clients)
     }
 
+    /// Stream every distinct client address in the log to `visit`, without a cap.
+    pub fn distinct_clients_each<F>(&self, mut visit: F) -> Result<(), StoreError>
+    where
+        F: FnMut(String),
+    {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT client FROM queries")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            visit(row?);
+        }
+        Ok(())
+    }
+
+    /// Lookups per `(client, answer addresses)` over `[start_ms, end_ms]`, all
+    /// origins, busiest first, up to `limit` groups. Rows without answer addresses
+    /// are skipped. Feeds the network attribution view.
+    pub fn address_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<AddressCountRow>, StoreError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT client, addresses, COUNT(*) c FROM queries \
+             WHERE at_ms >= ? AND at_ms <= ? AND addresses <> '' \
+             GROUP BY client, addresses ORDER BY c DESC, client LIMIT ?",
+        )?;
+        let rows = stmt
+            .query_map(params![start_ms, end_ms, limit], |row| {
+                Ok(AddressCountRow {
+                    client: row.get::<_, String>(0)?.parse().unwrap_or(UNKNOWN_CLIENT),
+                    addresses: parse_addresses(&row.get::<_, String>(1)?),
+                    count: count(row, 2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// The natural keys already present for `origin` at `at_ms >= since_ms`, so an
     /// ingest can skip rows it already holds (the puller re-pulls from its watermark
     /// inclusively, so the boundary millisecond can repeat). The key matches
-    /// [`natural_key`] on a [`QueryEvent`].
+    /// [`natural_key`] on a [`QueryEvent`]. Bounded above by `until_ms` (the
+    /// newest event of the batch) so the set never grows past the batch's span.
     pub fn existing_keys(
         &self,
         origin: &str,
         since_ms: i64,
+        until_ms: i64,
     ) -> Result<std::collections::HashSet<String>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT at_ms, client, name, record_type, response_code, source, \
-             duration_ms, answers FROM queries WHERE origin = ? AND at_ms >= ?",
+             duration_ms, answers FROM queries \
+             WHERE origin = ? AND at_ms >= ? AND at_ms <= ?",
         )?;
         let keys = stmt
-            .query_map(params![origin, since_ms], |row| {
+            .query_map(params![origin, since_ms, until_ms], |row| {
                 Ok(format!(
                     "{}|{}|{}|{}|{}|{}|{}|{}",
                     row.get::<_, i64>(0)?,
@@ -985,6 +1101,23 @@ pub struct TrackerScanRow {
     pub name: String,
     pub blocked: bool,
     pub count: u64,
+}
+
+/// One row of [`DuckReader::address_counts`]: a client, the answer addresses one
+/// of its lookups resolved to, and how often that combination occurred.
+#[derive(Debug, Clone)]
+pub struct AddressCountRow {
+    pub client: IpAddr,
+    pub addresses: Vec<IpAddr>,
+    pub count: u64,
+}
+
+/// Wall-clock milliseconds since the Unix epoch.
+pub(crate) fn wall_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 /// One row of filtered history: the event, the node it came from (empty for this
@@ -1307,7 +1440,7 @@ mod tests {
             ])
             .unwrap();
 
-        let buckets = store.day_buckets().unwrap();
+        let buckets = store.day_buckets(None).unwrap();
         let shape: Vec<(i64, u64)> = buckets.iter().map(|b| (b.hour_ms, b.count)).collect();
         assert_eq!(shape, vec![(0, 2), (HOUR_MS, 1)]);
     }
@@ -1344,7 +1477,7 @@ mod tests {
             ])
             .unwrap();
 
-        let buckets = store.day_buckets().unwrap();
+        let buckets = store.day_buckets(None).unwrap();
         assert_eq!(buckets.len(), 1, "all three fall in hour 0");
         let hour = &buckets[0];
         assert_eq!(hour.count, 3);
@@ -1393,7 +1526,7 @@ mod tests {
             ])
             .unwrap();
 
-        let buckets = store.day_buckets().unwrap();
+        let buckets = store.day_buckets(None).unwrap();
         assert_eq!(buckets.len(), 1, "all four fall in hour 0");
         let domains = &buckets[0].client_domains;
         // client_a's two distinct domains are seeded with their counts.
@@ -1454,7 +1587,7 @@ mod tests {
             ])
             .unwrap();
 
-        let buckets = store.day_buckets().unwrap();
+        let buckets = store.day_buckets(None).unwrap();
         assert_eq!(buckets.len(), 1, "all fall in hour 0");
         let resolvers = &buckets[0].resolvers;
         assert_eq!(
@@ -2021,7 +2154,7 @@ mod tests {
 
         // Re-ingesting the same rows: the caller filters against existing_keys.
         let reader = store.reader().unwrap();
-        let existing = reader.existing_keys("nodeB", 0).unwrap();
+        let existing = reader.existing_keys("nodeB", 0, i64::MAX).unwrap();
         let fresh: Vec<_> = batch
             .iter()
             .filter(|e| !existing.contains(&natural_key(e)))
