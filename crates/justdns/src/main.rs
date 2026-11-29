@@ -40,7 +40,7 @@ use justdns_schedule::ScheduleStore;
 use justdns_secret::Sealer;
 use justdns_store::Store;
 use justdns_web::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus, liveness};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
@@ -678,6 +678,10 @@ impl justdns_dns::blockpage::AccessRequestSink for AccessSink {
         };
         match self.access.record(request) {
             Ok(_) => true,
+            Err(justdns_access::AccessError::RateLimited) => {
+                debug!(%domain, "access request rate limited");
+                false
+            }
             Err(error) => {
                 error!(%error, %domain, "could not record the access request");
                 false

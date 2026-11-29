@@ -6858,20 +6858,43 @@ fn redact_settings_secrets(settings: &mut Settings) {
 async fn put_settings(
     State(state): State<AppState>,
     identity: Identity,
-    Json(mut settings): Json<Settings>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Settings>, (StatusCode, String)> {
-    sanitize_phishing(&mut settings.phishing);
-    // The auto-backup config (share credentials, schedule and status) is managed
-    // only through its own `/api/backup/sync` endpoints; the general settings save
-    // does not carry it (the UI omits it), so keep the stored value instead of
-    // letting an omitted field reset it to defaults.
+    let Some(changes) = body.as_object().cloned() else {
+        return Err((StatusCode::BAD_REQUEST, "settings must be a JSON object".to_owned()));
+    };
+    // Only the fields the request carries change; everything it leaves out keeps
+    // its stored value instead of falling back to a default. A client that only
+    // knows part of the settings (an older UI, a script) can then never switch
+    // off a protection it did not send. The auto-backup config and the main node
+    // designation have their own endpoints and are never changed here.
+    let mut failure = None;
     state
         .config
-        .update(move |current| {
-            settings.backup_sync = std::mem::take(&mut current.backup_sync);
-            *current = settings;
+        .update(|current| {
+            let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(&*current) else {
+                failure = Some("settings could not be read".to_owned());
+                return;
+            };
+            merged.extend(changes);
+            match serde_json::from_value::<Settings>(serde_json::Value::Object(merged)) {
+                Ok(_) if failure.is_some() => {}
+                Ok(settings) if justdns_schedule::validate_tz(&settings.timezone).is_err() => {
+                    failure = Some(format!("unknown time zone: {}", settings.timezone));
+                }
+                Ok(mut settings) => {
+                    sanitize_phishing(&mut settings.phishing);
+                    settings.backup_sync = std::mem::take(&mut current.backup_sync);
+                    settings.cluster = std::mem::take(&mut current.cluster);
+                    *current = settings;
+                }
+                Err(error) => failure = Some(error.to_string()),
+            }
         })
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if let Some(error) = failure {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, error));
+    }
     record(
         &state,
         AuditEntry::success(&identity.username, "settings.update"),
@@ -9686,6 +9709,39 @@ mod tests {
             cluster_role(&state).is_primary,
             "a removed node must not lock itself out"
         );
+    }
+
+    #[tokio::test]
+    async fn a_partial_settings_save_keeps_everything_it_did_not_send() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        state
+            .config
+            .update(|s| {
+                s.phishing.enabled = true;
+                s.cluster.primary_node_id = "keep-me".into();
+            })
+            .unwrap();
+        let app = router(state.clone());
+        let put = |body: &'static str| {
+            Request::put("/api/settings")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = send(&app, put(r#"{"ipv6":true,"cluster":{"primaryNodeId":"","primarySetAtMs":9}}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let saved = state.config.get();
+        assert!(saved.ipv6, "the sent field changed");
+        assert!(saved.phishing.enabled, "an unsent protection stays on");
+        assert_eq!(saved.cluster.primary_node_id, "keep-me", "the designation is not changed here");
+
+        let res = send(&app, put(r#"{"timezone":"Mars/Olympus"}"#)).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_ne!(state.config.get().timezone, "Mars/Olympus");
     }
 
     #[tokio::test]
