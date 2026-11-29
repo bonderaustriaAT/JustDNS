@@ -141,6 +141,14 @@ Dashboard ermöglicht. Der Hauptprozess fasst den Docker-Socket nie an — nur d
 Sidecar —, damit das Updaten sicher bleibt. Beide Images kommen aus der öffentlichen
 GitHub Container Registry, es ist also nichts zu bauen.
 
+**Voraussetzung:** Docker Engine mit Compose-Plugin. Falls noch nicht installiert,
+folge der offiziellen Anleitung für dein System:
+[Debian](https://docs.docker.com/engine/install/debian/),
+[Ubuntu](https://docs.docker.com/engine/install/ubuntu/),
+[andere Linux-Distributionen](https://docs.docker.com/engine/install/).
+Danach die [Schritte nach der Installation](https://docs.docker.com/engine/install/linux-postinstall/)
+(Docker ohne `sudo`, Start beim Booten). Prüfen mit `docker compose version`.
+
 Aus einem Checkout dieses Repositorys:
 
 ```bash
