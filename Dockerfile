@@ -100,11 +100,17 @@ RUN set -eu; \
     prev="$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"; \
     for kind in country asn; do \
       ok=0; \
-      for m in "$(date -u +%Y-%m)" "$prev"; do \
-        f="dbip-${kind}-lite-${m}.mmdb"; \
-        if curl -fsSL -o "$f" "$base/$f" 2>/dev/null; then ok=1; break; fi; \
+      for month in "$(date -u +%Y-%m)" "$prev"; do \
+        if curl -fsSL "$base/dbip-$kind-lite-$month.mmdb.gz" -o "dbip-$kind-lite.mmdb.gz"; then \
+          ok=1; break; \
+        fi; \
       done; \
-      if [ "$ok" = "0" ]; then echo "no DB-IP ${kind} file, geoip stays off"; fi; \
+      if [ "$ok" = 1 ]; then \
+        gunzip "dbip-$kind-lite.mmdb.gz"; \
+      else \
+        echo "WARNING: could not download dbip-$kind-lite; GeoIP enrichment stays off until a database is provided" >&2; \
+        rm -f "dbip-$kind-lite.mmdb.gz"; \
+      fi; \
     done
 
 # Runtime: just the binary. TLS roots are compiled in (webpki-roots), so no
@@ -138,6 +144,7 @@ ENV APP_VERSION=$APP_VERSION
 ENV JUSTDNS_LISTEN=0.0.0.0:53 \
     JUSTDNS_WEB_LISTEN=0.0.0.0:8080 \
     JUSTDNS_IPV6=false \
+    JUSTDNS_DATA_DIR=/data \
     JUSTDNS_DB_PATH=/data/queries.duckdb \
     JUSTDNS_CONFIG_PATH=/data/config.json \
     JUSTDNS_AUTH_PATH=/data/auth.json \

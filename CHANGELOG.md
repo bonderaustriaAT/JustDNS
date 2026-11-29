@@ -3,6 +3,17 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.49.5] - 2026-11-29
+
+- Fixed: **Main node no longer vanishes.** If the main node itself lost its designation, it kept syncing
+  "no main node" and the other nodes mirrored that, clearing it cluster-wide. Now the newest explicit
+  choice always wins on every node, so a cluster heals itself on the next sync.
+- Fixed: **"could not persist HA state" warnings.** Two saves at once shared one temp file; saves now run
+  one after the other, so no HA state write is lost.
+- Fixed: **HA state outside the volume.** The image now sets `JUSTDNS_DATA_DIR=/data`, so setups without
+  our compose file (Unraid, `docker run`) keep `ha.json` and the node id across updates.
+- Fixed: **GeoIP missing in 0.49.4.** The bundled DB-IP databases are downloaded again.
+
 ## [0.49.4] - 2026-11-29
 
 - Fixed: **Release image builds again.** The 0.49.3 image never got published because the build cache

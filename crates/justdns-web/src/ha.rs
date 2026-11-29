@@ -234,7 +234,7 @@ fn split_key(key: &str) -> Option<(&str, &str)> {
 }
 
 /// Join a collection name and entity id into a ledger key.
-fn entity_key(collection: &str, id: &str) -> String {
+pub(crate) fn entity_key(collection: &str, id: &str) -> String {
     format!("{collection}/{id}")
 }
 
@@ -596,6 +596,9 @@ pub struct Ha {
     /// sit on the data volume in the clear.
     sealer: Sealer,
     state: RwLock<Persisted>,
+    /// Serialises `save`: concurrent saves shared one temp file, so one rename
+    /// failed with ENOENT and its write was lost.
+    save_lock: std::sync::Mutex<()>,
 }
 
 impl Ha {
@@ -636,6 +639,7 @@ impl Ha {
             version: version.to_owned(),
             sealer,
             state: RwLock::new(state),
+            save_lock: std::sync::Mutex::new(()),
         };
         // Persist so a freshly minted node id (or env override) survives a restart
         // — and so a legacy plaintext state file is re-sealed on the first start
@@ -651,6 +655,11 @@ impl Ha {
     /// Persist the current state atomically (sealed at rest), so a crash never
     /// leaves a half file and a copied volume never yields the sync key.
     fn save(&self) {
+        let _guard = self
+            .save_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Snapshot under the lock, so the last writer always persists the newest state.
         let state = self.state.read().expect("ha state not poisoned").clone();
         if let Err(error) = write_state(&Self::state_path(&self.data_dir), &state, &self.sealer) {
             warn!(%error, "could not persist HA state");
@@ -1698,6 +1707,7 @@ mod tests {
             version: "v0.0.0".to_owned(),
             sealer: Sealer::ephemeral(),
             state: RwLock::new(state),
+            save_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -1956,6 +1966,7 @@ mod tests {
                     node_id: "node-xyz".to_owned(),
                     ..Default::default()
                 }),
+                save_lock: std::sync::Mutex::new(()),
             };
             ha.set_enabled(true);
             ha.set_key(Some("shared".to_owned()));
@@ -2010,6 +2021,7 @@ mod tests {
                 sync_key: Some("wizard-secret-key".to_owned()),
                 ..Default::default()
             }),
+            save_lock: std::sync::Mutex::new(()),
         };
         ha.save();
 
@@ -2182,8 +2194,7 @@ mod tests {
             r#"{"nodeId":"old","enabled":true,"peer":{"url":"http://p","addedAtMs":5,"peerNodeId":"p"}}"#,
         )
         .unwrap();
-        let mut state =
-            load_state(&path, &Sealer::ephemeral()).expect("legacy state parses");
+        let mut state = load_state(&path, &Sealer::ephemeral()).expect("legacy state parses");
         assert!(state.peers.is_empty(), "no peers vec in the old file");
         assert!(state.legacy_peer.is_some(), "the old `peer` field is read");
 
