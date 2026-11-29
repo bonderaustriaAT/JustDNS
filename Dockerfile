@@ -37,14 +37,17 @@ RUN cargo install cargo-chef sccache --locked
 ENV RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
 # Route every compilation through sccache with the GitHub Actions cache backend,
 # so compiled artifacts survive between image builds. The two ACTIONS_* build args
-# are injected by the workflow from the runner environment; when they are absent
-# (a local build), sccache silently falls back to a local directory cache.
+# are injected by the workflow from the runner environment. The GHA backend is
+# off by default: a local build uses the local sccache directory only.
+ARG SCCACHE_GHA_ENABLED=false
 ARG ACTIONS_CACHE_URL
+ARG ACTIONS_RESULTS_URL
 ARG ACTIONS_RUNTIME_TOKEN
 ENV RUSTC_WRAPPER=sccache \
     SCCACHE_DIR=/sccache \
-    SCCACHE_GHA_ENABLED=true \
+    SCCACHE_GHA_ENABLED=${SCCACHE_GHA_ENABLED} \
     ACTIONS_CACHE_URL=${ACTIONS_CACHE_URL} \
+    ACTIONS_RESULTS_URL=${ACTIONS_RESULTS_URL} \
     ACTIONS_RUNTIME_TOKEN=${ACTIONS_RUNTIME_TOKEN}
 WORKDIR /src
 
