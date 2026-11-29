@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
+import { WriteGuard } from "../components/WriteGuard";
 import { ApiError, api, type Alias, type Rewrite, type RewritesView } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -205,6 +206,7 @@ export function Rewrites() {
         </p>
       ) : null}
 
+      <WriteGuard>
       <form className={styles.addForm} onSubmit={submitAdd}>
         <div className={styles.addRow}>
           <input
@@ -333,6 +335,7 @@ export function Rewrites() {
           </ul>
         )}
       </section>
+      </WriteGuard>
 
       {confirming ? (
         <ConfirmDialog

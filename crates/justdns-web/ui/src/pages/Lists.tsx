@@ -4,6 +4,8 @@ import { NavLink, useSearchParams } from "react-router-dom";
 import { InfoHint } from "../components/InfoHint";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
+import { WriteGuard } from "../components/WriteGuard";
+import { useAuth } from "../state/auth";
 import {
   ApiError,
   api,
@@ -284,12 +286,14 @@ function PresetCard({
   preset,
   sub,
   pending,
+  canEdit,
   onToggle,
   onSimulate,
 }: {
   preset: Preset;
   sub?: Subscription;
   pending: boolean;
+  canEdit: boolean;
   onToggle: (on: boolean) => void;
   onSimulate: () => void;
 }) {
@@ -324,7 +328,7 @@ function PresetCard({
         <Toggle
           label={t("lists.activateAria", { name: preset.name })}
           checked={preset.active}
-          disabled={pending}
+          disabled={pending || !canEdit}
           onChange={onToggle}
         />
       </header>
@@ -364,6 +368,7 @@ export type ListsSection = "mine" | "presets";
 
 export function Lists({ section }: { section: ListsSection }) {
   const { t, lang, locale } = useI18n();
+  const { canEdit } = useAuth();
   const [view, setView] = useState<ListsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set());
@@ -518,7 +523,7 @@ export function Lists({ section }: { section: ListsSection }) {
           type="button"
           className={styles.refresh}
           onClick={refreshAll}
-          disabled={refreshing}
+          disabled={refreshing || !canEdit}
         >
           {refreshing ? t("lists.refreshing") : t("lists.refreshAll")}
         </button>
@@ -548,6 +553,7 @@ export function Lists({ section }: { section: ListsSection }) {
       ) : null}
 
       {section === "mine" ? (
+      <WriteGuard>
       <div className={styles.editors}>
         <EntryEditor
           id="list-allow"
@@ -575,6 +581,7 @@ export function Lists({ section }: { section: ListsSection }) {
           onSetNote={(domain, note) => run(`block:${domain}`, () => api.setBlockNote(domain, note))}
         />
       </div>
+      </WriteGuard>
       ) : null}
 
       {section === "presets" ? (
@@ -610,6 +617,7 @@ export function Lists({ section }: { section: ListsSection }) {
               preset={preset}
               sub={view.subscriptions.find((sub) => sub.preset === preset.key)}
               pending={pending.has(`preset:${preset.key}`)}
+              canEdit={canEdit}
               onToggle={(on) =>
                 run(`preset:${preset.key}`, () => api.setPreset(preset.key, on))
               }
@@ -631,6 +639,7 @@ export function Lists({ section }: { section: ListsSection }) {
           <p className={styles.sectionLead}>{t("lists.feedsLead")}</p>
         </div>
 
+        <WriteGuard>
         <form className={styles.feedForm} onSubmit={addFeed}>
           <input
             className={styles.input}
@@ -663,6 +672,7 @@ export function Lists({ section }: { section: ListsSection }) {
             {t("lists.subscribe")}
           </button>
         </form>
+        </WriteGuard>
 
         {feeds.length === 0 ? (
           <p className={styles.empty}>{t("lists.noFeeds")}</p>
@@ -688,7 +698,7 @@ export function Lists({ section }: { section: ListsSection }) {
                   <Toggle
                     label={t("lists.feedActiveAria", { name: feed.name })}
                     checked={feed.enabled}
-                    disabled={pending.has(`feed:${feed.id}`)}
+                    disabled={pending.has(`feed:${feed.id}`) || !canEdit}
                     onChange={(on) =>
                       run(`feed:${feed.id}`, () => api.setSubscriptionEnabled(feed.id, on))
                     }
@@ -710,7 +720,7 @@ export function Lists({ section }: { section: ListsSection }) {
                     className={styles.remove}
                     aria-label={t("lists.removeAria", { name: feed.name })}
                     title={t("common.remove")}
-                    disabled={pending.has(`feed:${feed.id}`)}
+                    disabled={pending.has(`feed:${feed.id}`) || !canEdit}
                     onClick={() => run(`feed:${feed.id}`, () => api.removeSubscription(feed.id))}
                   >
                     ✕

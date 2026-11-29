@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
+import { WriteGuard } from "../components/WriteGuard";
 import {
   EffectiveLists,
   PolicyDeltaEditor,
@@ -120,6 +121,7 @@ export function Zeitplaene() {
 
       {error && <p className={styles.banner}>{error}</p>}
 
+      <WriteGuard>
       <div className={styles.toolbar}>
         <button
           type="button"
@@ -191,6 +193,7 @@ export function Zeitplaene() {
           })}
         </ul>
       )}
+      </WriteGuard>
 
       {confirming && (
         <ConfirmDialog
