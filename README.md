@@ -134,6 +134,14 @@ updates from the dashboard. The main process never touches the Docker socket —
 the sidecar does — so updating stays safe. Both images are pulled from the public
 GitHub Container Registry, so there is nothing to build.
 
+**Prerequisite:** Docker Engine with the Compose plugin. If it is not installed yet,
+follow the official guide for your system:
+[Debian](https://docs.docker.com/engine/install/debian/),
+[Ubuntu](https://docs.docker.com/engine/install/ubuntu/),
+[other Linux distributions](https://docs.docker.com/engine/install/).
+Afterwards see [post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/)
+(run Docker without `sudo`, start on boot). Check with `docker compose version`.
+
 From a checkout of this repository:
 
 ```bash

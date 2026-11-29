@@ -9,6 +9,14 @@ A two-stage build produces a small Debian image with just the `justdns`
 binary. It listens on UDP and TCP port 53 and forwards to the EU resolvers
 over DoT unless told otherwise.
 
+**Prerequisite:** Docker Engine with the Compose plugin. If it is not installed yet,
+follow the official guide for your system:
+[Debian](https://docs.docker.com/engine/install/debian/),
+[Ubuntu](https://docs.docker.com/engine/install/ubuntu/),
+[other Linux distributions](https://docs.docker.com/engine/install/).
+Afterwards see [post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/)
+(run Docker without `sudo`, start on boot). Check with `docker compose version`.
+
 ## Build
 
 From the repository root:
