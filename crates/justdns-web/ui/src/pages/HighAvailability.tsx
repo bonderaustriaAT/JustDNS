@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Toggle } from "../components/Toggle";
 import {
+  ApiError,
   api,
   type HaPeer,
   type HaStatus,
@@ -476,19 +477,37 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
   const [open, setOpen] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [revealBusy, setRevealBusy] = useState(false);
-  const [revealError, setRevealError] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  // Password prompt before the reveal; null = closed.
+  const [revealPw, setRevealPw] = useState<string | null>(null);
+  const [revealCode, setRevealCode] = useState("");
   const nodeCount = status.peers.length + 1;
   const full = nodeCount >= MAX_NODES;
 
-  async function reveal() {
+  function closePrompt() {
+    setRevealPw(null);
+    setRevealCode("");
+  }
+
+  async function reveal(event: React.FormEvent) {
+    event.preventDefault();
+    if (!revealPw) return;
     setRevealBusy(true);
-    setRevealError(false);
+    setRevealError(null);
     try {
-      const { key } = await api.haRevealKey();
-      if (key) setRevealed(key);
-      else setRevealError(true);
-    } catch {
-      setRevealError(true);
+      const { key } = await api.haRevealKey(revealPw, revealCode.trim() || undefined);
+      if (key) {
+        setRevealed(key);
+        closePrompt();
+      } else {
+        setRevealError(t("ha.addNode.keyError"));
+      }
+    } catch (err) {
+      setRevealError(
+        err instanceof ApiError && (err.status === 401 || err.status === 403)
+          ? t("ha.addNode.revealWrong")
+          : t("ha.addNode.keyError"),
+      );
     } finally {
       setRevealBusy(false);
     }
@@ -532,19 +551,62 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
                         {t("ha.addNode.hideKey")}
                       </button>
                     </>
+                  ) : revealPw !== null ? (
+                    <form className={styles.form} onSubmit={reveal}>
+                      <label className={styles.nodeField}>
+                        <span>{t("ha.addNode.revealPassword")}</span>
+                        <input
+                          className={styles.input}
+                          type="password"
+                          autoComplete="current-password"
+                          autoFocus
+                          value={revealPw}
+                          onChange={(event) => setRevealPw(event.target.value)}
+                        />
+                      </label>
+                      <label className={styles.nodeField}>
+                        <span>{t("ha.addNode.revealCode")}</span>
+                        <input
+                          className={styles.input}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          value={revealCode}
+                          onChange={(event) => setRevealCode(event.target.value)}
+                        />
+                      </label>
+                      <div className={styles.inlineRow}>
+                        <button
+                          type="submit"
+                          className={styles.buttonSecondary}
+                          disabled={revealBusy || revealPw === ""}
+                        >
+                          {t("ha.addNode.showKey")}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.linkButton}
+                          onClick={closePrompt}
+                          disabled={revealBusy}
+                        >
+                          {t("ha.cancel")}
+                        </button>
+                      </div>
+                    </form>
                   ) : (
                     <button
                       type="button"
                       className={styles.buttonSecondary}
-                      onClick={reveal}
-                      disabled={revealBusy || !status.keySet}
+                      onClick={() => {
+                        setRevealError(null);
+                        setRevealPw("");
+                      }}
+                      disabled={!status.keySet}
                     >
                       {t("ha.addNode.showKey")}
                     </button>
                   )}
-                  {revealError && (
-                    <span className={styles.fieldError}>{t("ha.addNode.keyError")}</span>
-                  )}
+                  {revealError && <span className={styles.fieldError}>{revealError}</span>}
                 </div>
               </li>
               <li>

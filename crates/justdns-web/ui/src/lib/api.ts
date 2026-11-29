@@ -2051,9 +2051,16 @@ export const api = {
   haClusterUpdateStatus: (signal?: AbortSignal) =>
     getJson<ClusterUpdateState>("/api/ha/cluster-update", signal),
   /** Reveal the shared sync key so an admin can copy it to a new node. Returns
-   *  `null` when no key is set or the key is pinned by the environment. */
-  haRevealKey: (signal?: AbortSignal) =>
-    getJson<{ key: string | null }>("/api/ha/key/reveal", signal),
+   *  `null` when no key is set or the key is pinned by the environment. Needs
+   *  the current password, plus the MFA code when MFA is on; a wrong one is a
+   *  401 shown inline, not a logout. */
+  haRevealKey: (password: string, code?: string) =>
+    sendJson<{ key: string | null }>(
+      "POST",
+      "/api/ha/key/reveal",
+      code ? { password, code } : { password },
+      { noAuthBounce: true },
+    ),
 
   // --- Access requests (admin only) ---
   /** The pending "ask to unblock this page" queue, newest first. */
