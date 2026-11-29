@@ -762,7 +762,8 @@ mod tests {
     #[test]
     fn engine_matches_an_ipv4_mapped_client_to_its_ipv4_device() {
         let engine = PolicyEngine::new();
-        let device = policy("",
+        let device = policy(
+            "",
             vec![source(BlockCategory::Custom, "Kids", "games.example\n")],
         );
         let matcher = justdns_clients::parse_target("192.168.20.10").unwrap();

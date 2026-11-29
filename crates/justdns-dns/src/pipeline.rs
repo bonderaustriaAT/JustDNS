@@ -971,7 +971,9 @@ mod tests {
         },
         Empty(ResponseCode),
         /// A CNAME to `target` with NXDOMAIN: the chain ends at a missing name.
-        CnameNx { target: &'static str },
+        CnameNx {
+            target: &'static str,
+        },
         Fail,
     }
 
@@ -1308,7 +1310,10 @@ mod tests {
             .with_observer(observer.clone());
 
         let blocked = pipe
-            .handle(&request("WWW.xn--MNCHEN-3ya.example.", RecordType::A), CLIENT)
+            .handle(
+                &request("WWW.xn--MNCHEN-3ya.example.", RecordType::A),
+                CLIENT,
+            )
             .await;
         assert_eq!(blocked.response_code, ResponseCode::NXDomain);
         assert_eq!(calls.load(Ordering::Relaxed), 0);
@@ -1342,13 +1347,17 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 0);
         let seen = observer.seen.lock().unwrap();
         let hit = seen[0].phishing.as_ref().expect("phishing hit");
-        assert!(matches!(hit.kind, PhishingKind::Punycode { .. }), "{:?}", hit.kind);
+        assert!(
+            matches!(hit.kind, PhishingKind::Punycode { .. }),
+            "{:?}",
+            hit.kind
+        );
     }
 
     #[tokio::test]
     async fn concurrent_misses_share_one_upstream_query() {
-        let mock =
-            Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34))).with_delay(Duration::from_millis(50));
+        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34)))
+            .with_delay(Duration::from_millis(50));
         let calls = mock.calls.clone();
         let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
         let pipe = Arc::new(Pipeline::new(
@@ -1382,7 +1391,11 @@ mod tests {
         pipe.handle(&req, CLIENT).await;
         let second = pipe.handle(&req, CLIENT).await;
         assert_eq!(second.answers[0].ttl, 0);
-        assert_eq!(calls.load(Ordering::Relaxed), 2, "TTL 0 always goes upstream");
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            2,
+            "TTL 0 always goes upstream"
+        );
     }
 
     #[tokio::test]
