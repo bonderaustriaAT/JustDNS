@@ -117,6 +117,10 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 /// this is the backstop, and a fresh unknown key past it is quietly not
 /// counted rather than a live one being evicted.
 const MAX_THROTTLE_KEYS: usize = 4096;
+/// Longest username a login accepts (bytes, as the account store checks).
+const MAX_USERNAME_BYTES: usize = 64;
+/// Longest password a login accepts (bytes, as the account store checks).
+const MAX_PASSWORD_BYTES: usize = 1024;
 
 /// Smallest sync key the wizard accepts. The key alone authorises the peer
 /// snapshot, which from HA Stage B carries every password hash and TOTP secret,
@@ -832,7 +836,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/status", get(ha_status))
         .route("/api/ha/enable", post(ha_enable))
         .route("/api/ha/key", put(ha_set_key))
-        .route("/api/ha/key/reveal", get(ha_reveal_key))
+        .route("/api/ha/key/reveal", post(ha_reveal_key))
         .route("/api/ha/address", put(ha_set_address))
         .route("/api/ha/peers", post(ha_connect).delete(ha_disconnect))
         .route("/api/ha/sync", post(ha_sync_now))
@@ -1500,17 +1504,19 @@ async fn auth_enroll_confirm(
     let Some((username, SessionState::PendingEnroll)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending enrolment".into()));
     };
-    if !state.users.verify_totp(&username, body.code.trim()) {
+    if !state
+        .users
+        .confirm_enrollment(&username, body.code.trim())
+        .map_err(auth_error)?
+    {
         record(
             &state,
             AuditEntry::failure(&username, "mfa.enable").target(&username),
         );
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    state.users.confirm_mfa(&username).map_err(auth_error)?;
     let token = cookie_token(&jar).expect("pending session had a cookie");
     state.sessions.promote(&token);
-    state.throttle.clear(&username);
     record(
         &state,
         AuditEntry::success(&username, "mfa.enable").target(&username),
@@ -1628,14 +1634,127 @@ async fn change_own_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What a sensitive action asks of an already signed-in user.
+#[derive(Clone, Copy)]
+enum ReauthNeeds {
+    /// The password, or a current TOTP code.
+    PasswordOrCode,
+    /// The password, plus a current TOTP code when MFA is active.
+    PasswordAndCode,
+}
+
+/// Re-check a signed-in user before a sensitive action. Failures count against a
+/// per-user budget so a hijacked session cannot guess the password at line rate.
+/// Refusal is 403 (not 401), so the UI does not treat it as a lost session.
+async fn reauthenticate(
+    state: &AppState,
+    username: &str,
+    password: Option<String>,
+    code: Option<String>,
+    needs: ReauthNeeds,
+) -> Result<(), (StatusCode, String)> {
+    let key = format!("reauth:{username}");
+    if state.throttle.is_locked(&key) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again in a few minutes".into(),
+        ));
+    }
+    let code = code.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+    let password = password.filter(|p| !p.is_empty());
+    let mfa_on = state.users.mfa_enabled(username);
+    let ok = match needs {
+        ReauthNeeds::PasswordOrCode => {
+            let code_ok = mfa_on
+                && code
+                    .as_deref()
+                    .is_some_and(|c| state.users.verify_totp(username, c));
+            code_ok || verify_password_gated(state, username, password).await?
+        }
+        ReauthNeeds::PasswordAndCode => {
+            let password_ok = verify_password_gated(state, username, password).await?;
+            password_ok
+                && (!mfa_on
+                    || code
+                        .as_deref()
+                        .is_some_and(|c| state.users.verify_totp(username, c)))
+        }
+    };
+    if ok {
+        return Ok(());
+    }
+    state.throttle.note_failure(&key);
+    Err((
+        StatusCode::FORBIDDEN,
+        if mfa_on {
+            "password or code is incorrect".into()
+        } else {
+            "password is incorrect".into()
+        },
+    ))
+}
+
+/// Verify `password` for `username` on the gated Argon2 pool; a missing
+/// password is simply wrong.
+async fn verify_password_gated(
+    state: &AppState,
+    username: &str,
+    password: Option<String>,
+) -> Result<bool, (StatusCode, String)> {
+    let Some(password) = password else {
+        return Ok(false);
+    };
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Ok(false);
+    }
+    let users = state.users.clone();
+    let username = username.to_owned();
+    blocking(move || users.verify_password(&username, &password)).await
+}
+
+/// Optional re-authentication for starting a new MFA enrolment while MFA is
+/// already active: the current password or a current code.
+#[derive(Deserialize, Default)]
+struct MfaBeginBody {
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Begin enrolling oneself in MFA voluntarily. Returns the secret, QR and
-/// recovery codes to show once; MFA is not active until confirmed. The
-/// recovery-code hashing runs on the blocking pool, like every other Argon2
-/// computation the handlers trigger.
+/// recovery codes to show once; MFA is not active until confirmed. With MFA
+/// already active, the request must carry the current password or a valid code,
+/// and the active factor stays in force until the new one is confirmed. The
+/// recovery-code hashing runs on the blocking pool.
 async fn account_mfa_begin(
     State(state): State<AppState>,
     identity: Identity,
+    body: axum::body::Bytes,
 ) -> Result<Json<MfaSetupPayload>, (StatusCode, String)> {
+    if state.users.mfa_enabled(&identity.username) {
+        let body: MfaBeginBody = if body.iter().all(u8::is_ascii_whitespace) {
+            MfaBeginBody::default()
+        } else {
+            serde_json::from_slice(&body)
+                .map_err(|_| (StatusCode::BAD_REQUEST, "invalid request body".to_owned()))?
+        };
+        if let Err(error) = reauthenticate(
+            &state,
+            &identity.username,
+            body.password,
+            body.code,
+            ReauthNeeds::PasswordOrCode,
+        )
+        .await
+        {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "mfa.enable").target(&identity.username),
+            );
+            return Err(error);
+        }
+    }
     let for_task = state.clone();
     let name = identity.username.clone();
     let payload = blocking(move || begin_enrollment(&for_task, &name)).await??;
@@ -1650,14 +1769,11 @@ async fn account_mfa_confirm(
 ) -> Result<StatusCode, (StatusCode, String)> {
     if !state
         .users
-        .verify_totp(&identity.username, body.code.trim())
+        .confirm_enrollment(&identity.username, body.code.trim())
+        .map_err(auth_error)?
     {
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    state
-        .users
-        .confirm_mfa(&identity.username)
-        .map_err(auth_error)?;
     record(
         &state,
         AuditEntry::success(&identity.username, "mfa.enable").target(&identity.username),
@@ -6321,16 +6437,47 @@ struct HaKeyReveal {
     key: Option<String>,
 }
 
+/// Re-authentication for revealing the sync key: the current password, plus a
+/// current TOTP code when the admin has MFA on.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HaRevealRequest {
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Reveal the shared sync key so an admin can copy it when joining a new node.
-/// Admin-only (the whole `/api/ha` surface is), and never returns an env-pinned
-/// key. The reveal is audited so looking up the credential leaves a trace.
-async fn ha_reveal_key(State(state): State<AppState>, identity: Identity) -> Json<HaKeyReveal> {
+/// Admin-only (the whole `/api/ha` surface is), never returns an env-pinned key,
+/// and needs the password (and MFA code) again: the key unlocks every password
+/// hash and TOTP secret, so a stolen session alone must not yield it. Audited.
+async fn ha_reveal_key(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(request): Json<HaRevealRequest>,
+) -> Result<Json<HaKeyReveal>, (StatusCode, String)> {
+    if let Err(error) = reauthenticate(
+        &state,
+        &identity.username,
+        request.password,
+        request.code,
+        ReauthNeeds::PasswordAndCode,
+    )
+    .await
+    {
+        record(
+            &state,
+            AuditEntry::failure(&identity.username, "ha.key.reveal"),
+        );
+        return Err(error);
+    }
     let key = state.ha.revealable_key();
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.key.reveal"),
     );
-    Json(HaKeyReveal { key })
+    Ok(Json(HaKeyReveal { key }))
 }
 
 #[derive(Deserialize)]
