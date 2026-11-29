@@ -524,7 +524,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // by resolving that target and returning it under a CNAME. Checked before
         // the cache so a previously cached unfiltered answer is never served, and
         // never cached itself so flipping the flag off takes effect at once.
-        if rule.is_none() && self.options.safe_search.load(Ordering::Relaxed) {
+        if filtered && self.options.safe_search.load(Ordering::Relaxed) {
             if let Some(target) = safesearch::target(query.name(), query.query_type()) {
                 return self.answer_safe_search(query, response, target).await;
             }
@@ -562,7 +562,11 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             if needs_refresh {
                 self.spawn_refresh(key, query.name().clone(), query.query_type(), rule.clone());
             }
-            return Answered::local(AnswerSource::Cache).with_forward(forward(None));
+            let mut cached = Answered::local(AnswerSource::Cache).with_forward(forward(None));
+            if let Some(rule) = &rule {
+                cached.resolver = Some(rule.log_label.clone());
+            }
+            return cached;
         }
 
         let (resolver, dnssec) = match self
@@ -2386,6 +2390,29 @@ mod tests {
                 RData::A(a) => Some(a.0),
                 _ => None,
             })
+        }
+
+        #[tokio::test]
+        async fn a_query_from_the_rule_target_is_not_sent_back_to_it() {
+            let (fwd, lan_calls) = forwarder(&[rule("fritz.box")], vec![]);
+            let (pipe, router_calls) = pipeline(
+                Reply::A(Ipv4Addr::new(1, 1, 1, 1)),
+                PipelineOptions::default(),
+            );
+            let pipe = pipe.with_forwarder(fwd);
+            let router: IpAddr = "192.168.178.1".parse().unwrap();
+            pipe.handle(&request("nas.fritz.box.", RecordType::A), router)
+                .await;
+            assert_eq!(
+                lan_calls.load(Ordering::Relaxed),
+                0,
+                "no loop back to the router"
+            );
+            assert_eq!(
+                router_calls.load(Ordering::Relaxed),
+                1,
+                "normal upstream instead"
+            );
         }
 
         #[tokio::test]

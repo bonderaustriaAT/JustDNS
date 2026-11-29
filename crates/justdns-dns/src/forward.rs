@@ -113,11 +113,17 @@ pub struct CompiledRule {
     groups: Vec<String>,
     network: Option<ClientMatch>,
     targets: Vec<CompiledTarget>,
+    /// The targets' addresses. A query coming from one of them is never sent
+    /// back to it: a router that uses JustDNS as its upstream would loop.
+    target_ips: Vec<IpAddr>,
 }
 
 impl CompiledRule {
     /// 0 = device scope, 1 = group scope, 2 = all clients; `None` = not for this client.
-    fn rank(&self, device: Option<&Device>) -> Option<u8> {
+    fn rank(&self, device: Option<&Device>, client: IpAddr) -> Option<u8> {
+        if self.target_ips.contains(&client) {
+            return None;
+        }
         if self.devices.is_empty() && self.groups.is_empty() {
             return Some(2);
         }
@@ -228,6 +234,10 @@ impl ForwardTable {
                         label: spec.label.clone(),
                     })
                     .collect(),
+                target_ips: specs
+                    .iter()
+                    .map(|spec| spec.upstream.address.to_canonical())
+                    .collect(),
                 devices: rule.devices.clone(),
                 groups: rule.groups.clone(),
                 id: rule.id.clone(),
@@ -284,7 +294,7 @@ impl ForwardTable {
                 });
                 let best = rules
                     .iter()
-                    .filter_map(|rule| rule.rank(device).map(|rank| (rank, rule)))
+                    .filter_map(|rule| rule.rank(device, client).map(|rank| (rank, rule)))
                     .min_by_key(|(rank, _)| *rank);
                 if let Some((_, rule)) = best {
                     return Some(rule.clone());
@@ -1085,6 +1095,7 @@ pub async fn test_rule(
                     devices: Vec::new(),
                     groups: Vec::new(),
                     network: None,
+                    target_ips: Vec::new(),
                     targets: specs
                         .iter()
                         .zip(&resolvers)

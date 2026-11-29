@@ -4,6 +4,20 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.53.0] - 2026-11-30
+
+- Neu: **Modul Conditional Forwarding.** Ausgewählte Zonen oder Netze an eigene DNS-Server schicken: lokale
+  Gerätenamen an den Router (z. B. `fritz.box`), Rückwärts-Auflösung für das LAN, Firmen-/VPN-/Active-Directory-
+  Domains oder Tailscale. Jede Regel hat ein bis vier Ziel-Server, die der Reihe nach probiert werden (DNS, DoT
+  oder DoH), gilt für alle Clients oder für ausgewählte Geräte und Gruppen und legt fest, ob Filter und
+  DNSSEC-Prüfung greifen. Vorlagen (FRITZ!Box, OPNsense/pfSense, UniFi, Tailscale, Active Directory, Router), ein
+  Test-Dialog und eine kurze Anleitung helfen beim Einrichten. Einschalten unter Einstellungen, Module.
+- Neu: **Gerätenamen aus der Rückwärts-Auflösung.** Mit einer Netz-Regel zeigt das Protokoll für Clients ohne
+  eigenen Namen den Namen, markiert mit PTR. Abgefragt werden nur private Adressen, gespeichert wird nichts
+  dauerhaft.
+- Das Modul ist standardmäßig aus; ohne Einschalten ändert sich nichts. Die Regeln synchronisieren von der
+  Hauptnode auf alle Nodes.
+
 ## [0.52.1] - 2026-11-29
 
 - Behoben: **Alarme für beobachtete Netze kommen einmal.** Im Cluster alarmierte jede Node auch für die

@@ -13822,6 +13822,17 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "viewers may test"
             );
+            let unsaved = format!(r#"{{"rule":{RULE},"name":"nas.example"}}"#);
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &viewer, &unsaved),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::FORBIDDEN,
+                "a viewer may not test arbitrary unsaved targets"
+            );
             let res = send(
                 &app,
                 json_req(Method::POST, "/api/forwarding/rules", &editor, RULE),

@@ -415,6 +415,7 @@ pub(crate) struct TestBody {
 /// `POST /api/forwarding/test`
 pub(crate) async fn test_rule(
     State(state): State<AppState>,
+    identity: super::Identity,
     jar: CookieJar,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
@@ -432,6 +433,29 @@ pub(crate) async fn test_rule(
     let rule: ForwardRule = match serde_json::from_value(body.rule) {
         Ok(rule) => rule,
         Err(e) => return unprocessable(format!("invalid rule: {e}")),
+    };
+    // Below editor, only saved rules can be tested, and with their stored
+    // targets: otherwise a read-only account could make this node send requests
+    // to any address and port it names.
+    let rule = if identity.role.at_least(justdns_auth::Role::Editor) {
+        rule
+    } else {
+        match state
+            .config
+            .get()
+            .forwarding
+            .rules
+            .into_iter()
+            .find(|saved| !rule.id.is_empty() && saved.id == rule.id)
+        {
+            Some(saved) => saved,
+            None => {
+                return error(
+                    StatusCode::FORBIDDEN,
+                    "only saved rules can be tested without editor rights",
+                );
+            }
+        }
     };
     let record_type = match forward::parse_test_type(body.record_type.as_deref()) {
         Ok(record_type) => record_type,
