@@ -171,7 +171,7 @@ click on the dashboard's *System* page — see [Updating JustDNS](docs/guides/up
 > update is unavailable, because it needs the sidecar:
 >
 > ```bash
-> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data ghcr.io/bonderaustriaat/justdns:latest
+> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
 > ```
 
 ### Docker Hub
@@ -182,7 +182,7 @@ from the same build (identical digest), so you can pull from whichever registry 
 prefer. Single container:
 
 ```bash
-docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data docker.io/bonderosa/justdns:latest
+docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
 ```
 
 To use Docker Hub with the two-container bundle, point the app image at it in your

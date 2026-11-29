@@ -53,10 +53,11 @@ services:
       # Where the at-rest master key lives (its own volume above). Matches the
       # image default, set here for clarity.
       JUSTDNS_SECRET_KEY_PATH: /keys/master.key
-      # Persist devices, schedules and the audit trail on the data volume.
+      # Persist devices, schedules, the audit trail and reports on the data volume.
       JUSTDNS_CLIENTS_PATH: /data/clients.json
       JUSTDNS_SCHEDULES_PATH: /data/schedules.json
       JUSTDNS_AUDIT_PATH: /data/audit.log
+      JUSTDNS_REPORTS_PATH: /data/reports.json
       # Validate DNSSEC on upstream answers.
       JUSTDNS_DNSSEC: "true"
       # Prometheus scrape token — put JUSTDNS_METRICS_TOKEN=… in .env to enable
