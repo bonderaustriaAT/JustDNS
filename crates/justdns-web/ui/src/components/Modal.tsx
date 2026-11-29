@@ -15,11 +15,14 @@ export function Modal({
   onClose,
   title,
   children,
+  variant,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** "palette": wider, edge-to-edge body, title only for screen readers. */
+  variant?: "palette";
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -61,13 +64,14 @@ export function Modal({
   return (
     <div className={styles.overlay} onClick={onClose}>
       <div
-        className={styles.dialog}
+        className={variant === "palette" ? styles.palette : styles.dialog}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         ref={dialogRef}
         onClick={(event) => event.stopPropagation()}
       >
+        {variant !== "palette" && (
         <div className={styles.head}>
           <h2 className={styles.title}>{title}</h2>
           <button type="button" className={styles.close} aria-label={t("nav.close")} onClick={onClose}>
@@ -76,6 +80,7 @@ export function Modal({
             </svg>
           </button>
         </div>
+        )}
         {children}
       </div>
     </div>

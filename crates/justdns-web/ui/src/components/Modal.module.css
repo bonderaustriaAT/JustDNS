@@ -29,6 +29,19 @@
   box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.6);
 }
 
+.palette {
+  inline-size: 100%;
+  max-inline-size: 640px;
+  margin-block: 8vh auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.6);
+}
+
 .head {
   display: flex;
   align-items: center;

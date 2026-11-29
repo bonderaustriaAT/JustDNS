@@ -79,9 +79,10 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
 
   // Keep the active row in view when moving with the keyboard.
   useEffect(() => {
-    const row = listRef.current?.children[active] as HTMLElement | undefined;
-    row?.scrollIntoView({ block: "nearest" });
+    listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
+
+  const grouped = needle.trim() === "";
 
   function move(delta: number) {
     if (hits.length === 0) return;
@@ -108,57 +109,87 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={t("guide.open")}>
+    <Modal open={open} onClose={onClose} title={t("guide.open")} variant="palette">
       <div className={styles.body} onKeyDown={onKeyDown}>
-        <input
-          ref={inputRef}
-          type="search"
-          className={styles.search}
-          placeholder={t("guide.searchPlaceholder")}
-          value={needle}
-          onChange={(event) => setNeedle(event.target.value)}
-          autoFocus
-        />
+        <div className={styles.searchRow}>
+          <span className={styles.searchIcon} aria-hidden="true">
+            {ICONS.guide}
+          </span>
+          <input
+            ref={inputRef}
+            type="search"
+            className={styles.search}
+            placeholder={t("guide.searchPlaceholder")}
+            aria-label={t("guide.searchPlaceholder")}
+            value={needle}
+            onChange={(event) => setNeedle(event.target.value)}
+            autoFocus
+          />
+          <button type="button" className={styles.kbdButton} aria-label={t("nav.close")} onClick={onClose}>
+            Esc
+          </button>
+        </div>
         {hits.length === 0 ? (
           <p className={styles.empty}>{t("guide.noResults")}</p>
         ) : (
-          <ul className={styles.hits} ref={listRef} role="listbox">
-            {hits.map((entry, index) => (
-              <li key={entry.id} role="option" aria-selected={index === active}>
-                <button
-                  type="button"
-                  className={index === active ? styles.hitActive : styles.hit}
-                  onMouseEnter={() => setActive(index)}
-                  onClick={() => go(entry)}
-                >
-                  <span className={styles.hitIcon}>{ICONS[entry.icon]}</span>
-                  <span className={styles.hitText}>
-                    <span className={styles.hitTitle}>
-                      {t(entry.titleKey)}
-                      {isNewHere(entry) && <span className={styles.newBadge}>{t("guide.newBadge")}</span>}
+          <ul className={styles.hits} ref={listRef} role="listbox" aria-label={t("guide.open")}>
+            {hits.map((entry, index) => {
+              const header = grouped && (index === 0 || hits[index - 1].category !== entry.category);
+              const isActive = index === active;
+              return (
+                <li key={entry.id} role="presentation">
+                  {header && (
+                    <div className={styles.group} role="presentation">
+                      {t(entry.category)}
+                    </div>
+                  )}
+                  <div
+                    role="option"
+                    aria-selected={isActive}
+                    data-index={index}
+                    className={isActive ? styles.hitActive : styles.hit}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => go(entry)}
+                  >
+                    <span className={styles.hitIcon} aria-hidden="true">
+                      {ICONS[entry.icon]}
                     </span>
+                    <span className={styles.hitTitle}>{t(entry.titleKey)}</span>
+                    {isNewHere(entry) && <span className={styles.newBadge}>{t("guide.newBadge")}</span>}
                     <span className={styles.hitDesc}>{t(entry.descKey)}</span>
-                    <span className={styles.hitMeta}>
-                      <span className={styles.category}>{t(entry.category)}</span>
-                      {entry.guide && (
-                        <a
-                          href={`https://github.com/bonderaustriaAT/JustDNS/blob/main/docs/guides/${entry.guide}.${lang === "de" ? "de.md" : "md"}`}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className={styles.guideLink}
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          {t("guide.moreInfo")}
-                        </a>
-                      )}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
+                    {entry.guide && (
+                      <a
+                        href={`https://github.com/bonderaustriaAT/JustDNS/blob/main/docs/guides/${entry.guide}.${lang === "de" ? "de.md" : "md"}`}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className={styles.guideLink}
+                        title={t("guide.moreInfo")}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {t("guide.moreInfo")}
+                      </a>
+                    )}
+                    <kbd className={isActive ? styles.enter : styles.enterHidden} aria-hidden="true">
+                      ↵
+                    </kbd>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
-        <p className={styles.hint}>{t("guide.openHint")}</p>
+        <div className={styles.footer} aria-hidden="true">
+          <span>
+            <kbd>↑</kbd>
+            <kbd>↓</kbd> {t("guide.hintMove")}
+          </span>
+          <span>
+            <kbd>↵</kbd> {t("guide.hintOpen")}
+          </span>
+          <span>
+            <kbd>Esc</kbd> {t("guide.hintClose")}
+          </span>
+        </div>
       </div>
     </Modal>
   );

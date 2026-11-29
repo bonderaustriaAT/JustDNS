@@ -1,22 +1,40 @@
-/* The searchable feature guide: a wide search input, a ranked hit list and a
-   quiet hint line. Sits inside the shared Modal, so focus trapping and Escape
-   come for free. */
+/* Feature guide as a compact command palette: search row, grouped one-line
+   hits, key hints. Sits in the shared Modal (palette variant). */
 
 .body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  min-inline-size: min(560px, 90vw);
+  min-inline-size: 0;
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--line);
+}
+
+.searchIcon {
+  display: inline-flex;
+  color: var(--text-muted);
+  flex: none;
+}
+
+.searchIcon svg {
+  inline-size: 18px;
+  block-size: 18px;
 }
 
 .search {
+  flex: 1;
+  min-inline-size: 0;
   font: inherit;
   font-size: var(--step-0);
   color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  border: none;
+  padding: var(--space-1) 0;
 }
 
 .search::placeholder {
@@ -24,6 +42,36 @@
 }
 
 .search:focus-visible {
+  outline: none;
+}
+
+.search::-webkit-search-cancel-button {
+  display: none;
+}
+
+.kbdButton,
+.footer kbd,
+.enter {
+  font: inherit;
+  font-size: var(--step--2);
+  line-height: 1.4;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  padding: 0 6px;
+}
+
+.kbdButton {
+  cursor: pointer;
+  flex: none;
+}
+
+.kbdButton:hover {
+  color: var(--text);
+}
+
+.kbdButton:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
@@ -31,108 +79,133 @@
 .hits {
   list-style: none;
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  max-block-size: 55vh;
+  padding: var(--space-1) 0 var(--space-2);
+  max-block-size: min(60vh, 520px);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.group {
+  color: var(--text-muted);
+  font-size: var(--step--2);
+  padding: var(--space-3) var(--space-4) var(--space-1);
 }
 
 .hit,
 .hitActive {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
-  inline-size: 100%;
-  text-align: start;
-  font: inherit;
-  color: var(--text);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  min-inline-size: 0;
+  padding: 7px var(--space-4);
   cursor: pointer;
+  color: var(--text);
 }
 
 .hitActive {
-  background: var(--surface-sunken);
-  border-color: var(--line);
-}
-
-.hit:focus-visible,
-.hitActive:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--signal);
 }
 
 .hitIcon {
+  display: inline-flex;
   color: var(--text-muted);
-  margin-block-start: 2px;
-  flex-shrink: 0;
+  flex: none;
+}
+
+.hitActive .hitIcon {
+  color: var(--signal);
 }
 
 .hitIcon svg {
-  inline-size: 18px;
-  block-size: 18px;
-}
-
-.hitText {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-inline-size: 0;
+  inline-size: 16px;
+  block-size: 16px;
 }
 
 .hitTitle {
-  font-weight: 600;
-  font-size: var(--step-0);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  font-weight: 500;
+  flex: none;
+  white-space: nowrap;
 }
 
 .newBadge {
+  flex: none;
   font-size: var(--step--2);
   font-weight: 600;
   color: var(--accent-ink, #07130d);
   background: var(--signal);
   border-radius: var(--radius-sm);
-  padding: 1px 6px;
+  padding: 0 6px;
 }
 
 .hitDesc {
+  flex: 1;
+  min-inline-size: 0;
   color: var(--text-muted);
   font-size: var(--step--1);
-}
-
-.hitMeta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-block-start: 2px;
-}
-
-.category {
-  color: var(--text-muted);
-  font-size: var(--step--2);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .guideLink {
+  flex: none;
   color: var(--signal-strong);
   font-size: var(--step--2);
+  visibility: hidden;
+}
+
+.hitActive .guideLink,
+.guideLink:focus-visible {
+  visibility: visible;
+}
+
+.enter {
+  flex: none;
+}
+
+.enterHidden {
+  visibility: hidden;
+  flex: none;
+  font-size: var(--step--2);
+  padding: 0 6px;
+  border: 1px solid transparent;
 }
 
 .empty {
   color: var(--text-muted);
   font-size: var(--step--1);
-  padding: var(--space-3);
+  padding: var(--space-5) var(--space-4);
+  margin: 0;
 }
 
-.hint {
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-block-start: 1px solid var(--line);
   color: var(--text-muted);
   font-size: var(--step--2);
-  margin: 0;
+}
+
+.footer kbd {
+  margin-inline-end: 2px;
+}
+
+@media (max-width: 560px) {
+  .hitDesc,
+  .enter,
+  .enterHidden,
+  .footer {
+    display: none;
+  }
+
+  .hitTitle {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
