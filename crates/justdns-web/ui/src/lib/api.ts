@@ -226,6 +226,87 @@ export interface PrivacyModuleSettings {
 /** The opt-in module set. Matches the Rust `Modules`. */
 export interface ModulesSettings {
   privacy: PrivacyModuleSettings;
+  /** Absent on an older server: treat as off. */
+  conditionalForwarding?: ConditionalForwardingModuleSettings;
+}
+
+/** The Conditional Forwarding module switch. Matches the Rust module struct. */
+export interface ConditionalForwardingModuleSettings {
+  enabled: boolean;
+}
+
+/** How a forwarding target is reached. */
+export type ForwardProtocol = "plain" | "dot" | "doh";
+
+/** One DNS server a forwarding rule sends to. Port defaults: 53 plain, 853 dot,
+ *  443 doh. `serverName` is required for dot/doh, `path` is doh only. */
+export interface ForwardTarget {
+  protocol: ForwardProtocol;
+  address: string;
+  serverName?: string;
+  path?: string;
+}
+
+/** A conditional forwarding rule: a domain zone or a network (reverse zones)
+ *  sent to its own servers, tried in order. Empty devices+groups = all clients. */
+export interface ForwardRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  kind: "domain" | "network";
+  zone: string;
+  network: string;
+  targets: ForwardTarget[];
+  devices: string[];
+  groups: string[];
+  filter: boolean;
+  dnssec: boolean;
+  namesInLog: boolean;
+  note: string;
+}
+
+/** A rule as sent on create (and inside a template): no id yet. */
+export type ForwardRuleDraft = Omit<ForwardRule, "id">;
+
+/** `GET /api/forwarding`. */
+export interface ForwardingView {
+  enabled: boolean;
+  rules: ForwardRule[];
+}
+
+/** A ready-made rule set for a common router or network. */
+export interface ForwardTemplate {
+  key: string;
+  label: { de: string; en: string };
+  description: { de: string; en: string };
+  rules: ForwardRuleDraft[];
+}
+
+export type ForwardTestType = "A" | "AAAA" | "PTR" | "SOA" | "TXT" | "SRV";
+
+/** Result of `POST /api/forwarding/test`. */
+export interface ForwardTestResult {
+  targets: { target: string; ok: boolean; latencyMs: number | null; error: string | null }[];
+  answer: {
+    name: string;
+    rcode: string;
+    records: { type: string; data: string; ttl: number }[];
+    via: string | null;
+    dnssecChecked: boolean;
+  } | null;
+  reverse: { ip: string; name: string | null } | null;
+}
+
+/** The `{error}` text of a 422 (or any JSON error body), else the raw message. */
+export function apiErrorText(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  try {
+    const body = JSON.parse(error.message) as { error?: unknown };
+    if (typeof body.error === "string" && body.error) return body.error;
+  } catch {
+    // Plain-text body.
+  }
+  return error.message || null;
 }
 
 /** Default module set, mirroring the Rust `Modules::default`: Privacy off, a
@@ -773,6 +854,11 @@ export interface QueryRow {
   addresses: string[];
   /** The device name of the client that asked, when a device matches it. */
   device_name?: string;
+  /** Client name from the PTR cache of a forwarding network rule, only when the
+   *  device has no own name. Runtime only, not stored. */
+  ptrName?: string | null;
+  /** The answering resolver; `forward:<rule>` for a forwarded answer. */
+  resolver?: string | null;
   /** The DNSSEC verdict, present only when validation recorded one. */
   dnssec?: DnssecStatus;
   /** The phishing verdict, present only when the detector fired on this query. */
@@ -1561,6 +1647,27 @@ async function postJson<Res>(path: string, body: unknown): Promise<Res> {
 }
 
 export const api = {
+  /** Conditional Forwarding: module state and all rules. */
+  forwarding: (signal?: AbortSignal) => getJson<ForwardingView>("/api/forwarding", signal),
+  createForwardRule: (rule: ForwardRuleDraft) =>
+    sendJson<ForwardRule>("POST", "/api/forwarding/rules", rule),
+  updateForwardRule: (rule: ForwardRule) =>
+    sendJson<ForwardRule>("PUT", `/api/forwarding/rules/${encodeURIComponent(rule.id)}`, rule),
+  deleteForwardRule: (id: string) =>
+    sendJson<void>("DELETE", `/api/forwarding/rules/${encodeURIComponent(id)}`),
+  forwardTemplates: (signal?: AbortSignal) =>
+    getJson<ForwardTemplate[]>("/api/forwarding/templates", signal),
+  /** Test a rule (saved or not) against an example name. Rate-limited. */
+  testForwardRule: (
+    rule: ForwardRuleDraft & { id?: string },
+    name: string,
+    recordType?: ForwardTestType,
+  ) =>
+    sendJson<ForwardTestResult>("POST", "/api/forwarding/test", {
+      rule,
+      name,
+      ...(recordType ? { recordType } : {}),
+    }),
   stats: (signal?: AbortSignal) => getJson<Stats>("/api/stats", signal),
   statsDay: (signal?: AbortSignal) => getJson<DayStats>("/api/stats/day", signal),
   activity: (signal?: AbortSignal) => getJson<ActivityBucket[]>("/api/activity", signal),

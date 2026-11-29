@@ -993,6 +993,7 @@
 }
 
 .moduleFoot {
+  margin-block-start: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1018,6 +1019,15 @@
 
 .moduleDot[data-on="true"] {
   background: var(--signal);
+}
+
+.moduleChip {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  color: var(--signal-strong);
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
 }
 
 .moduleLink {

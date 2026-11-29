@@ -21,8 +21,9 @@ export function Modal({
   onClose: () => void;
   title: string;
   children: ReactNode;
-  /** "palette": wider, edge-to-edge body, title only for screen readers. */
-  variant?: "palette";
+  /** "palette": wider, edge-to-edge body, title only for screen readers.
+   *  "wide": a regular dialog with room for a longer form. */
+  variant?: "palette" | "wide";
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -64,7 +65,13 @@ export function Modal({
   return (
     <div className={styles.overlay} onClick={onClose}>
       <div
-        className={variant === "palette" ? styles.palette : styles.dialog}
+        className={
+          variant === "palette"
+            ? styles.palette
+            : variant === "wide"
+              ? `${styles.dialog} ${styles.wide}`
+              : styles.dialog
+        }
         role="dialog"
         aria-modal="true"
         aria-label={title}

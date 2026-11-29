@@ -16,6 +16,7 @@ import { countryName, describeGeo } from "../lib/geo";
 import { useI18n } from "../lib/i18n";
 import { REASON_KEY } from "../lib/trace";
 import { LOG_LIMIT, useHistory, useLogs, type LogRow } from "../lib/useLogs";
+import { ClientName } from "./ClientName";
 import { LogDetail } from "./LogDetail";
 import styles from "./Logs.module.css";
 
@@ -772,8 +773,9 @@ function LogList({
                 {showDate && <span className={styles.date}>{row.date}</span>}
                 {row.time}
               </span>
-              <span className={styles.client} title={row.deviceName ? row.client : undefined}>
-                {row.deviceName ?? row.client}
+              <span className={styles.client}>
+                <span className={styles.clientIp}>{row.client}</span>
+                <ClientName row={row} />
               </span>
               <span className={styles.domainCell}>
                 <span className={styles.domainLine}>
@@ -804,6 +806,14 @@ function LogList({
                         </span>
                       );
                     })()}
+                  {!row.isBlocked && row.forwardedVia ? (
+                    <span
+                      className={styles.forwardPill}
+                      title={t("logs.forwardedVia", { name: row.forwardedVia })}
+                    >
+                      {t("logs.forwardedVia", { name: row.forwardedVia })}
+                    </span>
+                  ) : null}
                   {!row.phishing && row.reason && (
                     <span
                       className={styles.reasonPill}

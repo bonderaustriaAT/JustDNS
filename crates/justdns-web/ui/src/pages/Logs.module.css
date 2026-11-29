@@ -563,7 +563,7 @@
    clickable and keyboard-reachable. */
 .row {
   display: grid;
-  grid-template-columns: auto 4.75rem minmax(6rem, 9rem) minmax(0, 1fr) auto;
+  grid-template-columns: auto 4.75rem minmax(6rem, 18rem) minmax(0, 1fr) auto;
   column-gap: var(--space-3);
   align-items: center;
   inline-size: 100%;
@@ -630,12 +630,67 @@
 }
 
 .client {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
   font-family: var(--font-mono);
   font-size: var(--step--1);
   color: var(--text-muted);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.clientIp {
+  flex: none;
+}
+
+/* Client name after the IP: device name or PTR name. */
+.namePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  color: var(--signal-strong);
+  background: color-mix(in srgb, var(--signal) 15%, transparent);
+}
+
+.namePillText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ptrMark {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0 3px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  border: 1px solid var(--line-strong);
+}
+
+/* A conditionally forwarded answer. Gives way to the domain when tight. */
+.forwardPill {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 16%, transparent);
 }
 
 /* The domain cell: the prominent name (with any phishing pill inline) over the
@@ -1137,7 +1192,7 @@
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "dot domain domain meta"
-      "dot time   client meta";
+      "dot time   client client";
     column-gap: var(--space-2);
     row-gap: 2px;
     padding-block: var(--space-3);
@@ -1161,6 +1216,27 @@
   .client {
     grid-area: client;
     justify-self: start;
+    max-inline-size: 100%;
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .namePill {
+    max-inline-size: 100%;
+  }
+
+  /* Pills drop under a long domain instead of squeezing it. */
+  .domainLine {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .domain {
+    max-inline-size: 100%;
+  }
+
+  .forwardPill {
+    max-inline-size: 100%;
   }
 
   .meta {
