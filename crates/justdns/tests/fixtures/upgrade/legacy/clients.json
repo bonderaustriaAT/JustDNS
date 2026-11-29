@@ -1,0 +1,16 @@
+{
+  "devices": [
+    {
+      "target": "192.168.20.10",
+      "name": "Laptop",
+      "note": "work",
+      "kind": "laptop",
+      "group": "grp-kids",
+      "policy": { "listsAdded": ["malware"], "allow": ["ok.test"] }
+    },
+    { "target": "192.168.20.0/24", "name": "Heimnetz" }
+  ],
+  "groups": [
+    { "id": "grp-kids", "name": "Kids", "policy": { "block": ["games.test"], "listsDisabled": ["sub-block"] } }
+  ]
+}

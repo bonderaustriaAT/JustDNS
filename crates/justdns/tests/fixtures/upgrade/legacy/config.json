@@ -1,0 +1,20 @@
+{
+  "blockAdsTrackers": true,
+  "safeSearch": true,
+  "blockMalware": false,
+  "upstreamMode": "fallback",
+  "encryptUpstream": true,
+  "speedProfile": "privacy",
+  "customUpstreamsEnabled": true,
+  "customUpstreams": [
+    { "address": "9.9.9.9", "port": 853, "transport": "dot", "serverName": "dns.quad9.net" }
+  ],
+  "queryLog": true,
+  "logRetentionDays": 14,
+  "instanceName": "Legacy Home",
+  "blockResponse": "nx-domain",
+  "timezone": "Europe/Vienna",
+  "requireMfa": true,
+  "blockedServices": ["tiktok"],
+  "updateChecks": false
+}

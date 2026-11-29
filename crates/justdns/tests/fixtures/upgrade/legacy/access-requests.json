@@ -1,0 +1,14 @@
+{
+  "requests": [
+    {
+      "id": "192-168-20-10--blocked-bare-test",
+      "domain": "blocked-bare.test",
+      "clientIp": "192.168.20.10",
+      "device": "Laptop",
+      "group": "grp-kids",
+      "blockCategory": "custom",
+      "reason": "homework",
+      "createdMs": 1700000000000
+    }
+  ]
+}

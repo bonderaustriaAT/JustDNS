@@ -1,0 +1,23 @@
+{
+  "schedules": [
+    {
+      "id": "sch-1",
+      "name": "Bedtime",
+      "days": ["mon", "tue", "sun"],
+      "start": "21:00",
+      "end": "06:30",
+      "target": { "scope": "group", "id": "grp-kids" },
+      "effect": { "mode": "block", "delta": { "block": ["youtube.com"] } }
+    },
+    {
+      "id": "sch-2",
+      "name": "Pause",
+      "enabled": false,
+      "days": ["sat"],
+      "start": "10:00",
+      "end": "11:00",
+      "target": { "scope": "global" },
+      "effect": { "mode": "pause" }
+    }
+  ]
+}
