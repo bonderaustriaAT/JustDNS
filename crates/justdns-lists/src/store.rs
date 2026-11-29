@@ -66,7 +66,7 @@ pub enum ListError {
 /// A subscription to an external domain feed. Persisted, so the status fields
 /// also survive a restart and the dashboard can show when a feed last updated.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "SubscriptionWire", into = "SubscriptionWire")]
 pub struct Subscription {
     /// Stable id, also used as the cache file name.
     pub id: String,
@@ -79,17 +79,83 @@ pub struct Subscription {
     /// Whether the feed currently contributes to the blocker.
     pub enabled: bool,
     /// The catalogue key this came from, if it was switched on as a preset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     /// When the feed was last fetched (ms since the Unix epoch), if ever.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_fetched_ms: Option<u64>,
     /// How many rules the last successful fetch yielded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_count: Option<usize>,
     /// The error from the last fetch, if it failed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// The kind as written on disk when it is [`ListKind::Unknown`], so a save
+    /// keeps it for the newer release that wrote it.
+    pub(crate) raw_kind: Option<String>,
+}
+
+/// On-disk shape of [`Subscription`]; `kind` stays a plain string so an unknown
+/// kind loads instead of failing the whole file.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubscriptionWire {
+    id: String,
+    name: String,
+    url: String,
+    kind: String,
+    enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_fetched_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_error: Option<String>,
+}
+
+impl From<SubscriptionWire> for Subscription {
+    fn from(wire: SubscriptionWire) -> Self {
+        let (kind, raw_kind) = match serde_json::from_value::<ListKind>(serde_json::Value::String(
+            wire.kind.clone(),
+        )) {
+            Ok(kind) => (kind, None),
+            Err(_) => (ListKind::Unknown, Some(wire.kind)),
+        };
+        Self {
+            id: wire.id,
+            name: wire.name,
+            url: wire.url,
+            kind,
+            enabled: wire.enabled,
+            preset: wire.preset,
+            last_fetched_ms: wire.last_fetched_ms,
+            last_count: wire.last_count,
+            last_error: wire.last_error,
+            raw_kind,
+        }
+    }
+}
+
+impl From<Subscription> for SubscriptionWire {
+    fn from(sub: Subscription) -> Self {
+        let kind = match (sub.kind, sub.raw_kind) {
+            (ListKind::Unknown, Some(raw)) => raw,
+            (ListKind::Unknown, None) => "unknown".to_owned(),
+            (kind, _) => serde_json::to_value(kind)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+        };
+        Self {
+            id: sub.id,
+            name: sub.name,
+            url: sub.url,
+            kind,
+            enabled: sub.enabled,
+            preset: sub.preset,
+            last_fetched_ms: sub.last_fetched_ms,
+            last_count: sub.last_count,
+            last_error: sub.last_error,
+        }
+    }
 }
 
 /// One manual list entry: a domain the user added, with an optional free-text
@@ -469,7 +535,9 @@ impl ListStore {
             block_feeds.push(ListObject {
                 id: sub.id.clone(),
                 label: sub.name.clone(),
-                set: self.block_feed_set(sub).unwrap_or_else(|| Arc::new(DomainSet::new())),
+                set: self
+                    .block_feed_set(sub)
+                    .unwrap_or_else(|| Arc::new(DomainSet::new())),
                 enabled: sub.enabled,
             });
         }
@@ -827,7 +895,8 @@ impl ListStore {
         kind: ListKind,
     ) -> Result<String, ListError> {
         let url = url.trim();
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if kind == ListKind::Unknown || !(url.starts_with("http://") || url.starts_with("https://"))
+        {
             return Err(ListError::InvalidUrl(url.to_owned()));
         }
         let name = name.trim();
@@ -843,6 +912,7 @@ impl ListStore {
             last_fetched_ms: None,
             last_count: None,
             last_error: None,
+            raw_kind: None,
         };
         let mut lists = self.write();
         lists.subscriptions.push(sub);
@@ -906,6 +976,7 @@ impl ListStore {
                     last_fetched_ms: None,
                     last_count: None,
                     last_error: None,
+                    raw_kind: None,
                 }),
             }
             self.persist(&lists)?;
@@ -949,7 +1020,7 @@ impl ListStore {
             lists
                 .subscriptions
                 .iter()
-                .filter(|sub| sub.enabled)
+                .filter(|sub| sub.enabled && sub.kind != ListKind::Unknown)
                 .map(|sub| (sub.id.clone(), sub.url.clone(), sub.last_count))
                 .collect()
         };
@@ -1026,7 +1097,7 @@ impl ListStore {
             let sub = lists
                 .subscriptions
                 .iter()
-                .find(|sub| sub.id == id && sub.enabled)?;
+                .find(|sub| sub.id == id && sub.enabled && sub.kind != ListKind::Unknown)?;
             (sub.url.clone(), sub.last_count)
         };
 
@@ -1249,7 +1320,9 @@ fn fetch(url: &str) -> Result<String, String> {
     // refuse one that aims at the cloud metadata endpoint or another link-local
     // address before any connection is made.
     if crate::net_guard::host_is_disallowed(url) {
-        return Err("feed URL points at a link-local/metadata address and is not allowed".to_owned());
+        return Err(
+            "feed URL points at a link-local/metadata address and is not allowed".to_owned(),
+        );
     }
     // ureq 3 moved timeouts onto the config; a per-request override keeps the
     // default agent (and its connection pool) instead of building a fresh one.
@@ -1367,6 +1440,60 @@ mod tests {
     }
 
     #[test]
+    fn unknown_kind_is_kept_on_save_and_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lists.json");
+        let cache = dir.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("future.txt"), "future-only.test\n").unwrap();
+        std::fs::write(
+            &path,
+            r#"{"allow":[],"block":[],"subscriptions":[
+                {"id":"future","name":"Future","url":"https://example.invalid/f.txt",
+                 "kind":"futurekind","enabled":true}]}"#,
+        )
+        .unwrap();
+        let blocker = Arc::new(Blocker::new(
+            DomainSet::new(),
+            flag(),
+            DomainSet::new(),
+            flag(),
+        ));
+
+        let store = ListStore::load(&path, &cache, blocker.clone()).unwrap();
+        assert_eq!(store.view().subscriptions[0].kind, ListKind::Unknown);
+        assert!(!blocker.blocks("future-only.test"));
+        assert!(store.resolved().block_feeds.is_empty());
+        assert!(store.block_feed_catalog().is_empty());
+
+        // Any edit rewrites the file; the unknown entry must survive verbatim.
+        store.add_block("own.test", None).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["subscriptions"][0]["kind"], "futurekind");
+        assert_eq!(raw["subscriptions"][0]["id"], "future");
+
+        drop(store);
+        let store = ListStore::load(&path, &cache, blocker.clone()).unwrap();
+        let sub = &store.view().subscriptions[0];
+        assert_eq!(sub.kind, ListKind::Unknown);
+        assert_eq!(sub.raw_kind.as_deref(), Some("futurekind"));
+        assert!(!blocker.blocks("future-only.test"));
+        assert!(blocker.blocks("own.test"));
+    }
+
+    #[test]
+    fn unknown_kind_is_rejected_from_the_api() {
+        assert!(serde_json::from_str::<ListKind>("\"futurekind\"").is_err());
+        let (_dir, store, _blocker) = store();
+        assert!(
+            store
+                .add_subscription("x", "https://example.invalid/x.txt", ListKind::Unknown)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn allow_entry_overrides_a_bundled_block_live() {
         let (_dir, store, blocker) = store();
         assert!(blocker.blocks("doubleclick.net"), "blocked to start with");
@@ -1454,7 +1581,11 @@ mod tests {
     fn block_feed_is_parsed_once_and_shared_until_its_file_changes() {
         let (_dir, store, _blocker) = store();
         let id = store
-            .add_subscription("Ads feed", "https://example.invalid/ads.txt", ListKind::Block)
+            .add_subscription(
+                "Ads feed",
+                "https://example.invalid/ads.txt",
+                ListKind::Block,
+            )
             .unwrap();
         store.write_cache(&id, "ads.feed.example\n").unwrap();
 
@@ -1512,7 +1643,11 @@ mod tests {
     fn merged_sets_are_reused_until_an_input_changes() {
         let (_dir, store, _blocker) = store();
         let id = store
-            .add_subscription("Allow feed", "https://example.invalid/allow.txt", ListKind::Allow)
+            .add_subscription(
+                "Allow feed",
+                "https://example.invalid/allow.txt",
+                ListKind::Allow,
+            )
             .unwrap();
         store.write_cache(&id, "allowed.example\n").unwrap();
 
@@ -1528,7 +1663,10 @@ mod tests {
         let third = store.resolved();
         assert!(!Arc::ptr_eq(&first.allow, &third.allow));
         assert!(third.allow.blocks("another.example"));
-        assert!(third.allow.blocks("allowed.example"), "the feed is still in");
+        assert!(
+            third.allow.blocks("allowed.example"),
+            "the feed is still in"
+        );
 
         // And then it is stable again.
         let fourth = store.resolved();
