@@ -4,59 +4,120 @@
 
 The **Settings** page is where you set JustDNS's global behaviour — the baseline that
 applies to your whole network. (To make exceptions per device or group, see
-[policies](policies.md).) Changes are saved automatically as you make them.
+[policies](policies.md).) Changes are saved automatically a moment after you make
+them, on top of the latest stored settings; only what you changed is sent, so a save
+never resets other settings.
+
+The page has a category list on the left, grouped into **General**, **Modules** and
+**DNS**, with a search field above it. At the bottom of the list sits the **Expert
+mode** switch (a per-browser preference): it reveals the technical categories
+**Encryption**, **Network**, **Cache** and **Logging**, and the **Selection mode** of
+the upstream resolvers.
 
 ## Protection
 
-- **Instance name** — a label shown in the top bar, handy if you run more than one
-  JustDNS. Display only; it does not affect filtering.
-- **Ads & trackers** — turn the built-in ad/tracker block set on or off for the
+*What is filtered for every device on the network.*
+
+- **Name of this instance**: a label shown in the top bar, handy if you run more
+  than one JustDNS. Display only; it does not affect filtering. Default: JustDNS.
+- **Time zone for schedules**: the time zone in which [schedule](schedules.md)
+  windows are evaluated. Default: UTC.
+- **Block ads & trackers**: turn the built-in ad/tracker block set on or off for the
   global default.
-- **Malware & phishing** — turn the built-in malware block set on or off.
-- **Safe Search** — force Google, YouTube, Bing and DuckDuckGo to their filtered
-  endpoints, network-wide.
-- **Uncloak CNAME tracking** — block a query when the name itself is allowed but its
+- **Block malware**: turn the built-in malware and phishing block set on or off.
+- **Enforce safe search**: force Google, YouTube, Bing and DuckDuckGo to their
+  filtered endpoints, network-wide. Off by default.
+- **Uncloak CNAME tracking**: block a query when the name itself is allowed but its
   CNAME target is a known tracker. Some trackers hide on a first-party-looking
   subdomain (for example `metrics.shop.com`) whose CNAME points at the tracker, so
   the queried name is on no block list and slips through; this closes that gap. On by
   default. It only inspects the records an answer already carries, so it adds no extra
   lookup.
-- **Block response** — what a blocked name answers with:
-  - **Null IP** (`0.0.0.0` / `::`) — the default; the device gets a dead address.
-  - **NXDOMAIN** — the device is told the name does not exist.
+- **Answer for blocked domains**: what a blocked name answers with:
+  - **Null IP (0.0.0.0)** (`0.0.0.0` / `::`): the default; the device gets a dead
+    address.
+  - **NXDOMAIN**: the device is told the name does not exist.
 
   Most setups are fine with Null IP; see the technical note for when NXDOMAIN helps.
 
-> For your own block lists and feed subscriptions, see [Lists](lists.md). The Ads and
-> Malware switches here are the on/off switches for the two built-in categories.
+> For your own block lists and feed subscriptions, see [Lists](lists.md). The ads and
+> malware switches here are the on/off switches for the two built-in categories.
 
-## Resolvers & speed
+## Block page
 
-- **Speed profile** — one switch that balances privacy against speed:
-  **Privacy**, **Balanced** (recommended) or **Speed**. It picks the resolvers and
-  how eagerly answers are cached.
-- **Encrypt upstream** — talk to your resolvers over DNS-over-TLS instead of plain
-  DNS, so your lookups are private in transit.
-- **Custom resolvers** — switch this on to use your own resolvers instead of the
-  built-in ones. Each can be plain DNS, DNS-over-TLS (DoT) or DNS-over-HTTPS (DoH).
-- **Upstream mode** — how JustDNS uses several resolvers at once (race them for
-  speed, fail over, balance, or follow rules). Leave it on the default unless you
-  know you want something else.
+**Show block page** lets a blocked device see an explaining page instead of an empty
+error, with a **Mode**, a **Heading** and a **Message**. See [Block page](block-page.md).
 
-## Logging & housekeeping
+## Backup & restore
 
-- **Query log** — whether JustDNS records each lookup (needed for the
-  [query log](query-log.md) page and the statistics).
-- **Keep logs for** — how many days of history to keep before old entries are
-  dropped.
-- **Active window** — how long after its last query a device still counts as "active
-  now" on the [Devices](devices.md) page (default 5 minutes).
-- **IPv6** — whether JustDNS answers AAAA (IPv6) records.
-- **Clear DNS cache** — drop every cached answer now, so the next lookup for each
+**Download backup** saves the whole configuration to an encrypted file, **Restore
+from backup** brings one back, and **Automatic backup** copies backups to a share on a
+schedule. See [Backup & restore](backup.md).
+
+## Notifications
+
+**Send notifications** pushes webhook alerts (generic JSON, ntfy, Slack, Discord or
+Telegram) for **Node down / back up**, **Update available**, **Certificate expiring**,
+**Device traffic spike** and **Watched country/network contacted**. See
+[Notifications & alerts](notifications.md).
+
+## Modules
+
+Opt-in feature sets that stay dormant until switched on. The **Privacy** module makes
+cross-device tracking profiles visible and can generate DNS noise against profiling;
+once on, it links to its page. See [Privacy dashboard](privacy-trackers.md).
+
+## Upstream resolvers
+
+- **Use my own resolvers**: switch this on to use your own resolvers instead of the
+  profile's servers. Each entry has an address, a transport (plain DNS,
+  DNS-over-TLS (DoT) or DNS-over-HTTPS (DoH)) and an optional TLS server name.
+- **Speed profile** (shown while your own resolvers are off): one switch that
+  balances privacy against speed: **Privacy**, **Balanced** (recommended) or
+  **Speed**. It picks the resolvers and how eagerly answers are cached. Below it,
+  **Resolvers in this profile** lists the servers in use, tagged DoT or plaintext.
+- **Selection mode** (expert mode): how one of the configured resolvers is chosen:
+  **Fastest answer (racing)** (the default), **In order (fallback)**,
+  **Load-balanced** or **Rule-based**. Leave it on the default unless you know you
+  want something else.
+
+## Encryption
+
+*Expert mode.* Two groups:
+
+- **Your devices → JustDNS**: let your devices reach JustDNS over
+  **DNS-over-TLS (DoT)** and **DNS-over-HTTPS (DoH)**, with a **Hostname** and a
+  certificate for each. See [Encrypted client DNS](encrypted-dns.md).
+- **JustDNS → upstream resolvers**: **Encrypt upstream** talks to your resolvers over
+  DNS-over-TLS instead of plain DNS, so your lookups are private in transit. On by
+  default.
+
+## Network
+
+*Expert mode.*
+
+- **IPv6 (AAAA answers)**: whether JustDNS answers AAAA (IPv6) queries. Off by
+  default, so devices use IPv4.
+- **Metrics token (Prometheus)**: the token that switches on `GET /metrics`. See
+  [Prometheus metrics](metrics.md).
+
+## Cache
+
+*Expert mode.*
+
+- **Clear DNS cache**: drop every cached answer now, so the next lookup for each
   name is fresh. Useful after changing lists or resolvers.
 
-Some advanced controls are hidden until you turn on **Expert mode** (a per-browser
-preference).
+## Logging
+
+*Expert mode.*
+
+- **Query log**: whether JustDNS records each lookup (needed for the
+  [query log](query-log.md) page and the statistics). On by default.
+- **Retention**: how many days of history to keep (1 to 365, default 7) before old
+  entries are dropped.
+- **Active window**: how long after its last query a device still counts as "active"
+  on the [Devices](devices.md) page (in minutes, default 5).
 
 ---
 
@@ -68,13 +129,15 @@ some clients and browsers handle more gracefully (no connection attempt at all),
 can make a few apps retry or behave oddly. Both are valid; Null IP is the safe
 default.
 
-**Speed profile vs. upstream mode.** The speed profile is the single knob most people
+**Speed profile vs. selection mode.** The speed profile is the single knob most people
 use: it selects a resolver pool and cache aggressiveness (pre-fetching, serve-stale).
-Upstream mode is the finer control over *how* multiple resolvers are used —
-racing them and taking the first answer (lowest latency), fallback ordering,
-balancing, or rule-based selection. `encryptUpstream` upgrades the built-in pool to
-DoT; `customUpstreams` replaces the pool entirely with your own entries, each with
-its own transport (plain / DoT / DoH), port and optional TLS server name.
+The selection mode (`upstreamMode`) is the finer control over *how* multiple
+resolvers are used — racing them and taking the first answer (lowest latency),
+fallback ordering, balancing, or rule-based selection. `encryptUpstream` upgrades the
+built-in pool to DoT; `customUpstreams` replaces the pool entirely with your own
+entries, each with its own transport (plain / DoT / DoH), port and optional TLS server
+name. A `JUSTDNS_UPSTREAMS` environment variable pins the pool instead, and the
+profile then only tunes the cache.
 
 **The cache.** Only genuine upstream answers are cached, and they are
 client-independent, which is what lets per-client [policies](policies.md) share one
@@ -83,7 +146,13 @@ rewritten name never pollutes it. "Clear DNS cache" empties it immediately; a pr
 change or a resolver change does not retroactively rewrite cached entries, so clear
 the cache if you want an instant clean slate.
 
-**Persistence.** All settings live in `config.json` on the `/data` volume and are
-loaded on startup. Unknown fields are ignored, so a config written by a newer or
-older build still loads — which is how the retired "protection level" field from
-earlier versions is silently dropped without breaking your file.
+**Saving.** The page collects changes for a moment and sends only the changed fields
+on top of the latest stored settings (re-read when older than a few seconds). The
+server changes only the fields a request carries and keeps everything else, so a
+save from one browser tab cannot switch off a setting changed elsewhere.
+
+**Persistence.** All settings live in `config.json` on the `/data` volume, encrypted
+with the master key from `/keys`, and are loaded on startup. Environment variables
+such as `JUSTDNS_IPV6` only seed the file on the first start. Unknown fields are
+ignored, so a config written by a newer or older build still loads — which is how
+retired fields from earlier versions are silently dropped without breaking your file.

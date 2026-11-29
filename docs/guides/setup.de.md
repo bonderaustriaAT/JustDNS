@@ -13,48 +13,64 @@ läuft). Hast du schon eine [Sicherung](backup.de.md) aus einer anderen Installa
 halte die Sicherungsdatei (`.jdbak`) und ihr Passwort bereit — der Assistent kann
 daraus wiederherstellen.
 
+Öffne den Assistenten direkt aus deinem lokalen Netz. Die Ersteinrichtung wird nur von
+einer lokalen oder privaten Adresse angenommen und über einen Reverse Proxy (eine
+Anfrage mit Weiterleitungs-Headern) abgelehnt, außer der Container läuft mit
+`JUSTDNS_TRUST_PROXY_SETUP=true`. Siehe [JustDNS in Docker betreiben](../docker.md#security)
+(Englisch).
+
 Oben im Assistenten liegt ein Sprachumschalter, du kannst ihn also auf Deutsch oder
 Englisch durchlaufen.
 
 ## Schritt 1 — Wähle, wie du startest
 
-- **Frische Einrichtung** — alles von Grund auf mit sinnvollen Vorgaben.
-- **Aus Sicherung wiederherstellen** — Einstellungen, Listen, Rewrites, Geräte und
-  Gruppen aus einer Sicherungsdatei zurückholen.
+- **Neu einrichten**: Login, Resolver und Aufbewahrung, für alles andere sinnvolle
+  Vorgaben.
+- **Sicherung einspielen**: Einstellungen, Listen, Rewrites, Adressobjekte, Geräte,
+  Gruppen und Zeitpläne aus einer Sicherungsdatei zurückholen.
+
+Das Login legst du in beiden Fällen neu an, eine Sicherung enthält keins.
 
 ## Schritt 2 — Admin-Konto anlegen
 
-Wähle **Benutzername** und **Passwort** (mindestens 8 Zeichen, zweimal eingegeben).
-Mit diesem Login meldest du dich künftig am Dashboard an. Bei einer frischen
-Einrichtung kannst du der Instanz hier auch einen **Namen** geben — praktisch, wenn du
-mehrere betreibst. Es gibt keine Passwort-Wiederherstellung, verwahre es also sicher.
+Wähle **Benutzername** und **Passwort** (mindestens 8 Zeichen, unter **Passwort
+wiederholen** noch einmal eingegeben). Mit diesem Login meldest du dich künftig am
+Dashboard an. Bei einer frischen Einrichtung kannst du hier auch **Name dieser
+Instanz** ausfüllen (Standard: JustDNS); er erscheint oben in der Leiste und ist
+praktisch, wenn du mehrere betreibst. Es gibt keine Passwort-Wiederherstellung,
+verwahre es also sicher.
 
 Das Konto wird in dem Moment angelegt, in dem du diesen Schritt verlässt; seine
 Zugangsdaten lassen sich im Assistenten danach nicht mehr ändern.
 
-## Wenn du „Frische Einrichtung" gewählt hast
+## Wenn du „Neu einrichten" gewählt hast
 
-**Schritt 3 — Upstream-Resolver.** Wähle, wie JustDNS Namen nachschlägt, die es nicht
-selbst beantwortet:
+**Schritt 3: Über welche Resolver?** Wähle, wie JustDNS Namen nachschlägt, die es
+nicht selbst beantwortet. Das Profil bestimmt die genutzten DNS-Server und wie eifrig
+zwischengespeichert wird:
 
-- **Datenschutz** — verschlüsselte Resolver ohne Protokollierung.
-- **Ausgewogen** — eine sinnvolle Mischung aus Tempo und Datenschutz (Vorgabe).
-- **Tempo** — die schnellsten öffentlichen Resolver.
+- **Privatsphäre**: datenschutzfreundliche EU-Resolver, nichts wird über die
+  Gültigkeit hinaus ausgeliefert.
+- **Ausgewogen**: ein guter Mix aus Datenschutz und Tempo (Vorgabe).
+- **Tempo**: die schnellsten öffentlichen Resolver und ein aggressiv warmgehaltener
+  Cache.
 
 Das kannst du später unter [Einstellungen](settings.de.md) ändern.
 
-**Schritt 4 — Abschluss.** Wähle, **wie viele Tage** Verlauf behalten werden (7, 30,
-90 oder 365), prüfe die Zusammenfassung und schließe ab. Du landest angemeldet auf dem
+**Schritt 4: Fast geschafft.** Wähle unter **Protokolle aufbewahren**, wie viele Tage
+Verlauf behalten werden (7, 30, 90 oder 365), prüfe die Zusammenfassung (Instanz,
+Resolver, Aufbewahrung) und klicke **Fertig**. Du landest angemeldet auf dem
 Dashboard.
 
-## Wenn du „Aus Sicherung wiederherstellen" gewählt hast
+## Wenn du „Sicherung einspielen" gewählt hast
 
-**Schritt 3 — Datei hochladen.** Wähle deine Sicherungsdatei (`.jdbak`) und gib das
-Passwort ein, mit dem sie verschlüsselt wurde. JustDNS prüft, dass es eine echte
-JustDNS-Sicherung ist, und weist alles andere ab; ein falsches Passwort wird als solches
-gemeldet. Bei Erfolg kommen all deine Einstellungen, Listen, Rewrites, Geräte und Gruppen
-zurück und du landest auf dem Dashboard. Eine ältere, unverschlüsselte Sicherung lässt
-sich ebenfalls wiederherstellen — lass das Passwort dafür leer.
+**Schritt 3: Sicherung einspielen.** Wähle deine **Sicherungsdatei** (`.jdbak`), gib
+das **Passwort der Sicherung** ein, mit dem sie heruntergeladen wurde, und klicke
+**Wiederherstellen & starten**. JustDNS prüft, dass es eine echte JustDNS-Sicherung
+ist, und weist alles andere ab; ein falsches Passwort wird als solches gemeldet. Bei
+Erfolg kommen deine Einstellungen, Listen, Rewrites, Adressobjekte, Geräte, Gruppen
+und Zeitpläne zurück und du landest auf dem Dashboard. Eine ältere, unverschlüsselte
+Sicherung lässt sich ebenfalls wiederherstellen: Lass das Passwort dafür leer.
 
 Hinweis: Eine Sicherung trägt nie einen Login — deshalb legst du auch beim
 Wiederherstellen in Schritt 2 ein Admin-Konto an.
@@ -67,19 +83,25 @@ Wiederherstellen in Schritt 2 ein Admin-Konto an.
   siehe [Geräte](devices.de.md).
 - Stell global ein, was geblockt wird, und verfeinere es dann je Gerät oder Gruppe mit
   [Richtlinien](policies.de.md).
+- Schütze dein Login mit einem zweiten Faktor (TOTP), siehe
+  [Benutzer, Rollen & Zwei-Faktor](users-roles-mfa.de.md).
 
 ---
 
 ## Für die technisch Neugierigen
 
 Der Assistent hängt daran, ob ein Admin-Konto existiert; sobald eines da ist, wird die
-Route geschlossen und der normale Login übernimmt. Beide Zweige legen zuerst das Konto
-an, weil jeder spätere Aufruf (Einstellungen speichern, Sicherung wiederherstellen)
-authentifiziert ist — die Wiederherstellung läuft insbesondere als authentifizierte
-Anfrage gegen denselben Endpunkt, den die Einstellungs-Seite nutzt. „Frisch" schreibt
-nur die Felder, die der Assistent zeigt (Instanzname, Tempo-Profil,
-Protokoll-Aufbewahrung) über die gespeicherten Defaults, sodass unberührte
-Einstellungen ihre Vorgabewerte behalten statt überschrieben zu werden. Das Tempo-Profil
-bildet auf einen Resolver-Satz ab; die Aufbewahrung ist das Fenster, auf das der
-[Protokoll](query-log.de.md)-Store kürzt. Alles, was der Assistent schreibt, landet auf
-dem `/data`-Volume und übersteht so Image-Updates und Neustarts.
+Route geschlossen und der normale Login übernimmt. Die Einrichtungs-Anfrage selbst wird
+von einer öffentlichen Quelladresse abgelehnt, ebenso eine Anfrage mit
+`X-Forwarded-For`, `Forwarded` oder `X-Real-IP`, solange `JUSTDNS_TRUST_PROXY_SETUP`
+nicht gesetzt ist. Beide Zweige legen zuerst das Konto an, weil jeder spätere Aufruf
+(Einstellungen speichern, Sicherung wiederherstellen) authentifiziert ist — die
+Wiederherstellung läuft insbesondere als authentifizierte Anfrage gegen denselben
+Endpunkt, den die Einstellungs-Seite nutzt. „Neu einrichten" liest die gespeicherten
+Einstellungen und speichert sie mit nur den Feldern geändert zurück, die der Assistent
+zeigt (Instanzname, Tempo-Profil, Protokoll-Aufbewahrung); auch der Server ändert nur
+die Felder, die ein Speichervorgang mitbringt, sodass unberührte Einstellungen ihre
+Vorgabewerte behalten. Das Tempo-Profil bildet auf einen Resolver-Satz ab; die
+Aufbewahrung ist das Fenster, auf das der [Protokoll](query-log.de.md)-Store kürzt.
+Alles, was der Assistent schreibt, landet auf dem `/data`-Volume und übersteht so
+Image-Updates und Neustarts.

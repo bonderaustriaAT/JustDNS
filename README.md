@@ -25,8 +25,8 @@ offline world map where answers resolve. Ads, trackers and malware are blocked,
 your chosen resolvers answer the rest over an encrypted connection, and nothing
 leaves your box: no accounts, no cloud.
 
-> Status: actively developed, pre-1.0. It runs and is useful today; settings and
-> details can still change between versions.
+> Status: actively developed. Settings and details can still change between
+> versions; the [changelog](CHANGELOG.md) lists every change.
 
 <p align="center">
   <img src="docs/assets/dashboard.gif" alt="The JustDNS dashboard: live counters ticking up, a query-rate graph and 24-hour stats" width="820">
@@ -96,7 +96,7 @@ leaves your box: no accounts, no cloud.
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="The notifications settings section"><br>
-      <sub><b>Notifications</b> — webhook alerts for a node down, an update, an expiring certificate or a device spike.</sub>
+      <sub><b>Notifications</b> — webhook alerts for a node down, an update, an expiring certificate, a device spike or a watched country or network.</sub>
     </td>
   </tr>
 </table>
@@ -108,7 +108,7 @@ differs — honestly, parity included:
 
 | | **JustDNS** | Pi-hole | AdGuard Home |
 |---|---|---|---|
-| Core | Rust, single binary | C + PHP/web | Go |
+| Core | Rust, single binary | C (FTL) | Go |
 | Company-level privacy dashboard | ✅ with world map | — | — |
 | Native multi-node HA | ✅ mesh, up to 4 equal nodes | ⚠️ third-party (gravity-sync, keepalived) | — |
 | Rolling update, no DNS outage | ✅ | — | — |
@@ -116,7 +116,7 @@ differs — honestly, parity included:
 | DNSSEC validation | ✅ | ✅ | ✅ |
 | Response-IP blocklists (answer IPs, IPv4 + CIDR) | ✅ | — | — |
 | Per-device & per-group policies | ✅ | ⚠️ client groups | ✅ clients |
-| Users, roles & TOTP 2FA | ✅ | — single password | — single login |
+| Users, roles & TOTP 2FA | ✅ | ⚠️ single password + TOTP | — single login |
 | Secrets encrypted at rest | ✅ | — | — |
 | One-click in-app update | ✅ | ⚠️ CLI | ✅ |
 | German UI + full handbook | ✅ | ⚠️ partial | ⚠️ partial |
@@ -160,11 +160,16 @@ docker compose up -d
 ```
 
 Then open **http://<your-host>:8080** and the setup wizard takes it from there.
-Point a device's DNS (or your router's) at the host's IP to start using it.
+Point a device's DNS (or your router's) at the host's IP to start using it. Open the
+wizard directly from your local network: first-run setup is refused through a
+reverse proxy unless you set `JUSTDNS_TRUST_PROXY_SETUP=true`.
 
-State — the query log, your configuration, account, lists and caches — lives in the
-`justdns-data` volume; it survives restarts and updates. From here on, updating is one
-click on the dashboard's *System* page — see [Updating JustDNS](docs/guides/updates.md).
+State (the query log, your configuration, accounts, lists, devices, schedules and
+caches) lives in the `justdns-data` volume; the at-rest encryption key lives in its
+own `justdns-keys` volume. Both survive restarts and updates; back up the key volume
+separately. From here on, updating is one click on the dashboard's *System* page: the
+updater checks that the new version starts healthy and rolls back to the previous one
+if not. See [Updating JustDNS](docs/guides/updates.md).
 
 > **Single container (no in-app updates).** If you only want the resolver and will
 > update it yourself, run just the one image — but then the dashboard's one-click
@@ -211,7 +216,12 @@ startup through environment variables:
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address/port for the web UI and API |
 | `JUSTDNS_IPV6` | `false` | Answer AAAA (IPv6) queries |
 | `JUSTDNS_CACHE_CAPACITY` | `10000` | Max cached responses |
-| `JUSTDNS_UPSTREAMS` | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`) to use instead of the shipped ones — handy to point at a local resolver |
+| `JUSTDNS_UPSTREAMS` | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`) to use instead of the shipped ones, handy to point at a local resolver |
+| `JUSTDNS_DNSSEC` | `false` | Validate DNSSEC on upstream answers (the compose file sets `true`) |
+| `JUSTDNS_TRUST_PROXY_SETUP` | `false` | Allow the first-run setup through a reverse proxy |
+
+Every supported variable, with its default, is listed in
+[Running JustDNS in Docker](docs/docker.md#configuration).
 
 The DNS server binds a single address. The default `0.0.0.0:53` is the IPv4
 wildcard, so it already listens on every IPv4 interface at once and needs no
@@ -220,9 +230,11 @@ that interface's IPv4 address, for example `192.168.1.5:53`. Only one bind
 address is supported, so it is either the wildcard (all interfaces) or one
 specific address.
 
-Persistent state defaults under `/data` in the image (database, `config.json`,
-account and lists). The config file is the source of truth once set — the
-environment only seeds the first run.
+Persistent state lives under `/data` in the image (`JUSTDNS_DATA_DIR`): database,
+`config.json`, accounts, lists, devices, schedules, audit log, reports, certificates
+and HA state, plus a data format marker (`.justdns-format`). The master key lives
+under `/keys`. The config file is the source of truth once set: the environment only
+seeds the first run, and saving a setting changes only the fields that were sent.
 
 ## Building from source
 
@@ -241,8 +253,11 @@ the `Dockerfile`, which does both stages for you.
 ## How it works
 
 Each query runs through a single pipeline: a local **rewrite** wins first, then
-the **block** check (a blocked name is refused before any lookup), then the
-**cache**, and finally the **upstream** resolvers over your chosen transport.
+the **block** check (a name blocked by the policy or by phishing protection is
+refused before any lookup), then **Safe Search**, the **cache**, and finally the
+**upstream** resolvers over your chosen transport. Resolved answers are checked once
+more: a CNAME pointing at a blocked tracker and an answer address on a response-IP
+list are blocked too.
 Every handled query is recorded to a local DuckDB log that feeds the dashboard —
 and never leaves the machine.
 
