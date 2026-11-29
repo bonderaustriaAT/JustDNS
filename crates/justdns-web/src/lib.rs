@@ -7151,7 +7151,11 @@ async fn start_update(
     identity: Identity,
     Json(body): Json<StartUpdate>,
 ) -> Result<Json<UpdateView>, (StatusCode, String)> {
-    let path = std::path::PathBuf::from(&body.backup_path);
+    // Only a new file under <data>/backups/; never an overwrite or a symlink.
+    let path = state
+        .update
+        .user_backup_path(&body.backup_path)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     // The safety backup is password-sealed (Argon2id), and the update check
     // itself does file I/O: run the whole thing on the blocking pool.
     let for_task = state.clone();
