@@ -14,9 +14,10 @@
 //! ever matches against a ready-made policy.
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::Arc;
 
-use justdns_clients::{ClientStore, PolicyDelta, parse_target};
+use justdns_clients::{ClientMatch, ClientStore, Device, PolicyDelta, parse_target};
 use justdns_config::Settings;
 use justdns_filter::{
     BlockCategory, BlockSource, DomainSet, Policy, PolicyEngine, bundled_ads, bundled_malware,
@@ -277,6 +278,89 @@ pub fn rebuild(
 
     let groups = clients.groups();
     let devices_list = clients.view();
+
+    // Named devices with settings of their own: what a scope without its own
+    // settings inherits (the most specific one containing it).
+    let settings_sources: Vec<(ClientMatch, &Device)> = devices_list
+        .iter()
+        .filter(|d| d.group.is_some() || !d.policy.is_empty())
+        .filter_map(|d| parse_target(&d.target).map(|m| (m, d)))
+        .collect();
+    // Device-scope schedules by matcher; each applies to every scope inside it.
+    let sched_scopes: Vec<(ClientMatch, &[&Schedule])> = device_scheds
+        .iter()
+        .filter_map(|(t, s)| parse_target(t).map(|m| (m, s.as_slice())))
+        .collect();
+
+    // Resolve one scope: global, then the settings source's group, group
+    // schedules and delta, then every device schedule covering the scope,
+    // broadest first.
+    let resolve = |matcher: ClientMatch| -> Policy {
+        let source = settings_sources
+            .iter()
+            .filter(|(m, _)| covers(*m, matcher))
+            .max_by_key(|(m, _)| m.prefix_len())
+            .map(|(_, d)| *d);
+
+        let mut active_ids = global_active.clone();
+        let mut extra_allow: Vec<&[String]> = vec![&schedule_allow];
+        let mut extra_block: Vec<BlockSource> = global_block.clone();
+        let mut pause = global_pause.clone();
+
+        if let Some(device) = source {
+            if let Some(group_id) = &device.group {
+                if let Some(group) = groups.iter().find(|g| &g.id == group_id) {
+                    apply_delta(&mut active_ids, &group.policy);
+                    extra_allow.push(&group.policy.allow);
+                    if let Some(block) =
+                        adhoc_block(format!("Gruppe: {}", group.name), &group.policy.block)
+                    {
+                        extra_block.push(block);
+                    }
+                }
+                for &schedule in group_scheds.get(group_id).into_iter().flatten() {
+                    fold_scope_schedule(
+                        schedule,
+                        &mut active_ids,
+                        &mut extra_allow,
+                        &mut extra_block,
+                        &mut pause,
+                    );
+                }
+            }
+            apply_delta(&mut active_ids, &device.policy);
+            extra_allow.push(&device.policy.allow);
+            if let Some(block) =
+                adhoc_block(format!("Gerät: {}", device.name), &device.policy.block)
+            {
+                extra_block.push(block);
+            }
+        }
+
+        let mut covering: Vec<&(ClientMatch, &[&Schedule])> = sched_scopes
+            .iter()
+            .filter(|(m, _)| covers(*m, matcher))
+            .collect();
+        covering.sort_by_key(|(m, _)| m.prefix_len());
+        for (_, scheds) in covering {
+            for &schedule in scheds.iter() {
+                fold_scope_schedule(
+                    schedule,
+                    &mut active_ids,
+                    &mut extra_allow,
+                    &mut extra_block,
+                    &mut pause,
+                );
+            }
+        }
+
+        let mut policy = catalog.policy(&active_ids, &extra_allow, extra_block);
+        if let Some(label) = pause {
+            policy = policy.into_paused(label);
+        }
+        policy
+    };
+
     let mut devices = Vec::new();
     for device in &devices_list {
         let in_group_sched = device
@@ -291,85 +375,48 @@ pub fn rebuild(
         let Some(matcher) = parse_target(&device.target) else {
             continue;
         };
-
-        let mut active_ids = global_active.clone();
-        let mut extra_allow: Vec<&[String]> = vec![&schedule_allow];
-        let mut extra_block: Vec<BlockSource> = global_block.clone();
-        let mut pause = global_pause.clone();
-
-        if let Some(group_id) = &device.group {
-            if let Some(group) = groups.iter().find(|g| &g.id == group_id) {
-                apply_delta(&mut active_ids, &group.policy);
-                extra_allow.push(&group.policy.allow);
-                if let Some(source) =
-                    adhoc_block(format!("Gruppe: {}", group.name), &group.policy.block)
-                {
-                    extra_block.push(source);
-                }
-            }
-            for &schedule in group_scheds.get(group_id).into_iter().flatten() {
-                fold_scope_schedule(
-                    schedule,
-                    &mut active_ids,
-                    &mut extra_allow,
-                    &mut extra_block,
-                    &mut pause,
-                );
-            }
-        }
-        apply_delta(&mut active_ids, &device.policy);
-        extra_allow.push(&device.policy.allow);
-        if let Some(source) = adhoc_block(format!("Gerät: {}", device.name), &device.policy.block)
-        {
-            extra_block.push(source);
-        }
-        for &schedule in device_scheds.get(&device.target).into_iter().flatten() {
-            fold_scope_schedule(
-                schedule,
-                &mut active_ids,
-                &mut extra_allow,
-                &mut extra_block,
-                &mut pause,
-            );
-        }
-
-        let mut policy = catalog.policy(&active_ids, &extra_allow, extra_block);
-        if let Some(label) = pause {
-            policy = policy.into_paused(label);
-        }
-        devices.push((matcher, policy));
+        devices.push((canonical(matcher), resolve(matcher)));
     }
 
     // Device schedules aimed at a client that is not a named device still need
-    // their own resolved policy, built on the global base.
-    for (target, scheds) in &device_scheds {
-        if devices_list.iter().any(|d| &d.target == target) {
+    // their own resolved policy, built on the containing named range if any.
+    for (matcher, _) in &sched_scopes {
+        let target = matcher.to_string();
+        if devices_list.iter().any(|d| d.target == target) {
             continue;
         }
-        let Some(matcher) = parse_target(target) else {
-            continue;
-        };
-        let mut active_ids = global_active.clone();
-        let mut extra_allow: Vec<&[String]> = vec![&schedule_allow];
-        let mut extra_block: Vec<BlockSource> = global_block.clone();
-        let mut pause = global_pause.clone();
-        for &schedule in scheds.iter() {
-            fold_scope_schedule(
-                schedule,
-                &mut active_ids,
-                &mut extra_allow,
-                &mut extra_block,
-                &mut pause,
-            );
-        }
-        let mut policy = catalog.policy(&active_ids, &extra_allow, extra_block);
-        if let Some(label) = pause {
-            policy = policy.into_paused(label);
-        }
-        devices.push((matcher, policy));
+        devices.push((canonical(*matcher), resolve(*matcher)));
     }
 
     engine.publish(global, devices);
+}
+
+/// Whether `outer` contains every address of `inner` (equal counts).
+fn covers(outer: ClientMatch, inner: ClientMatch) -> bool {
+    let base = match inner {
+        ClientMatch::Ip(addr) => addr,
+        ClientMatch::Net { base, .. } => base,
+    };
+    outer.prefix_len() <= inner.prefix_len() && outer.contains(base)
+}
+
+/// Unwrap an IPv4-mapped matcher (`::ffff:a.b.c.d`, `::ffff:0:0/96+`) to plain
+/// IPv4, so it matches the address an IPv4 client is seen with.
+fn canonical(matcher: ClientMatch) -> ClientMatch {
+    match matcher {
+        ClientMatch::Ip(addr) => ClientMatch::Ip(addr.to_canonical()),
+        ClientMatch::Net {
+            base: IpAddr::V6(v6),
+            prefix,
+        } if prefix >= 96 => match v6.to_ipv4_mapped() {
+            Some(v4) => ClientMatch::Net {
+                base: IpAddr::V4(v4),
+                prefix: prefix - 96,
+            },
+            None => matcher,
+        },
+        other => other,
+    }
 }
 
 /// Fold one active *global* schedule into the global base: list switches into
@@ -665,6 +712,113 @@ mod tests {
         assert!(engine.blocks(device, "youtube.com"));
         assert!(!engine.blocks(device, "tiktok.com"));
         assert!(!engine.blocks(device, "example.com"));
+    }
+
+    fn block_sched(id: &str, target: &str, domain: &str) -> Schedule {
+        Schedule {
+            effect: ScheduleEffect {
+                mode: EffectMode::Block,
+                delta: PolicyDelta {
+                    block: vec![domain.to_owned()],
+                    ..Default::default()
+                },
+            },
+            ..pause(id, id, TargetScope::Device, Some(target))
+        }
+    }
+
+    /// A named range with a group blocking `games.example`.
+    fn kids_range(clients: &ClientStore) {
+        let group = clients
+            .add_group(
+                "Kids",
+                PolicyDelta {
+                    block: vec!["games.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        clients
+            .set_device_policy("192.168.80.0/24", Some(&group.id), PolicyDelta::default())
+            .unwrap();
+    }
+
+    #[test]
+    fn device_schedule_inside_a_named_range_keeps_the_range_restrictions() {
+        let (_dir, lists, clients, settings) = harness();
+        kids_range(&clients);
+        let engine = PolicyEngine::new();
+        let ip: IpAddr = "192.168.80.7".parse().unwrap();
+        let sched = block_sched("s", "192.168.80.7", "video.example");
+
+        rebuild(&engine, &lists, &clients, &settings, &[&sched]);
+        assert!(engine.blocks(ip, "video.example"), "schedule applies");
+        assert!(
+            engine.blocks(ip, "games.example"),
+            "range group still applies during the schedule"
+        );
+        let neighbour: IpAddr = "192.168.80.8".parse().unwrap();
+        assert!(engine.blocks(neighbour, "games.example"));
+        assert!(!engine.blocks(neighbour, "video.example"));
+    }
+
+    #[test]
+    fn range_schedule_reaches_named_devices_inside_it() {
+        let (_dir, lists, clients, settings) = harness();
+        clients
+            .set_device_policy(
+                "192.168.90.10",
+                None,
+                PolicyDelta {
+                    block: vec!["own.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let engine = PolicyEngine::new();
+        let named: IpAddr = "192.168.90.10".parse().unwrap();
+        let outside: IpAddr = "192.168.91.10".parse().unwrap();
+        let range = pause("r", "Nacht", TargetScope::Device, Some("192.168.90.0/24"));
+
+        rebuild(&engine, &lists, &clients, &settings, &[&range]);
+        assert!(
+            engine.blocks(named, "anything.example"),
+            "range pause reaches it"
+        );
+        assert!(!engine.blocks(outside, "anything.example"));
+
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+        assert!(!engine.blocks(named, "anything.example"));
+        assert!(engine.blocks(named, "own.example"));
+    }
+
+    #[test]
+    fn named_device_without_settings_but_with_a_schedule_keeps_its_range() {
+        let (_dir, lists, clients, settings) = harness();
+        kids_range(&clients);
+        clients
+            .set_device_policy("192.168.80.20", None, PolicyDelta::default())
+            .ok();
+        let engine = PolicyEngine::new();
+        let ip: IpAddr = "192.168.80.20".parse().unwrap();
+        let sched = block_sched("s", "192.168.80.20", "video.example");
+        rebuild(&engine, &lists, &clients, &settings, &[&sched]);
+        assert!(engine.blocks(ip, "video.example"));
+        assert!(engine.blocks(ip, "games.example"));
+    }
+
+    #[test]
+    fn ipv4_mapped_device_target_matches_the_ipv4_client() {
+        assert_eq!(
+            super::canonical(justdns_clients::parse_target("::ffff:10.0.0.5").unwrap()),
+            justdns_clients::parse_target("10.0.0.5").unwrap()
+        );
+        assert_eq!(
+            super::canonical(justdns_clients::parse_target("::ffff:10.0.0.0/120").unwrap()),
+            justdns_clients::parse_target("10.0.0.0/24").unwrap()
+        );
+        let v6 = justdns_clients::parse_target("2001:db8::/64").unwrap();
+        assert_eq!(super::canonical(v6), v6);
     }
 
     #[test]
