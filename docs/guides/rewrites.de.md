@@ -11,10 +11,16 @@ bearbeiten. Öffne die Seite **DNS-Rewrites**.
 ## Ein Rewrite anlegen
 
 1. Gib einen oder mehrere **Namen** ein, die dieselbe Antwort teilen sollen (z. B.
-   `nas.home`).
-2. Gib eine oder mehrere **IP-Adressen** ein. IPv4-Adressen werden zu **A**-Records,
-   IPv6 zu **AAAA**.
-3. Speichern.
+   `nas.home`), getrennt durch Leerzeichen oder Kommas.
+2. Gib eine oder mehrere **IP-Adressen** ein und/oder wähle ein oder mehrere
+   [Adressobjekte](#adress-objekte-wiederverwendbare-adressen). IPv4-Adressen werden
+   zu **A**-Records, IPv6 zu **AAAA**.
+3. Klick **Speichern**.
+
+Ein Name besteht aus Labels mit ASCII-Buchstaben, Ziffern und Bindestrichen (kein
+Bindestrich am Anfang oder Ende, bis zu 63 Zeichen je Label, 253 insgesamt). Ein
+einzelnes Label wie `router` geht für kurze LAN-Namen. Namen mit Umlauten werden nicht
+umgewandelt: trag ihre Punycode-Form ein (`xn--…`).
 
 Ab jetzt bekommt jeder im Netzwerk, der diesen Namen abfragt, deine Adresse — sofort
 von JustDNS beantwortet.
@@ -29,7 +35,9 @@ Wird dieselbe Adresse von vielen Namen genutzt — etwa dein Reverse-Proxy auf
 `192.168.20.9` bedient zehn Hostnamen — willst du diese Adresse nicht zehnmal
 eintippen. Ein **Adress-Objekt** gibt der Adresse einen eigenen Namen:
 
-1. Lege unter **Adress-Objekte** eines an, z. B. `reverse-proxy` = `192.168.20.9`.
+1. Lege unter **Adressobjekte** eines an, z. B. `reverse-proxy` = `192.168.20.9`. Der
+   Name eines Objekts ist ein einzelnes Label (Buchstaben, Ziffern, Bindestriche,
+   keine Punkte); es darf mehrere IPv4- und IPv6-Adressen enthalten.
 2. Zeige ein Rewrite beim Anlegen auf das **Objekt**, statt die Adresse zu tippen.
 3. Ändere die Adresse des Objekts einmal, und **jedes Rewrite, das es nutzt,
    aktualisiert sich automatisch**.
@@ -43,6 +51,8 @@ Leere läuft.
 - Rewrites und Adress-Objekte sind Teil deiner [Sicherung](backup.de.md).
 - Ein Rewrite beantwortet den exakten Namen (und ist eine lokale Antwort, also
   schnell und verlässt nie dein Netzwerk).
+- Ein Rewrite gewinnt über jede Sperre: Sperrlisten, Dienste, Zeitpläne,
+  Phishing-Schutz und die Fehlersuch-Pause berühren es nie.
 
 ---
 
@@ -53,10 +63,16 @@ vor dem Cache. Ein treffendes Rewrite wird lokal beantwortet und die Abfrage geh
 nach draußen. Weil es vor der Filterung läuft, ist ein Rewrite bewusst global: es ist
 für jeden Client gleich (es gibt kein Rewrite pro Client). Ein Rewrite trifft den
 **exakten** Namen; es nutzt keine Subdomain-Wildcards wie Sperr-/Erlauben-Einträge.
+Das Rewrite besitzt den Namen für jeden Record-Typ: eine `A`-Abfrage bekommt die
+IPv4-Adressen, eine `AAAA`-Abfrage die IPv6-Adressen (nur solange IPv6 an ist), und
+jeder andere Typ oder eine Adressfamilie ohne Adresse bekommt eine leere Antwort
+(NOERROR ohne Records), statt nach draußen zu gehen.
 
-Adress-Objekte werden beim Beantworten eines Rewrites in dessen konkrete
-Adressmenge aufgelöst, sodass das Bearbeiten eines Objekts ohne Duplikate auf jedes
-referenzierende Rewrite durchschlägt. Die Referenz wird beim Speichern geprüft — du
+Adressobjekte werden in die konkrete Adressmenge jedes Rewrites aufgelöst, sobald die
+Live-Tabelle neu gebaut wird (bei jeder Änderung an einem Rewrite oder Objekt), sodass
+das Bearbeiten eines Objekts ohne Duplikate auf jedes referenzierende Rewrite
+durchschlägt. Ein Rewrite antwortet mit seinen eigenen Adressen plus denen jedes
+Objekts, auf das es zeigt. Die Referenz wird beim Speichern geprüft, du
 kannst ein Rewrite nicht auf ein nicht existierendes Objekt zeigen lassen und kein
 Objekt löschen, das ein Rewrite noch referenziert. Alles liegt in `rewrites.json` auf
 dem `/data`-Volume.

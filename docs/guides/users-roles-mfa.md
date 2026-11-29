@@ -2,8 +2,8 @@
 
 *A German version of this guide is in [users-roles-mfa.de.md](users-roles-mfa.de.md).*
 
-JustDNS started with a single administrator. From this release you can add **more
-accounts**, give each one a **role** that decides what it may change, and protect
+Besides the first administrator you can add **more accounts**, give each one a
+**role** that decides what it may change, and protect
 sign-ins with **two-factor authentication (MFA)** — optionally **required** for
 everyone or for individual people.
 
@@ -18,14 +18,16 @@ Every account has one of three roles, from most to least powerful:
 
 | Role | May do |
 | --- | --- |
-| **Administrator** | Everything: user management, server settings, TLS, backups — plus all of the below. |
-| **Editor** | Change filtering content: block/allow lists, DNS rewrites, devices, groups, schedules, and clear the cache. Not settings, users, TLS or backups. |
-| **Viewer** | Read-only. See every page, change nothing. |
+| **Administrator** | Everything: users and the audit log, server settings, TLS and certificates, backups, updates, high availability, reports, notifications, access requests, blocked services, the protection pause and System & diagnostics, plus all of the below. |
+| **Editor** | Change filtering content: block/allow lists, DNS rewrites, devices, groups, schedules, and clear the cache. None of the administrator areas. |
+| **Viewer** | Read-only. Sees the overview, the log and the content pages, changes nothing. The administrator pages are hidden. |
 
 A higher role can always do what a lower one can. On a page your role may only
 read, a short **read-only** note appears at the top, so you know a change would be
 refused before you try it. The server enforces every role on its own — hiding a
-button is a convenience, not the lock.
+button is a convenience, not the lock. In a [cluster](high-availability.md) with a
+main node, the other nodes are read-only for every role: changes, including your own
+password and MFA, are made on the main node.
 
 Your existing administrator is unchanged: an account from before this feature
 loads as an **Administrator** with full access.
@@ -41,7 +43,8 @@ Authenticator, Aegis, and similar). Even someone who learns your password cannot
 sign in without your phone.
 
 When you set MFA up you also get **ten recovery codes**. Each works **once** in
-place of the app code, for when you don't have your phone. They are shown **only
+place of the app code at sign-in, for when you don't have your phone. Each app code
+is accepted only once, too: a code that was just used cannot be replayed. They are shown **only
 once** — save them somewhere safe.
 
 ### Turn it on for yourself
@@ -60,8 +63,8 @@ On the **Account** page, with MFA on:
 
 - **Regenerate recovery codes** — mints a new set and invalidates the old one.
   Confirm with your password.
-- **Turn off** — removes MFA (confirm with your password). This is unavailable
-  when MFA is **required** for your account.
+- **Turn off**: removes MFA (confirm with your password) and signs out your other
+  devices. This is unavailable when MFA is **required** for your account.
 
 ## Requiring MFA (administrators)
 
@@ -84,8 +87,9 @@ Open **Users** from the **System** group in the sidebar.
 
 ### Add someone
 
-Click **+ Add user**. In the dialog, fill in a **username**, an initial
-**password** (at least 8 characters), pick a **role**, optionally flip on **Require
+Click **+ Add user**. In the dialog, fill in a **username** (at most 64 characters,
+upper and lower case count as different), an initial **password** (8 to 1024
+characters), pick a **role**, optionally flip on **Require
 two-factor**, and click **Create**. Tell them the password over a trusted channel;
 they can change it on their own Account page.
 
@@ -102,15 +106,19 @@ Each row lets you:
 - **Reset two-factor** — clear their MFA after a lost phone. If MFA is still
   required for them, they enrol again at the next sign-in. Their sessions are
   signed out too, since the second factor no longer stands guard.
-- **Delete** the account. You cannot delete your own, and the last administrator
-  is protected.
+- **Delete** the account (its sessions end at once). You cannot delete your own, and
+  the last administrator is protected.
 
 ## The audit log (administrators)
 
 **Audit log** in the sidebar's **System** group shows the recent security-relevant events,
 newest first: who signed in (and failed sign-ins), sign-outs, account and MFA
-changes, user management, settings changes and backup restores. Each row shows the
-time, the **actor**, the **action**, the **target** and whether it **succeeded**.
+changes, user management, settings changes and backup restores, plus other admin
+actions such as HA, certificate or update changes (shown by their technical name).
+Each row shows the time, the **actor**, the **action**, the **target** and whether it
+**succeeded**. Events without a signed-in user, such as a failed sign-in or a
+throttled login, show **system** as the actor and the attempted username as the
+target. The page shows the newest 300 entries; use **Refresh** to reload.
 
 It never contains a password, a secret or a code — only *that* something happened.
 Use it to answer "who changed this, and when".
@@ -121,12 +129,22 @@ Use it to answer "who changed this, and when".
   they log straight back in. MFA and accounts themselves do persist.
 - Changing your own password (or turning your own MFA off) keeps the session you
   made the change from and **signs out every other device** of that account.
-- Repeated wrong passwords or codes are **rate-limited** for a few minutes, to slow
-  down guessing — per username and per source address alike, so rotating made-up
-  usernames does not slip past it.
-- First-run setup — creating the very first admin on a fresh box — is only
+- Repeated wrong passwords or codes are **rate-limited** for five minutes, to slow
+  down guessing: per username together with the source address, and per source
+  address alone, so rotating made-up usernames does not slip past it. Because the
+  username limit is tied to the address, nobody can lock an account for everyone
+  from one place.
+- Usernames longer than 64 characters and passwords longer than 1024 characters are
+  refused at sign-in before any checking.
+- First-run setup (creating the very first admin on a fresh box) is only
   reachable from the local network, so a fresh instance exposed to the internet
-  cannot be claimed by whoever finds it first.
+  cannot be claimed by whoever finds it first. Behind a reverse proxy every request
+  looks local, so setup through a proxy (a request with `X-Forwarded-For`,
+  `Forwarded` or `X-Real-IP`) is refused. Open the dashboard directly from the LAN
+  for setup, or set `JUSTDNS_TRUST_PROXY_SETUP=true` if the proxy is only reachable
+  from your LAN.
+- Write requests from another site are refused, so a page you visit cannot change
+  JustDNS in your name.
 - Accounts and MFA are **not** part of a configuration backup, by design — a backup
   you share should not carry password hashes. Restoring a backup never touches the
   account list.
@@ -135,10 +153,12 @@ Use it to answer "who changed this, and when".
 
 ## For the technically curious
 
-**Where it is stored.** Accounts live in `auth.json` on the `/data` volume: a
+**Where it is stored.** Accounts live in `auth.json` on the `/data` volume,
+[encrypted at rest](secrets-at-rest.md): a
 username, an Argon2id password hash, the role, and — once enrolled — the MFA state
-(a base32 TOTP secret, a confirmed flag, and Argon2 hashes of the unused recovery
-codes). Every field added for this feature has a serde default, so an older
+(a base32 TOTP secret, a confirmed flag, the last accepted time step, and Argon2
+hashes of the unused recovery codes). In a cluster the account list follows the main
+node and travels with the HA sync. Every field added for this feature has a serde default, so an older
 `auth.json` (a lone admin with no role or MFA) loads unchanged as a full
 administrator. The server-wide *Require two-factor* switch is a field in
 `config.json`.
@@ -147,14 +167,23 @@ administrator. The server-wide *Require two-factor* switch is a field in
 a ±1 window for clock drift. The QR code is an `otpauth://` URI rendered to SVG by
 the server, so the secret never leaves the box through a third-party QR service.
 Recovery codes are ten `XXXXX-XXXXX` strings; only their Argon2 hashes are kept,
-and a used one is removed on the spot.
+and a used one is removed on the spot. Each accepted TOTP time step is stored, and a
+later code must belong to a newer step, so a code cannot be used twice (RFC 6238
+§5.2).
+
+**Setting MFA up again.** Starting a new enrolment while MFA is already on asks for
+the current password or a current code. The new secret and its recovery codes wait as
+*pending*; the active factor stays in force until the new one is confirmed with a code,
+so an abandoned re-setup never leaves the account without a second factor.
 
 **Sign-in flow.** The password check mints a short-lived *pending* session. If the
 user has MFA, the session waits in `PendingMfa` until a valid TOTP or recovery code
 promotes it; if MFA is required but not set up, it waits in `PendingEnroll` until
 the user enrols. Only a fully promoted session passes the auth guard — a pending
 cookie opens nothing. Full sessions last a week; pending ones expire in ten
-minutes.
+minutes. The session cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when the
+dashboard is served over HTTPS. Sessions live in memory on each node, so in a cluster
+you sign in to each node on its own.
 
 **Authorisation.** One middleware runs on every API request behind the guard: it
 resolves the session to a user, looks up their role live (so a role change takes
@@ -164,12 +193,16 @@ user management and the audit log need Administrator. Self-service account
 endpoints are open to the holder and only ever act on themselves.
 
 **Audit log.** Events are appended to `audit.log` on `/data` as one JSON object per
-line, bounded to the most recent entries so the file cannot grow without limit. It
+line, bounded to the most recent 2000 entries so the file cannot grow without limit.
+Each node keeps its own audit log. It
 is rewritten atomically on each event and holds no secrets — only actor, action,
 target, outcome and a short non-secret detail. It is deliberately excluded from
 backups.
 
-**Rate limiting.** Failed password and second-factor attempts are counted per
-username in memory, over a rolling five-minute window; past a threshold, further
-attempts are refused with `429` until the window elapses. It resets on restart —
+**Rate limiting.** Failed password and second-factor attempts are counted in memory
+over a five-minute window: 10 per username and source address, and 40 per source
+address. Past a limit, further attempts are refused with `429` until the window
+elapses; the first refusal of each window is written to the audit log as
+`login.throttled`. Re-confirming a sensitive action (such as starting MFA setup again)
+has its own budget per user. It resets on restart,
 appropriate for a LAN appliance, not a public server.

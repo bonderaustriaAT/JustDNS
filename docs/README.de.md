@@ -36,13 +36,14 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Zertifikate](guides/certificates.de.md) | Der benannte TLS-Zertifikatsspeicher, aus dem DoT, DoH und die Block-Seite schöpfen |
 | [Einstellungen](guides/settings.de.md) | Resolver, Tempo, Block-Antwort, Safe Search, Protokollierung und mehr |
 | [Benutzer, Rollen & Zwei-Faktor](guides/users-roles-mfa.de.md) | Konten anlegen, festlegen, was jeder ändern darf, und Anmeldungen per MFA absichern |
+| [Browser-Härtung](guides/browser-hardening.de.md) | Die HTTP-Sicherheits-Header, die das Dashboard sendet, standardmäßig aktiv |
 | [System & Diagnose](guides/system-logs.de.md) | Laufzeit-Status und das laufende Diagnose-Protokoll des Servers, mit Health-Endpunkt |
 | [Prometheus-Metriken](guides/metrics.de.md) | Betriebskennzahlen unter `/metrics` für ein externes Monitoring-System bereitstellen |
 | [Geplante Berichte](guides/reports.de.md) | Tägliche oder wöchentliche Zusammenfassungen des DNS-Geschehens, in der App angesehen und als HTML oder CSV heruntergeladen |
-| [Benachrichtigungen & Alerts](guides/notifications.de.md) | Webhook-Alerts bei Node-Ausfall, Update, ablaufendem Zertifikat oder Geräte-Spike |
+| [Benachrichtigungen & Alerts](guides/notifications.de.md) | Webhook-Alerts bei Node-Ausfall, Update, ablaufendem Zertifikat, Geräte-Spike oder einem beobachteten Land oder Netz |
 | [Sicherung & Wiederherstellung](guides/backup.de.md) | Die ganze Konfiguration in eine Datei sichern und zurückholen |
 | [JustDNS aktualisieren](guides/updates.de.md) | Auf GitHub prüfen und mit einem Klick updaten, mit automatischer Sicherung |
-| [Hochverfügbarkeit](guides/high-availability.de.md) | Einen zweiten Knoten betreiben, der synchron bleibt, sodass beide antworten können |
+| [Hochverfügbarkeit](guides/high-availability.de.md) | Bis zu vier Knoten betreiben, die synchron bleiben, sodass jeder von ihnen antworten kann |
 | [Verschlüsselung im Ruhezustand](guides/secrets-at-rest.de.md) | Konten und geheime Einstellungen liegen automatisch verschlüsselt auf der Platte — ein geklautes Volume oder Backup ist ohne den Schlüssel wertlos |
 
 ## Wie die Filterung zusammenspielt
@@ -52,15 +53,22 @@ eine kurze, feste Kette ab:
 
 1. **Lokale Rewrites** — hast du für einen Namen eine eigene Antwort hinterlegt
    (siehe [Rewrites](guides/rewrites.de.md)), wird sie sofort zurückgegeben.
-2. **Safe Search** — Suchmaschinen werden auf ihre gefilterten Endpunkte gelenkt.
-3. **Filterung** — der Name wird gegen die Richtlinie geprüft, die für den
+2. **Filterung**: der Name wird gegen die Richtlinie geprüft, die für den
    fragenden Client gilt. Eine **Freigabe** gewinnt immer über eine **Sperre**.
    Welche Listen und Regeln gelten, hängt vom Client ab (siehe
    [Richtlinien](guides/policies.de.md)); standardmäßig bekommt jeder Client die
    **globale Standard-Richtlinie** aus [Einstellungen](guides/settings.de.md) und
-   [Listen](guides/lists.de.md).
+   [Listen](guides/lists.de.md). Der [Phishing-Schutz](guides/phishing.de.md) im
+   Block-Modus lehnt den Namen ebenfalls hier ab.
+3. **Safe Search**: Suchmaschinen werden auf ihre gefilterten Endpunkte gelenkt.
 4. **Cache & Upstream** — alles, was oben nicht beantwortet wurde, wird bei deinen
    Resolvern nachgefragt und die Antwort fürs nächste Mal zwischengespeichert.
+5. **Antwort-Prüfung:** eine aufgelöste Antwort wird doch noch geblockt, wenn ihr
+   CNAME auf einen geblockten Tracker zeigt (CNAME-Cloaking entlarven) oder eine
+   ihrer Adressen auf einer Response-IP-Liste steht.
 
 Der Cache enthält nur echte Upstream-Antworten, die für alle gleich sind — deshalb
 kostet die Filterung pro Gerät kein Tempo.
+
+Installation und Umgebungsvariablen beschreibt
+[JustDNS in Docker betreiben](docker.md) (Englisch).

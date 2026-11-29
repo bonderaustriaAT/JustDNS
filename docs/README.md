@@ -36,13 +36,14 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Certificates](guides/certificates.md) | The named TLS certificate store that DoT, DoH and the block page draw from |
 | [Settings](guides/settings.md) | Resolvers, speed, block response, Safe Search, logging and more |
 | [Users, roles & two-factor](guides/users-roles-mfa.md) | Add accounts, set what each may change, and protect sign-ins with MFA |
+| [Browser hardening](guides/browser-hardening.md) | The HTTP security headers the dashboard sends, on by default |
 | [System & diagnostics](guides/system-logs.md) | Runtime status and the server's live diagnostic log, with a health endpoint |
 | [Prometheus metrics](guides/metrics.md) | Expose operational figures at `/metrics` for an external monitoring stack |
 | [Scheduled reports](guides/reports.md) | Daily or weekly summaries of DNS activity, viewed in-app and downloaded as HTML or CSV |
-| [Notifications & alerts](guides/notifications.md) | Webhook alerts for a node going down, an update, an expiring certificate or a device spike |
+| [Notifications & alerts](guides/notifications.md) | Webhook alerts for a node going down, an update, an expiring certificate, a device spike or a watched country or network |
 | [Backup & restore](guides/backup.md) | Save your whole configuration to a file and bring it back |
 | [Updating JustDNS](guides/updates.md) | Check GitHub and update in one click, with an automatic backup |
-| [High availability](guides/high-availability.md) | Run a second node that stays in sync, so either one can answer |
+| [High availability](guides/high-availability.md) | Run up to four nodes that stay in sync, so any one of them can answer |
 | [Encryption at rest](guides/secrets-at-rest.md) | Your accounts and secret settings are encrypted on disk, automatically — a stolen volume or backup is useless without the key |
 
 ## How filtering fits together
@@ -52,15 +53,22 @@ short, fixed pipeline:
 
 1. **Local rewrites** — if you defined your own answer for a name (see
    [rewrites](guides/rewrites.md)), it is returned straight away.
-2. **Safe Search** — search engines are steered to their filtered endpoints.
-3. **Filtering** — the name is checked against the policy that applies to the
+2. **Filtering**: the name is checked against the policy that applies to the
    client that asked. An **allow** always wins over a **block**. Which lists and
    rules apply depends on the client (see
    [policies](guides/policies.md)); by default every client gets the
    **global default policy** you set under [Settings](guides/settings.md) and
-   [Lists](guides/lists.md).
+   [Lists](guides/lists.md). [Phishing protection](guides/phishing.md) in block
+   mode refuses the name here too.
+3. **Safe Search**: search engines are steered to their filtered endpoints.
 4. **Cache & upstream** — anything not answered above is looked up at your
    resolvers and the answer is cached for next time.
+5. **Answer checks:** a resolved answer is blocked after all when its CNAME
+   points at a blocked tracker (CNAME uncloaking) or one of its addresses is on a
+   response-IP list.
 
 The cache only ever holds real upstream answers, which are the same for everyone,
 so per-device filtering costs nothing in speed.
+
+To install or tune JustDNS through environment variables, see
+[Running JustDNS in Docker](docker.md).

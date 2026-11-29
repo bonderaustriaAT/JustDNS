@@ -2,7 +2,7 @@
 
 *Eine englische Fassung dieser Anleitung liegt in [query-log.md](query-log.md).*
 
-Das **Protokoll** ist die detaillierte Aufzeichnung jeder DNS-Abfrage: was gefragt
+Das **DNS-Protokoll** (die Seite **Protokoll** im Menü) ist die detaillierte Aufzeichnung jeder DNS-Abfrage: was gefragt
 wurde, von welchem Gerät, wann, wie es beantwortet wurde und worauf es auflöste. So
 beantwortest du „Warum lädt diese Seite nicht?“ oder „Mit wem redet dieser Smart-TV
 eigentlich?“.
@@ -14,7 +14,9 @@ Jeder Eintrag zeigt:
 - **Zeit** der Abfrage.
 - **Gerät / Client** — der Gerätename, wenn du es [benannt hast](devices.de.md), sonst
   die IP-Adresse.
-- **Name**, der abgefragt wurde.
+- **Name**, der abgefragt wurde, in Kleinbuchstaben und ASCII-Form. Ein
+  internationalisierter Name (mit Umlauten oder anderen Nicht-ASCII-Zeichen) erscheint
+  in seiner Punycode-Form (`xn--...`), so wie er über DNS läuft.
 - **Wie es beantwortet wurde** — am Zeilenanfang als **farbiger Punkt** markiert, eines
   von:
   - **Cache** — aus dem lokalen Cache geliefert.
@@ -37,9 +39,13 @@ Jeder Eintrag zeigt:
 
 ## Suche
 
-Tippe ins Suchfeld, um das Protokoll zu filtern. Es trifft auf den **Namen** und auf
-das **Gerät** — einschließlich des sprechenden Gerätenamens, sodass die Suche nach
-*„Tablet“* alles findet, was das von dir „Kinder-Tablet“ genannte Gerät gefragt hat.
+Tippe ins Suchfeld, um das Protokoll nach **Domain oder IP** zu filtern. Es trifft jeden
+Teil des **Namens** und der **Client-Adresse**, ohne Rücksicht auf Groß- und
+Kleinschreibung. Eine Suche zählt als Filter: Sie liest die gesamte gespeicherte
+Historie (siehe unten), sodass auch ein Name von vor einer Weile noch auftaucht. Um auf
+ein Gerät nach seinem sprechenden Namen einzugrenzen, nimm stattdessen den Filter
+**Gerät / Gruppe**. Nur solange ein Filter **Land / Netz** gesetzt ist, bleibt die Suche
+im Live-Feed, und dort trifft sie auch den sprechenden Gerätenamen.
 
 ## Filtern und die gesamte Historie
 
@@ -68,28 +74,39 @@ Hinter **Mehr Filter** liegen die selteneren:
   Filter, sobald ein anderer Filter auf die Historie umschaltet.
 - **Von / Bis** — ein Zeitraum.
 
-Sobald du einen Filter setzt (außer Land / Netz), wechselt die Seite vom Live-Verlauf auf die **gesamte
+Sobald du einen Filter setzt oder etwas suchst (außer Land / Netz), wechselt die Seite vom Live-Verlauf auf die **gesamte
 gespeicherte Historie**: Sie liest direkt aus dem dauerhaften Protokoll auf der Platte,
 du bist also nicht mehr auf die jüngsten, im Arbeitsspeicher gehaltenen Einträge
 beschränkt. Weil diese Ansicht über mehrere Tage reicht, zeigt die **Zeit**-Spalte hier
 zusätzlich das **Datum**. Die Live-Aktualisierung pausiert, solange gefiltert wird (es
 gibt nichts zu tailen, wenn du in die Vergangenheit schaust). Mit **Ältere laden** unten
-blätterst du weiter zurück, mit **Filter zurücksetzen** löschst du alles und kehrst zum
-Live-Verlauf zurück.
+blätterst du weiter zurück, mit **Filter zurücksetzen** löschst du die Filter (ein eingegebener
+Suchbegriff bleibt im Suchfeld, bis du ihn löschst) und kehrst zum Live-Verlauf zurück.
 
 Das Suchfeld wirkt zusammen mit den Filtern — so zeigst du etwa jede **geblockte**
 Abfrage nach *„doubleclick“* über einen bestimmten Nachmittag.
 
+## Eine Zeile öffnen
+
+Klicke eine Zeile an, um sie aufzuklappen. Das Detail zeigt den Datensatz (Domain,
+Client, Typ, Antwortcode, Quelle, Antworten, aufgelöste Adressen, Dauer und die volle
+Zeit) und den [Entscheidungs-Trace](decision-trace.de.md). Bei einem geblockten Eintrag
+nennt es zusätzlich die **Liste** und die **Regel**, die den Namen heute trifft. Admins
+und Editoren bekommen direkt dort eine Ein-Klick-Korrektur: **Auf Freigabeliste setzen**
+für einen geblockten Namen, **Zur Blockliste hinzufügen** für einen, der durchkam. Sie
+wirkt auf genau den Namen dieser Zeile. Auf einem Follower im Cluster fehlt der Knopf,
+weil Änderungen auf der Hauptnode gemacht werden.
+
 ## An- oder ausschalten
 
-Das Protokoll hängt davon ab, dass **Anfrage-Protokoll** unter
+Das Protokoll hängt davon ab, dass **Anfrageprotokoll** unter
 [Einstellungen](settings.de.md) aktiv ist. Das ist ein echter Schalter an der
 Aufzeichnung selbst: Schaltest du ihn aus, schreibt diese Node keine neuen Zeilen mehr
 — Live-Ansicht, Explorer und die Dashboard-Statistik bekommen dann keine neuen Einträge
 (das bereits Gespeicherte bleibt, bis die Aufbewahrung es entfernt). Wieder an, und die
 Aufzeichnung läuft ab der nächsten Anfrage weiter — ohne Neustart. Dort stellst du auch
-ein, **wie viele Tage** Verlauf behalten werden; ältere Einträge werden automatisch
-entfernt.
+die **Aufbewahrung** ein: wie viele Tage Verlauf behalten werden (1 bis 365, Standard 7).
+Ältere Einträge werden automatisch entfernt, geprüft einmal pro Stunde.
 
 ## Live-Ansicht vs. ganzer Cluster
 
@@ -106,9 +123,14 @@ tauchen seine Anfragen auf, mit ihrem Node-Abzeichen.
 
 ## Für die technisch Neugierigen
 
-Einträge werden in einen DuckDB-Store auf dem `/data`-Volume geschrieben. Die
-Aufbewahrung wird durchgesetzt, indem Einträge älter als das eingestellte Fenster
-entfernt werden. Ein „Geblockt“-Eintrag hält die Kategorie und die konkrete Liste oder
+Einträge werden in einen DuckDB-Store auf dem `/data`-Volume geschrieben
+(`queries.duckdb`, oder der in `JUSTDNS_DB_PATH` gesetzte Pfad). Die Aufbewahrung wird
+durch einen stündlichen Durchlauf durchgesetzt, der Einträge älter als das eingestellte
+Fenster entfernt, in kleinen Zeitscheiben, damit er den Writer nie aufhält. Ist die
+Protokolldatei beschädigt und lässt sich beim Start nicht öffnen, wird sie als
+`queries.duckdb.corrupt-<ms>` beiseitegelegt (eine Unix-Zeit in Millisekunden, die
+`.wal` daneben) und ein frisches Protokoll gestartet, sodass die Node weiter DNS
+beantwortet; gelöscht wird nichts. Ein „Geblockt“-Eintrag hält die Kategorie und die konkrete Liste oder
 Regel fest, die traf (dieselbe Reihenfolge, die die
 [Richtlinien-Engine](policies.de.md) anwendet: zuerst Erlauben, dann Schadsoftware,
 deine eigene Sperrliste, Ad-hoc-Sperren von Gruppe und Gerät, deine Feeds, dann
@@ -127,10 +149,20 @@ hält, nicht nur den Ring. Das sind zwei wirklich verschiedene Quellen — desha
 ein gesetzter Filter den Live-Verlauf ab: Der Ring kann „jede geblockte AAAA-Abfrage am
 letzten Dienstag“ nicht beantworten, und der Store hängt den allerneuesten Ereignissen
 um bis zu ein paar Sekunden hinterher (der Writer sammelt Zeilen und schreibt sie in
-kurzem Intervall gebündelt weg), ist also die falsche Quelle für einen sofortigen Tail.
+kurzem Intervall gebündelt weg), ist also die falsche Quelle für einen sofortigen Tail. Auch eine reine Textsuche nutzt
+den Store und trifft Name oder Client-Adresse; nur die Live-Ansicht mit Geo-Filter trifft
+zusätzlich Gerätenamen.
 Die gefilterten Lesezugriffe nutzen eine zweite, nur lesende Datenbankverbindung, die
 von der des Writers abgezweigt ist, sodass ein langer Scan den Strom neuer Ereignisse
 nie blockiert.
+
+**Zusammenführen im Cluster.** Jede Node holt von ihren Partnern nur deren **eigene**
+Zeilen (nie Zeilen, die diese selbst von anderen übernommen haben), ab einer Marke je
+Partner und nie weiter zurück als das Aufbewahrungsfenster, bis zu 5.000 Zeilen pro
+Sync-Durchlauf. Übernommene Zeilen werden mit der Knoten-ID des Partners als Ursprung
+gespeichert, und eine bereits vorhandene Zeile wird nicht doppelt geschrieben. Der
+vollständige Entscheidungs-Trace bleibt auf der Node, die geantwortet hat (siehe
+[Entscheidungs-Trace](decision-trace.de.md#im-cluster)).
 
 **Das Server-Abzeichen** löst den Ursprung einer Zeile — die Knoten-ID, mit der der
 Cluster-Abgleich jeden übernommenen Eintrag markiert — zur Anzeigezeit zu einem Hostnamen

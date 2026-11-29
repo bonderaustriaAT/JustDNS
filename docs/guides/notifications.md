@@ -5,12 +5,14 @@
 JustDNS can **reach out to you** when something in your network needs attention, instead
 of waiting for you to notice it in the dashboard. Turn it on, point it at a webhook, and
 JustDNS sends a short message when a cluster node goes down, a new version is ready, a TLS
-certificate is about to expire, or a single device suddenly starts blocking a suspicious
-amount of traffic.
+certificate is about to expire, a single device suddenly starts blocking a suspicious
+amount of traffic, a device contacts a watched country or network, or phishing protection
+fires.
 
 Everything is configured in **Settings → Notifications**. There is no separate account to
 create and no cloud service in the middle: JustDNS posts directly to the webhook you
-choose, from each node.
+choose, from each node. Notifications are an **admin** setting and are off until you
+switch on **Send notifications**.
 
 ## Choosing a channel
 
@@ -20,13 +22,13 @@ JustDNS delivers over a **webhook** — a URL that receives a message by HTTP PO
 - **Generic / ntfy (JSON)** — a plain `{ "title", "message" }` body. This is what
   [ntfy](https://ntfy.sh), [Gotify](https://gotify.net) and most self-hosted receivers
   accept. The simplest option, and a good default.
-- **ntfy (plain text)** — the message as a plain-text body with the title as an
-  `X-Title`/`Title` header, matching ntfy's own publish format.
+- **ntfy (plain text)**: the message as a plain-text body with the title as a `Title`
+  header, matching ntfy's own publish format.
 - **Slack** and **Discord** — their *incoming webhook* format. Create an incoming webhook
   in the channel, paste its URL, and messages land in that channel.
 - **Telegram** — talk to [@BotFather](https://t.me/BotFather) to create a bot, put its
-  **token** in the token field, and the **chat ID** of the person or group to notify in
-  the chat-ID field.
+  **token** in the **Bot token** field, and the **chat ID** of the person or group to
+  notify in the **Chat ID** field (a number, negative for groups).
 
 The URL (or Telegram token) often contains a secret, so the field is **masked** like a
 password. It still stores and sends normally — the masking is only on screen.
@@ -38,28 +40,39 @@ back inline, so you can fix the URL or format before relying on it.
 
 ## What JustDNS tells you about
 
-Four events, each switched on or off on its own:
+Six events, each switched on or off on its own:
 
 - **Node down / back up** — a node in your [high-availability](high-availability.md)
   cluster stops answering its peers. You get one message when it goes down and another when
-  it returns, so a brief blip and a real outage look different.
+  it returns, so a brief blip and a real outage look different. On by default.
 - **Update available** — a new JustDNS version has been published and is ready to install
-  from the [Updates](updates.md) page.
+  from the [Updates](updates.md) page. On by default.
 - **Certificate expiring** — a stored TLS [certificate](certificates.md) is within its
-  **lead time** of expiring (14 days by default). It is the nudge to renew before DoT, DoH
-  or the [block page](block-page.md) start serving an expired certificate.
+  **lead time** of expiring (**Lead time (days)**, 14 by default), or has already expired.
+  It is the nudge to renew before DoT, DoH or the [block page](block-page.md) start serving
+  an expired certificate. On by default.
 - **Device traffic spike** — a single device is blocked an unusual number of times inside
   a short window. A device that suddenly makes hundreds of blocked lookups is a classic
   sign of malware beaconing to domains on your block lists. This one is a **heuristic**, so
-  it is **off by default** and has two knobs: the **threshold** (blocks per device) and the
-  **window** (minutes). Start loose and tighten once you know your network's normal.
+  it is **off by default** and has two knobs: the **threshold** (blocks per device, 100 by
+  default) and the **window** (minutes, 10 by default). Start loose and tighten once you
+  know your network's normal.
+- **Watched country/network contacted**: an answer resolved into a country or network you
+  marked as watched on the [world map](world-map.md), globally or for a device or group.
+  Needs the [GeoIP](geoip.md) database. Off by default; it only marks, it blocks nothing.
+- **Phishing hits**: [phishing protection](phishing.md) warned about or blocked a name.
+  This one is switched on the Phishing protection page (**Webhook alert on hits**), not in
+  Settings, and needs a webhook set up first. Off by default. Its message text is in
+  German.
 
 ## Who sends what, in a cluster
 
 Every node evaluates on its own and sends its **own** alerts, and each message is prefixed
 with the sending node's **instance name** so you can tell them apart. Node-down,
-certificate-expiry and device-spike are things each node knows about its own world, so each
-node reports its own. "Update available" is identical on every node, so to avoid getting it
+certificate-expiry, device-spike and phishing are things each node knows about its own
+world, so each node reports its own. The watched-network check reads the stored log, which
+in a cluster also holds the rows synced from the other nodes, so the same contact can be
+reported by more than one node. "Update available" is identical on every node, so to avoid getting it
 once per node, **only one node sends it** — the others stay quiet.
 
 ---
@@ -71,10 +84,11 @@ cluster uses for peer sync. Each format shapes the request differently: Generic 
 and Discord send a small JSON body (`{title, message}`, `{text}` and `{content}`
 respectively); ntfy sends the body as plain text with a `Title` header; Telegram posts to
 `https://api.telegram.org/bot<token>/sendMessage` with the chat ID and text. There is no
-queue and no retry — a failed send is logged and the next evaluation tries again.
+queue and no retry: a failed send is logged and that alert is not sent again. Requests time
+out after 10 seconds and redirects are not followed.
 
 **The evaluator** is a background thread, in the same family as the update check, the HA
-sync and the retention prune. It wakes about once a minute, and if notifications are on it
+sync and the retention prune. It wakes once a minute (a phishing hit wakes it at once), and if notifications are on it
 compares the current world against a small in-memory record of what it last alerted about,
 so it fires on **transitions**, not on every tick:
 
@@ -84,12 +98,17 @@ so it fires on **transitions**, not on every tick:
 - *Update* fires once per new version string, from the same update snapshot the Updates
   page reads.
 - *Certificate expiry* is computed from each stored certificate's not-after time against
-  the configured lead time; it alerts once per certificate per day while it stays inside
-  the window, not every minute.
+  the configured lead time; it alerts once per certificate, and again only after the
+  certificate was renewed (a new not-after time) or the node restarted.
 - *Device spike* runs a `GROUP BY client` count over the blocked rows in the window, node-
-  local only (it reads this node's own rows, not the cluster-wide union), and alerts a
-  device over the threshold with a per-device cooldown so one noisy device does not spam
-  you.
+  local only (it reads this node's own rows, not the cluster-wide union), looks at the 20
+  busiest devices, and alerts a device over the threshold at most once per window so one
+  noisy device does not spam you.
+- *Watched network* scans the last five minutes of the log and alerts once per device and
+  network per hour.
+- *Phishing* scans this node's own rows of the last five minutes and alerts once per
+  device, site (registrable domain), kind and mode per hour, so an open page that resolves
+  many sub-hosts raises a single message.
 
 **The "only one node sends the update alert" rule** is a simple deduplication: the node
 with the lowest reachable node id in the HA roster is the one that sends cluster-identical
@@ -98,10 +117,11 @@ from the roster it already has, so exactly one sends and the rest skip it.
 
 **The configuration** rides in the main [settings](settings.md), so in a cluster it syncs
 like any other setting — every node agrees on the channel, the format and which events are
-on. The webhook URL and Telegram token are stored in `config.json` on the `/data` volume in
-clear, like the rest of the configuration; there is no separate secret store in this
-version. The webhook URL is a write-only secret: `GET /api/settings` returns it only to an
-**administrator**, lower roles get it blanked, and a **downloaded** backup omits it (re-enter
-it once after a restore; the node-local pre-update backup on `/data` keeps it). Link-local /
+on. The webhook URL and Telegram token are stored in `config.json` on the `/data` volume, which
+is [encrypted at rest](secrets-at-rest.md) like the rest of the configuration. The webhook
+URL is a write-only secret: `GET /api/settings` returns it only to an **administrator**,
+lower roles get it blanked, and a **downloaded** backup omits it. Restoring such a backup
+keeps the webhook already set on the node; on a fresh node, enter it once after the
+restore. Link-local /
 cloud-metadata targets (such as `169.254.169.254`) are also refused as a destination, while a
 self-hosted ntfy/Gotify on your own LAN stays allowed.

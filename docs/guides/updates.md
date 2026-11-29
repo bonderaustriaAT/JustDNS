@@ -5,21 +5,33 @@
 JustDNS checks for new releases on its own and, when one exists, shows it on the
 **System & diagnostics** page with the changelog and an **Update now** button.
 One click takes a backup, pulls the new version and restarts the container — no
-SSH, no `docker` commands.
+SSH, no `docker` commands. If the new version does not come up healthy, the updater
+rolls back to the previous one by itself.
 
 ## Seeing that an update is available
 
-Every instance quietly checks GitHub for the latest release tag (no account or
-token needed — it only reads public tags). When a newer version exists:
+Every instance quietly checks GitHub for the latest release tag every thirty minutes
+(no account or token needed, it only reads public tags), and opening the System &
+diagnostics page triggers a fresh check too. When a newer version exists:
 
 - A **green banner** appears at the top of the dashboard for admins, with a link
   to the update.
 - The **System & diagnostics** page shows an **Update** card with the new version,
   what's new (straight from the changelog), and the **Update now** button.
 
-You can force a fresh check any time with **Check again** on that card. Update
-checks can be turned off entirely in the settings (for an air-gapped install) —
-nothing is ever downloaded or installed without your click.
+You can force a fresh check any time with **Check again** on that card. Nothing is
+ever downloaded or installed without your click. For an air-gapped install the
+background check can be switched off with the `updateChecks` setting (set it to
+`false` through the settings API); the dashboard has no switch for it.
+
+### Update channel
+
+The card also lets you pick the **Update channel** of this node: **Stable** (vetted
+releases only, the default for every node) or **Beta** (pre-release builds such as
+`v1.2.0-rc1`, for testing). The choice is per node and is kept on the data volume
+(`/data/update/channel`); `JUSTDNS_UPDATE_CHANNEL` sets the default when nothing is
+stored yet. A beta update needs an updater sidecar recent enough to accept
+pre-release versions; the card says so when the sidecar is too old.
 
 ## Running a one-click update
 
@@ -29,10 +41,11 @@ Press **Update now**. A dialog opens that:
    backup is encrypted with it, so it is never readable in the clear. Keep the
    password: there is no recovery, and without it the backup cannot be restored.
 2. **Pre-fills a backup path** on the data volume (e.g.
-   `/data/backups/justdns-backup-…`). It must stay under `/data` so the backup
-   survives the container being recreated — that is the whole point. The server
-   writes this backup **on its own, before anything else happens** — the update
-   never depends on a download.
+   `/data/backups/justdns-backup-…`). It must be a new file name directly under
+   `/data/backups`, so the backup survives the container being recreated (that is the
+   whole point); an existing file is never overwritten. The server writes this
+   backup **on its own, before anything else happens**, so the update never depends
+   on a download.
 3. Optionally offers **Download restore file**, so you also keep a copy of
    your configuration on your own computer. The step is voluntary — feel free to
    skip it on your phone, where a downloaded file is of no use to anyone.
@@ -40,14 +53,34 @@ Press **Update now**. A dialog opens that:
 Press **Start update**. JustDNS writes the encrypted safety backup, then the updater
 pulls the new image and recreates the container. The card shows the progress
 (*downloading → recreating → waiting for restart*); the dashboard briefly
-reconnects while the new version comes up, then reports success.
+reconnects while the new version comes up, then reports success and reloads into the
+new version.
+
+**If the new version does not come up healthy**, the updater puts the previous version
+back and recreates the container with it. The card then reports the update as failed,
+with a message naming the version it rolled back to. Nothing is lost: the data volume
+and the safety backup stay as they were.
+
+In a [high-availability](high-availability.md) cluster with a main node, updates are
+managed from the main node: a follower's card says so, and the main node can update
+single nodes or the whole cluster in a safe order.
 
 ### After the update
 
-Nothing to do. The host always keeps exactly two images — the version you just
-installed and the one before it — so a manual rollback is always one step away
-while older images are cleared automatically. The updater prunes them right after
-a successful update; there is no button to press.
+Nothing to do. After a successful update the host keeps exactly two images, the
+version you just installed and the one before it, so a manual rollback is always one
+step away while older images are cleared automatically. The updater prunes them right
+after the update; there is no button to press.
+
+### Rolling back by hand
+
+Each release stamps the data volume with its data format (`/data/.justdns-format`). A
+release refuses to start on data written in a newer format than it understands, and
+says so in its log, instead of damaging it: update again, or restore the pre-update
+backup. Going back further than the release before the current one is not always
+possible: releases below v0.48.1 cannot read the HA state file (`ha.json`), and
+releases below v0.47 cannot read IP feeds. In a cluster, update the followers before
+the main node.
 
 ## Installs without the updater (manual fallback)
 
@@ -87,27 +120,42 @@ or delete its own image anyway. So the web process only ever *reads* GitHub and
 *writes* a small request file onto the shared data volume
 (`/data/update/request.json`). The isolated updater sidecar watches that file,
 runs the pull/recreate and then prunes old images, and writes progress back to
-`/data/update/status.json`. A heartbeat file tells the UI the sidecar is alive, so
-it can offer one-click vs. the guided command.
+`/data/update/status.json` (phases `pulling`, `recreating`, `done`, `failed` and
+`rolled_back`). A heartbeat file (`/data/update/updater.json`) tells the UI the
+sidecar is alive and which features it supports, so it can offer one-click vs. the
+guided command.
 
-**Old images are pruned automatically.** After a successful recreate the sidecar
+**The new version has to prove it is healthy.** After `docker compose up -d` the
+sidecar polls the recreated container for up to 120 seconds
+(`JUSTDNS_UPDATE_HEALTH_TIMEOUT`). The image's Docker healthcheck probes
+`/api/health`, which answers 503 while a critical background task has stalled, so a
+version that starts but does not work counts as unhealthy. A container that turns
+unhealthy, exits or never gets healthy in time is replaced by the previous version:
+the sidecar restores the old `JUSTDNS_TAG` in `.env`, recreates the service and
+reports `rolled_back`. A container without a healthcheck counts as healthy once it has
+been running for 15 seconds. The image pull itself is bounded too
+(`JUSTDNS_UPDATE_PULL_TIMEOUT`, 600 seconds by default).
+
+**Old images are pruned automatically.** After a successful update the sidecar
 keeps exactly the new image and its immediate predecessor and removes anything
 older, so the host never accumulates stale images yet a one-step rollback is always
 available. There is nothing for the admin to decide or click.
 
 **Only a version crosses the boundary.** The request carries just a release
-version string (validated as `vX.Y.Z`). The sidecar builds the image name from its
-own fixed `JUSTDNS_IMAGE` environment variable, so even a compromised web process
-cannot make it pull or delete an arbitrary image. The recreate is a plain
-`docker compose up -d justdns` with the new tag pinned in `.env`; the updater keeps
-running throughout, which is how it can report that the update finished.
+version string (validated as `vX.Y.Z`, or `vX.Y.Z-rcN` for the beta channel). The
+sidecar builds the image name from its own fixed `JUSTDNS_IMAGE` environment variable,
+so even a compromised web process cannot make it pull or delete an arbitrary image.
+The recreate is a plain `docker compose up -d justdns` with the new tag pinned in
+`.env`; the updater keeps running throughout, which is how it can report that the
+update finished or was rolled back.
 
-**Source and changelog.** The latest release is the highest `vX.Y.Z` tag from the
-GitHub tags API (pre-release and non-version tags are ignored); the changelog shown
-is the matching section of `CHANGELOG.md` at that tag. Both are public, so this
+**Source and changelog.** The latest release is the highest version tag from the
+GitHub tags API that belongs to this node's channel (Stable ignores `-rcN`
+pre-releases, Beta includes them; non-version tags are always ignored); the changelog
+shown is the matching section of `CHANGELOG.md` at that tag. Both are public, so this
 works out of the box with no token. Override the repository with
 `JUSTDNS_UPDATE_REPO` for a fork.
 
 **All of it is admin-only and audited.** The `/api/update*` endpoints require the
-Admin role; starting an update is recorded in the [audit log](audit.md). Pruning
+Admin role; starting an update is recorded in the [audit log](users-roles-mfa.md#the-audit-log-administrators). Pruning
 old images is the sidecar's own housekeeping and needs no endpoint.

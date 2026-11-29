@@ -12,7 +12,10 @@ domains that service relies on.
 
 Open the **Blocked services** page (under *Rules*, admin only). You get a card for
 every service in the catalogue, grouped into categories — social networks, video,
-messengers, gaming, music. Filter by category or search by name.
+messengers, gaming, music. Filter by category or search by name. The catalogue
+currently covers Facebook, Instagram, TikTok, X (Twitter), Snapchat, Reddit,
+Pinterest, YouTube, Netflix, Twitch, Disney+, WhatsApp, Telegram, Discord, Steam,
+Epic Games and Spotify.
 
 Flip a switch and that service is blocked for the **whole network** by default,
 straight away. Flip it back and it is allowed again. The counter at the top tells you
@@ -74,7 +77,9 @@ knows a service from a list, so per-client resolution, live rebuild, "allow wins
 scheduling all come for free.
 
 **Resolution order.** At rebuild time each active service becomes a block source
-labelled with the service's name and slotted in with the feeds. The engine still checks
+labelled with the service's name and slotted in right after your enabled feeds and
+before the built-in ads & trackers set (the full order is in
+[policies](policies.md#for-the-technically-curious)). The engine still checks
 the allow set first (an allow short-circuits), then the block sources; the first match
 is the reason the [query log](query-log.md) records.
 

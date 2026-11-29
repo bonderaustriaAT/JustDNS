@@ -2,7 +2,7 @@
 
 <h1 align="center">JustDNS</h1>
 
-**Das DNS deines ganzen Netzwerks — gefiltert, verschlüsselt und selbst gehostet.**
+**Sieh, welche Firmen deine Geräte kontaktieren, und blocke sie. Selbst gehostetes DNS, ohne Cloud.**
 
 <p align="center">
   <a href="https://demo.justdns.justfuture.at"><img src="https://img.shields.io/badge/Live_Demo-demo.justdns.justfuture.at-2ea043?style=for-the-badge" alt="Live-Demo von JustDNS"></a>
@@ -17,15 +17,17 @@
 
 *Auf Englisch lesen: [README.md](README.md).*
 
-JustDNS ist ein filternder DNS-Forwarder, den du selbst betreibst. Richte deinen
-Router oder deine Geräte darauf aus, und jede Namensauflösung läuft durch eine
-Stelle: Werbung, Tracker und Schad-Domains werden blockiert, den Rest
-beantworten deine gewählten Resolver über eine verschlüsselte Verbindung, und ein
-aufgeräumtes Web-Dashboard zeigt dir genau, was in deinem Netz passiert — ohne
-fremde Konten, ohne Cloud, und ohne dass Daten deine Maschine verlassen.
+JustDNS ist ein filternder DNS-Resolver, den du selbst betreibst. Richte deinen
+Router darauf aus, und jede Namensauflösung aller Geräte läuft durch eine Stelle. Was
+es abhebt: Es listet nicht nur die geblockten Domains auf, sondern ordnet sie in
+Klartext den **Firmen hinter den Namen** zu (dieser Fernseher hat heute 240-mal Google
+kontaktiert) und zeigt auf einer Offline-Weltkarte, wohin Antworten auflösen.
+Werbung, Tracker und Schadsoftware werden blockiert, den Rest beantworten deine
+gewählten Resolver über eine verschlüsselte Verbindung, und nichts verlässt deine
+Maschine: keine Konten, keine Cloud.
 
-> Status: aktiv in Entwicklung, vor 1.0. Es läuft und ist schon nützlich;
-> Einstellungen und Details können sich zwischen Versionen noch ändern.
+> Status: aktiv in Entwicklung. Einstellungen und Details können sich zwischen
+> Versionen noch ändern; der [Änderungsverlauf](CHANGELOG.de.md) listet jede Änderung.
 
 <p align="center">
   <img src="docs/assets/dashboard.gif" alt="Das JustDNS-Dashboard: hochtickende Live-Zähler, ein Anfrageraten-Diagramm und 24-Stunden-Statistik" width="820">
@@ -102,7 +104,7 @@ fremde Konten, ohne Cloud, und ohne dass Daten deine Maschine verlassen.
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="Der Einstellungsabschnitt Benachrichtigungen"><br>
-      <sub><b>Benachrichtigungen</b> — Webhook-Alerts bei Node-Ausfall, Update, ablaufendem Zertifikat oder Geräte-Spike.</sub>
+      <sub><b>Benachrichtigungen</b>: Webhook-Alerts bei Node-Ausfall, Update, ablaufendem Zertifikat, Geräte-Spike oder einem beobachteten Land oder Netz.</sub>
     </td>
   </tr>
 </table>
@@ -114,7 +116,7 @@ Unterschiede — ehrlich, Gleichstand inklusive:
 
 | | **JustDNS** | Pi-hole | AdGuard Home |
 |---|---|---|---|
-| Kern | Rust, ein Binary | C + PHP/Web | Go |
+| Kern | Rust, ein Binary | C (FTL) | Go |
 | Firmen-Privacy-Dashboard | ✅ mit Weltkarte | — | — |
 | Natives Mehrknoten-HA | ✅ Mesh, bis zu 4 gleichberechtigt | ⚠️ über Dritte (gravity-sync, keepalived) | — |
 | Rollendes Update ohne DNS-Ausfall | ✅ | — | — |
@@ -122,7 +124,7 @@ Unterschiede — ehrlich, Gleichstand inklusive:
 | DNSSEC-Validierung | ✅ | ✅ | ✅ |
 | Response-IP-Blocklisten (Antwort-IPs, IPv4 + CIDR) | ✅ | — | — |
 | Richtlinien pro Gerät & Gruppe | ✅ | ⚠️ Client-Gruppen | ✅ Clients |
-| Benutzer, Rollen & TOTP-2FA | ✅ | — ein Passwort | — ein Login |
+| Benutzer, Rollen & TOTP-2FA | ✅ | ⚠️ ein Passwort + TOTP | — ein Login |
 | Geheimnisse verschlüsselt gespeichert | ✅ | — | — |
 | One-Click-Update in der App | ✅ | ⚠️ CLI | ✅ |
 | Deutsche UI + komplettes Handbuch | ✅ | ⚠️ teilweise | ⚠️ teilweise |
@@ -166,13 +168,17 @@ curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy
 docker compose up -d
 ```
 
-Dann **http://<dein-host>:8080** öffnen — der Einrichtungs-Assistent übernimmt ab
+Dann **http://<dein-host>:8080** öffnen, der Einrichtungs-Assistent übernimmt ab
 hier. Richte das DNS eines Geräts (oder deines Routers) auf die IP des Hosts, um
-loszulegen.
+loszulegen. Öffne den Assistenten direkt aus deinem lokalen Netz: Über einen Reverse
+Proxy wird die Ersteinrichtung abgelehnt, außer du setzt `JUSTDNS_TRUST_PROXY_SETUP=true`.
 
-Der Zustand — Protokoll, Konfiguration, Konto, Listen und Caches — liegt im Volume
-`justdns-data` und übersteht Neustarts und Updates. Ab hier ist Updaten ein Klick auf
-der *System*-Seite des Dashboards — siehe [JustDNS aktualisieren](docs/guides/updates.de.md).
+Der Zustand (Protokoll, Konfiguration, Konten, Listen, Geräte, Zeitpläne und Caches)
+liegt im Volume `justdns-data`, der Schlüssel für die Verschlüsselung im eigenen
+Volume `justdns-keys`. Beide überstehen Neustarts und Updates; sichere das
+Schlüssel-Volume getrennt. Ab hier ist Updaten ein Klick auf der *System*-Seite des
+Dashboards: Der Updater prüft, dass die neue Version gesund startet, und rollt sonst
+auf die vorige zurück. Siehe [JustDNS aktualisieren](docs/guides/updates.de.md).
 
 > **Einzelner Container (ohne In-App-Updates).** Wenn du nur den Resolver willst und
 > selbst aktualisierst, kannst du nur das eine Image starten — dann ist das
@@ -219,7 +225,12 @@ wird beim Start über Umgebungsvariablen gesetzt:
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Adresse/Port für Weboberfläche und API |
 | `JUSTDNS_IPV6` | `false` | AAAA-Anfragen (IPv6) beantworten |
 | `JUSTDNS_CACHE_CAPACITY` | `10000` | Maximale Anzahl zwischengespeicherter Antworten |
-| `JUSTDNS_UPSTREAMS` | *(EU-Standard)* | Kommagetrennte Klartext-Resolver (`ip` oder `ip:port`) statt der mitgelieferten — praktisch, um auf einen lokalen Resolver zu zeigen |
+| `JUSTDNS_UPSTREAMS` | *(EU-Standard)* | Kommagetrennte Klartext-Resolver (`ip` oder `ip:port`) statt der mitgelieferten, praktisch, um auf einen lokalen Resolver zu zeigen |
+| `JUSTDNS_DNSSEC` | `false` | DNSSEC der Upstream-Antworten validieren (die Compose-Datei setzt `true`) |
+| `JUSTDNS_TRUST_PROXY_SETUP` | `false` | Ersteinrichtung über einen Reverse Proxy erlauben |
+
+Alle unterstützten Variablen samt Standardwert stehen in
+[JustDNS in Docker betreiben](docs/docker.md#configuration) (Englisch).
 
 Der DNS-Server bindet eine einzelne Adresse. Der Standard `0.0.0.0:53` ist die
 IPv4-Wildcard, lauscht also bereits auf allen IPv4-Interfaces gleichzeitig und
@@ -228,9 +239,12 @@ setze `JUSTDNS_LISTEN` auf dessen IPv4-Adresse, etwa `192.168.1.5:53`. Es wird
 eine Bind-Adresse unterstützt, also entweder die Wildcard (alle Interfaces) oder
 eine bestimmte Adresse.
 
-Der dauerhafte Zustand liegt im Image standardmäßig unter `/data` (Datenbank,
-`config.json`, Konto und Listen). Einmal gesetzt, ist die Konfigurationsdatei die
-maßgebliche Quelle — die Umgebung befüllt nur den ersten Start.
+Der dauerhafte Zustand liegt im Image unter `/data` (`JUSTDNS_DATA_DIR`): Datenbank,
+`config.json`, Konten, Listen, Geräte, Zeitpläne, Audit-Log, Berichte, Zertifikate und
+HA-Zustand, dazu eine Datenformat-Markierung (`.justdns-format`). Der Hauptschlüssel
+liegt unter `/keys`. Einmal gesetzt, ist die Konfigurationsdatei die maßgebliche
+Quelle: Die Umgebung befüllt nur den ersten Start, und beim Speichern einer
+Einstellung ändern sich nur die mitgeschickten Felder.
 
 ## Aus dem Quellcode bauen
 
@@ -249,9 +263,12 @@ Oder nutze einfach das `Dockerfile`, das beide Schritte für dich erledigt.
 ## Wie es funktioniert
 
 Jede Anfrage läuft durch eine einzige Pipeline: Zuerst gewinnt ein lokaler
-**Rewrite**, dann die **Block**-Prüfung (ein gesperrter Name wird vor jeder
-Auflösung abgelehnt), dann der **Cache** und schließlich die **Upstream**-Resolver
-über die gewählte Übertragungsart. Jede behandelte Anfrage wird in einem lokalen
+**Rewrite**, dann die **Block**-Prüfung (ein Name, den die Richtlinie oder der
+Phishing-Schutz sperrt, wird vor jeder Auflösung abgelehnt), dann **Safe Search**, der
+**Cache** und schließlich die **Upstream**-Resolver über die gewählte
+Übertragungsart. Aufgelöste Antworten werden noch einmal geprüft: Ein CNAME auf einen
+geblockten Tracker und eine Antwort-Adresse auf einer Response-IP-Liste werden
+ebenfalls geblockt. Jede behandelte Anfrage wird in einem lokalen
 DuckDB-Protokoll festgehalten, das das Dashboard speist — und die Maschine nie
 verlässt.
 

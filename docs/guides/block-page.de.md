@@ -11,9 +11,9 @@ ersetzt dieses stille Scheitern durch eine echte Webseite, die dem Nutzer sagt:
 Du findest sie unter **Einstellungen → Block-Seite** (nur Admin). Sie ist
 standardmäßig **aus**.
 
-## Zwei Modi
+## Drei Modi
 
-Wenn du die Sperrseite einschaltest, wählst du einen **Modus**:
+Wenn du die Sperrseite einschaltest, wählst du einen von drei **Modi**:
 
 - **Hinter eigenem Reverse-Proxy (empfohlen).** Hast du ohnehin schon einen
   Reverse-Proxy (NGINX Proxy Manager, Traefik …), lass ihn **nur das Zertifikat**
@@ -24,7 +24,7 @@ Wenn du die Sperrseite einschaltest, wählst du einen **Modus**:
   [Hinter einem Reverse-Proxy](#hinter-einem-reverse-proxy).
 - **Auf eigener Domain hosten.** Kein eigener Proxy? Dann liefert JustDNS die Seite
   selbst unter *deinem eigenen* Hostnamen — z. B. `https://block.justfuture.at` —
-  mit einem Zertifikat, das du in den [Zertifikatsspeicher](certificates.md) lädst
+  mit einem Zertifikat, das du in den [Zertifikatsspeicher](certificates.de.md) lädst
   und **für diesen Namen gültig** ist. Eine geblockte Domain wird dorthin
   weitergeleitet, der Besucher landet auf einer sauberen HTTPS-Seite **ohne
   Warnung**, die sogar anzeigen kann, welche Domain gesperrt wurde.
@@ -33,20 +33,25 @@ Wenn du die Sperrseite einschaltest, wählst du einen **Modus**:
   HTTPS zeigt der Browser zuerst eine Zertifikatswarnung (siehe unten) — das lässt
   sich nicht vermeiden, wenn die Seite *als* fremde Domain antwortet.
 
-So oder so ändert sich am Blocken sonst nichts: welche Namen geblockt werden, deine
-Regeln pro Gerät und Gruppe und die Protokolle funktionieren genau wie zuvor. Nur
-die *Antwort* auf einen geblockten Namen ändert sich — von einer toten IP zu einer,
-die die Seite ausliefert (oder dorthin weiterleitet).
+In jedem Modus ändert sich am Blocken sonst nichts: welche Namen geblockt werden,
+deine Regeln pro Gerät und Gruppe und die Protokolle funktionieren genau wie zuvor.
+Nur die *Antwort* auf einen geblockten Namen ändert sich, von einer toten IP zu
+einer, die die Seite ausliefert (oder dorthin weiterleitet). Solange die Sperrseite
+an ist, ersetzt sie die Wahl Null-IP / NXDOMAIN unter *Antwort auf geblockte Domains*.
 
-## Die Server-IP (beide Modi)
+Die Seite trägt außerdem einen Knopf **Seite freigeben lassen**, über den ein Besucher
+dir eine [Freigabe-Anfrage](access-requests.de.md) schicken kann.
 
-Beide Modi brauchen **eines**: die **Server-IPv4** — die Adresse, unter der diese
+## Die Server-IP (alle Modi)
+
+Jeder Modus braucht **eines**: die **Server-IPv4**: die Adresse, unter der diese
 JustDNS-Box im LAN erreichbar ist (z. B. `192.168.20.2`). Geblockte `A`-Anfragen
 werden damit beantwortet, sodass der Browser sich mit JustDNS verbindet statt mit
 einer toten Adresse. **Lässt du sie leer, wird nichts ausgeliefert** — geblockte
-`A`-Anfragen fallen auf die Null-IP zurück und du bekommst wieder „Verbindung
-abgelehnt". Setze bei Bedarf auch die **Server-IPv6**; sonst liefern `AAAA`-Blocks
-weiter die Null-IP (`::`).
+`A`-Anfragen bekommen eine leere Antwort (keine Adresse), der Browser hat also nichts,
+womit er sich verbinden kann. Setze bei Bedarf auch die **Server-IPv6**; sonst
+bekommen geblockte `AAAA`-Anfragen ebenfalls eine leere Antwort und der Browser nutzt
+die IPv4-Seite.
 
 ## Hosted-Modus, Schritt für Schritt
 
@@ -57,10 +62,10 @@ Angenommen, deine Domain ist `justfuture.at` und die Seite soll unter
    wählen.
 2. **Adresse der Sperrseite** → `https://justdns.justfuture.at/blockpage`.
 3. **Server-IPv4** → die LAN-IP dieser Box, z. B. `192.168.20.2`.
-4. **Einen [DNS-Rewrite](rewrites.md) anlegen**: `justdns.justfuture.at →
+4. **Einen [DNS-Rewrite](rewrites.de.md) anlegen**: `justdns.justfuture.at →
    192.168.20.2`, damit dieser Hostname auf diese Box auflöst.
 5. **Ein für `justdns.justfuture.at` gültiges Zertifikat** in den
-   [Zertifikatsspeicher](certificates.md) hochladen (dein Let's-Encrypt- oder
+   [Zertifikatsspeicher](certificates.de.md) hochladen (dein Let's-Encrypt- oder
    Wildcard-Zertifikat) und **als HTTPS-Zertifikat auswählen**.
 6. Ports **80** und **443** veröffentlichen (siehe [Ports](#ports)).
 
@@ -155,7 +160,7 @@ weiterreicht:
   Header, auf den JustDNS angewiesen ist.)
 
 Zuletzt muss der **Landing-Hostname** (`block.justfuture.at`) **auf den Proxy**
-auflösen (öffentlicher DNS-Eintrag oder ein [JustDNS-Rewrite](rewrites.md) auf die
+auflösen (öffentlicher DNS-Eintrag oder ein [JustDNS-Rewrite](rewrites.de.md) auf die
 Proxy-IP), damit der Proxy TLS terminieren kann — die eigentliche Seite liefert
 dahinter die Node. Ab dann wird jeder geblockte Aufruf zu
 `https://block.justfuture.at/?d=…` geleitet, der Proxy liefert sauberes HTTPS, und die
@@ -192,9 +197,9 @@ geht das nicht, und das tut JustDNS **nicht**.
 
 In der Praxis:
 
-- Über reines **HTTP** sind beide Modi sauber — die Seite erscheint bzw. die
+- Über reines **HTTP** ist jeder Modus sauber, die Seite erscheint bzw. die
   Weiterleitung greift, ohne Warnung.
-- Über **HTTPS zur geblockten Domain** erscheint die Warnung in *beiden* Modi zuerst.
+- Über **HTTPS zur geblockten Domain** erscheint die Warnung in *jedem* Modus zuerst.
 - **Der Gewinn ist die *Landing*-Seite:** nach der Weiterleitung ist der Besucher auf
   deinem eigenen Hostnamen mit gültigem Zertifikat — diese Seite ist sauber. Im
   Reverse-Proxy-Modus liefert das der Proxy, im Hosted-Modus das von JustDNS gewählte
@@ -256,8 +261,9 @@ Fast immer ist es eine dieser beiden Ursachen:
 **Die DNS-Seite.** Ist die Sperrseite an, beantwortet der Block-Zweig der Pipeline
 ein geblocktes `A` mit der konfigurierten IPv4 und ein geblocktes `AAAA` mit der
 konfigurierten IPv6 statt mit der Null-IP. Eine Adressfamilie ohne konfigurierte IP
-fällt auf das bisherige Verhalten zurück (Null-IP / NXDOMAIN), sodass ein
-IPv4-only-Setup bei `AAAA` weiter korrekt arbeitet. Das Ziel liegt in einem geteilten
+und jeder andere Record-Typ bekommen eine leere Antwort (NOERROR ohne Records), sodass
+ein IPv4-only-Setup bei `AAAA` weiter korrekt arbeitet: der Browser weicht auf die
+IPv4-Seite aus. Das Ziel liegt in einem geteilten
 Slot, den die Einstellungen live aktualisieren — das Umschalten braucht keinen
 Neustart.
 
@@ -290,7 +296,7 @@ zeigen und den Proxy umgehen; ein `https://`-Aufruf einer geblockten Domain trif
 also `:443` dieser Node. Der Proxy terminiert TLS nur für den Landing-Host.
 
 Ein Supervisor startet und stoppt die Listener bei Settings-Änderung, und die
-HTTPS-Konfiguration wird aus dem [Zertifikatsspeicher](certificates.md) neu gebaut,
+HTTPS-Konfiguration wird aus dem [Zertifikatsspeicher](certificates.de.md) neu gebaut,
 sobald du ein anderes Zertifikat wählst oder das aktuelle erneuerst — ein atomarer
 `ArcSwap`-Tausch, kein Rebind.
 
@@ -301,9 +307,9 @@ der Seite unter deinem eigenen Namen (wo das Zertifikat *passt*) der saubere Weg
 
 **Hochverfügbarkeit.** Der An/Aus-Schalter, Modus (inkl. Reverse-Proxy-Schalter),
 Überschrift, Text, Landing-URL **und die gewählte Zertifikats-id** werden im
-[Cluster](high-availability.md) **geteilt** — der
+[Cluster](high-availability.de.md) **geteilt**: der
 Zertifikatsspeicher selbst wird synchronisiert (siehe
-[Zertifikate](certificates.md#hochverfügbarkeit)), sodass die id auf jedem Knoten
+[Zertifikate](certificates.de.md#für-die-technisch-neugierigen)), sodass die id auf jedem Knoten
 dasselbe Zertifikat benennt. Nur die **Server-IPs** bleiben **knotenlokal**: jeder
 Knoten lenkt geblockte Namen auf sich selbst, eine Synchronisierung trägt sie also
 nie zwischen Knoten (pro Knoten einstellbar bleibt es). Mit geteilter Landing-URL

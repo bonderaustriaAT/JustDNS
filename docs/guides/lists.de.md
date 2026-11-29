@@ -10,6 +10,10 @@ Ausnahmen bei einem Gerät oder einer Gruppe siehe [Richtlinien](policies.de.md)
 
 ## Die drei Dinge auf dieser Seite
 
+In der Seitenleiste klappt **Block/Allow** in zwei Unterseiten auf: **Eigene Listen
+per URL** enthält *Immer erlauben*, *Immer blockieren* und deine Feeds per URL;
+**Fertige Listen** enthält den Katalog.
+
 ### 1. Immer erlauben
 
 Domains auf dieser Liste werden **nie** geblockt — auch dann nicht, wenn eine aktive
@@ -20,10 +24,14 @@ Seite, die du willst, die eine Liste aber fälschlich erwischt.
 - Ein Eintrag gilt automatisch für alle Subdomains: `example.com` erlaubt auch
   `www.example.com`. Um nur einen Host zu erlauben, trag genau diesen Host ein
   (`login.example.com`).
+- Ein Name braucht mindestens einen Punkt; ein bloßer Name wie `nas` wird abgelehnt.
+  Ein Name mit Umlauten (`bücher.example`) wird in seiner ASCII-Form gespeichert
+  (Punycode, `xn--bcher-kva.example`), in der auch die Anfragen ankommen, und greift
+  deshalb.
 
 **Eine Freigabe gewinnt immer über eine Sperre.** Sie ist die stärkste Regel im System.
 
-### 2. Immer sperren
+### 2. Immer blockieren
 
 Deine eigene manuelle Sperrliste — Domains, die weg sollen, egal welches Abo. Es gilt
 dieselbe Subdomain-Regel (`tracker.example` sperrt auch `ads.tracker.example`).
@@ -33,27 +41,42 @@ dieselbe Subdomain-Regel (`tracker.example` sperrt auch `ads.tracker.example`).
 Ein **Abo** ist eine externe Sperrliste (ein „Feed“), die JustDNS herunterlädt und
 aktuell hält — zum Beispiel die kuratierten
 [Hagezi](https://github.com/hagezi/dns-blocklists)-Listen. Der **Katalog** bietet eine
-Reihe fertiger Feeds; schalte einen an und JustDNS holt ihn.
+Reihe fertiger Feeds (Hagezi, OISD, StevenBlack, Frogeye, URLhaus, Phishing Army und
+unsere eigenen Listen); schalte einen an und JustDNS holt ihn sofort. Keiner ist
+standardmäßig an. Eine Filterleiste grenzt den Katalog nach Kategorie ein: *Werbung*,
+*Sicherheit*, *Threat-IPs*, *Telemetrie*, *Umgehung* und *Freigabe*. Die Listen für neu
+registrierte Domains (NRD) stehen nicht in diesem Katalog; sie werden auf der Seite
+[Phishing-Schutz](phishing.de.md) eingeschaltet.
 
 Jeder Katalog-Eintrag zeigt ein **Fehlalarm-Risiko** (1 = vernachlässigbar … 5 = hoch),
 damit du vor dem Einschalten einschätzen kannst, wie aggressiv er ist. Einige Einträge
-tragen zusätzlich ein **„Empfohlen"**-Badge — das sind die sinnvollen Standardwahlen,
-wenn du nicht jeden Eintrag einzeln abwägen willst (aktuell *Hagezi Normal* fürs Blocken
-von Werbung/Trackern, *Hagezi Threat Intelligence* für den Sicherheitsschutz und die
-*JustDNS DACH-Ergänzung* für deutschsprachige Reichweitenmessung). Du kannst auch einen
-eigenen Feed per URL hinzufügen.
+tragen zusätzlich ein **„Empfohlen"**-Badge, die sinnvollen Standardwahlen, wenn du
+nicht jeden Eintrag einzeln abwägen willst: aktuell *Hagezi Normal* fürs Blocken von
+Werbung/Trackern, *Hagezi Threat Intelligence* für den Sicherheitsschutz, *JustDNS
+DACH* für deutschsprachige Reichweitenmessung und *JustDNS Threat-IPs* (siehe
+[Response-IP-Listen](#response-ip-listen-nach-antwort-adresse-sperren)).
+
+Unter **Eigene Listen per URL** fügst du auch einen eigenen Feed hinzu: einen Namen
+(optional), die URL (`http://` oder `https://`) und den Typ (**Sperrliste**,
+**Freigabe** oder **IP-Sperrliste**), dann **Abonnieren**. JustDNS lädt ihn sofort.
+Ein Feed darf eine schlichte Liste mit einer Domain pro Zeile sein, eine hosts-Datei
+(`0.0.0.0 ads.example.com tracker.example.com`, jeder Name in der Zeile zählt) oder
+Host-Regeln im Adblock-Stil (`||ads.example.com^`). Zeilen, die mit `#` oder `!`
+beginnen, und ein angehängter ` # Kommentar` werden ignoriert.
 
 Klick **Alle Listen aktualisieren**, um jetzt jeden Feed neu zu laden; sonst
-aktualisieren sie sich nach eigenem Zeitplan.
+aktualisieren sie sich alle 12 Stunden. Ein Feed, dessen Download fehlgeschlagen ist,
+wird eigens nach 5, dann 15, dann alle 60 Minuten erneut versucht, bis er wieder
+klappt.
 
-**Erst testen, dann übernehmen.** Jeder Katalog-Eintrag und jedes per URL abonnierte
-Block-Feed trägt einen **Testen**-Knopf, der die Liste gegen dein eigenes
-[Protokoll](query-log.de.md) der letzten 24 Stunden oder Woche misst, ohne etwas
-einzuschalten. Er zeigt, wie viele Anfragen die Liste zusätzlich blocken würde —
-aufgeschlüsselt nach Gerät und nach Domain — und markiert Namen, die du ausdrücklich
+**Erst testen, dann übernehmen.** Jede Sperrliste im Katalog und jedes per URL
+abonnierte Block-Feed trägt einen **Testen**-Knopf, der die Liste gegen dein eigenes
+[Protokoll](query-log.de.md) der letzten 24 Stunden oder 7 Tage misst, ohne etwas
+einzuschalten. Er zeigt, wie viele Anfragen die Liste zusätzlich blocken würde,
+aufgeschlüsselt nach Gerät und nach Domain, und markiert Namen, die du ausdrücklich
 erlaubst und die sie trotzdem erwischen würde, damit du Wirkung und Kollateralschaden
-vor dem Übernehmen siehst. Erlauben-Feeds haben keinen Testen-Knopf, denn eine
-Freigabe blockt nichts.
+vor dem Übernehmen siehst. Erlauben-Feeds und IP-Sperrlisten haben keinen
+Testen-Knopf.
 
 ## Response-IP-Listen (nach Antwort-Adresse sperren)
 
@@ -75,7 +98,9 @@ Schad-Adresse zeigt.
   `threat-ip`, damit du eine Antwort-IP-Sperre von einer Namens-Sperre unterscheidest.
 
 Response-IP-Listen sind **global** (sie gelten für jeden Client) und decken aktuell
-**IPv4**-Antworten ab. Eine Domain auf deiner Immer-erlauben-Liste überschreibt eine
+**IPv4**-Antworten ab. Eine `AAAA`-Antwort wird ebenfalls verworfen, wenn die schon
+zwischengespeicherte `A`-Antwort desselben Namens die Liste trifft, damit die Sperre
+nicht über IPv6 umgangen wird. Eine Domain auf deiner Immer-erlauben-Liste überschreibt eine
 Response-IP-Sperre **nicht**: die Adresse ist die Bedrohung.
 
 Damit eine einzelne gelistete Adresse in einem großen, geteilten CDN keinen großen
@@ -92,11 +117,11 @@ erfasst.
 Zwei Sperrmengen stecken fest in JustDNS und werden über einfache Schalter unter
 [Einstellungen](settings.de.md) gesteuert, nicht hier:
 
-- **Werbung & Tracker**
-- **Schadsoftware & Phishing**
+- **Werbung & Tracker blockieren**
+- **Schadsoftware blockieren** (Phishing-, Malware- und Betrugs-Domains)
 
 Im [Richtlinien](policies.de.md)-Editor verhalten sie sich wie jede andere Liste und
-erscheinen dort als `Werbung & Tracker` und `Schadsoftware`.
+erscheinen dort unter ihren eingebauten Namen `Werbung & Tracker` und `Schadsoftware`.
 
 ## Gut zu wissen
 
@@ -126,5 +151,40 @@ werden kann.
 
 **Feeds auf der Platte.** Abos werden unter dem `/data`-Volume zwischengespeichert,
 sodass der Blocker beim Start sofort und ohne Netzwerk-Runde gefüllt ist; ein
-geplanter Refresh (und der Knopf **Alle aktualisieren**) holt sie neu. Deine
+geplanter Refresh (und der Knopf **Alle Listen aktualisieren**) holt sie neu. Deine
 Listen-Konfiguration übersteht Neustarts und Image-Updates.
+
+**Refresh und Schutzregeln.** Der erste Hintergrund-Refresh läuft 30 Sekunden nach
+dem Start, danach alle 12 Stunden; fehlgeschlagene Feeds bekommen einen eigenen
+Wiederholversuch nach 5, 15 und dann alle 60 Minuten bis zum nächsten vollen Durchlauf.
+Ein Download landet zuerst in einer temporären Datei neben dem Cache und ersetzt ihn
+nur, wenn er diese Prüfungen besteht:
+
+- **Leerer Feed:** ein Download ohne brauchbare Regel (etwa eine Fehlerseite) wird
+  abgelehnt, die letzte gute Kopie bleibt in Gebrauch.
+- **Starker Schwund:** ein Feed, der mehr als 1.000 Regeln hatte und jetzt weniger als
+  ein Zehntel davon liefert, wird ebenso abgelehnt.
+- **Größenlimit:** ein Feed über 64 MiB scheitert mit einem Fehler, statt abgeschnitten
+  zu werden; ein einzelner Download darf höchstens 120 Sekunden dauern.
+- **Unveränderter Feed:** ein identischer Download lässt den Cache unberührt und löst
+  keinen Rebuild aus.
+
+Ein abgelehnter oder fehlgeschlagener Download markiert die Zeile des Feeds mit
+**Aktualisierung fehlgeschlagen**, während die letzte gute Kopie weiterarbeitet.
+
+**Abruf-Schutz (SSRF).** Feed-URLs ruft die Node selbst ab, daher verweigert JustDNS
+Ziele im Link-Local-Bereich (inklusive der Cloud-Metadaten-Adresse `169.254.169.254`
+und IPv6 `fe80::/10`), bekannte Cloud-Metadaten-Endpunkte, die unspezifizierte und
+die Broadcast-Adresse. Ein Hostname wird aufgelöst und jede Adresse geprüft, erneut
+bei den tatsächlich angewählten Adressen. Loopback und private LAN-Adressen bleiben
+erlaubt, damit ein selbst gehosteter Mirror funktioniert. Weiterleitungen werden nicht
+verfolgt: ein Feed, der umleitet, scheitert, und du trägst stattdessen seine
+endgültige URL ein.
+
+**Parsing.** Domain-Feeds akzeptieren bloße Domains, hosts-Zeilen (die Adresse fällt
+weg, jeder folgende Name bleibt, `localhost`, `localhost.localdomain` und
+`broadcasthost` werden übersprungen) und `||domain^`-Regeln. Zeilen mit Pfad, Port,
+Option oder Teil-Wildcard werden übersprungen, damit eine kaputte Zeile nie zu einer
+zu breiten Regel wird. IP-Sperrlisten akzeptieren einzelne IPv4-Adressen und
+IPv4-CIDR-Bereiche (`/0` bis `/32`); Zeilen, die mit `#`, `;` oder `!` beginnen, sind
+Kommentare.

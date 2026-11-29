@@ -8,7 +8,8 @@ who can tamper with your traffic can hand back a forged address for a name. With
 validation on, JustDNS checks those signatures itself and **refuses an answer that
 fails** — so a tampered reply becomes a hard error instead of a wrong address.
 
-The **DNSSEC** page (under *Monitoring*) shows what that checking found.
+The **DNSSEC** page (in the sidebar under *Protection*) shows what that checking
+found.
 
 ## The four verdicts
 
@@ -22,7 +23,9 @@ Every forwarded lookup gets one of four verdicts:
   the answer and returns **SERVFAIL**, so the client never sees the forged data.
   This is the one worth noticing.
 - **Indeterminate** — no verdict could be reached, for example because the chain
-  of trust could not be evaluated.
+  of trust could not be evaluated. The page keeps a card for it, but the current
+  forwarder design (see below) does not assign this verdict, so the counter stays
+  at zero.
 
 ## Reading the page
 
@@ -38,15 +41,16 @@ Every forwarded lookup gets one of four verdicts:
 
 DNSSEC validation is **off by default**. It is switched on in the server
 configuration with the **`JUSTDNS_DNSSEC`** environment variable (set it to `1`,
-`true` or `on`) and takes effect when JustDNS starts. While it is off, no verdicts
-are recorded and the page stays empty.
+`true` or `on`) and takes effect when JustDNS starts; there is no switch for it in
+the dashboard. While it is off, no verdicts are recorded and the page stays empty.
 
 ---
 
 ## For the technically curious
 
 JustDNS is a **forwarder**, not a recursive resolver, so it leans on the validating
-upstream resolver (the configured DNS4EU and Quad9 endpoints both validate) rather
+upstream resolver (the shipped DNS4EU Protective and Quad9 defaults both validate;
+if you pick your own upstreams, choose validating ones) rather
 than re-walking the signature chain itself. Doing the full chain walk over a
 forwarder is unreliable — it cannot always fetch the `NSEC`/`NSEC3` denials that
 *prove* a delegation is unsigned — and an earlier version that tried paid for it by
@@ -70,7 +74,15 @@ NODATA — carry no verdict, because the AD flag is not available to us on that 
 
 The verdict is produced **only while validation is on** — with DNSSEC off the DO
 bit is not set and no verdict is ever reported, so the query log is not flooded and
-the *Bogus → SERVFAIL* enforcement stays inert. The verdict is persisted alongside
+the *Bogus → SERVFAIL* enforcement stays inert. If the setting changes, answers
+cached under the other setting are dropped, so no stale answer survives the switch.
+
+**Signature records only for clients that ask.** With validation on, the upstream
+answers carry `RRSIG` and `NSEC`/`NSEC3` records. JustDNS passes them on only to a
+client that set the DO bit itself (RFC 4035) and echoes its DO bit back; every other
+client gets the plain answer without signature records.
+
+The verdict is persisted alongside
 the rest of the query event in the DuckDB store, and the counter cards are the
 lifetime totals from the in-memory statistics.
 

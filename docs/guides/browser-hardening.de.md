@@ -24,7 +24,15 @@ dich nichts.
   nie verrät, auf welcher Seite du warst (die Adressen oder IDs enthalten kann), wenn du
   irgendwohin klickst.
 - **Abgeriegelte Permissions-Policy.** `Permissions-Policy` schaltet Kamera, Mikrofon,
-  Standort und die Werbe-Themen-API für die Seite ab – das Dashboard braucht nichts davon.
+  Standort und die Werbe-Interessen-APIs (Topics und FLoC) für die Seite ab – das
+  Dashboard braucht nichts davon.
+- **Seitenfremde Schreibzugriffe werden abgewiesen.** Eine Anfrage, die etwas ändert
+  (auch Login und Ersteinrichtung), wird abgelehnt, wenn der Browser sie als von einer
+  fremden Seite kommend kennzeichnet (`Sec-Fetch-Site`, bei älteren Browsern ein
+  `Origin`, der nicht zum Host passt). Skripte und Werkzeuge, die keinen der beiden Header
+  senden, etwa `curl`, sind nicht betroffen.
+- **Kein Caching von API-Antworten.** Jede API-Antwort trägt `Cache-Control: no-store`,
+  weil manche davon Geheimnisse enthalten (MFA-Einrichtung, Admin-Einstellungen, Backups).
 - **Ein Cookie, der an seinem Platz bleibt.** Das Login-Cookie ist `HttpOnly` (kein Skript
   kann es lesen) und `SameSite=Strict` (es wird nicht mitgeschickt, wenn du von einer
   fremden Seite kommst), sodass es sich nicht durch eine besuchte Seite abschöpfen lässt.
