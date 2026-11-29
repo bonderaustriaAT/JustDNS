@@ -356,12 +356,36 @@ fn parse_plain_address(entry: &str) -> Option<Upstream> {
 }
 
 /// An explicit env value wins as given; otherwise the default name, placed under
-/// the data dir when one is set.
+/// the data dir when one is set. A file an older release left at the bare name
+/// (working directory) is migrated into the data dir on first start; if the move
+/// fails, the old location keeps being used, so nothing is ever lost.
 fn data_path(value: Option<String>, default: &str, data_dir: Option<&Path>) -> PathBuf {
     match (value, data_dir) {
         (Some(value), _) => PathBuf::from(value),
-        (None, Some(dir)) => dir.join(default),
+        (None, Some(dir)) => migrate_legacy(&PathBuf::from(default), dir.join(default)),
         (None, None) => PathBuf::from(default),
+    }
+}
+
+/// Move `legacy` to `placed` when only the legacy one exists. Returns the path to
+/// use: `placed` after a move (or when there was nothing to move), `legacy` when
+/// the move failed.
+fn migrate_legacy(legacy: &Path, placed: PathBuf) -> PathBuf {
+    if placed.exists() || !legacy.exists() || legacy == placed {
+        return placed;
+    }
+    if let Some(parent) = placed.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::rename(legacy, &placed) {
+        Ok(()) => {
+            tracing::info!(from = %legacy.display(), to = %placed.display(), "migrated data file into the data dir");
+            placed
+        }
+        Err(error) => {
+            tracing::warn!(%error, from = %legacy.display(), to = %placed.display(), "could not migrate data file; using the old location");
+            legacy.to_path_buf()
+        }
     }
 }
 
@@ -429,6 +453,21 @@ mod tests {
         assert!(is_truthy("on"));
         assert!(!is_truthy("0"));
         assert!(!is_truthy(""));
+    }
+
+    #[test]
+    fn a_legacy_file_is_moved_into_the_data_dir() {
+        let base = std::env::temp_dir().join(format!("justdns-migrate-{}", std::process::id()));
+        let legacy = base.join("clients.json");
+        let placed = base.join("data").join("clients.json");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(&legacy, b"[1]").unwrap();
+        assert_eq!(migrate_legacy(&legacy, placed.clone()), placed);
+        assert_eq!(std::fs::read(&placed).unwrap(), b"[1]");
+        assert!(!legacy.exists());
+        // Second start: nothing left to move, the placed file is used.
+        assert_eq!(migrate_legacy(&legacy, placed.clone()), placed);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
