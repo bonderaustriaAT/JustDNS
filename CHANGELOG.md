@@ -3,6 +3,20 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.50.0] - 2026-11-29
+
+- Fixed: **A removed node now really leaves the cluster.** Removing a node on the main node used to drop
+  it only on the remaining nodes; the removed node kept syncing and still showed the cluster. It is now
+  told directly, and if it was offline it leaves on its next sync once it sees the removal. A node without
+  peers stays editable instead of waiting as a follower for a main node it no longer reaches.
+- New: **Correct HA setup steps.** In the HA assistant, finished steps open again with a click on their
+  title, prefilled, so a typo in the address can be fixed without starting over.
+- Changed: **Cleaner first start.** The setup start screen shows two clear options with icon and short
+  text, the option titles are readable again, and the JustDNS ring logo replaces the dot (login, setup,
+  sidebar).
+- Docs: **Docker install links.** The quick start links the official Docker install guides for Debian,
+  Ubuntu and other Linux distributions.
+
 ## [0.49.5] - 2026-11-29
 
 - Fixed: **Main node no longer vanishes.** If the main node itself lost its designation, it kept syncing
