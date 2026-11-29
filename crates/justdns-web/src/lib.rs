@@ -56,6 +56,7 @@ use tokio::net::TcpListener;
 use tracing::{info, warn};
 
 mod backup_sync;
+mod forwarding;
 mod geo_watch;
 mod ha;
 mod ha_crypto;
@@ -380,11 +381,21 @@ struct AppState {
     /// background generator reads the live switch from the config, so this holds
     /// only what the API reads back, never the on/off state itself.
     privacy: privacy_module::PrivacyRuntime,
+    /// Conditional Forwarding table and PTR name cache, shared with the pipeline.
+    forwarder: Arc<justdns_dns::forward::Forwarder>,
+    /// Per-session budget for the forwarding test endpoint.
+    forward_tests: forwarding::TestLimiter,
 }
 
 impl FromRef<AppState> for Store {
     fn from_ref(state: &AppState) -> Self {
         state.store.clone()
+    }
+}
+
+impl FromRef<AppState> for Arc<justdns_dns::forward::Forwarder> {
+    fn from_ref(state: &AppState) -> Self {
+        state.forwarder.clone()
     }
 }
 
@@ -514,6 +525,7 @@ pub async fn serve(
     metrics_token: Option<Arc<str>>,
     geo: Option<Arc<GeoDb>>,
     resolver: justdns_dns::router::SharedRouter,
+    forwarder: Arc<justdns_dns::forward::Forwarder>,
     // Seals the secret-bearing state files the web layer owns itself: ha.json,
     // which carries the cluster sync key. The same machine key the binary
     // already uses for the account and settings stores.
@@ -584,6 +596,8 @@ pub async fn serve(
         cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
         geo,
         privacy: privacy_module::PrivacyRuntime::new(),
+        forwarder,
+        forward_tests: forwarding::TestLimiter::default(),
     };
 
     // Privacy module: the chaff generator runs for the life of the process but
@@ -825,6 +839,9 @@ fn cross_site_rejection(request: &Request) -> Option<Response> {
     })
 }
 
+/// Read-only forwarding test: open to viewers and on followers.
+const FORWARD_TEST_PATH: &str = "/api/forwarding/test";
+
 fn router(state: AppState) -> Router {
     // The data API sits behind a login guard. The auth endpoints and the static
     // UI (so the login screen itself can load) stay public.
@@ -846,6 +863,14 @@ fn router(state: AppState) -> Router {
         .route("/api/dnssec", get(dnssec))
         .route("/api/phishing/brands", get(phishing_brands))
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/forwarding", get(forwarding::get_forwarding))
+        .route("/api/forwarding/rules", post(forwarding::create_rule))
+        .route(
+            "/api/forwarding/rules/{id}",
+            put(forwarding::update_rule).delete(forwarding::delete_rule),
+        )
+        .route("/api/forwarding/templates", get(forwarding::get_templates))
+        .route(FORWARD_TEST_PATH, post(forwarding::test_rule))
         .route("/api/classify", get(classify))
         .route("/api/lists", get(get_lists))
         .route(
@@ -1070,6 +1095,10 @@ fn required_role(method: &Method, path: &str) -> Role {
     if path == "/api/account" || path.starts_with("/api/account/") {
         return Role::Viewer;
     }
+    // The forwarding test only reads; viewers may run it (rate-limited).
+    if path == FORWARD_TEST_PATH {
+        return Role::Viewer;
+    }
     // Administration surfaces.
     if path == "/api/users"
         || path.starts_with("/api/users/")
@@ -1144,7 +1173,7 @@ async fn require_auth(
     // just set). Account changes must be made on the primary; reads are never
     // blocked — a follower is a full, viewable dashboard.
     let is_write = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let exempt = path == "/api/ha" || path.starts_with("/api/ha/");
+    let exempt = path == "/api/ha" || path.starts_with("/api/ha/") || path == FORWARD_TEST_PATH;
     if is_write && !exempt {
         let role = cluster_role(&state);
         if !role.is_primary {
@@ -7275,7 +7304,10 @@ async fn put_settings(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Settings>, (StatusCode, String)> {
     let Some(changes) = body.as_object().cloned() else {
-        return Err((StatusCode::BAD_REQUEST, "settings must be a JSON object".to_owned()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "settings must be a JSON object".to_owned(),
+        ));
     };
     // Only the fields the request carries change; everything it leaves out keeps
     // its stored value instead of falling back to a default. A client that only
@@ -7300,6 +7332,7 @@ async fn put_settings(
                     sanitize_phishing(&mut settings.phishing);
                     settings.backup_sync = std::mem::take(&mut current.backup_sync);
                     settings.cluster = std::mem::take(&mut current.cluster);
+                    settings.forwarding = std::mem::take(&mut current.forwarding);
                     *current = settings;
                 }
                 Err(error) => failure = Some(error.to_string()),
@@ -8501,6 +8534,23 @@ struct NamedQueryEvent {
     /// when false, so an unwatched row and an older client both read it as off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     watched: bool,
+    /// The client's PTR name from a Conditional Forwarding network rule; only
+    /// looked up when no device names the client. Runtime only, never stored.
+    #[serde(rename = "ptrName")]
+    ptr_name: Option<String>,
+}
+
+/// The PTR name for a row whose client has no device name.
+fn ptr_name_for(
+    forwarder: &justdns_dns::forward::Forwarder,
+    device_name: &Option<String>,
+    client: IpAddr,
+) -> Option<String> {
+    if device_name.is_some() {
+        None
+    } else {
+        forwarder.ptr_name(client)
+    }
 }
 
 /// Enrich a query's answer addresses with their country and network, dropping
@@ -8620,6 +8670,7 @@ async fn nodes(State(state): State<AppState>) -> Json<NodesResponse> {
 
 async fn queries(
     State(store): State<Store>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -8678,8 +8729,10 @@ async fn queries(
         .map(|event| {
             let networks = geo_networks(&geo, &event.addresses);
             let watched = watcher.watched(event.client, &networks);
+            let device_name = resolver.name_for(event.client).map(str::to_owned);
             NamedQueryEvent {
-                device_name: resolver.name_for(event.client).map(str::to_owned),
+                ptr_name: ptr_name_for(&forwarder, &device_name, event.client),
+                device_name,
                 watched,
                 event,
                 origin: String::new(),
@@ -8782,6 +8835,7 @@ struct HistoryResponse {
 /// resolved afterwards from the client store, as in `queries`.
 async fn queries_history(
     State(store): State<Store>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -8910,8 +8964,10 @@ async fn queries_history(
         .map(|row| {
             let networks = geo_networks(&geo, &row.event.addresses);
             let watched = watcher.watched(row.event.client, &networks);
+            let device_name = resolver.name_for(row.event.client).map(str::to_owned);
             NamedQueryEvent {
-                device_name: resolver.name_for(row.event.client).map(str::to_owned),
+                ptr_name: ptr_name_for(&forwarder, &device_name, row.event.client),
+                device_name,
                 watched,
                 event: row.event,
                 origin: row.origin,
@@ -8949,6 +9005,7 @@ struct DnssecResponse {
 
 async fn dnssec(
     State(store): State<Store>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -8982,8 +9039,10 @@ async fn dnssec(
         .map(|event| {
             let networks = geo_networks(&geo, &event.addresses);
             let watched = watcher.watched(event.client, &networks);
+            let device_name = resolver.name_for(event.client).map(str::to_owned);
             NamedQueryEvent {
-                device_name: resolver.name_for(event.client).map(str::to_owned),
+                ptr_name: ptr_name_for(&forwarder, &device_name, event.client),
+                device_name,
                 watched,
                 event,
                 origin: String::new(),
@@ -9630,6 +9689,8 @@ mod tests {
             cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
             geo: None,
             privacy: privacy_module::PrivacyRuntime::new(),
+            forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
+            forward_tests: forwarding::TestLimiter::default(),
         }
     }
 
@@ -10134,12 +10195,19 @@ mod tests {
                 .body(Body::from(body))
                 .unwrap()
         };
-        let res = send(&app, put(r#"{"ipv6":true,"cluster":{"primaryNodeId":"","primarySetAtMs":9}}"#)).await;
+        let res = send(
+            &app,
+            put(r#"{"ipv6":true,"cluster":{"primaryNodeId":"","primarySetAtMs":9}}"#),
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         let saved = state.config.get();
         assert!(saved.ipv6, "the sent field changed");
         assert!(saved.phishing.enabled, "an unsent protection stays on");
-        assert_eq!(saved.cluster.primary_node_id, "keep-me", "the designation is not changed here");
+        assert_eq!(
+            saved.cluster.primary_node_id, "keep-me",
+            "the designation is not changed here"
+        );
 
         let res = send(&app, put(r#"{"timezone":"Mars/Olympus"}"#)).await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -13546,5 +13614,426 @@ mod tests {
         );
         assert_eq!(after.metrics_token, "metrics-secret-token");
         assert_eq!(after.backup_sync.password, "share-pass");
+    }
+
+    mod forwarding_api {
+        use super::*;
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("cookie", cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        const RULE: &str = r#"{"name":"Fritz","kind":"domain","zone":"Fritz.Box","targets":[{"protocol":"plain","address":"192.168.178.1"}]}"#;
+
+        fn admin_state() -> (AppState, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state, cookie)
+        }
+
+        #[tokio::test]
+        async fn create_update_delete_round_trip_with_audit() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert!(id.starts_with("fwd-"), "server assigns the id");
+            assert_eq!(created["zone"], "fritz.box", "normalised");
+            assert_eq!(created["filter"], true);
+
+            let res = send(&app, get_req("/api/forwarding", &cookie)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let view: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(view["enabled"], false);
+            assert_eq!(view["rules"][0]["id"], id.as_str());
+
+            let edited = RULE
+                .replace("Fritz.Box", "box.lan")
+                .replace("\"name\":\"Fritz\",", "\"id\":\"ignored\",");
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    &format!("/api/forwarding/rules/{id}"),
+                    &cookie,
+                    &edited,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let rules = state.config.get().forwarding.rules;
+            assert_eq!(rules.len(), 1);
+            assert_eq!(rules[0].id, id, "id stays");
+            assert_eq!(rules[0].zone, "box.lan");
+
+            let res = send(
+                &app,
+                json_req(Method::PUT, "/api/forwarding/rules/nope", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/forwarding/rules/{id}"),
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.config.get().forwarding.rules.is_empty());
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/forwarding/rules/{id}"),
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            let actions: Vec<String> = state
+                .audit
+                .recent(20)
+                .into_iter()
+                .map(|e| e.action)
+                .collect();
+            for action in [
+                "forwarding.create",
+                "forwarding.update",
+                "forwarding.delete",
+            ] {
+                assert!(
+                    actions.iter().any(|a| a == action),
+                    "{action} audited: {actions:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn invalid_rules_are_422_with_an_error_object() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let bad = [
+                r#"{"kind":"domain","zone":"bad zone!","targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"domain","zone":"lan","targets":[]}"#,
+                r#"{"kind":"domain","zone":"lan","targets":[{"protocol":"dot","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"network","network":"10.0.0.0/7","targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"domain","zone":"lan","devices":["10.9.9.9"],"targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"domain","zone":"lan","groups":["ghost"],"targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"carrier-pigeon"}"#,
+            ];
+            for body in bad {
+                let res = send(
+                    &app,
+                    json_req(Method::POST, "/api/forwarding/rules", &cookie, body),
+                )
+                .await;
+                assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+                let err: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+                assert!(
+                    err["error"].as_str().is_some_and(|e| !e.is_empty()),
+                    "{body}"
+                );
+            }
+            assert!(state.config.get().forwarding.rules.is_empty());
+
+            // A known device and group are accepted.
+            state
+                .clients
+                .set("192.168.20.10", "Laptop", None, DeviceKind::Laptop)
+                .unwrap();
+            let group = state
+                .clients
+                .add_group("Kids", PolicyDelta::default())
+                .unwrap();
+            let body = format!(
+                r#"{{"kind":"domain","zone":"lan","devices":["192.168.20.10"],"groups":["{}"],"targets":[{{"protocol":"plain","address":"10.0.0.1"}}]}}"#,
+                group.id
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, &body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        #[tokio::test]
+        async fn viewer_reads_but_cannot_write_editor_can() {
+            let (state, _admin) = admin_state();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            state
+                .users
+                .add_user("ed", "editorpass12", Role::Editor, false)
+                .unwrap();
+            let viewer = cookie_for(&state, "bob");
+            let editor = cookie_for(&state, "ed");
+            let app = router(state.clone());
+            for path in ["/api/forwarding", "/api/forwarding/templates"] {
+                assert_eq!(
+                    send(&app, get_req(path, &viewer)).await.status(),
+                    StatusCode::OK
+                );
+            }
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &viewer, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &viewer, "{}"),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "viewers may test"
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &editor, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        #[tokio::test]
+        async fn follower_refuses_forwarding_writes() {
+            let (state, cookie) = admin_state();
+            make_follower(&state);
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert!(body_of(res).await.contains("read-only follower"));
+            let res = send(
+                &app,
+                json_req(Method::DELETE, "/api/forwarding/rules/x", &cookie, ""),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                send(&app, get_req("/api/forwarding", &cookie))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &cookie, "{}"),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "test stays usable"
+            );
+        }
+
+        #[tokio::test]
+        async fn settings_put_never_touches_the_rules_but_toggles_the_module() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/settings",
+                    &cookie,
+                    r#"{"forwarding":{"rules":[]},"modules":{"privacy":{"enabled":false,"chaffIntensity":15},"conditionalForwarding":{"enabled":true}}}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let saved = state.config.get();
+            assert_eq!(saved.forwarding.rules.len(), 1, "rules kept");
+            assert!(
+                saved.modules.conditional_forwarding.enabled,
+                "module toggled"
+            );
+
+            // A whole settings object (as an older UI sends it) keeps them too.
+            let mut full = saved.clone();
+            full.forwarding.rules.clear();
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/settings",
+                    &cookie,
+                    &serde_json::to_string(&full).unwrap(),
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().forwarding.rules.len(), 1);
+        }
+
+        #[tokio::test]
+        async fn templates_are_listed_with_bilingual_labels() {
+            let (state, cookie) = admin_state();
+            let app = router(state);
+            let res = send(&app, get_req("/api/forwarding/templates", &cookie)).await;
+            let list: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let fritz = &list[0];
+            assert_eq!(fritz["key"], "fritzbox");
+            assert!(fritz["label"]["de"].is_string() && fritz["label"]["en"].is_string());
+            assert!(fritz["description"]["de"].is_string());
+            assert_eq!(fritz["rules"][0]["zone"], "fritz.box");
+            assert_eq!(fritz["rules"][1]["network"], "192.168.178.0/24");
+            assert!(fritz["rules"][0].get("id").is_none());
+            assert_eq!(list.as_array().unwrap().len(), 6);
+        }
+
+        #[tokio::test]
+        async fn test_endpoint_validates_and_is_rate_limited_per_session() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let body = format!(r#"{{"rule":{RULE},"name":"nas.fritz.box","recordType":"MX"}}"#);
+            for _ in 0..10 {
+                let res = send(
+                    &app,
+                    json_req(Method::POST, "/api/forwarding/test", &cookie, &body),
+                )
+                .await;
+                assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &cookie, &body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+            let other = cookie_for(&state, "admin");
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &other, &body),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "own budget per session"
+            );
+        }
+
+        #[tokio::test]
+        async fn query_rows_carry_a_ptr_name_field() {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let mut event = sample(
+                Ipv4Addr::new(192, 168, 20, 5),
+                "a.example",
+                QuerySource::Upstream,
+            );
+            event.resolver = Some("forward:Fritz".to_owned());
+            store.record(event);
+            let response = get(store, "/api/queries").await;
+            let rows: serde_json::Value = serde_json::from_str(&body_of(response).await).unwrap();
+            assert!(
+                rows[0].get("ptrName").is_some_and(|v| v.is_null()),
+                "{rows}"
+            );
+            assert_eq!(rows[0]["resolver"], "forward:Fritz", "{rows}");
+        }
+
+        fn with_rule(state: &AppState) {
+            state
+                .config
+                .update(|s| {
+                    s.forwarding.rules.push(justdns_config::ForwardRule {
+                        id: "fwd-1".into(),
+                        zone: "fritz.box".into(),
+                        ..Default::default()
+                    })
+                })
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn ha_merge_keeps_rules_and_an_old_peer_cannot_erase_them_on_the_main_node() {
+            let (store_a, _wa) = Store::in_memory(100).unwrap();
+            let primary = test_state(store_a);
+            let (store_b, _wb) = Store::in_memory(100).unwrap();
+            let follower = test_state(store_b);
+            for node in [&primary, &follower] {
+                node.config
+                    .update(|s| {
+                        s.cluster.primary_node_id = "a".into();
+                        s.cluster.primary_set_at_ms = 5;
+                    })
+                    .unwrap();
+            }
+            with_rule(&primary);
+            let cols_a = ha_collections(&primary);
+            // An old follower: its settings blob has no forwarding field at all.
+            let mut cols_b = ha_collections(&follower);
+            cols_b
+                .get_mut("settings")
+                .unwrap()
+                .get_mut("settings")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("forwarding");
+            let snap_a = snap_at("a", &cols_a, 100);
+            let snap_b = snap_at("b", &cols_b, 999); // newer, still loses
+
+            let on_primary = merge_config(&snap_a, &snap_b);
+            assert_eq!(
+                on_primary.collections["settings"]["settings"]["forwarding"]["rules"][0]["id"],
+                "fwd-1",
+                "the main node keeps its rules"
+            );
+            let on_follower = merge_config(&snap_b, &snap_a);
+            assert_eq!(
+                on_follower.collections["settings"]["settings"]["forwarding"]["rules"][0]["zone"],
+                "fritz.box",
+                "followers mirror the main node's rules"
+            );
+            ha_apply(&follower, &on_follower.collections).unwrap();
+            assert_eq!(follower.config.get().forwarding.rules.len(), 1);
+        }
     }
 }
