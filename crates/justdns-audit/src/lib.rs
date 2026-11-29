@@ -19,6 +19,18 @@ use serde::{Deserialize, Serialize};
 /// How many of the most recent entries are retained, in memory and on disk.
 pub const MAX_ENTRIES: usize = 2000;
 
+/// Longest actor, target or detail kept (chars). Unauthenticated callers choose
+/// these values, so they are clipped.
+pub const MAX_FIELD_CHARS: usize = 128;
+
+/// Clip `value` to [`MAX_FIELD_CHARS`] chars.
+fn clip(value: String) -> String {
+    match value.char_indices().nth(MAX_FIELD_CHARS) {
+        Some((cut, _)) => value[..cut].to_owned(),
+        None => value,
+    }
+}
+
 /// Whether a recorded action succeeded or was refused. Serialised lowercase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,8 +66,8 @@ impl AuditEntry {
     pub fn new(actor: impl Into<String>, action: impl Into<String>, outcome: Outcome) -> Self {
         Self {
             time: now_rfc3339(),
-            actor: actor.into(),
-            action: action.into(),
+            actor: clip(actor.into()),
+            action: clip(action.into()),
             target: None,
             outcome,
             detail: None,
@@ -71,13 +83,13 @@ impl AuditEntry {
     }
 
     pub fn target(mut self, target: impl Into<String>) -> Self {
-        self.target = Some(target.into());
+        self.target = Some(clip(target.into()));
         self
     }
 
     /// Add a short, non-secret context note.
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some(clip(detail.into()));
         self
     }
 }
@@ -211,6 +223,17 @@ fn write_and_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_fields_are_clipped() {
+        let long = "ä".repeat(MAX_FIELD_CHARS * 4);
+        let entry = AuditEntry::failure(long.clone(), "login.failure")
+            .target(long.clone())
+            .detail(long);
+        assert_eq!(entry.actor.chars().count(), MAX_FIELD_CHARS);
+        assert_eq!(entry.target.unwrap().chars().count(), MAX_FIELD_CHARS);
+        assert_eq!(entry.detail.unwrap().chars().count(), MAX_FIELD_CHARS);
+    }
 
     fn temp() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();

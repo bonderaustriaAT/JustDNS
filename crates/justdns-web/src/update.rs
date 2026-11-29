@@ -338,6 +338,36 @@ impl UpdateChecker {
                 .any(|component| matches!(component, std::path::Component::ParentDir))
     }
 
+    /// Where an admin-requested pre-update backup may be written: only a plain file
+    /// name under `<data>/backups/`. A full path is accepted only when its parent is
+    /// exactly that directory (the UI sends the suggested default). An existing file
+    /// (or symlink) is never overwritten, and a `backups` directory that resolves
+    /// outside the data volume (symlink) is refused.
+    pub fn user_backup_path(&self, requested: &str) -> Result<PathBuf, String> {
+        let dir = self.data_dir.join("backups");
+        let requested = Path::new(requested.trim());
+        let name = match requested.parent() {
+            Some(parent) if parent.as_os_str().is_empty() || parent == dir => requested.file_name(),
+            _ => None,
+        };
+        let name = name
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty() && !n.starts_with('.') && !n.contains(['/', '\\']))
+            .ok_or_else(|| format!("the backup must be a file name under {}", dir.display()))?;
+        if dir.exists() {
+            let real_dir = dir.canonicalize().map_err(|e| e.to_string())?;
+            let real_data = self.data_dir.canonicalize().map_err(|e| e.to_string())?;
+            if !real_dir.starts_with(&real_data) {
+                return Err("the backups directory points outside the data volume".to_owned());
+            }
+        }
+        let path = dir.join(name);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            return Err(format!("{} already exists", path.display()));
+        }
+        Ok(path)
+    }
+
     /// The last check, combined with whether that version is actually an upgrade.
     pub fn snapshot(&self) -> UpdateCheck {
         let cached = self
@@ -710,6 +740,42 @@ mod tests {
             cache.latest = Some("v0.9.1".to_owned());
         }
         assert!(!checker.snapshot().update_available);
+    }
+
+    #[test]
+    fn user_backup_path_is_a_new_file_under_backups() {
+        let dir = std::env::temp_dir().join(format!("justdns-upd-bak-{}", now_ms()));
+        std::fs::create_dir_all(dir.join("backups")).expect("temp dir");
+        let checker = UpdateChecker {
+            repo: DEFAULT_REPO.to_owned(),
+            current_raw: "v0.44.0".to_owned(),
+            data_dir: dir.clone(),
+            cache: RwLock::new(Cached::default()),
+        };
+        let backups = dir.join("backups");
+        assert_eq!(
+            checker.user_backup_path("a.json").unwrap(),
+            backups.join("a.json")
+        );
+        let full = backups.join("b.json");
+        assert_eq!(
+            checker.user_backup_path(full.to_str().unwrap()).unwrap(),
+            full
+        );
+        // Elsewhere, traversal, hidden or nested names are refused.
+        assert!(checker.user_backup_path("/etc/passwd").is_err());
+        assert!(checker.user_backup_path("..").is_err());
+        assert!(checker.user_backup_path("../x.json").is_err());
+        assert!(checker.user_backup_path(".hidden").is_err());
+        assert!(
+            checker
+                .user_backup_path(dir.join("update").join("x.json").to_str().unwrap())
+                .is_err()
+        );
+        // An existing file is never overwritten.
+        std::fs::write(backups.join("taken.json"), b"x").unwrap();
+        assert!(checker.user_backup_path("taken.json").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
