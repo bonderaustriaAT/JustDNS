@@ -164,7 +164,9 @@ export function UpdateCard() {
         }
         if (status.progress) {
           setPhase(status.progress.phase);
-          if (status.progress.phase === "failed") {
+          // "rolled_back": the new version did not come up healthy and the
+          // updater restored the previous one.
+          if (status.progress.phase === "failed" || status.progress.phase === "rolled_back") {
             setFlow({
               kind: "failed",
               message: status.progress.message ?? "",
