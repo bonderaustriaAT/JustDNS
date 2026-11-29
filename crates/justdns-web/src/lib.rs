@@ -5042,7 +5042,11 @@ async fn ha_depart(
     } else {
         request.at_ms
     };
-    state.ha.tombstone_node(&request.node_id, at_ms);
+    if request.node_id.trim() == state.ha.node_id() {
+        state.ha.removed_by_peer(at_ms);
+    } else {
+        state.ha.tombstone_node(&request.node_id, at_ms);
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -5136,8 +5140,9 @@ fn cluster_role(state: &AppState) -> ClusterRole {
         };
     }
     let my_id = state.ha.node_id();
-    let is_primary = primary_id == my_id;
-    let primary_url = if is_primary {
+    // A node without peers (removed or left) stands alone and stays writable.
+    let is_primary = primary_id == my_id || state.ha.peers().is_empty();
+    let primary_url = if primary_id == my_id {
         state.ha.status().self_url
     } else {
         // Find the primary in the roster by its stable node id.
@@ -6105,14 +6110,30 @@ async fn ha_disconnect(
     let at_ms = now_ms();
     match query.node {
         Some(node) if !node.trim().is_empty() => {
-            // Inform the peers that stay (everyone but the one being removed), then
+            // Inform every peer, the removed one included (it then leaves), then
             // tombstone and drop it locally so the auto-mesh never reconnects to it.
-            let others: Vec<ha::Peer> = state
-                .ha
-                .peers()
-                .into_iter()
-                .filter(|peer| peer.peer_node_id.as_deref() != Some(node.as_str()))
-                .collect();
+            let mut others: Vec<ha::Peer> = state.ha.peers();
+            if !others
+                .iter()
+                .any(|peer| peer.peer_node_id.as_deref() == Some(node.as_str()))
+            {
+                let url = state
+                    .ha
+                    .roster()
+                    .get(node.as_str())
+                    .filter(|member| !member.deleted && !member.url.is_empty())
+                    .map(|member| member.url.clone());
+                if let Some(url) = url {
+                    others.push(ha::Peer {
+                        url,
+                        added_at_ms: at_ms,
+                        peer_node_id: Some(node.clone()),
+                        peer_version: None,
+                        last_sync_ms: None,
+                        last_error: None,
+                    });
+                }
+            }
             state.ha.disconnect(&node);
             let broadcast_state = state.clone();
             let departed = node.clone();
@@ -9243,6 +9264,22 @@ mod tests {
         let mut settings = state.config.get();
         settings.cluster.primary_node_id = "some-other-node".to_owned();
         state.config.set(settings).unwrap();
+        state
+            .ha
+            .push_test_peer("some-other-node", "http://10.0.0.9:8080");
+    }
+
+    #[tokio::test]
+    async fn node_without_peers_is_writable_despite_stale_primary() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "some-other-node".to_owned();
+        state.config.set(settings).unwrap();
+        assert!(
+            cluster_role(&state).is_primary,
+            "a removed node must not lock itself out"
+        );
     }
 
     #[tokio::test]

@@ -4,6 +4,21 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.50.0] - 2026-11-29
+
+- Behoben: **Entfernte Node verlaesst den Cluster wirklich.** Wurde auf der Hauptnode eine Node entfernt,
+  fiel sie nur bei den uebrigen Nodes raus; die entfernte Node synchronisierte weiter und zeigte noch den
+  Cluster. Jetzt wird sie direkt benachrichtigt, und war sie offline, verlaesst sie den Cluster beim
+  naechsten Sync, sobald sie die Entfernung sieht. Eine Node ohne Peers bleibt bearbeitbar, statt als
+  Follower auf eine Hauptnode zu warten, die sie nicht mehr erreicht.
+- Neu: **HA-Schritte korrigieren.** Im HA-Assistenten oeffnen sich erledigte Schritte per Klick auf den
+  Titel wieder, vorausgefuellt, damit sich etwa ein Tippfehler in der Adresse ohne Neustart beheben laesst.
+- Geaendert: **Aufgeraeumter Erststart.** Der Einrichtungs-Start zeigt zwei klare Optionen mit Icon und
+  Kurztext, die Titel sind wieder lesbar, und das JustDNS-Ring-Logo ersetzt den Punkt (Login, Einrichtung,
+  Seitenleiste).
+- Doku: **Links zur Docker-Installation.** Der Schnellstart verlinkt die offiziellen Docker-Anleitungen
+  fuer Debian, Ubuntu und andere Linux-Distributionen.
+
 ## [0.49.5] - 2026-11-29
 
 - Behoben: **Hauptnode verschwindet nicht mehr.** Hatte die Hauptnode selbst ihre Eintragung verloren,

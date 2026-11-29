@@ -863,26 +863,25 @@ impl Ha {
     ) -> BTreeMap<String, RosterMember> {
         let mut state = self.state.write().expect("ha state not poisoned");
         let self_id = state.node_id.clone();
-        let mut merged = merge_roster(&state.roster, remote);
-        // We are authoritative for our own liveness: never let a peer's stale
-        // tombstone of us stand. Restore our own live entry (or drop a bogus one), so
-        // a node that was removed and genuinely rejoins re-advertises itself alive.
+        let merged = merge_roster(&state.roster, remote);
+        // A tombstone of us at or after our own entry means another member removed
+        // us: leave instead of resurrecting. A rejoin goes through `connect`, which
+        // restamps our own entry, so an older tombstone loses there.
         if merged.get(&self_id).is_some_and(|member| member.deleted) {
-            match state.self_url.clone() {
-                Some(url) => {
-                    merged.insert(
-                        self_id.clone(),
-                        RosterMember {
-                            url,
-                            at_ms: now_ms(),
-                            deleted: false,
-                        },
-                    );
-                }
-                None => {
-                    merged.remove(&self_id);
-                }
+            let own = state
+                .roster
+                .get(&self_id)
+                .filter(|member| !member.deleted)
+                .cloned();
+            state.peers.clear();
+            state.roster.retain(|node_id, _| node_id == &self_id);
+            if let Some(own) = own {
+                state.roster.insert(self_id.clone(), own);
             }
+            let roster = state.roster.clone();
+            drop(state);
+            self.save();
+            return roster;
         }
         // A tombstone learned from the gossip also drops the live peer, so the mesh
         // stops trying to sync with a node another member has removed.
@@ -1156,6 +1155,18 @@ impl Ha {
                 last_error: None,
             });
         }
+        // Restamp our own entry, so a tombstone from an earlier removal loses.
+        if let Some(self_url) = state.self_url.clone() {
+            let node = state.node_id.clone();
+            state.roster.insert(
+                node,
+                RosterMember {
+                    url: self_url,
+                    at_ms: now,
+                    deleted: false,
+                },
+            );
+        }
         // Learn the peer's address into the roster too, so it propagates onward.
         state.roster.insert(
             hello.node_id.clone(),
@@ -1245,6 +1256,42 @@ impl Ha {
             .retain(|peer| peer.peer_node_id.as_deref() != Some(node_id));
         drop(state);
         self.save();
+    }
+
+    /// Test helper: record a peer without a network handshake.
+    #[cfg(test)]
+    pub(crate) fn push_test_peer(&self, node_id: &str, url: &str) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        state.peers.push(Peer {
+            url: url.to_owned(),
+            added_at_ms: now_ms(),
+            peer_node_id: Some(node_id.to_owned()),
+            peer_version: None,
+            last_sync_ms: None,
+            last_error: None,
+        });
+        state.roster.insert(
+            node_id.to_owned(),
+            RosterMember {
+                url: url.to_owned(),
+                at_ms: now_ms(),
+                deleted: false,
+            },
+        );
+    }
+
+    /// Another member removed us (a `depart` naming our own id): leave, unless our
+    /// own entry is newer than the removal (we rejoined since).
+    pub fn removed_by_peer(&self, at_ms: u64) {
+        let state = self.state.read().expect("ha state not poisoned");
+        let rejoined = state
+            .roster
+            .get(&state.node_id)
+            .is_some_and(|own| !own.deleted && own.at_ms > at_ms);
+        drop(state);
+        if !rejoined {
+            self.leave();
+        }
     }
 
     /// Leave the cluster entirely: forget every peer and the whole roster except
@@ -2289,8 +2336,7 @@ mod tests {
         assert!(ha.roster()["gone"].deleted);
     }
 
-    #[test]
-    fn merge_roster_in_never_lets_a_peer_tombstone_us() {
+    fn me_with_peer() -> Ha {
         let ha = ha_with(
             temp_dir(),
             None,
@@ -2300,15 +2346,46 @@ mod tests {
             },
         );
         ha.set_self_url(Some("http://me".to_owned()));
+        ha.push_test_peer("p1", "http://p1");
+        ha
+    }
 
+    #[test]
+    fn a_newer_tombstone_of_us_makes_us_leave() {
+        let ha = me_with_peer();
         let mut remote = BTreeMap::new();
         remote.insert("me".to_owned(), tombstone("http://me", now_ms() + 10_000));
+        let roster = ha.merge_roster_in(&remote);
+
+        assert!(ha.peers().is_empty(), "a removed node drops every peer");
+        assert_eq!(roster.len(), 1);
+        assert!(!ha.roster()["me"].deleted, "our own entry stays live");
+    }
+
+    #[test]
+    fn an_older_tombstone_of_us_is_ignored() {
+        let ha = me_with_peer();
+        let mut remote = BTreeMap::new();
+        remote.insert("me".to_owned(), tombstone("http://me", 1));
         ha.merge_roster_in(&remote);
 
-        assert!(
-            !ha.roster()["me"].deleted,
-            "we are authoritative for our own liveness — a peer cannot remove us"
+        assert_eq!(
+            ha.peers().len(),
+            1,
+            "a stale removal from before a rejoin does not count"
         );
+        assert!(!ha.roster()["me"].deleted);
+    }
+
+    #[test]
+    fn a_depart_naming_us_makes_us_leave_unless_we_rejoined_since() {
+        let ha = me_with_peer();
+        ha.removed_by_peer(1);
+        assert_eq!(ha.peers().len(), 1, "our entry is newer than that removal");
+
+        ha.removed_by_peer(now_ms() + 10_000);
+        assert!(ha.peers().is_empty());
+        assert_eq!(ha.roster().len(), 1);
     }
 
     #[test]
