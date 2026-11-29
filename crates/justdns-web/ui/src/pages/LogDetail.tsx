@@ -48,7 +48,14 @@ function TraceView({ row }: { row: LogRow }) {
     return <p className={styles.reasonLoading}>{t("trace.loading")}</p>;
   }
   if (trace === null || trace.steps.length === 0) {
-    return <p className={styles.reasonLoading}>{t("trace.none")}</p>;
+    // Traces stay on the node that answered; a row merged in from a peer has none here.
+    return (
+      <p className={styles.reasonLoading}>
+        {row.origin
+          ? t("trace.remote", { node: row.origin.slice(0, 8) })
+          : t("trace.none")}
+      </p>
+    );
   }
 
   const passed = trace.steps.filter((step) => step.outcome === "pass");

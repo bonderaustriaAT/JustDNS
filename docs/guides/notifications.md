@@ -70,9 +70,9 @@ Six events, each switched on or off on its own:
 Every node evaluates on its own and sends its **own** alerts, and each message is prefixed
 with the sending node's **instance name** so you can tell them apart. Node-down,
 certificate-expiry, device-spike and phishing are things each node knows about its own
-world, so each node reports its own. The watched-network check reads the stored log, which
-in a cluster also holds the rows synced from the other nodes, so the same contact can be
-reported by more than one node. "Update available" is identical on every node, so to avoid getting it
+world, so each node reports its own. The watched-network check also reads only the node's
+own queries, not the rows synced from the other nodes, so each contact is reported once, by
+the node that answered it. "Update available" is identical on every node, so to avoid getting it
 once per node, **only one node sends it** — the others stay quiet.
 
 ---

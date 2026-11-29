@@ -76,9 +76,9 @@ Sechs Ereignisse, jedes einzeln ein- oder ausschaltbar:
 Jede Node wertet selbst aus und sendet ihre **eigenen** Alerts, und jede Nachricht trägt
 den **Instanznamen** der sendenden Node als Präfix, damit du sie auseinanderhältst.
 Node-Ausfall, Zert-Ablauf, Geräte-Spike und Phishing sind Dinge, die jede Node über ihre
-eigene Welt weiß, also meldet jede ihr Eigenes. Die Prüfung auf beobachtete Netze liest das
-gespeicherte Protokoll, das im Cluster auch die von den anderen Nodes übernommenen Zeilen
-enthält; derselbe Kontakt kann daher von mehr als einer Node gemeldet werden. „Update verfügbar“ ist auf jeder Node identisch; damit
+eigene Welt weiß, also meldet jede ihr Eigenes. Auch die Prüfung auf beobachtete Netze liest
+nur die eigenen Anfragen der Node, nicht die von den anderen Nodes übernommenen Zeilen;
+jeder Kontakt wird daher einmal gemeldet, von der Node, die ihn beantwortet hat. „Update verfügbar“ ist auf jeder Node identisch; damit
 du es nicht pro Node bekommst, **sendet es nur eine Node**, die anderen bleiben still.
 
 ---
