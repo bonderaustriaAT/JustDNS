@@ -50,7 +50,7 @@ Liste seiner Gruppe und seiner eigenen.
 - **Als Alarm** (optional, standardmäßig aus): Schalte unter Benachrichtigungen
   **Beobachtetes Land/Netz kontaktiert** ein, und JustDNS meldet an deinen Webhook, wenn eine
   jüngste Antwort in ein beobachtetes Netz aufgelöst hat. Ausgewertet wird node-lokal, mit
-  Pro-Netz-Abklingzeit (ein anhaltender Kontakt meldet höchstens stündlich) und unter
+  einer Abklingzeit je Gerät und Netz (ein anhaltender Kontakt meldet höchstens stündlich) und unter
   Beachtung der effektiven Beobachtungsmenge je Client (global, Gruppe, Gerät).
 
 ## Für technisch Interessierte

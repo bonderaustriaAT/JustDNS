@@ -34,15 +34,16 @@ verdict. The client gets the same answer it would without phishing protection.
 - At the very top a **master switch** turns phishing protection as a whole on or
   off. While it is off, nothing is checked and the cards below have no effect.
 - The **Impersonation detection** card has a **Warn/Block** segment and, below it,
-  the protected brands sorted by group (*Tech & Mail*, *Banks AT*, *Banks DE*).
+  the protected brands sorted by group (*Tech & email*, *Banks Austria*, *Banks Germany*).
   Each brand is a chip: tap it to switch a shipped brand off or back on. The input
   field adds your **own brands** by domain (say `my-company.com`) and removes them
-  again.
-- The **Newly registered domains** card has its own switch, a **Warn/Block**
-  segment, and the **NRD feeds** to click on (see below). The more windows are
+  again. The first label of that domain becomes the protected word.
+- The **Newly registered domains** card has its own switch (*NRD warning on*), a
+  **Warn/Block** segment, and the **NRD lists** to click on (see below). The more windows are
   active, the wider the coverage — and the more memory the list costs.
-- A **webhook switch** also reports hits through the global
-  [notifications](notifications.md). Alerts are grouped per device and domain: an
+- A **webhook switch** (*Webhook alert on hits*) also reports hits through the
+  global [notifications](notifications.md). It can only be switched on once a
+  webhook is set up under Settings. Alerts are grouped per device and domain: an
   open page that keeps resolving the same domain raises at most one alert per hour,
   not one every few seconds.
 - Below that, a **hits list** shows the most recent phishing hits from the log,
@@ -52,29 +53,35 @@ verdict. The client gets the same answer it would without phishing protection.
 A hit also shows up directly in the [query log](query-log.md): as a small *Phishing*
 pill in the status column next to the source (amber for warn, red for block). The
 kind and imitated brand are in the tooltip and as their own field in a row's detail
-view.
+view. Names are shown in their ASCII form there, so a Punycode name appears as
+`xn--…`, exactly as it was queried.
 
 ## Clicking the NRD feeds
 
 The newly registered domains arrive as a list subscription, split into time
 windows, each activatable with one click:
 
-- **Last 7 days** — the smallest window, around 40 MB in memory.
-- **Days 8 to 14** — together with the 7-day window, the full last 14 days.
+- **Last 7 days** — the smallest window, about 40 MB.
+- **Days 8 to 14** — together with the 7-day window, the full last 14 days
+  (about 46 MB).
 - **Days 15 to 21** and **Days 22 to 28** — for broader coverage, if memory
-  allows.
+  allows (about 48 MB and 50 MB).
 
 The source is the openly maintained **HaGeZi** NRD project (GPLv3). The windows
 are split on purpose: each file stays small enough, and you load only what you
-actually need. On a small box the 7-day window alone is often enough. None of the
-windows is marked as recommended, so you never pull tens of MB by accident.
+actually need. On a small box the 7-day window alone is often enough; it carries
+the *Recommended* badge as the starting choice. None of the windows is switched on
+by default, so you never pull tens of MB by accident. Under each switch a status
+line shows the domain count once the list has arrived, or an error if its source
+failed.
 
 ## Turning it on
 
 Phishing protection is **off by default**. Everything is driven from the dashboard
 — the master switch, the modes, the brands and the NRD feeds. A change takes
 effect **immediately**, with no restart. While the master switch is off, nothing
-is checked and nothing is logged.
+is checked and no phishing marker is recorded (queries are still logged as
+usual).
 
 ---
 
@@ -84,10 +91,12 @@ Phishing protection is not a second blocker in the hot path, but a single
 evaluation of the queried name before resolution, right where the existing block
 check sits:
 
-- **Punycode.** A label with `xn--` is decoded to Unicode and then matched against
-  the brands, so a name that reads harmlessly but decodes to an imitation of a
-  brand is caught.
-- **Homoglyph.** For each registrable label a "skeleton" is built — a curated,
+- **Punycode.** The queried name is kept in its ASCII form, so an `xn--` label
+  arrives as such. Each `xn--` label is decoded to Unicode on its own and then
+  matched against the brands, so a name that reads harmlessly but decodes to an
+  imitation of a brand is caught.
+- **Homoglyph.** For each label of the name, and for each hyphen-separated part of
+  it (so `micros0ft-update.com` is caught too), a "skeleton" is built — a curated,
   compiled confusable table maps lookalike characters to a normal form (`0→o`,
   `1→l`, Cyrillic `а→a`, Greek …). If the skeleton matches that of a protected
   brand but the domain is **not** the brand's real domain, that is a hit. The real
@@ -100,12 +109,13 @@ its configuration in an atomic swap; when something changes on the dashboard or 
 NRD feed is refreshed, the configuration is rebuilt and swapped in without
 interrupting resolution. A **warn** hit is stored alongside the query event in the
 DuckDB store, just like the DNSSEC verdict; a **block** hit writes the block answer
-and returns before the upstream is even asked. Rewrites and your own names are
-exempt.
+and returns before the upstream is even asked. Your own DNS rewrites are exempt,
+and while protection is paused (*Pause protection*) the phishing block is paused
+too.
 
 On memory: an NRD set is large. The 14-day window is roughly 86 MB, the full 28
-days several hundred MB in memory. On a small box it pays to start with the 7-day
-window and widen only when you need to.
+days roughly 184 MB (the sizes the page states for each list). On a small box it
+pays to start with the 7-day window and widen only when you need to.
 
 **Not wired yet:** an optional online check of the registration date over **RDAP**
 is provided for in the configuration (off by default, and the only path on which a

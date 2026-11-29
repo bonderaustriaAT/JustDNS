@@ -11,13 +11,18 @@ Zertifikat gebraucht wird, ohne erneuten Upload.
 
 Du findest ihn unter **System → Zertifikate** (nur Admins).
 
+JustDNS beantragt selbst keine Zertifikate (es gibt keinen eingebauten ACME- oder
+Let's-Encrypt-Client). Es erzeugt entweder ein selbstsigniertes Zertifikat oder
+speichert eines, das du anderswo bezogen hast.
+
 ## Was ein gespeichertes Zertifikat ist
 
 Jeder Eintrag hat einen **Namen**, den du vergibst, einen **Typ** und die aus dem
 Zertifikat selbst gelesenen Fakten — Betreff, die Namen, für die es gilt, das
-Ablaufdatum und einen SHA-256-Fingerabdruck. Die Spalte **Genutzt von** zeigt,
-welche Funktionen es gerade ausliefern (DoT, DoH oder die Block-Seite), damit du
-auf einen Blick siehst, was eine Änderung beträfe.
+Ablaufdatum (*Gültig bis*, mit dem Abzeichen *läuft bald ab* in den letzten 30 Tagen
+und *abgelaufen* danach) und einen SHA-256-Fingerabdruck. Die Spalte **Genutzt von**
+zeigt, welche Funktionen es gerade auswählen (DoT, DoH oder die Block-Seite, solange
+sie eingeschaltet ist), damit du auf einen Blick siehst, was eine Änderung beträfe.
 
 Zwei Typen:
 
@@ -26,13 +31,17 @@ Zwei Typen:
   Gerät, das der Verbindung vertrauen soll (die Schritte je Plattform stehen in der
   [Anleitung zum verschlüsselten DNS](encrypted-dns.de.md)).
 - **Hochgeladen** — eine Zertifikatskette und ein privater Schlüssel, die du
-  bereitstellst, etwa von einer internen Firmen-CA oder per ACME ausgestellt.
-  Geräte, die dieser Ausstellerin bereits vertrauen, brauchen keine weitere
-  Einrichtung.
+  bereitstellst, etwa von einer internen Firmen-CA oder über einen externen
+  ACME-Client bezogen. Geräte, die dieser Ausstellerin bereits vertrauen, brauchen
+  keine weitere Einrichtung.
 
 Eine frische Installation startet mit einem einzigen selbstsignierten Zertifikat
-namens **Standard**, aus der Zeit vor dem Speicher migriert; DoT und DoH zeigen
-darauf, bis du etwas anderes wählst.
+namens **Standard**, beim ersten Start erzeugt (oder aus der Zeit vor dem Speicher
+migriert, siehe unten); DoT und DoH zeigen darauf, bis du etwas anderes wählst. Es
+wird für den Encrypted-DNS-Hostnamen erzeugt, der in diesem Moment gesetzt ist; bei
+einer neuen Installation ist der meist noch leer, dann gilt es nur für `localhost`.
+Hast du deinen Hostnamen eingetragen, **erzeuge** ein neues Zertifikat dafür und
+wähle es für DoT und DoH aus.
 
 ## Zertifikat hinzufügen
 
@@ -57,21 +66,24 @@ bereits ausgewählt hatte, weiterarbeitet**, ohne dass du ihre Einstellungen
 anfasst. Der Ersatz wird zuerst geprüft: Ein abgelaufener oder noch nicht gültiger
 Upload wird verweigert, und das alte Zertifikat bleibt. So rotierst du ein
 hochgeladenes Zertifikat vor dem Ablauf oder tauschst später ein selbstsigniertes
-gegen ein echtes.
+gegen ein echtes. Beim Erneuern eines selbstsignierten Eintrags wird seine lokale CA
+entfernt, weil die neue Kette ihre eigene Ausstellerin mitbringt; *CA herunterladen*
+verschwindet dann für ihn.
 
 ## Zertifikat löschen
 
 **Löschen** entfernt ein Zertifikat endgültig aus dem Speicher. Ein Zertifikat, das
 eine Funktion noch auswählt, **lässt sich nicht löschen** — weise DoT, DoH und die
-Block-Seite zuerst einem anderen Zertifikat zu, dann löschen. Der Speicher behält
-immer mindestens ein Zertifikat.
+Block-Seite zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
+Speicher-Standard, auf den eine leere Auswahl zurückfällt. Der Speicher behält immer
+mindestens ein Zertifikat.
 
 ## CA herunterladen
 
 Bei einem selbstsignierten Zertifikat gibt dir **CA herunterladen** die lokale CA
 im PEM-Format. Installiere sie als vertrauenswürdige Stelle auf jedem Gerät, das
 ohne Warnung verbinden soll. Ein hochgeladenes Zertifikat hat keine JustDNS-CA, der
-Knopf bewirkt dort also nichts — diese Geräte vertrauen ihm über die von dir
+Knopf erscheint dort also nicht — diese Geräte vertrauen ihm über die von dir
 hochgeladene Ausstellerin.
 
 ---
@@ -84,9 +96,12 @@ seiner stabilen Id. Jedes enthält `cert.pem` (Leaf + Kette), `key.pem` (den
 privaten Schlüssel, Modus `0600`) und `meta.json` (Name, Typ und Erstellzeit); ein
 selbstsignierter Eintrag hält zusätzlich `ca.pem` / `ca-key.pem`. Weil `/data` das
 persistente Volume ist, **übersteht der Speicher Image-Updates und Neustarts**, ein
-Fingerabdruck bleibt über Upgrades gleich und die CA wird einmal installiert.
+Fingerabdruck bleibt über Upgrades gleich und die CA wird einmal installiert. Eine
+Erneuerung oder ein synchronisiertes Update schreibt jede Datei zuerst unter einem
+temporären Namen und benennt sie dann an ihren Platz um (Schlüssel zuerst), sodass
+ein Leser nie eine halb geschriebene Datei sieht.
 
-**Migration.** Beim ersten Start nach dem Upgrade wird vorhandenes
+**Migration.** Ist der Speicher beim Start leer, wird vorhandenes
 Einzel-Zertifikat-Material im alten `JUSTDNS_TLS_DIR` (`/data/tls`) als Eintrag
 **Standard** importiert (stabile Id `standard`), und DoT/DoH liefern es weiter aus.
 Nichts geht verloren, und die CA muss nicht neu installiert werden.

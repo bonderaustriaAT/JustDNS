@@ -10,7 +10,8 @@ prüft JustDNS diese Signaturen selbst und **weist eine Antwort ab, die nicht
 besteht** — eine manipulierte Antwort wird so zu einem harten Fehler statt zu einer
 falschen Adresse.
 
-Die **DNSSEC**-Seite (unter *Überwachung*) zeigt, was diese Prüfung ergeben hat.
+Die **DNSSEC**-Seite (in der Seitenleiste unter *Schutz*) zeigt, was diese Prüfung
+ergeben hat.
 
 ## Die vier Urteile
 
@@ -24,7 +25,8 @@ Jede weitergeleitete Abfrage erhält eines von vier Urteilen:
   weist die Antwort ab und gibt **SERVFAIL** zurück, sodass der Client die gefälschten
   Daten nie sieht. Das ist der Fall, den man beachten sollte.
 - **Unbestimmt** — es konnte kein Urteil gefällt werden, etwa weil die Vertrauenskette
-  nicht auswertbar war.
+  nicht auswertbar war. Die Seite hat dafür eine Karte, die aktuelle Forwarder-Bauweise
+  (siehe unten) vergibt dieses Urteil aber nicht, der Zähler bleibt also bei null.
 
 ## Die Seite lesen
 
@@ -42,16 +44,18 @@ Jede weitergeleitete Abfrage erhält eines von vier Urteilen:
 
 Die DNSSEC-Validierung ist **standardmäßig aus**. Sie wird in der Server-Konfiguration
 über die Umgebungsvariable **`JUSTDNS_DNSSEC`** eingeschaltet (auf `1`, `true` oder
-`on` setzen) und greift beim Start von JustDNS. Solange sie aus ist, werden keine
-Urteile aufgezeichnet und die Seite bleibt leer.
+`on` setzen) und greift beim Start von JustDNS; im Dashboard gibt es dafür keinen
+Schalter. Solange sie aus ist, werden keine Urteile aufgezeichnet und die Seite bleibt
+leer.
 
 ---
 
 ## Für die technisch Neugierigen
 
 JustDNS ist ein **Forwarder**, kein rekursiver Resolver, und stützt sich daher auf den
-validierenden Upstream-Resolver (die voreingestellten DNS4EU- und Quad9-Endpunkte
-validieren beide), statt die Signaturkette selbst nachzulaufen. Der vollständige
+validierenden Upstream-Resolver (die mitgelieferten Vorgaben DNS4EU Protective und
+Quad9 validieren beide; wer eigene Upstreams wählt, sollte validierende nehmen), statt
+die Signaturkette selbst nachzulaufen. Der vollständige
 Kettenlauf über einen Forwarder ist unzuverlässig — er kann die `NSEC`/`NSEC3`-Nachweise,
 die eine Delegation als unsigniert *beweisen*, nicht immer abrufen —, und eine frühere
 Version, die das versuchte, bezahlte dafür damit, einwandfreie unsignierte Domains als
@@ -76,7 +80,16 @@ NXDOMAIN/NODATA — tragen kein Urteil, weil uns das AD-Flag auf diesem Weg nich
 
 Das Urteil entsteht **nur bei eingeschalteter Validierung** — ist DNSSEC aus, wird das
 DO-Bit nicht gesetzt und kein Urteil gemeldet, sodass sich das Protokoll nicht füllt und die
-*Manipuliert → SERVFAIL*-Durchsetzung wirkungslos bleibt. Das Urteil wird zusammen mit dem
+*Manipuliert → SERVFAIL*-Durchsetzung wirkungslos bleibt. Ändert sich die Einstellung,
+werden Antworten verworfen, die unter der anderen Einstellung gecacht wurden, sodass keine
+veraltete Antwort den Wechsel überlebt.
+
+**Signatur-Einträge nur für Clients, die danach fragen.** Bei eingeschalteter Validierung
+tragen die Upstream-Antworten `RRSIG`- und `NSEC`/`NSEC3`-Einträge. JustDNS gibt sie nur an
+einen Client weiter, der selbst das DO-Bit gesetzt hat (RFC 4035), und spiegelt dessen
+DO-Bit zurück; jeder andere Client bekommt die schlichte Antwort ohne Signatur-Einträge.
+
+Das Urteil wird zusammen mit dem
 übrigen Abfrage-Ereignis im DuckDB-Store gespeichert, und die Zähler-Karten sind die
 Gesamtwerte über die Laufzeit aus der In-Memory-Statistik.
 

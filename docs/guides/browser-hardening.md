@@ -23,8 +23,14 @@ configure — in the spirit of the other invisible hardening, it costs you nothi
   leaks the page you were on (which can carry addresses or ids) to anywhere you click out
   to.
 - **A locked-down permissions policy.** `Permissions-Policy` switches off the camera,
-  microphone, geolocation and the ad-topics API for the page — the dashboard needs none of
-  them.
+  microphone, geolocation and the ad-interest APIs (Topics and FLoC) for the page — the
+  dashboard needs none of them.
+- **Cross-site writes are refused.** A request that changes something (login and
+  first-time setup included) is rejected when the browser marks it as coming from another
+  site (`Sec-Fetch-Site`, or on older browsers an `Origin` that does not match the host).
+  Scripts and tools that send neither header, such as `curl`, are not affected.
+- **No caching of API answers.** Every API response carries `Cache-Control: no-store`,
+  because some of them hold secrets (MFA setup, admin settings, backups).
 - **A cookie that stays put.** The login cookie is `HttpOnly` (no script can read it) and
   `SameSite=Strict` (it is not sent along on a click from another site), so it cannot be
   lifted by a page you happen to visit. See below for the `Secure` switch when the

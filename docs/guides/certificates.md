@@ -11,13 +11,18 @@ upload.
 
 You find it under **System → Certificates** (admin only).
 
+JustDNS does not request certificates itself (there is no built-in ACME or
+Let's Encrypt client). It either mints a self-signed certificate or stores one you
+obtained elsewhere.
+
 ## What a stored certificate is
 
 Each entry has a **name** you choose, a **type**, and the facts read from the
-certificate itself — its subject, the names it is valid for, its expiry, and a
-SHA-256 fingerprint. The **Used by** column shows which features currently serve
-it (DoT, DoH, or the block page), so you can see at a glance what a change would
-affect.
+certificate itself — its subject, the names it is valid for, its expiry (*Valid
+until*, with an *expires soon* badge in the last 30 days and *expired* after), and a
+SHA-256 fingerprint. The **Used by** column shows which features currently select
+it (DoT, DoH, or the block page while it is switched on), so you can see at a glance
+what a change would affect.
 
 Two types:
 
@@ -26,12 +31,15 @@ Two types:
   the connection (steps per platform are in the
   [encrypted-DNS guide](encrypted-dns.md)).
 - **Uploaded** — a certificate chain and private key you supplied, for example
-  from an internal company CA or one issued through ACME. Devices that already
-  trust that issuer need no extra setup.
+  from an internal company CA or one you obtained through an external ACME client.
+  Devices that already trust that issuer need no extra setup.
 
 A fresh install starts with a single self-signed certificate named **Standard**,
-migrated from the pre-store era; DoT and DoH point at it until you choose
-otherwise.
+minted on the first start (or migrated from the pre-store era, see below); DoT and
+DoH point at it until you choose otherwise. It is minted for the encrypted-DNS
+hostname set at that moment, which on a new install is usually still empty, so it
+then only covers `localhost`. After you have entered your hostname, **generate** a
+new certificate for it and select it for DoT and DoH.
 
 ## Adding a certificate
 
@@ -54,20 +62,21 @@ same id, so **every feature that already selected it keeps working** without you
 touching their settings. The replacement is checked first: an expired or
 not-yet-valid upload is refused and the old certificate stays. Renew is how you
 rotate an uploaded certificate before it expires, or swap a self-signed one for a
-real one later.
+real one later. Renewing a self-signed entry removes its local CA, because the new
+chain brings its own issuer, so *Download CA* disappears for it.
 
 ## Deleting a certificate
 
 **Delete** removes a certificate from the store for good. A certificate that a
 feature still selects **cannot be deleted** — reassign DoT, DoH and the block page
-to another certificate first, then delete. The store always keeps at least one
-certificate.
+to another certificate first, then delete. This includes the store default that an
+empty selection falls back to. The store always keeps at least one certificate.
 
 ## Downloading the CA
 
 For a self-signed certificate, **Download CA** gives you the local CA in PEM form.
 Install it as a trusted authority on every device that should connect without a
-warning. An uploaded certificate has no JustDNS CA, so the button does nothing for
+warning. An uploaded certificate has no JustDNS CA, so the button is not shown for
 it — those devices trust it through the issuer you uploaded.
 
 ---
@@ -80,9 +89,11 @@ stable id. Each holds `cert.pem` (leaf + chain), `key.pem` (the private key, mod
 `0600`), and `meta.json` (the name, the type, and when it was created); a
 self-signed entry also keeps `ca.pem` / `ca-key.pem`. Because `/data` is the
 persistent volume, the store **survives image updates and restarts**, so a
-fingerprint stays the same across upgrades and the CA is installed once.
+fingerprint stays the same across upgrades and the CA is installed once. A renewal
+or a synced update writes each file to a temporary name first and then renames it
+into place (key first), so a reader never sees a half-written file.
 
-**Migration.** On first start after the upgrade, any single-certificate material
+**Migration.** When the store is empty at start, any single-certificate material
 in the legacy `JUSTDNS_TLS_DIR` (`/data/tls`) is imported as the entry **Standard**
 (a stable id of `standard`), and DoT/DoH keep serving it. Nothing is lost and no
 re-install of the CA is needed.
