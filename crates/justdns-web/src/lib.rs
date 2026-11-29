@@ -59,6 +59,7 @@ mod backup_sync;
 mod geo_watch;
 mod ha;
 mod ha_crypto;
+pub mod liveness;
 mod metrics;
 mod notify;
 mod privacy_module;
@@ -445,9 +446,9 @@ pub async fn serve(
     {
         let update = update.clone();
         let config = config.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("update-check", None, move || {
             std::thread::sleep(Duration::from_secs(15));
-            loop {
+            move || {
                 if config.get().update_checks {
                     update.refresh();
                 }
@@ -533,11 +534,11 @@ pub async fn serve(
     // being down never blocks the sync among the rest (the mesh stays converged).
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("ha-sync", None, move || {
             let interval = state.ha.interval();
             // A short warm-up so the stores and listeners are up before first sync.
             std::thread::sleep(Duration::from_secs(10));
-            loop {
+            move || {
                 if state.ha.enabled() {
                     sync_mesh(&state);
                 }
@@ -552,9 +553,9 @@ pub async fn serve(
     // so it never races the appender. Runs on its own thread, like the checkers.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("log-prune", None, move || {
             std::thread::sleep(Duration::from_secs(45));
-            loop {
+            move || {
                 let days = i64::from(state.config.get().log_retention_days.max(1));
                 state.store.prune(now_ms() as i64 - days * MS_PER_DAY);
                 std::thread::sleep(RETENTION_PRUNE_INTERVAL);
@@ -568,9 +569,9 @@ pub async fn serve(
     // this does nothing until the admin turns one on.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("reports", None, move || {
             std::thread::sleep(Duration::from_secs(30));
-            loop {
+            move || {
                 run_due_reports(&state);
                 std::thread::sleep(REPORT_CHECK_INTERVAL);
             }
@@ -589,7 +590,7 @@ pub async fn serve(
     // recorded hit is already queryable.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("alerts", None, move || {
             let store = state.store.clone();
             let evaluator = notify::AlertEvaluator::new(
                 state.config.clone(),
@@ -603,7 +604,7 @@ pub async fn serve(
             // Let the node settle before the first pass (a nudge can cut it short).
             let mut seen = store.alert_generation();
             store.wait_for_alert(&mut seen, Duration::from_secs(15));
-            loop {
+            move || {
                 store.flush_blocking();
                 evaluator.evaluate();
                 store.wait_for_alert(&mut seen, ALERT_CHECK_INTERVAL);
@@ -3852,7 +3853,7 @@ async fn restore_backup(
             .map_err(schedule_error)?;
         lists.replace(backup.lists).map_err(list_error)?;
         config
-            .set(backup.settings)
+            .update(|current| *current = backup.settings)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         Ok(())
     })();
@@ -3864,7 +3865,14 @@ async fn restore_backup(
         let _ = clients.replace(prev_clients, prev_groups);
         let _ = schedules.replace(prev_schedules);
         let _ = lists.replace(prev_lists);
-        let _ = config.set(prev_settings);
+        // Keep backup run status written meanwhile, roll back the rest.
+        let _ = config.update(|current| {
+            let backup_sync = std::mem::take(&mut current.backup_sync);
+            *current = prev_settings;
+            current.backup_sync.last_run_ms = backup_sync.last_run_ms;
+            current.backup_sync.last_ok = backup_sync.last_ok;
+            current.backup_sync.last_error = backup_sync.last_error;
+        });
         warn!(error = %error.1, "backup restore failed; rolled back");
         return Err(error);
     }
@@ -4281,25 +4289,32 @@ fn autofill_block_page_ips(state: &AppState) {
         return;
     };
 
-    let mut settings = state.config.get();
-    if !settings.block_page.enabled {
-        return;
-    }
-    let changed = match ip {
-        std::net::IpAddr::V4(_) if settings.block_page.server_ipv4.trim().is_empty() => {
-            settings.block_page.server_ipv4 = ip.to_string();
-            true
+    let fill = |block_page: &mut justdns_config::BlockPage| -> bool {
+        if !block_page.enabled {
+            return false;
         }
-        std::net::IpAddr::V6(_) if settings.block_page.server_ipv6.trim().is_empty() => {
-            settings.block_page.server_ipv6 = ip.to_string();
-            true
+        match ip {
+            std::net::IpAddr::V4(_) if block_page.server_ipv4.trim().is_empty() => {
+                block_page.server_ipv4 = ip.to_string();
+                true
+            }
+            std::net::IpAddr::V6(_) if block_page.server_ipv6.trim().is_empty() => {
+                block_page.server_ipv6 = ip.to_string();
+                true
+            }
+            _ => false,
         }
-        _ => false,
     };
-    if !changed {
+    // Cheap pre-check, so a no-op never takes the write lock or saves.
+    if !fill(&mut state.config.get().block_page) {
         return;
     }
-    match state.config.set(settings) {
+    let mut changed = false;
+    let result = state.config.update(|settings| {
+        changed = fill(&mut settings.block_page);
+    });
+    match result {
+        Ok(()) if !changed => {}
         Ok(()) => {
             tracing::info!(%ip, "filled the block-page server IP from the cluster address")
         }
@@ -6419,8 +6434,7 @@ async fn ha_connect(
 /// removed (its roster entry is a tombstone). Stamped now, so the clearing wins
 /// over the old designation everywhere and the remaining nodes sync again.
 fn ha_clear_removed_primary(state: &AppState) {
-    let mut settings = state.config.get();
-    let primary = settings.cluster.primary_node_id.trim().to_owned();
+    let primary = state.config.primary_node_id().trim().to_owned();
     if primary.is_empty() || primary == state.ha.node_id() {
         return;
     }
@@ -6432,9 +6446,14 @@ fn ha_clear_removed_primary(state: &AppState) {
     if !removed {
         return;
     }
-    settings.cluster.primary_node_id.clear();
-    settings.cluster.primary_set_at_ms = now_ms() as i64;
-    if let Err(error) = state.config.set(settings) {
+    let result = state.config.update(|settings| {
+        // Only clear if the designation is still the removed node.
+        if settings.cluster.primary_node_id.trim() == primary {
+            settings.cluster.primary_node_id.clear();
+            settings.cluster.primary_set_at_ms = now_ms() as i64;
+        }
+    });
+    if let Err(error) = result {
         warn!(%error, "could not clear the removed main node designation");
     }
 }
@@ -6442,13 +6461,15 @@ fn ha_clear_removed_primary(state: &AppState) {
 /// Drop a main-node designation carried over from an earlier cluster, stamped as
 /// the oldest possible, so the cluster being joined decides who the main node is.
 fn ha_forget_designation(state: &AppState) {
-    let mut settings = state.config.get();
-    if settings.cluster.primary_node_id.is_empty() && settings.cluster.primary_set_at_ms == 0 {
+    let cluster = state.config.get().cluster;
+    if cluster.primary_node_id.is_empty() && cluster.primary_set_at_ms == 0 {
         return;
     }
-    settings.cluster.primary_node_id.clear();
-    settings.cluster.primary_set_at_ms = 0;
-    if let Err(error) = state.config.set(settings) {
+    let result = state.config.update(|settings| {
+        settings.cluster.primary_node_id.clear();
+        settings.cluster.primary_set_at_ms = 0;
+    });
+    if let Err(error) = result {
         warn!(%error, "could not clear the previous main node designation");
     }
 }
@@ -6844,10 +6865,12 @@ async fn put_settings(
     // only through its own `/api/backup/sync` endpoints; the general settings save
     // does not carry it (the UI omits it), so keep the stored value instead of
     // letting an omitted field reset it to defaults.
-    settings.backup_sync = state.config.get().backup_sync;
     state
         .config
-        .set(settings)
+        .update(move |current| {
+            settings.backup_sync = std::mem::take(&mut current.backup_sync);
+            *current = settings;
+        })
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     record(
         &state,
@@ -8561,13 +8584,24 @@ async fn dnssec(
 struct HealthResponse {
     status: &'static str,
     uptime_secs: u64,
+    /// Stale critical loops or components flagged down; 503 when non-empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failing: Vec<&'static str>,
 }
 
-async fn health(State(status): State<Arc<RuntimeStatus>>) -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok",
+async fn health(State(status): State<Arc<RuntimeStatus>>) -> (StatusCode, Json<HealthResponse>) {
+    let failing = liveness::global().report().failing;
+    let code = if failing.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let body = HealthResponse {
+        status: if failing.is_empty() { "ok" } else { "degraded" },
         uptime_secs: status.uptime_secs(),
-    })
+        failing,
+    };
+    (code, Json(body))
 }
 
 #[derive(Deserialize)]
