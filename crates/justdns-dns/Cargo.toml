@@ -16,7 +16,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 hickory-proto = { version = "0.26.2", features = ["dnssec-ring"] }
 hickory-resolver = { version = "0.26.2", default-features = false, features = ["tokio", "tls-ring", "https-ring", "webpki-roots", "dnssec-ring"] }
 moka = { version = "0.12.16", features = ["future"] }
-tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "io-util", "fs"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "io-util", "fs", "sync"] }
 tracing = "0.1"
 # Server-side TLS for the DoT/DoH client endpoints. We pin everything to the
 # `ring` crypto provider (already compiled in via hickory's tls-ring) so the
