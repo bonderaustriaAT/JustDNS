@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.53.1] - 2026-11-30
+
+- Audit log: a settings change now names the fields that changed (for switches with their new value, never
+  secrets). When a node takes over settings from the cluster, that is logged too, as "Settings taken over from
+  the cluster".
+
 ## [0.53.0] - 2026-11-30
 
 - New: **Conditional Forwarding module.** Send chosen zones or networks to DNS servers of your own: local device
