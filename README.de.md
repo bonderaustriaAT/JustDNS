@@ -295,6 +295,10 @@ willkommen. Wirf einen Blick in die
 neues für eine Idee, oder lies [CONTRIBUTING.md](CONTRIBUTING.md) für den Einstieg.
 Kein Coder? Ein Stern, ein Fehlerbericht oder schlichtes Feedback hilft genauso. 😉
 
+## Einsatz von KI
+
+Die UI wurde großteils mit KI entwickelt, und auch die Doku wurde zu Großteilen mit KI generiert.
+
 ## Lizenz
 
 [AGPL-3.0-or-later](LICENSE). Beiträge werden unter derselben Lizenz angenommen;
