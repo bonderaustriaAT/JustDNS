@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.53.1] - 2026-11-30
+
+- Audit-Log: Eine Änderung der Einstellungen nennt jetzt die geänderten Felder (bei Schaltern mit neuem Wert,
+  nie Secrets). Übernimmt eine Node Einstellungen aus dem Cluster, steht das ebenfalls im Log, als „Einstellungen
+  aus dem Cluster übernommen".
+
 ## [0.53.0] - 2026-11-30
 
 - Neu: **Modul Conditional Forwarding.** Ausgewählte Zonen oder Netze an eigene DNS-Server schicken: lokale
