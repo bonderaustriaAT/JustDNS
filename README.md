@@ -284,6 +284,10 @@ contributions are very welcome. Browse the
 to float an idea, or read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. Not a
 coder? A star, a bug report or plain feedback helps just as much. 😉
 
+## Use of AI
+
+The UI was largely developed with AI, and the documentation was also largely generated with AI.
+
 ## License
 
 [AGPL-3.0-or-later](LICENSE). Contributions are accepted under the same license;
