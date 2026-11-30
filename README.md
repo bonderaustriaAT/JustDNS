@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://demo.justdns.justfuture.at"><img src="https://img.shields.io/badge/Live_Demo-demo.justdns.justfuture.at-2ea043?style=for-the-badge" alt="Live demo of JustDNS"></a>
+  <a href="https://www.justdns.justfuture.at"><img src="https://img.shields.io/badge/Website-www.justdns.justfuture.at-0e1a1a?style=for-the-badge&labelColor=3fd69a" alt="JustDNS website"></a>
 </p>
 <p align="center"><em>Look through almost everything right in your browser. No install, no setup.</em></p>
 
