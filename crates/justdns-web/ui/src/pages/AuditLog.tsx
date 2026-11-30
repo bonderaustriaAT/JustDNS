@@ -26,6 +26,7 @@ const KNOWN_ACTIONS = new Set([
   "user.mfaRequired",
   "user.mfaReset",
   "settings.update",
+  "settings.sync",
   "backup.restore",
 ]);
 

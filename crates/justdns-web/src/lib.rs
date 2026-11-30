@@ -1298,6 +1298,68 @@ struct MfaSetupPayload {
     recovery_codes: Vec<String>,
 }
 
+/// Settings paths that differ between `before` and `after`, one level deep
+/// (`phishing.enabled`). A changed boolean carries its new value; other values
+/// are left out, since some fields are secrets. Runtime status of the
+/// auto-backup is skipped.
+fn changed_settings_fields(before: &Settings, after: &Settings) -> Vec<String> {
+    let (Ok(serde_json::Value::Object(old)), Ok(serde_json::Value::Object(new))) =
+        (serde_json::to_value(before), serde_json::to_value(after))
+    else {
+        return Vec::new();
+    };
+    let describe = |path: String, value: &serde_json::Value| match value {
+        serde_json::Value::Bool(on) => format!("{path}={on}"),
+        _ => path,
+    };
+    let mut changed = Vec::new();
+    for (key, value) in &new {
+        let previous = old.get(key);
+        if previous == Some(value) {
+            continue;
+        }
+        match (previous, value) {
+            (Some(serde_json::Value::Object(a)), serde_json::Value::Object(b)) => {
+                for (sub, sub_value) in b {
+                    if key == "backupSync" && sub.starts_with("last") {
+                        continue;
+                    }
+                    if a.get(sub) != Some(sub_value) {
+                        changed.push(describe(format!("{key}.{sub}"), sub_value));
+                    }
+                }
+                for sub in a.keys().filter(|sub| !b.contains_key(*sub)) {
+                    changed.push(format!("{key}.{sub}"));
+                }
+            }
+            _ => changed.push(describe(key.clone(), value)),
+        }
+    }
+    changed
+}
+
+/// The changed field list for an audit detail, shortened to fit the field limit.
+fn audit_fields(changed: &[String]) -> String {
+    let limit = justdns_audit::MAX_FIELD_CHARS;
+    let mut out = String::new();
+    for (index, field) in changed.iter().enumerate() {
+        let rest = changed.len() - index;
+        let sep = if out.is_empty() { "" } else { ", " };
+        let suffix = if rest > 1 {
+            format!(" +{}", rest - 1)
+        } else {
+            String::new()
+        };
+        if out.chars().count() + sep.len() + field.chars().count() + suffix.len() > limit {
+            out.push_str(&format!(" +{rest}"));
+            return out;
+        }
+        out.push_str(sep);
+        out.push_str(field);
+    }
+    out
+}
+
 /// Record an audit entry, ignoring a disk-write failure (the running instance
 /// stays consistent; a lost line is not worth failing the request over).
 fn record(state: &AppState, entry: AuditEntry) {
@@ -5406,10 +5468,17 @@ fn ha_apply(
             settings.cluster =
                 serde_json::from_value(cluster_value.clone()).map_err(|error| error.to_string())?;
         }
+        let changed = changed_settings_fields(&state.config.get(), &settings);
         state
             .config
             .set(settings)
             .map_err(|error| error.to_string())?;
+        if !changed.is_empty() {
+            record(
+                state,
+                AuditEntry::success("ha:cluster", "settings.sync").detail(audit_fields(&changed)),
+            );
+        }
     }
 
     // Apply the cluster-wide troubleshooting pause, independently of the settings
@@ -7315,6 +7384,7 @@ async fn put_settings(
     // off a protection it did not send. The auto-backup config and the main node
     // designation have their own endpoints and are never changed here.
     let mut failure = None;
+    let mut changed = Vec::new();
     state
         .config
         .update(|current| {
@@ -7329,11 +7399,13 @@ async fn put_settings(
                     failure = Some(format!("unknown time zone: {}", settings.timezone));
                 }
                 Ok(mut settings) => {
+                    let before = current.clone();
                     sanitize_phishing(&mut settings.phishing);
                     settings.backup_sync = std::mem::take(&mut current.backup_sync);
                     settings.cluster = std::mem::take(&mut current.cluster);
                     settings.forwarding = std::mem::take(&mut current.forwarding);
                     *current = settings;
+                    changed = changed_settings_fields(&before, current);
                 }
                 Err(error) => failure = Some(error.to_string()),
             }
@@ -7342,10 +7414,11 @@ async fn put_settings(
     if let Some(error) = failure {
         return Err((StatusCode::UNPROCESSABLE_ENTITY, error));
     }
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "settings.update"),
-    );
+    let mut entry = AuditEntry::success(&identity.username, "settings.update");
+    if !changed.is_empty() {
+        entry = entry.detail(audit_fields(&changed));
+    }
+    record(&state, entry);
     // If the admin just turned the block page on without a server IP, fill it from
     // this node's own cluster address so blocked names resolve to the right node.
     autofill_block_page_ips(&state);
@@ -10208,10 +10281,37 @@ mod tests {
             saved.cluster.primary_node_id, "keep-me",
             "the designation is not changed here"
         );
+        let entry = &state.audit.recent(1)[0];
+        assert_eq!(entry.action, "settings.update");
+        assert_eq!(
+            entry.detail.as_deref(),
+            Some("ipv6=true"),
+            "names only what changed"
+        );
 
         let res = send(&app, put(r#"{"timezone":"Mars/Olympus"}"#)).await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_ne!(state.config.get().timezone, "Mars/Olympus");
+    }
+
+    #[test]
+    fn changed_settings_fields_names_paths_without_secret_values() {
+        let before = Settings::default();
+        let mut after = before.clone();
+        after.phishing.enabled = true;
+        after.notifications.webhook_url = "https://secret.example/hook".into();
+        after.backup_sync.last_run_ms = 42;
+        let changed = changed_settings_fields(&before, &after);
+        assert!(changed.contains(&"phishing.enabled=true".to_owned()));
+        assert!(changed.contains(&"notifications.webhookUrl".to_owned()));
+        assert!(!changed.iter().any(|f| f.contains("secret")));
+        assert!(!changed.iter().any(|f| f.starts_with("backupSync")));
+        assert!(changed_settings_fields(&before, &before).is_empty());
+
+        let many: Vec<String> = (0..40).map(|i| format!("field{i}.name")).collect();
+        let text = audit_fields(&many);
+        assert!(text.chars().count() <= justdns_audit::MAX_FIELD_CHARS);
+        assert!(text.ends_with(char::is_numeric), "{text}");
     }
 
     #[tokio::test]
@@ -11166,6 +11266,31 @@ mod tests {
             from_a.collections["settings"]["settings"]["phishing"]["enabled"], true,
             "the follower's stale off cannot clear the primary's protection"
         );
+    }
+
+    #[tokio::test]
+    async fn applying_peer_settings_is_audited_with_the_changed_fields() {
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let node_a = test_state(store_a);
+        node_a.config.update(|s| s.phishing.enabled = true).unwrap();
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let node_b = test_state(store_b);
+
+        let cols_a = ha_collections(&node_a);
+        ha_apply(&node_b, &cols_a).unwrap();
+        let entry = node_b
+            .audit
+            .recent(10)
+            .into_iter()
+            .find(|e| e.action == "settings.sync")
+            .expect("a taken-over settings change is audited");
+        assert_eq!(entry.actor, "ha:cluster");
+        assert!(entry.detail.unwrap().contains("phishing.enabled=true"));
+
+        // The same state again changes nothing and adds no entry.
+        let before = node_b.audit.len();
+        ha_apply(&node_b, &cols_a).unwrap();
+        assert_eq!(node_b.audit.len(), before);
     }
 
     #[tokio::test]

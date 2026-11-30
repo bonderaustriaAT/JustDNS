@@ -1302,6 +1302,7 @@ const de = {
   "audit.a.user.mfaRequired": "Zwei-Faktor-Pflicht geändert",
   "audit.a.user.mfaReset": "Zwei-Faktor zurückgesetzt",
   "audit.a.settings.update": "Einstellungen geändert",
+  "audit.a.settings.sync": "Einstellungen aus dem Cluster übernommen",
   "audit.a.backup.restore": "Backup eingespielt",
 
   // Rollen-/Konto-Navigation und gemeinsame Hinweise.
@@ -3205,6 +3206,7 @@ const en: Catalog = {
   "audit.a.user.mfaRequired": "Two-factor requirement changed",
   "audit.a.user.mfaReset": "Two-factor reset",
   "audit.a.settings.update": "Settings changed",
+  "audit.a.settings.sync": "Settings taken over from the cluster",
   "audit.a.backup.restore": "Backup restored",
 
   "nav.account": "Account",
