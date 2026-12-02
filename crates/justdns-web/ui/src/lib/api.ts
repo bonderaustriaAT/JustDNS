@@ -773,6 +773,8 @@ export interface BackupSyncInfo {
   lastRunMs: number;
   lastOk: boolean;
   lastError: string;
+  /** NFS transport in this build (false on arm64 / Raspberry Pi). */
+  nfsAvailable: boolean;
 }
 
 /// The writable auto-backup settings. An empty (or omitted) `password` /

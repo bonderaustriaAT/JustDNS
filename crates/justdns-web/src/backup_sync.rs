@@ -504,8 +504,15 @@ fn nfs_transport(cfg: &BackupSync) -> Result<Box<dyn BackupTransport>, String> {
 /// the caller gets a clear error instead.
 #[cfg(not(feature = "nfs"))]
 fn nfs_transport(_cfg: &BackupSync) -> Result<Box<dyn BackupTransport>, String> {
-    Err("NFS ist in diesem Build nicht verf\u{fc}gbar".to_owned())
+    Err(NFS_UNAVAILABLE.to_owned())
 }
+
+/// NFS transport compiled in.
+pub const NFS_AVAILABLE: bool = cfg!(feature = "nfs");
+
+/// Error without NFS transport (arm64 / Raspberry Pi).
+pub const NFS_UNAVAILABLE: &str =
+    "NFS ist in dieser Version nicht enthalten (Raspberry Pi bzw. arm64). Bitte SMB/Samba nutzen.";
 
 /// The dated file name for a backup taken at `now_ms` (UTC), chronologically
 /// sortable by plain string order.

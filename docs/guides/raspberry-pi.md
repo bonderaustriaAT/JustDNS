@@ -17,6 +17,11 @@ itself, and the one-click update works the same way. A 32-bit system (armhf) is
 > on the Pi. Step 7 shows how. Once v0.54.0 is out, the normal install is enough and
 > you can switch the channel back to Stable.
 
+> **No backups over NFS.** The Pi version (arm64) does not include NFS. On the Pi the
+> automatic backup works **only to a Samba/SMB share**, so the interface does not offer
+> NFS at all. Practically every NAS (Synology, QNAP, TrueNAS, Unraid, FRITZ!Box with USB
+> storage) speaks SMB. The backup as a downloadable file works as usual.
+
 ## Which Pi fits
 
 | Model | RAM | Verdict |
@@ -223,8 +228,8 @@ its architecture.
 - **SSD instead of SD card:** the query log writes small amounts all the time. An
   SSD copes with that easily, an SD card wears out over the years.
 - **Backup:** set up an automatic backup to a NAS under *Settings → Backup &
-  restore*, see [Backup](backup.md). On the Pi this works over Samba/SMB; NFS is not
-  included in the arm64 build. Also back up the `justdns-keys` volume
+  restore*, see [Backup](backup.md). On the Pi this works **only over Samba/SMB**, NFS
+  is not included in the arm64 build. Also back up the `justdns-keys` volume
   separately.
 - **Memory:** without a limit of its own, the query log database takes at most a
   quarter of the RAM (512 MB at most). To set it yourself, put e.g.
@@ -239,6 +244,7 @@ its architecture.
 |---|---|
 | `no matching manifest for linux/arm/v7` or `exec format error` | 32-bit system. Reinstall with Raspberry Pi OS Lite **(64-bit)**. |
 | `no matching manifest for linux/arm64` | An image without an arm64 variant, usually `latest` before v0.54.0. Set `.env` to the beta as in step 7. |
+| Backup error `NFS ist in dieser Version nicht enthalten` | The backup target is still set to NFS, for example because the setting came from a cluster with an x86 server. Switch to **Samba** under *Settings → Backup & restore*. |
 | `address already in use` on port 53 | Another service holds port 53, see step 6. |
 | Container keeps restarting, the log says `Out of memory` | Too little RAM. Shorten the retention, reduce lists or set `JUSTDNS_DUCKDB_MEMORY_MB` lower. |
 | Dashboard not reachable | Check `docker compose ps`; are the Pi's address and port 8080 right? |

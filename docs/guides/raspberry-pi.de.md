@@ -17,6 +17,12 @@ passende Variante, und das Update per Klick funktioniert genauso. Ein 32-bit-Sys
 > deshalb die Beta. Wie das geht, steht in Schritt 7. Sobald v0.54.0 erschienen ist,
 > reicht die normale Installation, und du kannst den Kanal wieder auf Stable stellen.
 
+> **Keine Backups per NFS.** In der Pi-Version (arm64) ist NFS nicht enthalten. Das
+> automatische Backup geht auf dem Pi **nur auf eine Samba-/SMB-Freigabe**, in der
+> Oberfläche wird NFS deshalb gar nicht erst angeboten. Praktisch jede NAS (Synology,
+> QNAP, TrueNAS, Unraid, FRITZ!Box mit USB-Speicher) kann SMB. Die Sicherung als Datei
+> zum Herunterladen funktioniert ganz normal.
+
 ## Welcher Pi passt
 
 | Modell | RAM | Einschätzung |
@@ -227,7 +233,7 @@ die Variante für seine Architektur.
   das ohne Weiteres aus, eine SD-Karte nutzt sich über die Jahre ab.
 - **Sicherung:** Unter *Einstellungen → Sichern & Wiederherstellen* ein automatisches
   Backup auf ein NAS einrichten, siehe [Backup](backup.de.md). Auf dem Pi geht das
-  per Samba/SMB; NFS ist in der arm64-Version nicht enthalten. Sichere außerdem das
+  **nur per Samba/SMB**, NFS ist in der arm64-Version nicht enthalten. Sichere außerdem das
   Volume `justdns-keys` getrennt.
 - **Speicher:** Ohne eigenes Limit nimmt die Protokoll-Datenbank höchstens ein Viertel
   des RAM (maximal 512 MB). Willst du es selbst festlegen, trag in `.env` z. B.
@@ -242,6 +248,7 @@ die Variante für seine Architektur.
 |---|---|
 | `no matching manifest for linux/arm/v7` oder `exec format error` | 32-bit-System. Mit Raspberry Pi OS Lite **(64-bit)** neu aufspielen. |
 | `no matching manifest for linux/arm64` | Ein Image ohne arm64-Variante, meist `latest` vor v0.54.0. `.env` wie in Schritt 7 auf die Beta stellen. |
+| Backup-Fehler `NFS ist in dieser Version nicht enthalten` | Das Backup-Ziel steht noch auf NFS, etwa weil die Einstellung aus einem Cluster mit einem x86-Server kommt. Unter *Einstellungen → Sichern & Wiederherstellen* auf **Samba** umstellen. |
 | `address already in use` bei Port 53 | Ein anderer Dienst hält Port 53, siehe Schritt 6. |
 | Container startet immer wieder neu, im Log steht `Out of memory` | Zu wenig RAM. Aufbewahrung kürzen, Listen reduzieren oder `JUSTDNS_DUCKDB_MEMORY_MB` kleiner setzen. |
 | Dashboard nicht erreichbar | `docker compose ps` prüfen, Pi-Adresse und Port 8080 richtig? |
