@@ -9,6 +9,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
   itself. The one-click update and "Update the whole cluster" work on the Pi too, also in mixed clusters.
   Supported: Pi 5, Pi 4, Pi 400, CM4/CM5, tight but working on Pi 3 B/B+ (1 GB). Not supported: Pi Zero 2 W
   (512 MB RAM) and 32-bit systems.
+- On arm64 the automatic backup over NFS is not included; Samba/SMB works.
 - New: guide **JustDNS on the Raspberry Pi**, from a blank Pi to a running filter.
 - Query log database: without a container memory limit, its memory now follows the host RAM (a quarter, 128 to
   512 MB). Hosts with 2 GB of RAM or more stay at 512 MB.

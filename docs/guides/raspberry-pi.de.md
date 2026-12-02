@@ -161,7 +161,9 @@ sed -i 's/^JUSTDNS_UPDATER_TAG=.*/JUSTDNS_UPDATER_TAG=v0.54.0-rc1/' .env
 ```
 
 `JUSTDNS_TAG=beta` holt immer die neueste Vorabversion von JustDNS,
-`JUSTDNS_UPDATER_TAG` das passende Updater-Sidecar. Dann starten:
+`JUSTDNS_UPDATER_TAG` das passende Updater-Sidecar. Ist v0.54.0 stabil erschienen,
+setz `JUSTDNS_UPDATER_TAG=latest` und starte einmal `docker compose up -d`, sonst
+bleibt das Sidecar auf v0.54.0-rc1 stehen. Dann starten:
 
 ```bash
 docker compose up -d
@@ -224,7 +226,8 @@ die Variante für seine Architektur.
 - **SSD statt SD-Karte:** Das Protokoll schreibt laufend kleine Mengen. Eine SSD hält
   das ohne Weiteres aus, eine SD-Karte nutzt sich über die Jahre ab.
 - **Sicherung:** Unter *Einstellungen → Sichern & Wiederherstellen* ein automatisches
-  Backup auf ein NAS einrichten, siehe [Backup](backup.de.md). Sichere außerdem das
+  Backup auf ein NAS einrichten, siehe [Backup](backup.de.md). Auf dem Pi geht das
+  per Samba/SMB; NFS ist in der arm64-Version nicht enthalten. Sichere außerdem das
   Volume `justdns-keys` getrennt.
 - **Speicher:** Ohne eigenes Limit nimmt die Protokoll-Datenbank höchstens ein Viertel
   des RAM (maximal 512 MB). Willst du es selbst festlegen, trag in `.env` z. B.
