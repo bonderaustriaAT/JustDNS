@@ -133,10 +133,11 @@ sudo ss -tulpn | grep ':53 '
 ```
 
 Keine Ausgabe heißt: frei. Taucht `systemd-resolved` auf (typisch für Ubuntu statt
-Raspberry Pi OS), schalte dessen lokalen Listener ab:
+Raspberry Pi OS), schalte dessen lokalen Listener ab. Die zweite Zeile sorgt dafür, dass der Pi selbst weiter Namen auflösen kann:
 
 ```bash
 sudo sed -i 's/^#\?DNSStubListener=.*/DNSStubListener=no/' /etc/systemd/resolved.conf
+sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
 sudo systemctl restart systemd-resolved
 ```
 

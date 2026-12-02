@@ -130,10 +130,11 @@ sudo ss -tulpn | grep ':53 '
 ```
 
 No output means it is free. If `systemd-resolved` shows up (typical for Ubuntu
-instead of Raspberry Pi OS), turn off its local listener:
+instead of Raspberry Pi OS), turn off its local listener. The second line keeps name resolution working on the Pi itself:
 
 ```bash
 sudo sed -i 's/^#\?DNSStubListener=.*/DNSStubListener=no/' /etc/systemd/resolved.conf
+sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
 sudo systemctl restart systemd-resolved
 ```
 
