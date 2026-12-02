@@ -1,0 +1,40 @@
+name: "Doku-Fehler / Documentation issue"
+description: "Etwas in der Anleitung fehlt, ist falsch oder unklar. / Something in the docs is missing, wrong or unclear."
+title: "[Doku/Docs] "
+labels: ["documentation"]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: "Seite / Page"
+      description: "Link oder Dateiname. / Link or file name."
+      placeholder: "docs/guides/raspberry-pi.de.md"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: "Art / Kind"
+      options:
+        - "Falsch oder veraltet / Wrong or outdated"
+        - "Unklar / Unclear"
+        - "Fehlt / Missing"
+        - "Übersetzung (de/en) / Translation (de/en)"
+        - "Tippfehler oder kaputter Link / Typo or broken link"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: "Was stimmt nicht? / What's wrong?"
+      description: "Zitiere die Stelle und beschreib, was du erwartet oder gesucht hast. / Quote the passage and describe what you expected or looked for."
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: "Vorschlag / Suggestion"
+      description: "Wie sollte es richtig heißen? / What should it say?"

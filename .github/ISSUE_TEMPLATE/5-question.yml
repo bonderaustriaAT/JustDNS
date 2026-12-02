@@ -1,0 +1,49 @@
+name: "Frage oder Hilfe bei der Einrichtung / Question or setup help"
+description: "Du kommst bei Einrichtung oder Konfiguration nicht weiter. / You are stuck with setup or configuration."
+title: "[Frage/Question] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Viele Antworten stehen schon in der Doku: [README](https://github.com/bonderaustriaAT/JustDNS#readme) und [Anleitungen / Guides](https://github.com/bonderaustriaAT/JustDNS/tree/main/docs/guides).
+        Many answers are already in the docs: [README](https://github.com/bonderaustriaAT/JustDNS#readme) and [guides](https://github.com/bonderaustriaAT/JustDNS/tree/main/docs/guides).
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: "Was möchtest du erreichen? / What are you trying to do?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: "Was hast du schon probiert? / What have you tried?"
+      description: "Schritte, Einstellungen, Anleitungen, die du befolgt hast. / Steps, settings, guides you followed."
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "JustDNS-Version / JustDNS version"
+      placeholder: "v0.54.0-rc3"
+    validations:
+      required: true
+
+  - type: input
+    id: setup
+    attributes:
+      label: "Umgebung / Environment"
+      description: "Installation, Host, Router, Netzwerk. / Installation, host, router, network."
+      placeholder: "Docker Compose auf Raspberry Pi 5, FRITZ!Box 7590, ein VLAN / one VLAN"
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: "Relevante Konfiguration / Relevant configuration"
+      description: "z. B. docker-compose.yml oder .env, **ohne Passwörter und Tokens**. / e.g. docker-compose.yml or .env, **without passwords and tokens**."
+      render: yaml

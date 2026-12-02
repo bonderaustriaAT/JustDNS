@@ -1,0 +1,185 @@
+name: "Fehler melden / Bug report"
+description: "Etwas funktioniert nicht wie erwartet. / Something does not work as expected."
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke fürs Melden! Je genauer die Angaben, desto schneller lässt sich der Fehler finden.
+        Thanks for reporting! The more precise the details, the faster the bug can be found.
+
+        **Bitte keine Passwörter, Tokens, öffentlichen IPs oder privaten Domains posten.** Ersetze sie z. B. durch `example.com` oder `203.0.113.10`.
+        **Please do not post passwords, tokens, public IPs or private domains.** Replace them with e.g. `example.com` or `203.0.113.10`.
+
+        Sicherheitslücken bitte **nicht** hier melden, sondern vertraulich: https://github.com/bonderaustriaAT/JustDNS/security/advisories/new
+        Please do **not** report security issues here; report them privately: https://github.com/bonderaustriaAT/JustDNS/security/advisories/new
+
+  - type: input
+    id: version
+    attributes:
+      label: "JustDNS-Version / JustDNS version"
+      description: "Steht unter System & Diagnose, z. B. v0.54.0-rc3. / Shown under System & Diagnostics, e.g. v0.54.0-rc3."
+      placeholder: "v0.54.0-rc3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: channel
+    attributes:
+      label: "Update-Kanal / Update channel"
+      options:
+        - "Stable"
+        - "Beta"
+        - "Weiß nicht / Don't know"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: "Installation"
+      options:
+        - "Docker Compose"
+        - "docker run"
+        - "Unraid (Community Apps)"
+        - "Raspberry Pi"
+        - "Proxmox (LXC oder VM / LXC or VM)"
+        - "Synology / QNAP / andere NAS / other NAS"
+        - "Andere / Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: "Architektur / Architecture"
+      description: "Ausgabe von `uname -m` bzw. `dpkg --print-architecture`. / Output of `uname -m` or `dpkg --print-architecture`."
+      options:
+        - "amd64 / x86_64"
+        - "arm64 / aarch64"
+        - "Weiß nicht / Don't know"
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: "Host-System / Host OS"
+      description: "Betriebssystem, RAM und ggf. Docker-Version. / OS, RAM and Docker version if relevant."
+      placeholder: "Debian 12, 2 GB RAM, Docker 27.3"
+
+  - type: dropdown
+    id: cluster
+    attributes:
+      label: "Einzelne Node oder Cluster? / Single node or cluster?"
+      options:
+        - "Einzelne Node / Single node"
+        - "Cluster (Hochverfügbarkeit / High availability)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Bereich / Area"
+      multiple: true
+      options:
+        - "DNS-Auflösung / DNS resolution"
+        - "Filter und Listen / Filtering and lists"
+        - "Geräte, Gruppen, Richtlinien / Devices, groups, policies"
+        - "Zeitpläne / Schedules"
+        - "Phishing-Schutz / Phishing protection"
+        - "DNSSEC"
+        - "Verschlüsseltes DNS (DoT/DoH), Zertifikate / Encrypted DNS, certificates"
+        - "Conditional Forwarding"
+        - "Protokoll, Berichte, Metriken / Query log, reports, metrics"
+        - "Web-Oberfläche / Web UI"
+        - "Anmeldung, Benutzer, MFA / Login, users, MFA"
+        - "Backup und Wiederherstellung / Backup and restore"
+        - "Hochverfügbarkeit / High availability"
+        - "Updates"
+        - "Leistung, RAM, CPU / Performance, RAM, CPU"
+        - "Andere / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: "Was ist passiert? / What happened?"
+      description: "Inklusive Fehlermeldung, falls vorhanden. Screenshots gern per Drag and Drop. / Include the error message if any. Drag and drop screenshots."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Was hast du erwartet? / What did you expect?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Schritte zum Nachstellen / Steps to reproduce"
+      placeholder: |
+        1. Öffne ... / Open ...
+        2. Klicke auf ... / Click ...
+        3. Fehler erscheint / Error appears
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: "Wie oft? / How often?"
+      options:
+        - "Immer / Always"
+        - "Manchmal / Sometimes"
+        - "Einmal / Once"
+        - "Seit einem Update / Since an update"
+
+  - type: input
+    id: since
+    attributes:
+      label: "Seit welcher Version? / Since which version?"
+      description: "Falls es vorher funktioniert hat. / If it worked before."
+      placeholder: "v0.53.1"
+
+  - type: textarea
+    id: dns
+    attributes:
+      label: "Betroffene Domain und Entscheidungs-Trace / Affected domain and decision trace"
+      description: |
+        Bei DNS- oder Filterproblemen: Domain, Record-Typ und der Entscheidungs-Trace aus dem Protokoll (Eintrag anklicken).
+        For DNS or filtering issues: domain, record type and the decision trace from the query log (click the entry).
+      placeholder: "ads.example.com, A, blockiert durch / blocked by: Hagezi Pro"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Diagnose-Protokoll / Diagnostic log"
+      description: |
+        System & Diagnose → Diagnose-Protokoll → Filter „Warnungen+“ → „Als .txt laden“, relevante Zeilen hier einfügen.
+        Oder: `docker logs justdns --since 30m`
+        System & Diagnostics → Diagnostic log → filter "Warnings+" → "Download .txt", paste the relevant lines here.
+        Or: `docker logs justdns --since 30m`
+      render: shell
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Sonstiges / Anything else"
+      description: "Netzwerk-Aufbau (Router, VLANs, Reverse-Proxy), andere DNS-Server, Workarounds. / Network setup (router, VLANs, reverse proxy), other DNS servers, workarounds."
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Vorab geprüft / Checked first"
+      options:
+        - label: "Ich habe nach bestehenden Issues gesucht. / I searched for existing issues."
+          required: true
+        - label: "Ich habe private Daten (Passwörter, Tokens, öffentliche IPs, private Domains) entfernt. / I removed private data (passwords, tokens, public IPs, private domains)."
+          required: true
+        - label: "Der Fehler tritt auch mit der neuesten Version meines Kanals auf. / The bug also occurs on the latest version of my channel."
