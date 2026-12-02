@@ -1,0 +1,81 @@
+name: "Domain falsch (nicht) geblockt / Domain wrongly (not) blocked"
+description: "Eine Seite oder App wird zu Unrecht blockiert, oder Werbung und Tracking kommen durch. / A site or app is wrongly blocked, or ads and tracking get through."
+title: "[Liste/List] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Erst selbst prüfen:** Im Protokoll die Anfrage anklicken. Der **Entscheidungs-Trace** zeigt, welche Liste oder Regel entschieden hat.
+        **Check first:** click the request in the query log. The **decision trace** shows which list or rule decided.
+
+        - Stammt der Treffer aus einer **fremden Liste** (Hagezi, OISD, StevenBlack, ...), meldest du ihn am besten direkt dort. JustDNS übernimmt diese Listen unverändert.
+        - Für dich allein hilft sofort ein Eintrag in **Block/Allow**.
+        - If the hit comes from a **third-party list** (Hagezi, OISD, StevenBlack, ...), please report it upstream. JustDNS uses those lists unchanged.
+        - For yourself, an entry in **Block/Allow** helps right away.
+
+        Dieses Formular ist für die **JustDNS-eigenen Listen** (z. B. DACH, Threat-IPs) und für Fehler beim Filtern selbst.
+        This form is for **JustDNS's own lists** (e.g. DACH, Threat IPs) and for bugs in filtering itself.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: "Was ist los? / What's wrong?"
+      options:
+        - "Wird blockiert, sollte aber gehen / Blocked, but should work"
+        - "Wird nicht blockiert, sollte es aber / Not blocked, but should be"
+        - "Vorschlag für die DACH-Liste / Suggestion for the DACH list"
+        - "Liste lädt nicht oder zeigt falsche Anzahl / List fails to load or shows a wrong count"
+        - "Filter-Verhalten stimmt nicht (Allow, Richtlinie, Zeitplan) / Filter behaviour is wrong (allow, policy, schedule)"
+    validations:
+      required: true
+
+  - type: input
+    id: domain
+    attributes:
+      label: "Domain(s)"
+      description: "Genau die abgefragten Namen aus dem Protokoll. / The exact queried names from the query log."
+      placeholder: "ads.example.com, tracker.example.net"
+    validations:
+      required: true
+
+  - type: textarea
+    id: trace
+    attributes:
+      label: "Entscheidungs-Trace / Decision trace"
+      description: "Aus dem Protokoll: Ergebnis, Liste oder Regel, Gerät, Richtlinie. / From the query log: result, list or rule, device, policy."
+      placeholder: "Blockiert durch / blocked by: JustDNS DACH, Regel / rule: ||ads.example.com^"
+      render: text
+
+  - type: input
+    id: lists
+    attributes:
+      label: "Aktive Listen / Active lists"
+      description: "Welche Listen sind eingeschaltet? / Which lists are switched on?"
+      placeholder: "Hagezi Pro, OISD Big, JustDNS DACH"
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: "Was ist betroffen? / What is affected?"
+      description: "Welche Seite, App oder welches Gerät, und was funktioniert nicht oder was wird angezeigt? Bei DACH-Vorschlägen: Wofür wird die Domain genutzt (Werbung, Tracking, Malware), mit Beleg. / Which site, app or device, and what breaks or shows up? For DACH suggestions: what the domain is used for (ads, tracking, malware), with evidence."
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "JustDNS-Version / JustDNS version"
+      placeholder: "v0.54.0-rc3"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Vorab geprüft / Checked first"
+      options:
+        - label: "Ich habe den Entscheidungs-Trace angesehen. / I looked at the decision trace."
+          required: true
+        - label: "Ich habe nach bestehenden Issues gesucht. / I searched for existing issues."
+          required: true

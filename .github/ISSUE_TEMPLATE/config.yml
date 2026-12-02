@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Dokumentation / Documentation"
+    url: https://github.com/bonderaustriaAT/JustDNS/tree/main/docs/guides
+    about: "Anleitungen zu Einrichtung, Listen, Geräten, HA, Backup und mehr. / Guides for setup, lists, devices, HA, backup and more."
+  - name: "Sicherheitslücke melden / Report a security vulnerability"
+    url: https://github.com/bonderaustriaAT/JustDNS/security/advisories/new
+    about: "Bitte vertraulich melden, nicht als öffentliches Issue. / Please report privately, not as a public issue."
+  - name: "Listen von Hagezi melden / Report Hagezi list entries"
+    url: https://github.com/hagezi/dns-blocklists/issues
+    about: "Falsch-Treffer in Hagezi-Listen bitte direkt dort melden. / Report false positives in Hagezi lists upstream."
