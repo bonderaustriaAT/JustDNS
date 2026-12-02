@@ -16,6 +16,10 @@ Images:
 - `docker.io/bonderosa/justdns` (Docker Hub mirror, same build)
 - `ghcr.io/bonderaustriaat/justdns-updater` (the updater sidecar for one-click updates)
 
+The app and updater images are multi-arch (`linux/amd64`, `linux/arm64`); Docker
+pulls the right variant by itself. For a Raspberry Pi see
+[JustDNS on the Raspberry Pi](guides/raspberry-pi.md).
+
 **Prerequisite:** Docker Engine with the Compose plugin. If it is not installed yet,
 follow the official guide for your system:
 [Debian](https://docs.docker.com/engine/install/debian/),
@@ -126,7 +130,7 @@ in the working directory.
 | `JUSTDNS_ACCESS_PATH` | `/data/access-requests.json` | Pending unblock requests from the block page. |
 | `JUSTDNS_TLS_DIR` | `/data/tls` | TLS material of older releases, migrated once into the certificate store. |
 | `JUSTDNS_CERTS_DIR` | `/data/certs` | Certificate store. |
-| `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatic)* | Memory budget for the query log database. Unset: about 60% of the container memory limit (128 to 4096 MB), or 512 MB when no limit can be read. |
+| `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatic)* | Memory budget for the query log database. Unset: about 60% of the container memory limit (128 to 4096 MB); without a container limit a quarter of the host RAM (128 to 512 MB). |
 
 ### Logging
 

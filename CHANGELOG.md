@@ -3,6 +3,16 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.54.0-rc1] - 2026-12-02 (beta)
+
+- New: **Raspberry Pi (64-bit).** Images for `linux/amd64` and `linux/arm64`; Docker pulls the matching variant by
+  itself. The one-click update and "Update the whole cluster" work on the Pi too, also in mixed clusters.
+  Supported: Pi 5, Pi 4, Pi 400, CM4/CM5, tight but working on Pi 3 B/B+ (1 GB). Not supported: Pi Zero 2 W
+  (512 MB RAM) and 32-bit systems.
+- New: guide **JustDNS on the Raspberry Pi**, from a blank Pi to a running filter.
+- Query log database: without a container memory limit, its memory now follows the host RAM (a quarter, 128 to
+  512 MB). Hosts with 2 GB of RAM or more stay at 512 MB.
+
 ## [0.53.1] - 2026-11-30
 
 - Audit log: a settings change now names the fields that changed (for switches with their new value, never

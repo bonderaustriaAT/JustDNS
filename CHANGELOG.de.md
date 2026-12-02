@@ -4,6 +4,16 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.54.0-rc1] - 2026-12-02 (Beta)
+
+- Neu: **Raspberry Pi (64-bit).** Images für `linux/amd64` und `linux/arm64`, Docker zieht die passende Variante
+  selbst. Update per Klick und „Ganzen Cluster aktualisieren" funktionieren auch auf dem Pi und in gemischten
+  Clustern. Unterstützt: Pi 5, Pi 4, Pi 400, CM4/CM5, knapp auch Pi 3 B/B+ (1 GB). Nicht unterstützt: Pi Zero 2 W
+  (512 MB RAM) und 32-bit-Systeme.
+- Neu: Anleitung **JustDNS auf dem Raspberry Pi**, vom leeren Pi bis zum laufenden Filter.
+- Protokoll-Datenbank: Ohne Speicherlimit für den Container richtet sich ihr Speicher jetzt nach dem RAM des Hosts
+  (ein Viertel, 128 bis 512 MB). Hosts ab 2 GB RAM bleiben bei 512 MB.
+
 ## [0.53.1] - 2026-11-30
 
 - Audit-Log: Eine Änderung der Einstellungen nennt jetzt die geänderten Felder (bei Schaltern mit neuem Wert,

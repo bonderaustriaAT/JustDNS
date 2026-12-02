@@ -43,6 +43,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Scheduled reports](guides/reports.md) | Daily or weekly summaries of DNS activity, viewed in-app and downloaded as HTML or CSV |
 | [Notifications & alerts](guides/notifications.md) | Webhook alerts for a node going down, an update, an expiring certificate, a device spike or a watched country or network |
 | [Backup & restore](guides/backup.md) | Save your whole configuration to a file and bring it back |
+| [JustDNS on the Raspberry Pi](guides/raspberry-pi.md) | Installing on a Pi with a 64-bit OS, which models fit |
 | [Updating JustDNS](guides/updates.md) | Check GitHub and update in one click, with an automatic backup |
 | [High availability](guides/high-availability.md) | Run up to four nodes that stay in sync, so any one of them can answer |
 | [Encryption at rest](guides/secrets-at-rest.md) | Your accounts and secret settings are encrypted on disk, automatically — a stolen volume or backup is useless without the key |
