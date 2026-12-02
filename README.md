@@ -205,6 +205,28 @@ ghcr.io stays the primary registry and the default. Docker Hub applies a pull ra
 limit to anonymous users (currently 100 pulls per 6 hours per IP address); that is
 ample for a normal install, and signing in with a free Docker ID raises it to 200.
 
+### Raspberry Pi
+
+JustDNS runs on the Raspberry Pi with a **64-bit operating system** (Raspberry Pi
+OS Lite (64-bit)). The images are published for `linux/amd64` and `linux/arm64`,
+Docker pulls the matching variant by itself, and the one-click update works as
+everywhere else. A 32-bit system is not supported.
+
+> **Beta channel only for now** (since v0.54.0-rc1). Until v0.54.0 ships as stable,
+> set `JUSTDNS_TAG=beta` and `JUSTDNS_UPDATER_TAG=v0.54.0-rc1` in `.env`; the guide
+> below shows every step.
+
+| Model | Verdict |
+|---|---|
+| Pi 5, Pi 500, CM5 | Recommended |
+| Pi 4, Pi 400, CM4 (2 GB and up) | Recommended |
+| Pi 4 (1 GB), Pi 3 B, Pi 3 B+ | Works, but tight; for small households |
+| Pi Zero 2 W | Not supported, too little RAM (512 MB) |
+| Pi 1, Zero, Zero W, Pi 2 B v1.1 | Not possible, no 64-bit |
+
+Step by step from a blank Pi to a running filter:
+[JustDNS on the Raspberry Pi](docs/guides/raspberry-pi.md).
+
 ## Configuration
 
 Everything is configurable from the web UI after setup. A few things are set at

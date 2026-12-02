@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: 2026 JustDNS contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Build the web UI so its bundle can be embedded into the binary.
-FROM node:20-slim AS ui
+# Build the web UI so its bundle can be embedded into the binary. The bundle is
+# architecture-neutral, so this stage always runs on the build host's platform,
+# never under emulation, even when the image targets another architecture.
+FROM --platform=$BUILDPLATFORM node:20-slim AS ui
 WORKDIR /ui
 # The release version (git tag) is baked into the bundle so the UI can show it.
 # Defaults to "dev" for a plain `docker build`; the image workflow passes the tag.
@@ -87,7 +89,8 @@ RUN cargo build --release --locked --features nfs --bin justdns \
 # building the image. An operator can override these at runtime with their own
 # MaxMind GeoLite2 files via JUSTDNS_GEOIP_COUNTRY_DB / JUSTDNS_GEOIP_ASN_DB; see
 # docs/guides/geoip.md for attribution and the bring-your-own setup.
-FROM debian:13.7-slim AS geoip
+# Plain downloads, architecture-neutral: runs on the build host's platform.
+FROM --platform=$BUILDPLATFORM debian:13.7-slim AS geoip
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -128,7 +131,8 @@ COPY --from=build /usr/local/bin/justdns /usr/local/bin/justdns
 # SONAME), so we carry the exact shared object the binary was linked against from
 # the build stage rather than apt-installing a mismatched one. libnfs13 depends
 # only on libc6, which is forward-compatible, so it loads cleanly here.
-COPY --from=build /usr/lib/x86_64-linux-gnu/libnfs.so.13* /usr/lib/x86_64-linux-gnu/
+# /usr/local/lib is on the default linker path for every architecture.
+COPY --from=build /out/lib/ /usr/local/lib/
 RUN ldconfig
 # The bundled offline GeoIP databases; the binary's defaults point here. Copied
 # as a directory so a download that failed above (leaving one or both files out)

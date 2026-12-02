@@ -35,10 +35,20 @@ env:
 
 jobs:
   upgrade:
+    # Once per architecture of the published manifest, each on a native runner.
+    name: upgrade (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     concurrency:
-      group: upgrade-test-${{ inputs.to }}
+      group: upgrade-test-${{ inputs.to }}-${{ matrix.arch }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +61,7 @@ jobs:
         env:
           IN_FROM: ${{ inputs.from }}
           IN_TO: ${{ inputs.to }}
+          ARCH: ${{ matrix.arch }}
         run: |
           chmod +x scripts/upgrade-test.sh
           to="$IN_TO"
@@ -60,9 +71,25 @@ jobs:
           [ "$from" != "$to" ] || { echo "from == to ($to)"; exit 1; }
           echo "from=$from" >> "$GITHUB_OUTPUT"
           echo "to=$to" >> "$GITHUB_OUTPUT"
-          echo "Upgrade $from -> $to" >> "$GITHUB_STEP_SUMMARY"
+          # Releases before the first multi-arch one exist for amd64 only. On
+          # another arch the test needs both images, so it is skipped (not
+          # failed) until the "from" release also carries this arch.
+          raw=$(docker buildx imagetools inspect --raw "$IMAGE:$from")
+          if printf '%s' "$raw" | jq -e '.manifests' >/dev/null 2>&1; then
+            archs=$(printf '%s' "$raw" | jq -r '.manifests[].platform.architecture')
+          else
+            archs=amd64
+          fi
+          if printf '%s\n' "$archs" | grep -qx "$ARCH"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Upgrade $from -> $to ($ARCH)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped on $ARCH: $from has no $ARCH image" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Pull images
+        if: steps.tags.outputs.run == 'true'
         env:
           FROM: ${{ steps.tags.outputs.from }}
           TO: ${{ steps.tags.outputs.to }}
@@ -71,11 +98,13 @@ jobs:
           docker pull "$IMAGE:$TO"
 
       - name: Create volumes
+        if: steps.tags.outputs.run == 'true'
         run: |
           docker volume create justdns-data
           docker volume create justdns-keys
 
       - name: Old image, seed data
+        if: steps.tags.outputs.run == 'true'
         env:
           FROM: ${{ steps.tags.outputs.from }}
         run: |
@@ -90,6 +119,7 @@ jobs:
           $s stop
 
       - name: Upgrade to new image
+        if: steps.tags.outputs.run == 'true'
         env:
           TO: ${{ steps.tags.outputs.to }}
         run: |
@@ -102,6 +132,7 @@ jobs:
           $s stop
 
       - name: Format marker after upgrade
+        if: steps.tags.outputs.run == 'true'
         id: marker
         env:
           TO: ${{ steps.tags.outputs.to }}
@@ -111,6 +142,7 @@ jobs:
           echo "marker=${m:-none}" >> "$GITHUB_OUTPUT"
 
       - name: Rollback to old image
+        if: steps.tags.outputs.run == 'true'
         # Old images predate the format marker, so a failed rollback is a warning for now.
         id: rollback
         continue-on-error: true
@@ -125,7 +157,7 @@ jobs:
           $s check-logs
 
       - name: Rollback result
-        if: always()
+        if: always() && steps.tags.outputs.run == 'true'
         env:
           OUTCOME: ${{ steps.rollback.outcome }}
           MARKER: ${{ steps.marker.outputs.marker }}

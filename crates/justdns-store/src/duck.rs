@@ -126,11 +126,10 @@ fn apply_runtime_limits(conn: &Connection, temp_dir: Option<&Path>) {
 
 /// The memory budget to hand DuckDB, in MB: `JUSTDNS_DUCKDB_MEMORY_MB` when set,
 /// else about 60% of the container's cgroup memory limit, clamped to a sane
-/// range, else a conservative fixed default when no limit can be read.
+/// range, else a quarter of the host RAM, capped at a conservative default.
 fn duckdb_memory_limit_mb() -> u64 {
     const MIN_MB: u64 = 128;
     const MAX_MB: u64 = 4096;
-    const DEFAULT_MB: u64 = 512;
 
     if let Ok(raw) = std::env::var("JUSTDNS_DUCKDB_MEMORY_MB") {
         if let Ok(mb) = raw.trim().parse::<u64>() {
@@ -139,8 +138,27 @@ fn duckdb_memory_limit_mb() -> u64 {
     }
     match cgroup_memory_limit_bytes() {
         Some(bytes) => ((bytes / (1024 * 1024)) * 6 / 10).clamp(MIN_MB, MAX_MB),
-        None => DEFAULT_MB,
+        None => host_default_mb(host_mem_total_kb()),
     }
+}
+
+/// Budget without a container limit: a quarter of the host RAM, at least 128 MB,
+/// at most 512 MB. 1 GB host (Raspberry Pi 3) gives 256 MB, 2 GB and more 512 MB.
+fn host_default_mb(mem_total_kb: Option<u64>) -> u64 {
+    const MIN_MB: u64 = 128;
+    const DEFAULT_MB: u64 = 512;
+    match mem_total_kb {
+        Some(kb) if kb > 0 => (kb / 1024 / 4).clamp(MIN_MB, DEFAULT_MB),
+        _ => DEFAULT_MB,
+    }
+}
+
+/// `MemTotal` from /proc/meminfo in kB, `None` off Linux or when unreadable.
+fn host_mem_total_kb() -> Option<u64> {
+    let raw = std::fs::read_to_string("/proc/meminfo").ok()?;
+    raw.lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
 }
 
 /// How many threads DuckDB may use: the available parallelism, capped so a report
@@ -1234,6 +1252,17 @@ mod tests {
 
     use std::net::Ipv4Addr;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn host_default_follows_small_hosts_and_keeps_the_cap() {
+        // Raspberry Pi 3: 1 GB.
+        assert_eq!(host_default_mb(Some(1_000_000)), 244);
+        assert_eq!(host_default_mb(Some(2_048 * 1024)), 512);
+        assert_eq!(host_default_mb(Some(16 * 1024 * 1024)), 512);
+        assert_eq!(host_default_mb(Some(256 * 1024)), 128);
+        assert_eq!(host_default_mb(None), 512);
+        assert_eq!(host_default_mb(Some(0)), 512);
+    }
 
     fn event(at_ms: i64, source: QuerySource, response_code: u16) -> QueryEvent {
         QueryEvent {
