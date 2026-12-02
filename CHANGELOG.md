@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.54.0-rc3] - 2026-12-02 (beta)
+
+- RAM: a block list that is switched off is now dropped from memory unless a group, a device or a schedule open
+  right now switches it on. Before, it stayed loaded until a restart. Switching it back on reads it in once more.
+- RAM: memory freed after a list rebuild is handed back to the system (`malloc_trim`) instead of staying in the
+  process.
+
 ## [0.54.0-rc2] - 2026-12-02 (beta)
 
 - Automatic backup on the Raspberry Pi (arm64): NFS is no longer offered, only Samba. A note in the card explains

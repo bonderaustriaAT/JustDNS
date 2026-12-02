@@ -16,7 +16,7 @@
 //! every block list (see the filter crate), so a whitelisted name is never
 //! refused, whatever a subscription says.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -316,6 +316,9 @@ struct Inner {
     /// next to its set. Block feeds only — they are the multi-million-domain
     /// ones, and they are shared whole, never merged.
     block_sets: Mutex<HashMap<String, (Stamp, Arc<DomainSet>)>>,
+    /// Disabled block feeds a scope (group, device, open schedule) switches on.
+    /// Only these stay parsed while off; other disabled feeds are dropped.
+    wanted: Mutex<HashSet<String>>,
     /// The last merged allow set, keyed by the stamps of its inputs (the user's
     /// allow entries plus every enabled allow feed), so a rebuild whose inputs
     /// did not change hands out the same [`Arc`] instead of re-parsing every
@@ -466,6 +469,7 @@ impl ListStore {
                 cache_dir,
                 lists: RwLock::new(lists),
                 block_sets: Mutex::new(HashMap::new()),
+                wanted: Mutex::new(HashSet::new()),
                 merged_allow: Mutex::new(None),
                 merged_warn: Mutex::new(None),
                 merged_ip: Mutex::new(None),
@@ -528,6 +532,7 @@ impl ListStore {
         // while a block-IP list is active, since the answer path checks it only
         // then.
         let ip_allow = Arc::new(IpSet::from_rules(justdns_filter::BUILTIN_ANSWER_ALLOW));
+        let wanted = self.wanted();
         let mut block_feeds = Vec::new();
         for sub in &lists.subscriptions {
             // Allow/warn/IP feeds merge (cached above); each block feed stays its
@@ -535,12 +540,16 @@ impl ListStore {
             if sub.kind != ListKind::Block {
                 continue;
             }
+            // Disabled and unused by any scope: not parsed, empty set.
+            let set = if sub.enabled || wanted.contains(&sub.id) {
+                self.block_feed_set(sub)
+            } else {
+                None
+            };
             block_feeds.push(ListObject {
                 id: sub.id.clone(),
                 label: sub.name.clone(),
-                set: self
-                    .block_feed_set(sub)
-                    .unwrap_or_else(|| Arc::new(DomainSet::new())),
+                set: set.unwrap_or_else(|| Arc::new(DomainSet::new())),
                 enabled: sub.enabled,
             });
         }
@@ -553,6 +562,37 @@ impl ListStore {
             ip_block,
             ip_allow,
         }
+    }
+
+    /// Like [`resolved`](Self::resolved), with the disabled block feeds the
+    /// scopes switch on. Disabled feeds outside `wanted` leave the parse cache.
+    pub fn resolved_for(&self, wanted: HashSet<String>) -> ResolvedLists {
+        *self.inner.wanted.lock().expect("wanted poisoned") = wanted;
+        {
+            let lists = self.read();
+            self.evict_unused_feeds(&lists);
+        }
+        self.resolved()
+    }
+
+    fn wanted(&self) -> HashSet<String> {
+        self.inner.wanted.lock().expect("wanted poisoned").clone()
+    }
+
+    /// Drop parsed sets of removed, retyped, or disabled-and-unused feeds.
+    fn evict_unused_feeds(&self, lists: &UserLists) {
+        let wanted = self.wanted();
+        self.inner
+            .block_sets
+            .lock()
+            .expect("parse cache poisoned")
+            .retain(|id, _| {
+                lists.subscriptions.iter().any(|sub| {
+                    sub.kind == ListKind::Block
+                        && &sub.id == id
+                        && (sub.enabled || wanted.contains(id))
+                })
+            });
     }
 
     /// The parsed set of one block feed — from the parse cache when the cache
@@ -1171,18 +1211,8 @@ impl ListStore {
     /// its own name — so a block can report the exact list that caught the
     /// query.
     fn rebuild(&self, lists: &UserLists) {
-        // Evict parsed sets of removed or retyped feeds. Disabled block feeds
-        // stay cached: a scope can switch them on.
-        self.inner
-            .block_sets
-            .lock()
-            .expect("parse cache poisoned")
-            .retain(|id, _| {
-                lists
-                    .subscriptions
-                    .iter()
-                    .any(|sub| sub.kind == ListKind::Block && &sub.id == id)
-            });
+        // Disabled feeds stay cached only while a scope uses them.
+        self.evict_unused_feeds(lists);
         let allow = self.merged_allow(lists);
 
         let mut sources: Vec<BlockSource> = Vec::new();
@@ -1774,8 +1804,9 @@ mod tests {
         );
         assert!(a.set.blocks("sub.ads.feed.example"));
 
-        // Toggling the feed does not re-parse it either.
+        // A disabled feed no scope uses is dropped, re-enabling parses it again.
         store.set_subscription_enabled(&id, false).unwrap();
+        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
         store.set_subscription_enabled(&id, true).unwrap();
         let third = store.resolved();
         let c = third
@@ -1783,7 +1814,7 @@ mod tests {
             .iter()
             .find(|feed| feed.id == id)
             .expect("the feed is still an object");
-        assert!(Arc::ptr_eq(&a.set, &c.set), "a toggle shares the set");
+        assert!(c.set.blocks("sub.ads.feed.example"));
 
         // A changed cache file (here: a longer one, so the stamp differs) is
         // re-parsed — the cache follows the download, not the toggle.
@@ -2245,6 +2276,36 @@ mod tests {
             write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::BlockIp).unwrap(),
             2
         );
+    }
+
+    #[test]
+    fn disabled_feed_stays_parsed_only_while_a_scope_wants_it() {
+        let (_dir, store, _blocker) = store();
+        let id = store
+            .add_subscription("T", "https://example.invalid/w.txt", ListKind::Block)
+            .unwrap();
+        store.write_cache(&id, "x.wanted.example\n").unwrap();
+        store.set_subscription_enabled(&id, false).unwrap();
+
+        // Unused: not parsed, empty object.
+        let feed = |r: &ResolvedLists| {
+            r.block_feeds
+                .iter()
+                .find(|f| f.id == id)
+                .map(|f| Arc::clone(&f.set))
+                .expect("feed listed")
+        };
+        assert!(feed(&store.resolved()).is_empty());
+        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
+
+        // A scope switches it on: parsed and kept.
+        let wanted: HashSet<String> = [id.clone()].into_iter().collect();
+        assert!(feed(&store.resolved_for(wanted)).blocks("x.wanted.example"));
+        assert!(store.inner.block_sets.lock().unwrap().contains_key(&id));
+
+        // Scope gone: dropped again.
+        assert!(feed(&store.resolved_for(HashSet::new())).is_empty());
+        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
     }
 
     #[test]

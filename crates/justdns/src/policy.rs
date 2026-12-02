@@ -61,8 +61,8 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn build(lists: &ListStore, settings: &Settings) -> Self {
-        let resolved = lists.resolved();
+    fn build(lists: &ListStore, settings: &Settings, wanted: HashSet<String>) -> Self {
+        let resolved = lists.resolved_for(wanted);
         let services = justdns_filter::services()
             .iter()
             .map(|service| ServiceObject {
@@ -224,7 +224,17 @@ pub fn rebuild(
     settings: &Settings,
     active: &[&Schedule],
 ) {
-    let catalog = Catalog::build(lists, settings);
+    let groups = clients.groups();
+    let devices_list = clients.view();
+    // List ids switched on by a group, device or open schedule.
+    let wanted: HashSet<String> = groups
+        .iter()
+        .map(|g| &g.policy)
+        .chain(devices_list.iter().map(|d| &d.policy))
+        .chain(active.iter().map(|s| &s.effect.delta))
+        .flat_map(|delta| delta.lists_added.iter().cloned())
+        .collect();
+    let catalog = Catalog::build(lists, settings, wanted);
 
     // Partition the open schedules by the scope they target. Device targets are
     // normalised to match the stored device targets; one that does not parse is
@@ -275,9 +285,6 @@ pub fn rebuild(
     if let Some(label) = &global_pause {
         global = global.into_paused(label.clone());
     }
-
-    let groups = clients.groups();
-    let devices_list = clients.view();
 
     // Named devices with settings of their own: what a scope without its own
     // settings inherits (the most specific one containing it).

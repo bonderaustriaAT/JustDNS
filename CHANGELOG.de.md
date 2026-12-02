@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.54.0-rc3] - 2026-12-02 (Beta)
+
+- RAM: Eine abgeschaltete Blockliste wird jetzt aus dem Speicher geworfen, außer eine Gruppe, ein Gerät oder ein
+  gerade aktiver Zeitplan schaltet sie ein. Bisher blieb sie bis zum Neustart geladen. Beim Wieder-Einschalten wird
+  sie einmal neu eingelesen.
+- RAM: Frei gewordener Speicher geht nach dem Umbau der Listen ans System zurück (`malloc_trim`), statt im Prozess
+  zu bleiben.
+
 ## [0.54.0-rc2] - 2026-12-02 (Beta)
 
 - Automatisches Backup auf dem Raspberry Pi (arm64): NFS wird nicht mehr angeboten, nur noch Samba. Ein
