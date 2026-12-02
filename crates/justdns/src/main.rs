@@ -759,6 +759,18 @@ impl RebuildTargets {
             publish_ip_block(&self.ip_blocker, &self.lists);
             publish_ip_allow(&self.ip_allower, &self.lists);
         }
+        // Old sets are dropped by now.
+        release_freed_memory();
+    }
+}
+
+/// Hand freed heap back to the OS. glibc keeps it otherwise, so RAM stayed up
+/// after switching large lists off until a restart.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: no arguments besides the pad size, only touches glibc's own arenas.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
