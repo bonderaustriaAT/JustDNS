@@ -75,6 +75,11 @@ small probe file, **Back up now** runs a backup at once, and **Save connection**
 the settings. Switch the card on to start the schedule; it is off by default. The card
 shows the last backup, the interval, the retention and the last error.
 
+> **Raspberry Pi (arm64): Samba/SMB only.** The arm64 version does not include NFS.
+> On a Raspberry Pi the interface therefore offers only **Samba**, and an automatic
+> backup over NFS is not possible there. Details in the
+> [Pi guide](raspberry-pi.md).
+
 The files are the same format as a manual download (`justdns-backup-<date>-<time>.jdbak`)
 and restore the same way. Older copies are pruned to the retention count, but only after
 the new copy is complete on the share. A failed scheduled run is retried after 30

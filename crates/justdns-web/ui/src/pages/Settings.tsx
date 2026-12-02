@@ -353,6 +353,8 @@ function AutoBackupSection() {
     lastError: "",
   });
   const [loaded, setLoaded] = useState(false);
+  // Absent on older servers: treat as available.
+  const [nfsAvailable, setNfsAvailable] = useState(true);
   const [editing, setEditing] = useState(false);
   const [testState, setTestState] = useState<"idle" | "busy" | "ok" | "error">("idle");
   const [testError, setTestError] = useState("");
@@ -387,6 +389,7 @@ function AutoBackupSection() {
           lastOk: info.lastOk,
           lastError: info.lastError,
         });
+        setNfsAvailable(info.nfsAvailable !== false);
         setLoaded(true);
       })
       // Leave `loaded` false on failure so the card stays disabled rather than
@@ -644,7 +647,7 @@ function AutoBackupSection() {
               role="group"
               aria-label={t("settings.autoBackupProtocol")}
             >
-              {BACKUP_PROTOCOLS.map((proto) => (
+              {BACKUP_PROTOCOLS.filter((proto) => proto !== "nfs" || nfsAvailable).map((proto) => (
                 <button
                   key={proto}
                   type="button"
@@ -658,7 +661,11 @@ function AutoBackupSection() {
               ))}
             </div>
           </div>
-          {form.protocol === "nfs" ? (
+          {!nfsAvailable ? (
+            <p className={styles.abWarn}>
+              {t(form.protocol === "nfs" ? "settings.autoBackupNfsUnavailableSet" : "settings.autoBackupNfsUnavailable")}
+            </p>
+          ) : form.protocol === "nfs" ? (
             <p className={styles.abWarn}>{t("settings.autoBackupNfsHint")}</p>
           ) : null}
 

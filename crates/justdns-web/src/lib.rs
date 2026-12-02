@@ -4553,6 +4553,8 @@ struct BackupSyncView {
     last_run_ms: u64,
     last_ok: bool,
     last_error: String,
+    /// NFS transport compiled in (missing on arm64).
+    nfs_available: bool,
 }
 
 impl From<BackupSync> for BackupSyncView {
@@ -4572,6 +4574,7 @@ impl From<BackupSync> for BackupSyncView {
             last_run_ms: b.last_run_ms,
             last_ok: b.last_ok,
             last_error: b.last_error,
+            nfs_available: backup_sync::NFS_AVAILABLE,
         }
     }
 }
@@ -4615,6 +4618,12 @@ async fn put_backup_sync(
     identity: Identity,
     Json(input): Json<BackupSyncInput>,
 ) -> Result<Json<BackupSyncView>, (StatusCode, String)> {
+    if input.protocol == BackupProtocol::Nfs && !backup_sync::NFS_AVAILABLE {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            backup_sync::NFS_UNAVAILABLE.to_owned(),
+        ));
+    }
     let mut settings = state.config.get();
     {
         let b = &mut settings.backup_sync;
@@ -12476,6 +12485,47 @@ mod tests {
             !body.contains(&format!("\"group\":\"{group_id}\"")),
             "device detached: {body}"
         );
+    }
+
+    #[tokio::test]
+    async fn backup_sync_reports_and_enforces_nfs_availability() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/backup/sync")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        let expected = format!("\"nfsAvailable\":{}", backup_sync::NFS_AVAILABLE);
+        assert!(body.contains(&expected), "flag reported: {body}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::put("/api/backup/sync")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        r#"{"enabled":false,"protocol":"nfs","host":"nas","share":"/b","intervalHours":24,"keep":7}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let expected = if backup_sync::NFS_AVAILABLE {
+            StatusCode::OK
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        assert_eq!(res.status(), expected);
     }
 
     #[tokio::test]

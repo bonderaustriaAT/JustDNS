@@ -84,6 +84,11 @@ sichert sofort, und **Verbindung speichern** speichert die Einstellungen. Schalt
 Karte ein, damit der Zeitplan startet; sie ist standardmäßig aus. Die Karte zeigt das
 letzte Backup, das Intervall, die Aufbewahrung und den letzten Fehler.
 
+> **Raspberry Pi (arm64): nur Samba/SMB.** In der arm64-Version ist NFS nicht enthalten.
+> Auf einem Raspberry Pi bietet die Oberfläche deshalb nur **Samba** an, und ein
+> automatisches Backup per NFS ist dort nicht möglich. Details in der
+> [Pi-Anleitung](raspberry-pi.de.md).
+
 Die Dateien haben dasselbe Format wie ein manueller Download
 (`justdns-backup-<Datum>-<Uhrzeit>.jdbak`) und lassen sich genauso zurückspielen. Ältere
 Stände werden auf die Aufbewahrungszahl gekürzt, aber erst, wenn der neue Stand

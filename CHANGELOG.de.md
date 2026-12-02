@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.54.0-rc2] - 2026-12-02 (Beta)
+
+- Automatisches Backup auf dem Raspberry Pi (arm64): NFS wird nicht mehr angeboten, nur noch Samba. Ein
+  Hinweis in der Karte erklärt warum. Ist noch NFS eingestellt (z. B. aus einem Cluster), weist die Karte darauf
+  hin, und das Speichern mit NFS wird mit einer klaren Meldung abgelehnt.
+- Pi-Anleitung und Backup-Anleitung: deutlicher Hinweis, dass auf dem Pi keine Backups per NFS möglich sind.
+
 ## [0.54.0-rc1] - 2026-12-02 (Beta)
 
 - Neu: **Raspberry Pi (64-bit).** Images für `linux/amd64` und `linux/arm64`, Docker zieht die passende Variante
