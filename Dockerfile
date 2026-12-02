@@ -83,6 +83,10 @@ ARG TARGETARCH
 RUN features=""; [ "$TARGETARCH" = "arm64" ] || features="--features nfs"; \
     cargo build --release --locked $features --bin justdns \
     && cp target/release/justdns /usr/local/bin/justdns
+# Stage libnfs for the runtime. Its directory depends on the architecture
+# (x86_64-linux-gnu, aarch64-linux-gnu), gcc names the right one.
+RUN mkdir -p /out/lib \
+    && cp -a "/usr/lib/$(gcc -print-multiarch)"/libnfs.so.13* /out/lib/
 
 # Fetch the offline GeoIP databases (DB-IP Lite, CC BY 4.0) so the dashboard can
 # show the country and network each answer resolves into out of the box, with no
