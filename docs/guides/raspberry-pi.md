@@ -158,7 +158,9 @@ sed -i 's/^JUSTDNS_UPDATER_TAG=.*/JUSTDNS_UPDATER_TAG=v0.54.0-rc1/' .env
 ```
 
 `JUSTDNS_TAG=beta` always pulls the newest JustDNS pre-release,
-`JUSTDNS_UPDATER_TAG` the matching updater sidecar. Then start:
+`JUSTDNS_UPDATER_TAG` the matching updater sidecar. Once v0.54.0 ships as stable,
+set `JUSTDNS_UPDATER_TAG=latest` and run `docker compose up -d` once, otherwise the
+sidecar stays on v0.54.0-rc1. Then start:
 
 ```bash
 docker compose up -d
@@ -221,7 +223,8 @@ its architecture.
 - **SSD instead of SD card:** the query log writes small amounts all the time. An
   SSD copes with that easily, an SD card wears out over the years.
 - **Backup:** set up an automatic backup to a NAS under *Settings → Backup &
-  restore*, see [Backup](backup.md). Also back up the `justdns-keys` volume
+  restore*, see [Backup](backup.md). On the Pi this works over Samba/SMB; NFS is not
+  included in the arm64 build. Also back up the `justdns-keys` volume
   separately.
 - **Memory:** without a limit of its own, the query log database takes at most a
   quarter of the RAM (512 MB at most). To set it yourself, put e.g.

@@ -10,6 +10,7 @@ Format Jahr-Monat-Tag.
   selbst. Update per Klick und „Ganzen Cluster aktualisieren" funktionieren auch auf dem Pi und in gemischten
   Clustern. Unterstützt: Pi 5, Pi 4, Pi 400, CM4/CM5, knapp auch Pi 3 B/B+ (1 GB). Nicht unterstützt: Pi Zero 2 W
   (512 MB RAM) und 32-bit-Systeme.
+- Auf arm64 ist das automatische Backup per NFS nicht enthalten, Samba/SMB funktioniert.
 - Neu: Anleitung **JustDNS auf dem Raspberry Pi**, vom leeren Pi bis zum laufenden Filter.
 - Protokoll-Datenbank: Ohne Speicherlimit für den Container richtet sich ihr Speicher jetzt nach dem RAM des Hosts
   (ein Viertel, 128 bis 512 MB). Hosts ab 2 GB RAM bleiben bei 512 MB.

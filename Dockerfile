@@ -76,8 +76,12 @@ RUN cargo chef cook --release --recipe-path recipe.json
 COPY . .
 COPY --from=ui /ui/dist crates/justdns-web/ui/dist
 # `--features nfs` compiles the in-process NFS backup transport (libnfs); the
-# SMB transport shells out to smbclient and needs no build feature.
-RUN cargo build --release --locked --features nfs --bin justdns \
+# SMB transport shells out to smbclient and needs no build feature. amd64 only:
+# the libnfs crate does not compile on arm64 (c_char is unsigned there), so the
+# arm64 build leaves NFS out and reports it as unavailable; SMB works on both.
+ARG TARGETARCH
+RUN features=""; [ "$TARGETARCH" = "arm64" ] || features="--features nfs"; \
+    cargo build --release --locked $features --bin justdns \
     && cp target/release/justdns /usr/local/bin/justdns
 
 # Fetch the offline GeoIP databases (DB-IP Lite, CC BY 4.0) so the dashboard can
