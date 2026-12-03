@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0-rc3] - 2026-12-03 (Beta)
+
+- JustHome: Erreichbarkeits-Prüfung nutzt zuerst die eigenen DNS-Rewrites. Bisher lief sie im Container über die
+  öffentliche Adresse und meldete Dienste hinter einem Reverse Proxy fälschlich als nicht erreichbar.
+- JustHome: Der Fertig-Dialog beim ersten Portal prüft kurz nach, ob Port 80 läuft, statt fälschlich „sobald Port
+  80 aktiv ist" zu melden.
+
 ## [0.55.0-rc2] - 2026-12-03 (Beta)
 
 - JustHome: keine Eingaben mehr für IP oder Adresse. Die eigene IP wird erkannt, die Portal-Adresse automatisch

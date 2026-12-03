@@ -742,9 +742,11 @@ impl HomeService {
         let mut tasks = tokio::task::JoinSet::new();
         for (id, host, port) in targets {
             let gate = gate.clone();
+            // Own rewrites first: the container resolver may only know public IPs.
+            let own = self.rewriter.lookup(&host).unwrap_or_default();
             tasks.spawn(async move {
                 let _permit = gate.acquire_owned().await;
-                (id, probe(&host, port).await)
+                (id, probe(&host, &own, port).await)
             });
         }
         let now = SystemTime::now()
@@ -851,10 +853,18 @@ fn url_target(url: &str) -> Option<(String, u16)> {
 }
 
 /// TCP connect time in ms, `None` when unreachable.
-async fn probe(host: &str, port: u16) -> Option<u64> {
+async fn probe(host: &str, own: &[IpAddr], port: u16) -> Option<u64> {
     let started = Instant::now();
-    let connect = tokio::net::TcpStream::connect((host, port));
-    match tokio::time::timeout(CHECK_TIMEOUT, connect).await {
+    let result = if own.is_empty() {
+        tokio::time::timeout(CHECK_TIMEOUT, tokio::net::TcpStream::connect((host, port))).await
+    } else {
+        let addrs: Vec<std::net::SocketAddr> = own
+            .iter()
+            .map(|ip| std::net::SocketAddr::new(*ip, port))
+            .collect();
+        tokio::time::timeout(CHECK_TIMEOUT, tokio::net::TcpStream::connect(&addrs[..])).await
+    };
+    match result {
         Ok(Ok(_)) => Some(started.elapsed().as_millis() as u64),
         Ok(Err(error)) => {
             debug!(%host, port, %error, "JustHome check failed");
@@ -1929,6 +1939,15 @@ mod tests {
         );
         assert_eq!(auto_host("!!!", |h| h == "home.lan"), "portal.home.lan");
         assert_eq!(slug("Große Straße"), "grosse-strasse");
+    }
+
+    #[tokio::test]
+    async fn probe_uses_own_rewrite_addresses_first() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let own = [IpAddr::from([127, 0, 0, 1])];
+        // The name is unresolvable on purpose: only the rewrite address can work.
+        assert!(probe("nas.invalid", &own, port).await.is_some());
     }
 
     #[test]

@@ -524,6 +524,26 @@ function CreatePortalDialog({
     if (created) doneRef.current?.focus();
   }, [created]);
 
+  // Port 80 may only start with the first portal: re-check for a few seconds.
+  const [live, setLive] = useState(ready);
+  useEffect(() => {
+    if (!created || live) return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      api
+        .home()
+        .then((next) => {
+          if (next.listening && next.serverIpv4.trim() !== "") setLive(true);
+        })
+        .catch(() => {
+          // Keep the pending text.
+        });
+      if (tries >= 8) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [created, live]);
+
   // After the modal moved focus to its first control.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => nameRef.current?.focus());
@@ -579,7 +599,7 @@ function CreatePortalDialog({
             {UI.check}
           </span>
           <p className={styles.doneLead}>
-            {ready
+            {live
               ? t("home.done.body", { name: created.name })
               : t("home.done.bodyPending", { name: created.name })}
           </p>

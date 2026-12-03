@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.55.0-rc3] - 2026-12-03 (Beta)
+
+- JustHome: the reachability check uses the own DNS rewrites first. Inside the container it used to go through the
+  public address and showed services behind a reverse proxy as not reachable.
+- JustHome: the done dialog for the first portal re-checks whether port 80 is up instead of wrongly saying "once
+  port 80 is active".
+
 ## [0.55.0-rc2] - 2026-12-03 (Beta)
 
 - JustHome: no more inputs for IP or address. The own IP is detected, the portal address assigned automatically
