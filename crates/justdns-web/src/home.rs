@@ -267,6 +267,68 @@ fn claim_id(id: &str, prefix: &str, taken: &mut HashSet<String>) -> String {
     id
 }
 
+/// Prefixes `http://` when the URL has no scheme.
+fn with_scheme(url: &str) -> String {
+    // `name:port` is a host, `word:rest` another scheme (left to fail).
+    let other_scheme = url.split_once(':').is_some_and(|(head, rest)| {
+        !head.contains('/') && !rest.starts_with(|c: char| c.is_ascii_digit())
+    });
+    if url.is_empty() || other_scheme {
+        url.to_owned()
+    } else {
+        format!("http://{url}")
+    }
+}
+
+/// Lowercase DNS label from a portal name.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().to_lowercase().chars() {
+        let mapped = match c {
+            'ä' => "ae",
+            'ö' => "oe",
+            'ü' => "ue",
+            'ß' => "ss",
+            c if c.is_ascii_alphanumeric() => {
+                out.push(c);
+                continue;
+            }
+            _ => "-",
+        };
+        if mapped == "-" {
+            if !out.is_empty() && !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push_str(mapped);
+        }
+    }
+    out.truncate(40);
+    let out = out.trim_matches('-').to_owned();
+    if out.is_empty() {
+        "portal".to_owned()
+    } else {
+        out
+    }
+}
+
+/// Free address for a new portal: `home.lan`, then `<name>.home.lan`.
+pub fn auto_host(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(AUTO_DOMAIN) {
+        return AUTO_DOMAIN.to_owned();
+    }
+    let base = slug(name);
+    let mut candidate = format!("{base}.{AUTO_DOMAIN}");
+    let mut n = 2;
+    while taken(&candidate) {
+        candidate = format!("{base}-{n}.{AUTO_DOMAIN}");
+        n += 1;
+    }
+    candidate
+}
+
+const AUTO_DOMAIN: &str = "home.lan";
+
 /// Whether `url` is an absolute http(s) URL without whitespace or controls.
 fn valid_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
@@ -434,7 +496,8 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
             if title.is_empty() || clip_chars(title) > MAX_TITLE {
                 return Err(format!("entry titles need 1 to {MAX_TITLE} characters"));
             }
-            let url = entry.url.trim();
+            let url = with_scheme(entry.url.trim());
+            let url = url.as_str();
             if !valid_url(url) {
                 return Err(format!(
                     "{title}: the URL must start with http:// or https://"
@@ -526,6 +589,10 @@ pub struct HomeService {
     status: Mutex<HashMap<String, EntryStatus>>,
     /// Runs the checks at once after a change instead of waiting a full round.
     wake: tokio::sync::Notify,
+    /// The shared HTTP listener (port 80, also the block page) is up.
+    web_up: std::sync::atomic::AtomicBool,
+    /// This node's LAN address, found without any input (see [`detect_lan_ipv4`]).
+    detected: RwLock<Option<std::net::Ipv4Addr>>,
 }
 
 impl HomeService {
@@ -548,6 +615,8 @@ impl HomeService {
             table: RwLock::new(Arc::new(Table::default())),
             status: Mutex::new(HashMap::new()),
             wake: tokio::sync::Notify::new(),
+            web_up: std::sync::atomic::AtomicBool::new(false),
+            detected: RwLock::new(detect_lan_ipv4()),
         });
         let settings = this.config.get();
         this.refresh(&settings);
@@ -586,7 +655,7 @@ impl HomeService {
         } else {
             HashMap::new()
         };
-        let ips = server_ips(settings);
+        let ips = self.effective_ips(settings);
         self.rewriter.set_managed(
             by_host
                 .keys()
@@ -612,6 +681,28 @@ impl HomeService {
             self.wake.notify_one();
         }
         active
+    }
+
+    /// The addresses portal names resolve to: the configured server address,
+    /// else the detected one.
+    fn effective_ips(&self, settings: &Settings) -> Vec<IpAddr> {
+        let configured = server_ips(settings);
+        if !configured.is_empty() {
+            return configured;
+        }
+        self.detected
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map(|v4| vec![IpAddr::V4(v4)])
+            .unwrap_or_default()
+    }
+
+    fn effective_ipv4(&self, settings: &Settings) -> String {
+        self.effective_ips(settings)
+            .into_iter()
+            .find(IpAddr::is_ipv4)
+            .map(|ip| ip.to_string())
+            .unwrap_or_default()
     }
 
     pub fn statuses(&self) -> HashMap<String, EntryStatus> {
@@ -689,6 +780,47 @@ fn server_ips(settings: &Settings) -> Vec<IpAddr> {
     .iter()
     .filter_map(|value| value.trim().parse::<IpAddr>().ok())
     .collect()
+}
+
+/// A LAN address worth pointing portal names at: private IPv4, not loopback,
+/// not link-local.
+fn usable_lan(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_private() && !ip.is_loopback() && !ip.is_link_local()
+}
+
+/// The address of the interface that routes outward. No packet is sent. Inside
+/// Docker a bridge address (172.16.0.0/12) is not reachable from the LAN and is
+/// skipped.
+fn detect_lan_ipv4() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:53").ok()?;
+    let IpAddr::V4(ip) = socket.local_addr().ok()?.ip() else {
+        return None;
+    };
+    let docker_bridge = ip.octets()[0] == 172 && (16..=31).contains(&ip.octets()[1]);
+    let in_docker = std::path::Path::new("/.dockerenv").exists();
+    (usable_lan(ip) && !(in_docker && docker_bridge)).then_some(ip)
+}
+
+/// The address the dashboard was opened with, when it names this node: an IPv4
+/// literal, or a name with a rewrite on an IPv4.
+fn address_from_host(host: &str, rewriter: &Rewriter) -> Option<std::net::Ipv4Addr> {
+    let host = host.trim();
+    let bare = if host.starts_with('[') {
+        return None;
+    } else {
+        host.rsplit_once(':').map_or(host, |(name, _)| name)
+    };
+    let ip = match bare.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => Some(ip),
+        Err(_) => rewriter.lookup(bare).and_then(|ips| {
+            ips.into_iter().find_map(|ip| match ip {
+                IpAddr::V4(v4) => Some(v4),
+                IpAddr::V6(_) => None,
+            })
+        }),
+    };
+    ip.filter(|ip| usable_lan(*ip))
 }
 
 /// Host and port a URL points at (default 80/443).
@@ -1357,6 +1489,10 @@ impl HomeService {
 }
 
 impl PortalHandler for HomeService {
+    fn set_listening(&self, up: bool) {
+        self.web_up.store(up, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn claims(&self, host: &str) -> bool {
         let table = self.table();
         table.active && table.by_host.contains_key(host)
@@ -1425,17 +1561,44 @@ fn view(state: &AppState) -> HomeView {
     HomeView {
         available: true,
         enabled: settings.modules.just_home.enabled,
-        server_ipv4: settings.block_page.server_ipv4,
-        server_ipv6: settings.block_page.server_ipv6,
-        listening: home.active(),
+        server_ipv4: home.effective_ipv4(&settings),
+        server_ipv6: settings.block_page.server_ipv6.clone(),
+        listening: home.web_up.load(std::sync::atomic::Ordering::Relaxed),
         portals: settings.home.portals,
         host_conflicts,
     }
 }
 
 /// `GET /api/home`
-pub(crate) async fn get_home(State(state): State<AppState>) -> Json<HomeView> {
+pub(crate) async fn get_home(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Json<HomeView> {
+    learn_address(&state, &headers);
     Json(view(&state))
+}
+
+/// With no server address set, take the one the dashboard was opened with and
+/// keep it, so nobody has to type an IP.
+fn learn_address(state: &AppState, headers: &axum::http::HeaderMap) {
+    if !state.home.available() || !state.config.get().block_page.server_ipv4.trim().is_empty() {
+        return;
+    }
+    let Some(ip) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|host| address_from_host(host, &state.home.rewriter))
+    else {
+        return;
+    };
+    let result = state.config.update(|settings| {
+        if settings.block_page.server_ipv4.trim().is_empty() {
+            settings.block_page.server_ipv4 = ip.to_string();
+        }
+    });
+    if result.is_ok() {
+        info!(%ip, "JustHome server address taken from the dashboard address");
+    }
 }
 
 #[derive(Deserialize)]
@@ -1515,6 +1678,14 @@ fn save_portal(
             body.id = portals[index].id.clone();
         } else {
             body.id = String::new();
+        }
+        if body.host.trim().is_empty() {
+            body.host = match index {
+                Some(index) => portals[index].host.clone(),
+                None => auto_host(&body.name, |host| {
+                    others.iter().any(|p| p.host == host) || state.home.rewriter.has_manual(host)
+                }),
+            };
         }
         let portal = match normalize_portal(&body, &others) {
             Ok(portal) => portal,
@@ -1743,6 +1914,29 @@ mod tests {
         // Ids survive a second save.
         let again = normalize_portal(&p, &[]).unwrap();
         assert_eq!(again.sections[0].entries[0].id, p.sections[0].entries[0].id);
+    }
+
+    #[test]
+    fn auto_host_starts_with_home_lan_and_stays_unique() {
+        assert_eq!(auto_host("Familie", |_| false), "home.lan");
+        assert_eq!(
+            auto_host("Für Kinder", |h| h == "home.lan"),
+            "fuer-kinder.home.lan"
+        );
+        assert_eq!(
+            auto_host("Admins", |h| h == "home.lan" || h == "admins.home.lan"),
+            "admins-2.home.lan"
+        );
+        assert_eq!(auto_host("!!!", |h| h == "home.lan"), "portal.home.lan");
+        assert_eq!(slug("Große Straße"), "grosse-strasse");
+    }
+
+    #[test]
+    fn normalize_adds_missing_scheme() {
+        let mut p = portal("home.lan");
+        p.sections[0].entries[0].url = "jellyfin.lan:8096".to_owned();
+        let p = normalize_portal(&p, &[]).unwrap();
+        assert_eq!(p.sections[0].entries[0].url, "http://jellyfin.lan:8096");
     }
 
     #[test]

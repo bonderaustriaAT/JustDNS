@@ -4,6 +4,16 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0-rc2] - 2026-12-03 (Beta)
+
+- JustHome: keine Eingaben mehr für IP oder Adresse. Die eigene IP wird erkannt, die Portal-Adresse automatisch
+  vergeben (`home.lan`, weitere `<name>.home.lan`), bleibt beim Umbenennen gleich, weicht eigenen Rewrites aus.
+- JustHome: Dienst-Adressen ohne `http://` werden ergänzt (z. B. `nas.lan:5000`).
+- JustHome: Falsche Warnung „Portal-Webserver läuft nicht" behoben. Die Portale laufen im JustDNS-Dienst auf Port
+  80/443 mit, die Warnung kommt nur noch, wenn dieser Port wirklich nicht aktiv ist.
+- JustHome: überarbeitete Oberfläche und Texte.
+- Anleitung JustHome: automatische Adresse, Abschnitt zum HA-Cluster (jeder Node liefert die Portale selbst aus).
+
 ## [0.55.0-rc1] - 2026-12-03 (Beta)
 
 - Neu, nur in Beta-Versionen: Modul **JustHome**. Startseiten fürs Heimnetz, jede unter eigener Adresse

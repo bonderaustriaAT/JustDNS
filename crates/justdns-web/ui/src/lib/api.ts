@@ -282,7 +282,7 @@ export interface HomeView {
   enabled: boolean;
   serverIpv4: string;
   serverIpv6: string;
-  /** Portal web server on port 80/443 is running. */
+  /** The shared port 80 listener (block page and portals) is up. */
   listening: boolean;
   portals: HomePortal[];
   /** Portal hosts shadowed by a manual DNS rewrite. */
@@ -1738,10 +1738,8 @@ async function postJson<Res>(path: string, body: unknown): Promise<Res> {
 }
 
 export const api = {
-  /** JustHome: availability, server address and all portals. */
+  /** JustHome: availability, the detected server address and all portals. */
   home: (signal?: AbortSignal) => getJson<HomeView>("/api/home", signal),
-  setHomeServer: (serverIpv4: string, serverIpv6: string) =>
-    sendJson<HomeView>("PUT", "/api/home/server", { serverIpv4, serverIpv6 }),
   createHomePortal: (portal: Omit<HomePortal, "id">) =>
     sendJson<HomePortal>("POST", "/api/home/portals", portal),
   updateHomePortal: (portal: HomePortal) =>

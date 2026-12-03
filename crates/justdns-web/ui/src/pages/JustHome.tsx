@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useNavigate } from "react-router-dom";
 
 import { InfoHint } from "../components/InfoHint";
@@ -7,52 +7,62 @@ import {
   api,
   apiErrorText,
   type HomeAccess,
+  type HomeColor,
   type HomeEntry,
   type HomePortal,
   type HomeStatusView,
   type HomeSuggestion,
+  type HomeSymbol,
   type HomeView,
+  type Role,
+  type UserInfo,
 } from "../lib/api";
 import {
-  defaultIcon,
+  copyText,
   entryCount,
   HOME_LIMITS,
   hostOf,
-  hostProblem,
-  loadBrands,
   localId,
-  matchBrand,
   noteHomeAvailable,
-  normalizeHost,
   portalUrl,
-  suggestedIpv4,
+  predictHost,
+  smartIcon,
   useHomeStatus,
+  useHomeSymbols,
   useJustHomeAvailable,
+  useUserList,
 } from "../lib/home";
 import { useI18n } from "../lib/i18n";
+import type { MessageKey } from "../lib/messages";
 import { useAuth } from "../state/auth";
 import { useSettings } from "../state/settings";
 import { UI } from "./HomeIcon";
 import styles from "./JustHome.module.css";
 
-const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const TILE_COLORS: HomeColor[] = ["green", "blue", "violet", "amber", "rose"];
 
-/** Entries built from detected services, with a brand logo when one matches. */
-export async function entriesFromSuggestions(items: HomeSuggestion[]): Promise<HomeEntry[]> {
-  const brands = await loadBrands().catch(() => []);
-  return items.map((item) => {
-    const brand = matchBrand(brands, item.name, item.url);
-    return {
+/** Stable colour per name, so a prefilled portal is not all one colour. */
+export function colorFor(text: string): HomeColor {
+  let hash = 0;
+  for (const char of text.toLowerCase()) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return TILE_COLORS[hash % TILE_COLORS.length];
+}
+
+/** Entries built from detected services, with the best matching icon. */
+export async function entriesFromSuggestions(
+  items: HomeSuggestion[],
+  symbols: HomeSymbol[],
+): Promise<HomeEntry[]> {
+  return Promise.all(
+    items.map(async (item) => ({
       id: localId(),
       title: item.name.slice(0, HOME_LIMITS.title),
       url: item.url,
       description: "",
-      icon: brand
-        ? { kind: "brand", name: brand.slug, value: brand.path, color: "green" }
-        : defaultIcon(item.name),
+      icon: await smartIcon(item.name, item.url, symbols, colorFor(item.name)),
       check: true,
-    };
-  });
+    })),
+  );
 }
 
 export function JustHome() {
@@ -101,11 +111,12 @@ export function JustHome() {
 
   const portals = view?.portals ?? [];
   const canCreate = canWrite && moduleOn && portals.length < HOME_LIMITS.portals;
+  const firstRun = view !== null && portals.length === 0;
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
+      <header className={styles.header}>
+        <div className={styles.headerText}>
           <h1 className={styles.title}>
             {t("home.title")}
             <span className={styles.betaTag}>{t("home.beta")}</span>
@@ -113,13 +124,13 @@ export function JustHome() {
           </h1>
           <p className={styles.lead}>{t("home.lead")}</p>
         </div>
-        {canCreate ? (
+        {canCreate && !firstRun ? (
           <button type="button" className={styles.primaryButton} onClick={() => setCreating(true)}>
             {UI.plus}
             {t("home.newPortal")}
           </button>
         ) : null}
-      </div>
+      </header>
 
       {loaded && !moduleOn ? (
         <div className={styles.notice} role="status">
@@ -130,7 +141,9 @@ export function JustHome() {
         </div>
       ) : null}
 
-      {!isAdmin ? <p className={styles.muted}>{t("home.adminOnly")}</p> : null}
+      {!canWrite && view ? (
+        <p className={styles.readOnly}>{isAdmin ? t("home.followerOnly") : t("home.adminOnly")}</p>
+      ) : null}
 
       {error ? (
         <p className={styles.banner} role="alert">
@@ -138,12 +151,28 @@ export function JustHome() {
         </p>
       ) : null}
 
-      {view ? (
-        <ServerPanel view={view} canWrite={canWrite} moduleOn={moduleOn} onSaved={setView} />
+      {view && moduleOn && view.portals.length > 0 && !view.listening ? (
+        <div className={styles.notice} data-tone="warn" role="status">
+          <div className={styles.noticeBody}>
+            <strong>{t("home.server.notListeningTitle")}</strong>
+            <p>{t("home.server.notListeningBody")}</p>
+          </div>
+        </div>
+      ) : null}
+
+      {view && moduleOn && (view.listening || view.portals.length === 0) ? (
+        <ReachLine ip={view.serverIpv4} />
       ) : null}
 
       {view === null ? (
         !error ? <p className={styles.muted}>{t("common.loading")}</p> : null
+      ) : firstRun ? (
+        <FirstRun
+          canWrite={canWrite}
+          canCreate={canCreate}
+          suggestions={suggestions.length}
+          onCreate={() => setCreating(true)}
+        />
       ) : (
         <div className={styles.cardGrid}>
           {portals.map((portal) => (
@@ -162,17 +191,11 @@ export function JustHome() {
               <span className={styles.muted}>{t("home.newPortalCardSub")}</span>
             </button>
           ) : null}
-          {portals.length === 0 && !canCreate ? (
-            <div className={styles.empty}>
-              <p className={styles.emptyTitle}>{t("home.emptyTitle")}</p>
-              <p className={styles.muted}>{t("home.emptyBody")}</p>
-            </div>
-          ) : null}
         </div>
       )}
 
-      {suggestions.length > 0 ? (
-        <section className={styles.detected}>
+      {suggestions.length > 0 && !firstRun && canWrite ? (
+        <section className={styles.detected} aria-label={t("home.palette.detected")}>
           <span className={styles.detectedIcon}>{UI.search}</span>
           <div className={styles.detectedText}>
             <strong>
@@ -195,12 +218,23 @@ export function JustHome() {
         </section>
       ) : null}
 
+      {view && !firstRun ? (
+        <details className={styles.howto}>
+          <summary>{t("home.steps.title")}</summary>
+          <Steps />
+        </details>
+      ) : null}
+
       {creating && view ? (
         <CreatePortalDialog
+          ready={view.listening && view.serverIpv4.trim() !== ""}
           portals={portals}
           suggestions={suggestions}
-          onClose={() => setCreating(false)}
-          onCreated={(portal) => {
+          onClose={(created) => {
+            setCreating(false);
+            if (created) void load();
+          }}
+          onEdit={(portal) => {
             setCreating(false);
             navigate(`/justhome/${encodeURIComponent(portal.id)}`);
           }}
@@ -210,125 +244,108 @@ export function JustHome() {
   );
 }
 
-/** Where portal names resolve to, and whether the portal web server runs. */
-function ServerPanel({
-  view,
+/** Where portals are reachable. The address is detected by the server. */
+function ReachLine({ ip }: { ip: string }) {
+  const { t } = useI18n();
+  const detected = ip.trim() !== "";
+  return (
+    <p className={styles.reach} data-pending={!detected || undefined}>
+      <span className={styles.dot} data-state={detected ? "up" : "none"} aria-hidden="true" />
+      <span>{detected ? t("home.reach.ok", { ip }) : t("home.reach.detecting")}</span>
+      <InfoHint label={t("home.reach.label")} text={t("home.reach.hint")} />
+    </p>
+  );
+}
+
+function Steps() {
+  const { t } = useI18n();
+  const steps: Array<[MessageKey, MessageKey]> = [
+    ["home.steps.1.title", "home.steps.1.body"],
+    ["home.steps.2.title", "home.steps.2.body"],
+    ["home.steps.3.title", "home.steps.3.body"],
+  ];
+  return (
+    <ol className={styles.steps}>
+      {steps.map(([title, body], index) => (
+        <li key={title} className={styles.step}>
+          <span className={styles.stepNum} aria-hidden="true">
+            {index + 1}
+          </span>
+          <span className={styles.stepText}>
+            <strong>{t(title)}</strong>
+            <span>{t(body)}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function FirstRun({
   canWrite,
-  moduleOn,
-  onSaved,
+  canCreate,
+  suggestions,
+  onCreate,
 }: {
-  view: HomeView;
   canWrite: boolean;
-  moduleOn: boolean;
-  onSaved: (view: HomeView) => void;
+  canCreate: boolean;
+  suggestions: number;
+  onCreate: () => void;
 }) {
   const { t } = useI18n();
-  const empty = view.serverIpv4.trim() === "";
-  const [editing, setEditing] = useState(false);
-  const [v4, setV4] = useState(view.serverIpv4 || suggestedIpv4());
-  const [v6, setV6] = useState(view.serverIpv6);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setV4(view.serverIpv4 || suggestedIpv4());
-    setV6(view.serverIpv6);
-  }, [view.serverIpv4, view.serverIpv6]);
-
-  const v4Bad = v4.trim() !== "" && !IPV4.test(v4.trim());
-  const v6Bad = v6.trim() !== "" && !v6.includes(":");
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!v4.trim() || v4Bad || v6Bad) {
-      setError(t("home.server.invalid"));
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      onSaved(await api.setHomeServer(v4.trim(), v6.trim()));
-      setEditing(false);
-    } catch (err) {
-      setError(apiErrorText(err) ?? t("common.saveFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const form =
-    canWrite && (empty || editing) ? (
-      <form className={styles.serverForm} onSubmit={save}>
-        <label className={styles.formField}>
-          <span className={styles.fieldLabel}>IPv4</span>
-          <input
-            className={styles.input}
-            value={v4}
-            data-invalid={v4Bad || undefined}
-            placeholder="192.168.1.2"
-            inputMode="decimal"
-            onChange={(e) => setV4(e.target.value)}
-          />
-        </label>
-        <label className={styles.formField}>
-          <span className={styles.fieldLabel}>{t("home.server.ipv6")}</span>
-          <input
-            className={styles.input}
-            value={v6}
-            data-invalid={v6Bad || undefined}
-            placeholder="fd00::2"
-            onChange={(e) => setV6(e.target.value)}
-          />
-        </label>
-        <div className={styles.serverActions}>
-          <button type="submit" className={styles.primaryButton} disabled={busy}>
-            {t("home.server.save")}
-          </button>
-          {editing ? (
-            <button type="button" className={styles.ghostButton} onClick={() => setEditing(false)}>
-              {t("home.cancel")}
-            </button>
-          ) : null}
-        </div>
-        {error ? <p className={styles.fieldError}>{error}</p> : null}
-      </form>
-    ) : null;
-
   return (
-    <>
-      {empty ? (
-        <div className={styles.notice} data-tone="warn" role="status">
-          <div className={styles.noticeBody}>
-            <strong>{t("home.server.emptyTitle")}</strong>
-            <p>{t("home.server.emptyBody")}</p>
-            {v4 && canWrite && !view.serverIpv4 ? (
-              <p className={styles.muted}>{t("home.server.suggested", { ip: v4 })}</p>
-            ) : null}
-            {form}
-          </div>
-        </div>
-      ) : (
-        <div className={styles.serverStrip}>
-          <span className={styles.muted}>{t("home.server.pointsTo")}</span>
-          <span className={styles.mono}>{view.serverIpv4}</span>
-          {view.serverIpv6 ? <span className={styles.mono}>{view.serverIpv6}</span> : null}
-          {canWrite && !editing ? (
-            <button type="button" className={styles.linkButton} onClick={() => setEditing(true)}>
-              {t("home.server.change")}
-            </button>
+    <section className={styles.firstRun} aria-labelledby="jh-first-run">
+      <div className={styles.firstRunHead}>
+        <h2 id="jh-first-run" className={styles.firstRunTitle}>
+          {canWrite ? t("home.first.title") : t("home.emptyTitle")}
+        </h2>
+        <p className={styles.muted}>{canWrite ? t("home.first.body") : t("home.emptyBody")}</p>
+      </div>
+      <Steps />
+      {canCreate ? (
+        <div className={styles.firstRunAction}>
+          <button type="button" className={styles.primaryButton} data-size="lg" onClick={onCreate}>
+            {UI.plus}
+            {t("home.first.create")}
+          </button>
+          {suggestions > 0 ? (
+            <span className={styles.muted}>
+              {suggestions === 1
+                ? t("home.first.detectedOne")
+                : t("home.first.detected", { n: suggestions })}
+            </span>
           ) : null}
-          {editing ? form : null}
-        </div>
-      )}
-      {moduleOn && !view.listening ? (
-        <div className={styles.notice} data-tone="warn" role="status">
-          <div className={styles.noticeBody}>
-            <strong>{t("home.server.notListeningTitle")}</strong>
-            <p>{t("home.server.notListeningBody")}</p>
-          </div>
         </div>
       ) : null}
-    </>
+    </section>
+  );
+}
+
+/** Small copy button with a short confirmation. */
+export function CopyButton({ value, label }: { value: string; label: string }) {
+  const { t } = useI18n();
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => setDone(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+  return (
+    <button
+      type="button"
+      className={styles.iconButton}
+      data-done={done || undefined}
+      aria-label={done ? t("home.copied") : label}
+      title={done ? t("home.copied") : label}
+      onClick={() => {
+        void copyText(value).then(setDone);
+      }}
+    >
+      {done ? UI.check : UI.copy}
+      <span className={styles.srOnly} aria-live="polite">
+        {done ? t("home.copied") : ""}
+      </span>
+    </button>
   );
 }
 
@@ -390,28 +407,40 @@ function PortalCard({
   const { t } = useI18n();
   const entries = entryCount(portal);
   const initials = portal.users.slice(0, 4);
+  const editTo = `/justhome/${encodeURIComponent(portal.id)}`;
   return (
     <article className={styles.card}>
       <div className={styles.cardHead}>
         <span className={styles.portalMark} data-access={portal.access}>
-          {UI.layout}
+          {portal.access === "public" ? UI.layout : UI.lock}
         </span>
         <div className={styles.cardIdent}>
-          <h2 className={styles.cardName}>{portal.name}</h2>
-          <a
-            className={styles.hostLink}
-            href={portalUrl(portal.host)}
-            target="_blank"
-            rel="noreferrer noopener"
-            title={t("home.openPortal")}
-          >
-            <span className={styles.hostText}>{portal.host}</span>
-            {UI.external}
-          </a>
+          <h2 className={styles.cardName}>
+            <Link to={editTo}>{portal.name}</Link>
+          </h2>
+          <span className={styles.hostRow}>
+            <a
+              className={styles.hostLink}
+              href={portalUrl(portal.host)}
+              target="_blank"
+              rel="noreferrer noopener"
+              title={t("home.openPortal")}
+            >
+              <span className={styles.hostText}>{portal.host}</span>
+              {UI.external}
+            </a>
+            <CopyButton value={portalUrl(portal.host)} label={t("home.copy")} />
+          </span>
         </div>
-        <Link to={`/justhome/${encodeURIComponent(portal.id)}`} className={styles.ghostButton}>
-          {UI.edit}
-          {canWrite ? t("home.edit") : t("home.view")}
+        <Link
+          to={editTo}
+          className={styles.ghostButton}
+          data-compact
+          aria-label={`${canWrite ? t("home.edit") : t("home.view")}: ${portal.name}`}
+          title={canWrite ? t("home.edit") : t("home.view")}
+        >
+          {canWrite ? UI.edit : UI.external}
+          <span>{canWrite ? t("home.edit") : t("home.view")}</span>
         </Link>
       </div>
       <div className={styles.tagLine}>
@@ -463,48 +492,68 @@ function PortalCard({
 }
 
 function CreatePortalDialog({
+  ready,
   portals,
   suggestions,
   onClose,
-  onCreated,
+  onEdit,
 }: {
+  ready: boolean;
   portals: HomePortal[];
   suggestions: HomeSuggestion[];
-  onClose: () => void;
-  onCreated: (portal: HomePortal) => void;
+  onClose: (created: boolean) => void;
+  onEdit: (portal: HomePortal) => void;
 }) {
   const { t } = useI18n();
+  const symbols = useHomeSymbols();
   const [name, setName] = useState("");
-  const [host, setHost] = useState("");
   const [access, setAccess] = useState<HomeAccess>("public");
-  const [prefill, setPrefill] = useState(false);
+  const [users, setUsers] = useState<string[]>([]);
+  const [prefill, setPrefill] = useState(suggestions.length > 0);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<HomePortal | null>(null);
+  const userList = useUserList(access === "login");
+  const nameId = useId();
+  const nameHint = useId();
+  const nameRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef<HTMLDivElement>(null);
 
-  const cleanHost = normalizeHost(host);
-  const hostIssue = hostProblem(cleanHost, portals);
-  const nameIssue = !name.trim()
+  useEffect(() => {
+    if (created) doneRef.current?.focus();
+  }, [created]);
+
+  // After the modal moved focus to its first control.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => nameRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  const cleanName = name.trim();
+  const nameIssue: MessageKey | null = !cleanName
     ? "home.err.nameEmpty"
-    : Array.from(name.trim()).length > HOME_LIMITS.title
+    : Array.from(cleanName).length > HOME_LIMITS.title
       ? "home.err.titleLong"
       : null;
+  const preview = cleanName ? predictHost(cleanName, portals) : null;
+
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setTouched(true);
-    if (hostIssue || nameIssue) return;
+    if (nameIssue || busy) return;
     setBusy(true);
     setError(null);
     try {
       const entries = prefill
-        ? await entriesFromSuggestions(suggestions.slice(0, HOME_LIMITS.entries))
+        ? await entriesFromSuggestions(suggestions.slice(0, HOME_LIMITS.entries), symbols)
         : [];
-      const created = await api.createHomePortal({
-        name: name.trim(),
-        host: cleanHost,
+      const portal = await api.createHomePortal({
+        name: cleanName,
+        host: "",
         access,
-        users: [],
+        users: access === "login" ? users : [],
         sections: [
           {
             id: "",
@@ -513,73 +562,136 @@ function CreatePortalDialog({
           },
         ],
       });
-      onCreated(created);
+      setCreated(portal);
     } catch (err) {
       setError(apiErrorText(err) ?? t("common.saveFailed"));
+    } finally {
       setBusy(false);
     }
   }
 
+  if (created) {
+    const url = portalUrl(created.host);
+    return (
+      <Modal open onClose={() => onClose(true)} title={t("home.done.title")} variant="wide">
+        <div className={styles.done}>
+          <span className={styles.doneMark} aria-hidden="true">
+            {UI.check}
+          </span>
+          <p className={styles.doneLead}>
+            {ready
+              ? t("home.done.body", { name: created.name })
+              : t("home.done.bodyPending", { name: created.name })}
+          </p>
+          <div className={styles.addressBox} ref={doneRef} tabIndex={-1} aria-live="polite">
+            <span className={styles.addressValue}>{created.host}</span>
+            <span className={styles.addressActions}>
+              <CopyButton value={url} label={t("home.copy")} />
+              <a className={styles.smallButton} href={url} target="_blank" rel="noreferrer noopener">
+                {UI.external}
+                {t("home.open")}
+              </a>
+            </span>
+          </div>
+          <p className={styles.fieldHint}>{t("home.done.note")}</p>
+          <div className={styles.dialogActions}>
+            <button type="button" className={styles.ghostButton} onClick={() => onClose(true)}>
+              {t("home.done.later")}
+            </button>
+            <button type="button" className={styles.primaryButton} onClick={() => onEdit(created)}>
+              {entryCount(created) > 0 ? t("home.done.arrange") : t("home.done.edit")}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
+
+  const names = suggestions.slice(0, 4).map((item) => item.name).join(", ");
+
   return (
-    <Modal open onClose={onClose} title={t("home.create.title")}>
-      <form className={styles.dialogForm} onSubmit={submit}>
-        <label className={styles.formField}>
-          <span className={styles.fieldLabel}>{t("home.portal.name")}</span>
+    <Modal open onClose={() => onClose(false)} title={t("home.create.title")} variant="wide">
+      <form className={styles.dialogForm} onSubmit={submit} noValidate>
+        <div className={styles.formField}>
+          <label className={styles.fieldLabel} htmlFor={nameId}>
+            {t("home.portal.name")}
+          </label>
           <input
+            id={nameId}
+            ref={nameRef}
             className={styles.input}
+            data-size="lg"
             value={name}
             maxLength={HOME_LIMITS.title}
             placeholder={t("home.portal.namePlaceholder")}
+            autoComplete="off"
+            aria-describedby={nameHint}
+            aria-invalid={(touched && nameIssue) ? true : undefined}
             data-invalid={(touched && nameIssue) || undefined}
             onChange={(e) => setName(e.target.value)}
           />
-          {touched && nameIssue ? <span className={styles.fieldError}>{t(nameIssue)}</span> : null}
-        </label>
-        <label className={styles.formField}>
-          <span className={styles.fieldLabel}>{t("home.portal.host")}</span>
-          <input
-            className={`${styles.input} ${styles.monoInput}`}
-            value={host}
-            placeholder="home.lan"
-            autoCapitalize="off"
-            spellCheck={false}
-            data-invalid={(touched && hostIssue) || undefined}
-            onChange={(e) => setHost(e.target.value)}
-          />
-          {touched && hostIssue ? (
-            <span className={styles.fieldError}>{t(hostIssue)}</span>
+          {touched && nameIssue ? (
+            <span id={nameHint} className={styles.fieldError}>
+              {t(nameIssue)}
+            </span>
           ) : (
-            <span className={styles.fieldHint}>{t("home.portal.hostHint")}</span>
+            <span id={nameHint} className={styles.addressPreview}>
+              {preview ? (
+                <>
+                  {t("home.create.addressPreview")}
+                  <span className={styles.mono}>{preview}</span>
+                </>
+              ) : (
+                t("home.create.addressAuto")
+              )}
+            </span>
           )}
-        </label>
-        <div className={styles.formField}>
-          <span className={styles.fieldLabel}>{t("home.portal.access")}</span>
-          <AccessSwitch value={access} onChange={setAccess} />
-          <span className={styles.fieldHint}>
-            {access === "public" ? t("home.access.publicHint") : t("home.access.loginHint")}
-          </span>
         </div>
+
+        <div className={styles.formField}>
+          <span className={styles.fieldLabel} id={`${nameId}-who`}>
+            {t("home.create.who")}
+          </span>
+          <AccessChoice value={access} onChange={setAccess} labelledBy={`${nameId}-who`} />
+        </div>
+
+        {access === "login" ? (
+          <UserPicker users={users} list={userList} onChange={setUsers} />
+        ) : null}
+
         {suggestions.length > 0 ? (
-          <label className={styles.checkLine}>
+          <label className={styles.checkCard}>
             <input
               type="checkbox"
               checked={prefill}
               onChange={(e) => setPrefill(e.target.checked)}
             />
-            {t("home.create.prefill", { n: suggestions.length })}
+            <span className={styles.checkCardText}>
+              <strong>
+                {suggestions.length === 1
+                  ? t("home.create.prefillOne")
+                  : t("home.create.prefill", { n: suggestions.length })}
+              </strong>
+              <span className={styles.fieldHint}>
+                {t("home.create.prefillHint", {
+                  names: suggestions.length > 4 ? `${names}, …` : names,
+                })}
+              </span>
+            </span>
           </label>
         ) : null}
+
         {error ? (
           <p className={styles.banner} role="alert">
             {error}
           </p>
         ) : null}
         <div className={styles.dialogActions}>
-          <button type="button" className={styles.ghostButton} onClick={onClose}>
+          <button type="button" className={styles.ghostButton} onClick={() => onClose(false)}>
             {t("home.cancel")}
           </button>
           <button type="submit" className={styles.primaryButton} disabled={busy}>
-            {t("home.create.submit")}
+            {busy ? t("home.create.busy") : t("home.create.submit")}
           </button>
         </div>
       </form>
@@ -587,30 +699,178 @@ function CreatePortalDialog({
   );
 }
 
-export function AccessSwitch({
+/** Two large radio cards: open to the home network, or login required. */
+export function AccessChoice({
   value,
   onChange,
   disabled,
+  compact,
+  labelledBy,
 }: {
   value: HomeAccess;
   onChange: (next: HomeAccess) => void;
   disabled?: boolean;
+  compact?: boolean;
+  labelledBy?: string;
 }) {
   const { t } = useI18n();
+  const group = useId();
+  const options: Array<{ id: HomeAccess; icon: ReactNode; title: MessageKey; body: MessageKey }> = [
+    { id: "public", icon: UI.globe, title: "home.access.public", body: "home.access.publicHint" },
+    { id: "login", icon: UI.lock, title: "home.access.login", body: "home.access.loginHint" },
+  ];
   return (
-    <div className={styles.segmented} role="group" aria-label={t("home.portal.access")}>
-      {(["public", "login"] as const).map((option) => (
-        <button
-          key={option}
-          type="button"
-          data-on={value === option || undefined}
-          aria-pressed={value === option}
-          disabled={disabled}
-          onClick={() => onChange(option)}
+    <div
+      className={styles.choices}
+      data-compact={compact || undefined}
+      role="radiogroup"
+      aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : t("home.portal.access")}
+    >
+      {options.map((option) => (
+        <label
+          key={option.id}
+          className={styles.choice}
+          data-on={value === option.id || undefined}
+          data-kind={option.id}
         >
-          {option === "public" ? t("home.access.public") : t("home.access.login")}
-        </button>
+          <input
+            type="radio"
+            name={group}
+            value={option.id}
+            aria-label={t(option.title)}
+            checked={value === option.id}
+            disabled={disabled}
+            onChange={() => onChange(option.id)}
+          />
+          <span className={styles.choiceIcon} aria-hidden="true">
+            {option.icon}
+          </span>
+          <span className={styles.choiceText}>
+            <strong>{t(option.title)}</strong>
+            <span>{t(option.body)}</span>
+          </span>
+          <span className={styles.choiceTick} aria-hidden="true">
+            {UI.check}
+          </span>
+        </label>
       ))}
+    </div>
+  );
+}
+
+const ROLE_KEYS: Record<Role, MessageKey> = {
+  admin: "users.roleAdmin",
+  editor: "users.roleEditor",
+  viewer: "users.roleViewer",
+  portal: "users.rolePortal",
+};
+
+/** Who may sign in to a login portal. Empty list = every JustDNS user. */
+export function UserPicker({
+  users,
+  list,
+  onChange,
+  disabled,
+}: {
+  users: string[];
+  list: UserInfo[] | "unavailable" | null;
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  const titleId = useId();
+
+  if (list === null) {
+    return (
+      <div className={styles.formField}>
+        <span className={styles.fieldLabel}>{t("home.users.title")}</span>
+        <span className={styles.muted}>{t("common.loading")}</span>
+      </div>
+    );
+  }
+
+  if (list === "unavailable") {
+    return (
+      <div className={styles.formField}>
+        <span className={styles.fieldLabel}>{t("home.users.title")}</span>
+        <p className={styles.fieldHint}>
+          {users.length > 0
+            ? t("home.visible.users", { names: users.join(", ") })
+            : t("home.users.unavailable")}
+        </p>
+      </div>
+    );
+  }
+
+  const listed = list.map((user) => user.username);
+  const gone = users.filter((name) => !listed.includes(name));
+  const all = users.length === 0;
+  const isOn = (name: string) => all || users.includes(name);
+  const onCount = all ? listed.length : users.length;
+
+  function toggle(name: string) {
+    if (all) {
+      onChange(listed.filter((item) => item !== name));
+      return;
+    }
+    const next = users.includes(name) ? users.filter((item) => item !== name) : [...users, name];
+    if (next.length === 0) return;
+    onChange(listed.every((item) => next.includes(item)) ? [] : next);
+  }
+
+  return (
+    <div className={styles.formField} role="group" aria-labelledby={titleId}>
+      <span className={styles.fieldLabel} id={titleId}>
+        {t("home.users.title")}
+        <InfoHint label={t("home.users.title")} text={t("home.users.info")} />
+      </span>
+      <ul className={styles.userList}>
+        {list.map((user) => {
+          const on = isOn(user.username);
+          const last = on && onCount === 1;
+          return (
+            <li key={user.username}>
+              <label className={styles.userRow} data-on={on || undefined}>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  disabled={disabled || last}
+                  title={last ? t("home.users.lastOne") : undefined}
+                  onChange={() => toggle(user.username)}
+                />
+                <span className={styles.avatar} aria-hidden="true">
+                  {Array.from(user.username)[0]?.toUpperCase()}
+                </span>
+                <span className={styles.userName}>{user.username}</span>
+                <span className={styles.tag} data-tone={user.role === "portal" ? "info" : undefined}>
+                  {t(ROLE_KEYS[user.role] ?? "users.roleViewer")}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+        {gone.map((name) => (
+          <li key={name}>
+            <label className={styles.userRow} data-on>
+              <input
+                type="checkbox"
+                checked
+                disabled={disabled || users.length === 1}
+                onChange={() => onChange(users.filter((item) => item !== name))}
+              />
+              <span className={styles.avatar} aria-hidden="true">
+                {Array.from(name)[0]?.toUpperCase()}
+              </span>
+              <span className={styles.userName}>{name}</span>
+              <span className={styles.tag}>{t("home.users.gone")}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <span className={styles.fieldHint}>
+        {all ? t("home.users.all") : t("home.users.some", { n: users.length })}
+      </span>
     </div>
   );
 }

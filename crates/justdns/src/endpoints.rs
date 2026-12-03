@@ -344,10 +344,15 @@ impl BlockPageSupervisor {
                 let content = self.content.clone();
                 let sink = self.sink.clone();
                 let portal = self.portal.clone();
+                let report = self.portal.clone();
                 state.http = Some(supervise_listener(
                     "blockpage-http",
                     http_addr,
-                    |_| {},
+                    move |up| {
+                        if let Some(report) = &report {
+                            report.set_listening(up);
+                        }
+                    },
                     move || serve_http(http_addr, content.clone(), sink.clone(), portal.clone()),
                 ));
                 info!(%http_addr, "enabled the block-page HTTP listener");
@@ -355,6 +360,9 @@ impl BlockPageSupervisor {
             (false, _) if state.http.is_some() => {
                 if let Some(task) = state.http.take() {
                     task.abort();
+                }
+                if let Some(portal) = &self.portal {
+                    portal.set_listening(false);
                 }
                 info!("disabled the block-page HTTP listener");
             }

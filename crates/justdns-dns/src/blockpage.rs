@@ -118,6 +118,8 @@ pub trait PortalHandler: Send + Sync {
         &self,
         request: PortalRequest,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PortalResponse> + Send + '_>>;
+    /// Whether the shared HTTP listener is up (it also serves the block page).
+    fn set_listening(&self, _up: bool) {}
 }
 
 /// The portal handler shared with the serving tasks, if one is wired.
