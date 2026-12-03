@@ -363,6 +363,8 @@ struct AppState {
     /// Shared so the background sync loop, the peer endpoints and the management
     /// API all see the same state. Off (and inert) until the user enables it.
     ha: Arc<ha::Ha>,
+    /// Node master key. Seals the pre-update backup when no password is given.
+    sealer: justdns_secret::Sealer,
     /// Generated summary reports, persisted on the data volume. The scheduler
     /// thread writes into it; the `/api/reports` handlers read from it.
     reports: ReportStore,
@@ -561,7 +563,7 @@ pub async fn serve(
     // `<data>/ha.json`; it is inert until the user enables HA and pairs a peer.
     // The state file carries the sync key, so it is sealed at rest like the
     // other secret-bearing files.
-    let ha = Arc::new(ha::Ha::from_env(status.version(), sealer));
+    let ha = Arc::new(ha::Ha::from_env(status.version(), sealer.clone()));
 
     // Generated summary reports, loaded from the data volume (empty on first run).
     let reports = ReportStore::load(&reports_path);
@@ -596,6 +598,7 @@ pub async fn serve(
         metrics_token,
         update,
         ha,
+        sealer,
         reports,
         cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
         geo,
@@ -4259,7 +4262,13 @@ async fn restore_backup(
     // An encrypted backup needs its password; a legacy plaintext backup restores
     // as-is, so old exports keep working. The password-to-key derivation is
     // Argon2id, so the open runs on the blocking pool.
-    let json_bytes = if justdns_secret::is_backup_encrypted(&raw) {
+    let json_bytes = if justdns_secret::is_sealed(&raw) {
+        // Pre-update backup without password: only this node's key opens it.
+        state.sealer.open(UPDATE_BACKUP_PURPOSE, &raw).ok_or((
+            StatusCode::BAD_REQUEST,
+            "this backup was made by another node and can only be restored there".to_owned(),
+        ))?
+    } else if justdns_secret::is_backup_encrypted(&raw) {
         let password = request.password.unwrap_or_default();
         if password.is_empty() {
             return Err((
@@ -6229,8 +6238,8 @@ async fn ha_node_config_put(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NodeUpdateRequest {
-    /// The backup password, used to encrypt the pre-update safety backup written on
-    /// the target node.
+    /// Optional backup password for the target node's pre-update backup.
+    #[serde(default)]
     password: String,
     /// The version every node in a cluster-wide update must move to, pinned by the
     /// primary so a release appearing mid-run cannot split the cluster. Absent for a
@@ -6513,6 +6522,7 @@ fn lock_cluster(state: &AppState) -> std::sync::MutexGuard<'_, ClusterUpdate> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClusterUpdateStart {
+    #[serde(default)]
     password: String,
 }
 
@@ -6531,12 +6541,6 @@ async fn cluster_update_start(
         return Err((
             StatusCode::FORBIDDEN,
             "only the primary node can update the whole cluster".to_owned(),
-        ));
-    }
-    if body.password.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "a backup password is required".to_owned(),
         ));
     }
     if !state.update.updater_present() {
@@ -7189,16 +7193,18 @@ struct StartUpdate {
     /// Where to write the safety backup. Must be inside the data volume so it
     /// survives the container recreate.
     backup_path: String,
-    /// The password the pre-update safety backup is encrypted with. Required, so
-    /// the on-disk backup is never readable in the clear. The UI collects it twice
-    /// to guard against a typo in a password that cannot be verified later.
+    /// Optional backup password. Empty: sealed with the node master key.
+    #[serde(default)]
     password: String,
 }
+
+/// Sealer purpose of a pre-update backup without password.
+const UPDATE_BACKUP_PURPOSE: &str = "update-backup";
 
 /// The shared core of every one-click update, whether triggered locally by an
 /// admin or remotely by the primary node over the HA channel. Validates the
 /// backup path, refuses when there is nothing to update to or no sidecar is
-/// present, writes the password-encrypted safety backup to the persistent volume,
+/// present, writes the encrypted safety backup to the persistent volume,
 /// then asks the sidecar to pull the latest release. Returns the target version on
 /// success. `requested_by` is recorded by the sidecar and names who asked (an admin
 /// username, or `ha:<node>` for a remote trigger). Does **not** write an audit
@@ -7243,13 +7249,6 @@ fn perform_update(
         ));
     }
 
-    if password.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "a backup password is required".to_owned(),
-        ));
-    }
-
     if !checker.is_within_data(backup_path) {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -7284,13 +7283,16 @@ fn perform_update(
         ));
     }
 
-    // The safety net on disk comes before anything is triggered. It is encrypted
-    // with the admin's password, so the on-disk backup is not readable in the
-    // clear even though it keeps the webhook credential.
+    // Safety backup first, never plaintext on disk: admin password if given,
+    // else the node master key (restorable on this node without password).
     let backup = build_backup(state);
     let json = serde_json::to_vec_pretty(&backup)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let sealed = justdns_secret::seal_backup(password, &json);
+    let sealed = if password.is_empty() {
+        state.sealer.seal(UPDATE_BACKUP_PURPOSE, &json)
+    } else {
+        justdns_secret::seal_backup(password, &json)
+    };
     if let Some(parent) = backup_path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
@@ -9808,6 +9810,7 @@ mod tests {
                 "v0.0.0-test",
                 justdns_secret::Sealer::ephemeral(),
             )),
+            sealer: justdns_secret::Sealer::ephemeral(),
             reports: test_reports(),
             cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
             geo: None,
@@ -12800,6 +12803,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn pre_update_backup_without_password_restores_only_on_its_node() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let json = serde_json::to_vec(&build_backup(&state)).unwrap();
+        let sealed = state.sealer.seal(UPDATE_BACKUP_PURPOSE, &json);
+        assert!(!String::from_utf8_lossy(&sealed).contains("\"app\""));
+        let body = serde_json::json!({
+            "file": base64::engine::general_purpose::STANDARD.encode(&sealed),
+        })
+        .to_string();
+
+        let res = send(
+            &router(state.clone()),
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // Other node, other key.
+        let (store_b, _writer_b) = Store::in_memory(100).unwrap();
+        let state_b = test_state(store_b);
+        state_b
+            .users
+            .create_admin("admin", "hunter2hunter2")
+            .unwrap();
+        let cookie_b = cookie_for(&state_b, "admin");
+        let res = send(
+            &router(state_b),
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie_b)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(body_of(res).await.contains("another node"));
+    }
+
+    #[tokio::test]
+    async fn update_without_password_is_not_refused_for_the_password() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state);
+        let res = send(
+            &app,
+            Request::post("/api/ha/cluster-update")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        // No sidecar in tests: refused for that, not for a missing password.
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        assert!(!body_of(res).await.contains("password"));
     }
 
     #[tokio::test]

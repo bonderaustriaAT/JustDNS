@@ -17,6 +17,7 @@ import {
   CLUSTER_PHASE_KEY,
   useClusterUpdate,
 } from "../lib/useClusterUpdate";
+import { RestoreDownload } from "../components/RestoreDownload";
 import styles from "./HighAvailability.module.css";
 
 /** How often the status refreshes while the page is open, so a sync that runs on
@@ -654,13 +655,11 @@ function ClusterUpdatePanel() {
       return;
     }
     setTarget(info?.latestVersion ?? null);
-    cu.resetPassword();
     setDialogOpen(true);
   }
 
   function closeDialog() {
     setDialogOpen(false);
-    cu.resetPassword();
   }
 
   async function confirmStart() {
@@ -684,11 +683,6 @@ function ClusterUpdatePanel() {
 
       {upToDate && <p className={styles.summarySub}>{t("update.upToDate")}</p>}
       {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
-      {cu.downloadWarning && (
-        <p className={styles.summarySub} role="status">
-          {cu.downloadWarning}
-        </p>
-      )}
 
       {state && state.phase !== "idle" && (
         <div className={styles.clusterUpdateState}>
@@ -724,48 +718,13 @@ function ClusterUpdatePanel() {
           }
           details={
             <>
-              <label className={styles.nodeField}>
-                <span>{t("ha.node.backupPassword")}</span>
-                <input
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  value={cu.password}
-                  onChange={(event) => cu.setPassword(event.target.value)}
-                />
-              </label>
-              <label className={styles.nodeField}>
-                <span>{t("update.backupPasswordConfirmLabel")}</span>
-                <input
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  value={cu.confirm}
-                  onChange={(event) => cu.setConfirm(event.target.value)}
-                />
-                {cu.mismatch && (
-                  <span className={styles.fieldError}>{t("update.passwordMismatch")}</span>
-                )}
-              </label>
-              <div className={styles.nodeField}>
-                <button
-                  type="button"
-                  className={styles.buttonSecondary}
-                  onClick={() => cu.downloadFile()}
-                  disabled={!cu.valid}
-                >
-                  {cu.downloaded
-                    ? t("update.downloadDone")
-                    : t("update.downloadRestore")}
-                </button>
-                {cu.error && <span className={styles.fieldError}>{cu.error}</span>}
-              </div>
+              <RestoreDownload />
+              {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
             </>
           }
           confirmLabel={t("ha.cluster.updateButton")}
           cancelLabel={t("ha.cancel")}
           busy={cu.busy}
-          confirmDisabled={!cu.valid}
           onConfirm={confirmStart}
           onCancel={closeDialog}
         />
@@ -968,7 +927,7 @@ function NodeManage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [updatePassword, setUpdatePassword] = useState<string | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
 
   async function openEditor() {
     setEditing(true);
@@ -1013,12 +972,11 @@ function NodeManage({
   }
 
   async function runUpdate() {
-    if (updatePassword == null) return;
     setBusy(true);
     setError(null);
     try {
-      await api.haNodeUpdate(nodeId, updatePassword);
-      setUpdatePassword(null);
+      await api.haNodeUpdate(nodeId);
+      setUpdateOpen(false);
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("ha.node.updateFailed"));
@@ -1072,7 +1030,7 @@ function NodeManage({
             type="button"
             className={styles.linkButton}
             onClick={() => {
-              setUpdatePassword("");
+              setUpdateOpen(true);
               setError(null);
             }}
             disabled={busy}
@@ -1101,27 +1059,15 @@ function NodeManage({
         </form>
       )}
 
-      {updatePassword != null && (
+      {updateOpen && (
         <ConfirmDialog
           title={t("ha.node.updateTitle")}
           body={t("ha.node.updateBody")}
-          details={
-            <label className={styles.nodeField}>
-              <span>{t("ha.node.backupPassword")}</span>
-              <input
-                className={styles.input}
-                type="password"
-                autoComplete="new-password"
-                value={updatePassword}
-                onChange={(event) => setUpdatePassword(event.target.value)}
-              />
-            </label>
-          }
           confirmLabel={t("ha.node.update")}
           cancelLabel={t("ha.cancel")}
           busy={busy}
           onConfirm={runUpdate}
-          onCancel={() => setUpdatePassword(null)}
+          onCancel={() => setUpdateOpen(false)}
         />
       )}
     </div>

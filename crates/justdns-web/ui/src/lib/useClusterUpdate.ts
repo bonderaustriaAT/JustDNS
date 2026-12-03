@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, type ClusterNodePhase, type ClusterUpdatePhase, type ClusterUpdateState, type UpdateInfo } from "./api";
-import { downloadRestore } from "./downloadRestore";
 import { reloadToNewVersion } from "./swUpdate";
 import { useI18n } from "./i18n";
 import type { MessageKey } from "./messages";
@@ -44,17 +43,6 @@ export interface ClusterUpdate {
   state: ClusterUpdateState | null;
   /** Whether a run is active right now (so callers can disable the trigger). */
   running: boolean;
-  /** The backup password and its confirmation, plus the derived checks. */
-  password: string;
-  confirm: string;
-  setPassword: (value: string) => void;
-  setConfirm: (value: string) => void;
-  /** Both filled but unequal — show the mismatch hint. */
-  mismatch: boolean;
-  /** Non-empty and equal — the start is allowed. */
-  valid: boolean;
-  /** Clear both password fields (e.g. when closing the dialog). */
-  resetPassword: () => void;
   /** A background update check is in flight. */
   checking: boolean;
   /** Force a fresh GitHub check; returns the info so the caller can decide
@@ -65,16 +53,6 @@ export interface ClusterUpdate {
   /** The last start/error message, if any. */
   error: string | null;
   clearError: () => void;
-  /** Whether the optional restore-file download already succeeded (label
-   *  feedback in the dialogs). */
-  downloaded: boolean;
-  /** A non-fatal notice: the restore file could not be downloaded. The update
-   *  is unaffected — every node writes its own on-disk safety backup. Null
-   *  otherwise. */
-  downloadWarning: string | null;
-  /** Download the optional restore file with the typed password — a courtesy
-   *  copy, never a precondition for the update. Returns whether it succeeded. */
-  downloadFile: () => Promise<boolean>;
   /** Start the rolling cluster update with the typed password. No-op (returns
    *  `false`) unless `valid`; returns `true` once the start call succeeds. */
   start: () => Promise<boolean>;
@@ -88,13 +66,9 @@ export interface ClusterUpdate {
 export function useClusterUpdate(enabled = true): ClusterUpdate {
   const { t } = useI18n();
   const [state, setState] = useState<ClusterUpdateState | null>(null);
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [downloaded, setDownloaded] = useState(false);
-  const [downloadWarning, setDownloadWarning] = useState<string | null>(null);
 
   // One fetch to pick up a run already in progress (or the last result) — only
   // once the caller says this is a cluster, so a standalone node stays quiet.
@@ -145,16 +119,6 @@ export function useClusterUpdate(enabled = true): ClusterUpdate {
     };
   }, [running]);
 
-  const mismatch = password !== "" && confirm !== "" && password !== confirm;
-  const valid = password !== "" && password === confirm;
-
-  const resetPassword = useCallback(() => {
-    setPassword("");
-    setConfirm("");
-    setDownloaded(false);
-    setDownloadWarning(null);
-  }, []);
-
   const clearError = useCallback(() => setError(null), []);
 
   const check = useCallback<ClusterUpdate["check"]>(async () => {
@@ -168,31 +132,11 @@ export function useClusterUpdate(enabled = true): ClusterUpdate {
     }
   }, []);
 
-  // The optional courtesy copy. The update itself never waits for it: every
-  // node writes its own encrypted on-disk safety backup before it updates, so
-  // a flaky browser download (a phone, most of all) must not sit in front of
-  // a possibly urgent cluster update.
-  const downloadFile = useCallback(async (): Promise<boolean> => {
-    if (password === "") return false;
-    setDownloadWarning(null);
-    try {
-      await downloadRestore(password);
-      setDownloaded(true);
-      return true;
-    } catch {
-      setDownloadWarning(t("ha.cluster.backupDownloadFailed"));
-      return false;
-    }
-  }, [password, t]);
-
   const start = useCallback(async (): Promise<boolean> => {
-    if (password === "" || password !== confirm) return false;
     setBusy(true);
     setError(null);
     try {
-      setState(await api.haClusterUpdate(password));
-      setPassword("");
-      setConfirm("");
+      setState(await api.haClusterUpdate());
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : t("ha.cluster.updateFailed"));
@@ -200,26 +144,16 @@ export function useClusterUpdate(enabled = true): ClusterUpdate {
     } finally {
       setBusy(false);
     }
-  }, [password, confirm, t]);
+  }, [t]);
 
   return {
     state,
     running,
-    password,
-    confirm,
-    setPassword,
-    setConfirm,
-    mismatch,
-    valid,
-    resetPassword,
     checking,
     check,
     busy,
     error,
     clearError,
-    downloaded,
-    downloadWarning,
-    downloadFile,
     start,
   };
 }

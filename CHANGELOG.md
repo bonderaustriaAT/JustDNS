@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.55.0-rc5] - 2026-12-03 (Beta)
+
+- Update: no password needed anymore. The server encrypts the pre-update backup itself with the node key (also for
+  node and cluster updates). A password is only asked for in the optional, collapsible restore file download.
+- Restore: pre-update backups without password restore on the same node without a password.
+
 ## [0.55.0-rc4] - 2026-12-03 (Beta)
 
 - JustHome: portal addresses now always end in `.justdns` (e.g. `home.justdns`). The part before it can be changed
