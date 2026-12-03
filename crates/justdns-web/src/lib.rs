@@ -890,6 +890,9 @@ fn router(state: AppState) -> Router {
         .route("/api/home/status", get(home::get_status))
         .route("/api/home/icons", get(home::get_icons))
         .route("/api/home/suggestions", get(home::get_suggestions))
+        .route("/api/home/portals/{id}/designer", get(home::designer))
+        .route("/api/home/glass.js", get(home::glass_script))
+        .route("/api/home/fonts/{name}", get(home::get_font))
         .route("/api/classify", get(classify))
         .route("/api/lists", get(get_lists))
         .route(
@@ -1136,7 +1139,7 @@ fn required_role(method: &Method, path: &str) -> Role {
     }
     // JustHome decides who may open which portal: an administrator's job.
     let is_write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
-    if path.starts_with("/api/home") && is_write {
+    if path.starts_with("/api/home") && (is_write || path.ends_with("/designer")) {
         return Role::Admin;
     }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
@@ -14094,6 +14097,50 @@ mod tests {
             )
             .await;
             assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn designer_is_for_admins_only() {
+            let (state, cookie) = admin_state();
+            state
+                .users
+                .add_user("ed", "editorpass12", Role::Editor, false)
+                .unwrap();
+            let editor = cookie_for(&state, "ed");
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let path = format!(
+                "/api/home/portals/{}/designer",
+                created["id"].as_str().unwrap()
+            );
+            let res = send(&app, get_req(&path, &cookie)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let page = body_of(res).await;
+            assert!(page.contains("\"mode\":\"edit\""));
+            assert!(page.contains("<script src=\"/api/home/glass.js\">"));
+            assert_eq!(
+                send(&app, get_req(&path, &editor)).await.status(),
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                send(&app, get_req("/api/home/portals/nope/designer", &cookie))
+                    .await
+                    .status(),
+                StatusCode::NOT_FOUND
+            );
+            let res = send(&app, get_req("/api/home/glass.js", &cookie)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(
+                send(&app, get_req("/api/home/fonts/hanken-latin.woff2", &cookie))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
         }
 
         #[tokio::test]

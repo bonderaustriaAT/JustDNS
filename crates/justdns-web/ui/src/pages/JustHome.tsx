@@ -442,6 +442,18 @@ function PortalCard({
           {canWrite ? UI.edit : UI.external}
           <span>{canWrite ? t("home.edit") : t("home.view")}</span>
         </Link>
+        {canWrite ? (
+          <a
+            href={`/api/home/portals/${encodeURIComponent(portal.id)}/designer`}
+            className={styles.ghostButton}
+            data-compact
+            aria-label={`${t("home.design")}: ${portal.name}`}
+            title={t("home.designHint")}
+          >
+            {UI.layout}
+            <span>{t("home.design")}</span>
+          </a>
+        ) : null}
       </div>
       <div className={styles.tagLine}>
         {portal.access === "public" ? (

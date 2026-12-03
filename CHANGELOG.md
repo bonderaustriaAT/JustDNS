@@ -3,6 +3,21 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.55.0-rc6] - 2026-12-03 (Beta)
+
+- Update: a new version is only offered once its image is ready in the registry. Before, it showed up right after
+  the tag on GitHub and the update failed on download. If the registry cannot be reached, the old behaviour stays.
+- JustHome: new portal page "Glass and depth". Clock and greeting, frosted glass groups over a landscape (mountains,
+  lake, dunes, forest, calm or own photo), light by day, stars at night. Search with `/`, Enter, Esc.
+- JustHome: tiles in three sizes (small, medium, large) and a dock for up to 6 favourite services.
+- JustHome: the only live value is the reachability check, switchable per tile: online or offline with answer time.
+  Tiles without check show no status sign.
+- JustHome: new designer, directly on the page ("Design" on the portal card, admins only). Wiggle mode: hold and drag
+  tiles, groups and dock, tap a tile for size, name, address, symbol, color, check and dock. Gallery with services found
+  in your network, own address, background, glass blur and opacity, light or dark (device, time of day, fixed). Undo
+  after removing, preview, cancel with question.
+- JustHome: background photo is shrunk in the browser (max 600 KB per portal, 2 MB in total).
+
 ## [0.55.0-rc5] - 2026-12-03 (Beta)
 
 - Update: no password needed anymore. The server encrypts the pre-update backup itself with the node key (also for
