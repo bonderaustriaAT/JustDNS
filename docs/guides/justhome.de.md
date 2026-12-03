@@ -11,7 +11,7 @@ JustHome baut Startseiten für dein Heimnetz: eine Seite mit allen Diensten, die
 dir gibt, etwa Nextcloud, Jellyfin, Home Assistant oder der Drucker. Du kannst mehrere
 Portale anlegen, zum Beispiel eines für die Familie und eines nur für Admins.
 
-- Jedes Portal hat **eine eigene Adresse**, zum Beispiel `home.lan`. JustDNS legt den
+- Jedes Portal hat **eine eigene Adresse**, zum Beispiel `home.justdns`. JustDNS legt den
   DNS-Eintrag dafür selbst an, du musst keinen Rewrite pflegen.
 - Ein Portal ist **öffentlich im Heimnetz** oder **nur mit Login** erreichbar.
 - Einträge ordnest du per **Drag and Drop** in Abschnitten an, jedes mit eigenem
@@ -26,9 +26,12 @@ und ändern dürfen nur Admins, alle anderen sehen sie nur.
 
 ## Wie die Adresse funktioniert
 
-Du musst nichts eintragen. JustDNS vergibt die Adresse selbst: das erste Portal heißt
-`home.lan`, jedes weitere bekommt einen Namen aus seinem Titel, etwa
-`familie.home.lan`. Die Adresse bleibt gleich, auch wenn du das Portal später umbenennst.
+Du musst nichts eintragen. Jede Portal-Adresse endet auf `.justdns`, so ist klar, dass sie
+von JustDNS kommt. Das erste Portal heißt `home.justdns`, jedes weitere bekommt einen Namen
+aus seinem Titel, etwa `familie.justdns`. Den Teil vor `.justdns` kannst du im Baukasten
+unter **Portal** ändern, die Endung bleibt fest. Benennst du das Portal um, bleibt die
+Adresse gleich. Ältere Adressen wie `home.lan` stellt das Update von selbst auf `.justdns`
+um.
 
 JustDNS beantwortet die Adresse mit **seiner eigenen IP** und liefert die Seite selbst
 aus, auf Port 80 (HTTP) und 443 (HTTPS). Das ist derselbe Dienst wie bei der
@@ -41,8 +44,10 @@ erkennt JustDNS automatisch.
   Namen von selbst aus.
 - Bei Diensten reicht die Adresse ohne `http://`, etwa `nas.lan:5000`. JustHome ergänzt
   `http://` selbst.
-- Für Namen wie `home.lan` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
-  einfach `http://home.lan`. Wer ein eigenes Zertifikat hat (zum Beispiel
+- Tippe die Adresse mit `http://` davor ein, also `http://home.justdns`. Ohne `http://`
+  suchen manche Browser nach dem Wort, statt die Seite zu öffnen.
+- Für Namen wie `home.justdns` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
+  einfach `http://home.justdns`. Wer ein eigenes Zertifikat hat (zum Beispiel
   `*.home.example.at`), wählt es bei der Block-Seite aus; dann klappt auch HTTPS ohne
   Warnung.
 
@@ -71,7 +76,7 @@ Code mit ab. Eine Anmeldung gilt 12 Stunden.
 
 Ist bei einem Eintrag **Erreichbarkeit prüfen** an, versucht JustDNS jede Minute eine
 Verbindung zum Port der Adresse (80 bei `http://`, 443 bei `https://` oder der Port aus
-der URL). Ein grüner Punkt heißt erreichbar, ein roter nicht erreichbar. Geprüft wird nur,
+der URL). Auf der Portal-Seite zeigt die runde Klingel neben jedem Dienst den Zustand: grün mit der Antwortzeit in Millisekunden, rot mit „aus“ (dazu seit wann der Dienst nicht antwortet), „?“ wenn nicht geprüft wird. Oben steht ein Satz, der einen ausgefallenen Dienst beim Namen nennt. Geprüft wird nur,
 ob der Port antwortet, nicht ob die Seite fehlerfrei lädt.
 
 ## Grenzen
@@ -85,7 +90,7 @@ ob der Port antwortet, nicht ob die Seite fehlerfrei lädt.
 
 | Problem | Lösung |
 |---|---|
-| `home.lan` lädt nicht | Nutzt das Gerät JustDNS als DNS? Ist Port 80 im Container nach außen freigegeben? Zeigt die JustHome-Seite oben eine Warnung? |
+| `home.justdns` lädt nicht | Mit `http://` davor eingetippt? Nutzt das Gerät JustDNS als DNS? Ist Port 80 im Container nach außen freigegeben? Zeigt die JustHome-Seite oben eine Warnung? |
 | Statt dem Portal kommt die Block-Seite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
 | Login klappt nicht | Ist der Benutzer beim Portal erlaubt? Konten mit Zwei-Faktor-Anmeldung brauchen den Code. Nach zu vielen Fehlversuchen kurz warten. |
 | Alle Punkte bleiben grau | Die erste Prüfung läuft bis zu einer Minute nach dem Einschalten. |

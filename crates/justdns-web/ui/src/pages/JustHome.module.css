@@ -2102,3 +2102,40 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.addressEdit {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  cursor: text;
+}
+
+.addressInput {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+  min-inline-size: 3ch;
+  field-sizing: content;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.addressSuffix {
+  flex: none;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.addressBox:focus-within {
+  border-color: var(--signal);
+}
+
+.addressBox[data-invalid] {
+  border-color: var(--danger);
+}

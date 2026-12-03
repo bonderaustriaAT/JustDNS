@@ -3,6 +3,17 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.55.0-rc4] - 2026-12-03 (Beta)
+
+- JustHome: portal addresses now always end in `.justdns` (e.g. `home.justdns`). The part before it can be changed
+  in the builder. Existing addresses like `home.lan` move over automatically with the update.
+- JustHome: links on a portal open in a new tab.
+- JustHome: new portal page in the style of a doorbell board. On the left the house sign with name, greeting, a
+  sentence on the state (naming the service that is down) and search, on the right the services as name plates with a
+  bell: green with answer time, red "off" with "Not answering since …", "?" when not checked. Keyboard search (arrow
+  keys, Enter), light and dark mode from the system, new sign-in page.
+- JustHome: fonts (Bricolage Grotesque, Hanken Grotesk, IBM Plex Mono) ship with JustDNS, no external requests.
+
 ## [0.55.0-rc3] - 2026-12-03 (Beta)
 
 - JustHome: the reachability check uses the own DNS rewrites first. Inside the container it used to go through the

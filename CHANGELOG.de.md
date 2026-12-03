@@ -4,6 +4,18 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0-rc4] - 2026-12-03 (Beta)
+
+- JustHome: Portal-Adressen enden jetzt fest auf `.justdns` (z. B. `home.justdns`). Den Teil davor kann man im
+  Baukasten ändern. Bestehende Adressen wie `home.lan` werden beim Update automatisch umgestellt.
+- JustHome: Links im Portal öffnen sich in einem neuen Tab.
+- JustHome: neue Portal-Seite im Stil eines Klingelbretts. Links das Hausschild mit Name, Gruß, einem Satz zum Zustand
+  (nennt den ausgefallenen Dienst beim Namen) und Suche, rechts die Dienste als Namensschilder mit Klingel: grün mit
+  Antwortzeit, rot „aus“ mit „Antwortet seit … nicht“, „?“ für ungeprüft. Suche per Tastatur (Pfeiltasten, Enter),
+  Hell- und Dunkel-Modus nach System, neue Login-Seite.
+- JustHome: Schriften (Bricolage Grotesque, Hanken Grotesk, IBM Plex Mono) werden lokal mitgeliefert, keine externen
+  Anfragen.
+
 ## [0.55.0-rc3] - 2026-12-03 (Beta)
 
 - JustHome: Erreichbarkeits-Prüfung nutzt zuerst die eigenen DNS-Rewrites. Bisher lief sie im Container über die

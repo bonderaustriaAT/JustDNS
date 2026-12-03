@@ -10,7 +10,7 @@ JustHome builds start pages for your home network: one page with every service y
 such as Nextcloud, Jellyfin, Home Assistant or the printer. You can create several
 portals, for example one for the family and one for admins only.
 
-- Every portal has **its own address**, for example `home.lan`. JustDNS creates the DNS
+- Every portal has **its own address**, for example `home.justdns`. JustDNS creates the DNS
   entry for it on its own, there is no rewrite to maintain.
 - A portal is either **open to the home network** or **login only**.
 - You arrange entries in sections by **drag and drop**, each with its own **icon**:
@@ -25,9 +25,11 @@ change portals, everyone else can view them.
 
 ## How the address works
 
-There is nothing to enter. JustDNS picks the address itself: the first portal is
-`home.lan`, every further one gets a name from its title, such as `family.home.lan`. The
-address stays the same when you rename the portal later.
+There is nothing to enter. Every portal address ends in `.justdns`, so it is clear it comes
+from JustDNS. The first portal is `home.justdns`, every further one gets a name from its
+title, such as `family.justdns`. You can change the part before `.justdns` in the builder
+under **Portal**; the ending stays fixed. Renaming the portal keeps the address. Older
+addresses like `home.lan` move to `.justdns` on their own with the update.
 
 JustDNS answers the address with **its own IP** and serves the page itself on port 80
 (HTTP) and 443 (HTTPS). That is the same service as the [block page](block-page.md); no
@@ -40,8 +42,10 @@ extra web server starts. JustDNS detects its own IP automatically.
   own.
 - For services the address without `http://` is enough, for example `nas.lan:5000`.
   JustHome adds `http://` itself.
-- Names like `home.lan` cannot get a public certificate. In the home network just use
-  `http://home.lan`. If you have your own certificate (for example `*.home.example.com`),
+- Type the address with `http://` in front, so `http://home.justdns`. Without it some
+  browsers search for the word instead of opening the page.
+- Names like `home.justdns` cannot get a public certificate. In the home network just use
+  `http://home.justdns`. If you have your own certificate (for example `*.home.example.com`),
   select it for the block page; HTTPS then works without a warning too.
 
 ## In an HA cluster
@@ -67,8 +71,7 @@ hours.
 ## Reachability
 
 With **Check reachability** on, JustDNS tries to connect to the address's port every
-minute (80 for `http://`, 443 for `https://`, or the port in the URL). A green dot means
-reachable, a red one not reachable. Only the port is checked, not whether the page loads
+minute (80 for `http://`, 443 for `https://`, or the port in the URL). On the portal page the round bell next to every service shows the state: green with the answer time in milliseconds, red with "off" (plus since when the service has not answered), "?" when it is not checked. A sentence at the top names a service that is down. Only the port is checked, not whether the page loads
 without errors.
 
 ## Limits
@@ -81,7 +84,7 @@ without errors.
 
 | Problem | Fix |
 |---|---|
-| `home.lan` does not load | Does the device use JustDNS for DNS? Is port 80 of the container published? Does the JustHome page show a warning at the top? |
+| `home.justdns` does not load | Typed with `http://` in front? Does the device use JustDNS for DNS? Is port 80 of the container published? Does the JustHome page show a warning at the top? |
 | The block page shows instead of the portal | The name is on a block list or taken by a rewrite. Check the warning on the portal. |
 | Sign-in fails | Is the user allowed on this portal? Accounts with two-factor sign-in need the code. After too many failed tries, wait a moment. |
 | All dots stay grey | The first check runs up to a minute after switching on. |
