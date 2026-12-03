@@ -273,21 +273,34 @@ export async function smartIcon(
   return defaultIcon(title || hostOf(url), color);
 }
 
+/** Fixed zone of every portal address. */
+export const PORTAL_DOMAIN = ".justdns";
+
+/** Name part of a portal address while typing: a to z, 0 to 9 and -. */
+export function cleanLabel(text: string): string {
+  let out = "";
+  for (const char of text.toLowerCase()) {
+    const mapped =
+      char === "ä" ? "ae" : char === "ö" ? "oe" : char === "ü" ? "ue" : char === "ß" ? "ss" : null;
+    if (mapped) out += mapped;
+    else if (/^[a-z0-9]$/.test(char)) out += char;
+    else if (out && !out.endsWith("-")) out += "-";
+  }
+  return out.slice(0, 63);
+}
+
+/** Name part of `label.justdns`. */
+export function hostLabel(host: string): string {
+  return host.endsWith(PORTAL_DOMAIN) ? host.slice(0, -PORTAL_DOMAIN.length) : host;
+}
+
 /** Address the server will assign (mirrors auto_host in home.rs). */
 export function predictHost(name: string, portals: HomePortal[]): string {
   const taken = (host: string) => portals.some((portal) => portal.host === host);
-  if (!taken("home.lan")) return "home.lan";
-  let slug = "";
-  for (const char of name.trim().toLowerCase()) {
-    const mapped =
-      char === "ä" ? "ae" : char === "ö" ? "oe" : char === "ü" ? "ue" : char === "ß" ? "ss" : null;
-    if (mapped) slug += mapped;
-    else if (/^[a-z0-9]$/.test(char)) slug += char;
-    else if (slug && !slug.endsWith("-")) slug += "-";
-  }
-  slug = slug.slice(0, 40).replace(/^-+|-+$/g, "") || "portal";
-  let host = `${slug}.home.lan`;
-  for (let n = 2; taken(host); n += 1) host = `${slug}-${n}.home.lan`;
+  if (!taken(`home${PORTAL_DOMAIN}`)) return `home${PORTAL_DOMAIN}`;
+  const slug = cleanLabel(name.trim()).slice(0, 40).replace(/^-+|-+$/g, "") || "portal";
+  let host = `${slug}${PORTAL_DOMAIN}`;
+  for (let n = 2; taken(host); n += 1) host = `${slug}-${n}${PORTAL_DOMAIN}`;
   return host;
 }
 
@@ -415,7 +428,7 @@ export function iconProblem(icon: HomeIcon): MessageKey | null {
   }
 }
 
-export type PortalField = "name" | "sections" | "entries";
+export type PortalField = "name" | "host" | "sections" | "entries";
 export type EntryField = "title" | "url" | "description" | "icon";
 
 export interface PortalProblems {
@@ -432,6 +445,8 @@ export function validatePortal(portal: HomePortal): PortalProblems {
   else if (Array.from(name).length > HOME_LIMITS.title) out.portal.name = "home.err.titleLong";
   if (portal.sections.length > HOME_LIMITS.sections) out.portal.sections = "home.err.tooManySections";
   if (entryCount(portal) > HOME_LIMITS.entries) out.portal.entries = "home.err.tooManyEntries";
+  const label = hostLabel(portal.host);
+  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) out.portal.host = "home.err.hostLabel";
   out.count += Object.keys(out.portal).length;
 
   for (const section of portal.sections) {

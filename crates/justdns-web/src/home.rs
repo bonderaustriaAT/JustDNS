@@ -312,22 +312,55 @@ fn slug(name: &str) -> String {
     }
 }
 
-/// Free address for a new portal: `home.lan`, then `<name>.home.lan`.
+/// Fixed zone of every portal address (`<label>.justdns`).
+pub const PORTAL_DOMAIN: &str = "justdns";
+
+/// Free address for a new portal: `home.justdns`, then `<name>.justdns`.
 pub fn auto_host(name: &str, taken: impl Fn(&str) -> bool) -> String {
-    if !taken(AUTO_DOMAIN) {
-        return AUTO_DOMAIN.to_owned();
+    let first = format!("home.{PORTAL_DOMAIN}");
+    if !taken(&first) {
+        return first;
     }
-    let base = slug(name);
-    let mut candidate = format!("{base}.{AUTO_DOMAIN}");
+    unique_host(&slug(name), taken)
+}
+
+/// `<base>.justdns`, `<base>-2.justdns`, ... whichever is free first.
+fn unique_host(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut candidate = format!("{base}.{PORTAL_DOMAIN}");
     let mut n = 2;
     while taken(&candidate) {
-        candidate = format!("{base}-{n}.{AUTO_DOMAIN}");
+        candidate = format!("{base}-{n}.{PORTAL_DOMAIN}");
         n += 1;
     }
     candidate
 }
 
-const AUTO_DOMAIN: &str = "home.lan";
+/// Moves portals from older addresses (e.g. `home.lan`) to `<label>.justdns`.
+/// Returns whether anything changed.
+pub fn migrate_hosts(portals: &mut [HomePortal]) -> bool {
+    let mut changed = false;
+    for i in 0..portals.len() {
+        if normalize_host(&portals[i].host).as_deref() == Ok(portals[i].host.as_str()) {
+            continue;
+        }
+        let first = portals[i]
+            .host
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let base = slug(&first);
+        let host = unique_host(&base, |h| {
+            portals
+                .iter()
+                .enumerate()
+                .any(|(j, p)| j != i && p.host == h)
+        });
+        portals[i].host = host;
+        changed = true;
+    }
+    changed
+}
 
 /// Whether `url` is an absolute http(s) URL without whitespace or controls.
 fn valid_url(url: &str) -> bool {
@@ -430,15 +463,24 @@ fn normalize_icon(icon: &HomeIcon) -> Result<HomeIcon, String> {
     Ok(out)
 }
 
+/// `name` or `name.justdns` to `name.justdns`; only the part before the dot is free.
 fn normalize_host(host: &str) -> Result<String, String> {
     let host = justdns_rewrite::normalise(host);
-    if !justdns_rewrite::valid_host(&host) {
-        return Err(format!("invalid host name: {host}"));
+    let suffix = format!(".{PORTAL_DOMAIN}");
+    let label = host.strip_suffix(&suffix).unwrap_or(&host);
+    let ok = !label.is_empty()
+        && label.len() <= 63
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-');
+    if !ok {
+        return Err(format!(
+            "the address is a name before .{PORTAL_DOMAIN}: letters a to z, digits and -, at most 63"
+        ));
     }
-    if host.parse::<IpAddr>().is_ok() || host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return Err("the host must be a name, not an IP address".to_owned());
-    }
-    Ok(host)
+    Ok(format!("{label}{suffix}"))
 }
 
 /// Validate and clean one portal. `others` are the remaining portals (for the
@@ -566,6 +608,9 @@ pub struct EntryStatus {
     pub latency_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
+    /// When the state last changed (ms since epoch).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 #[derive(Default)]
@@ -618,6 +663,24 @@ impl HomeService {
             web_up: std::sync::atomic::AtomicBool::new(false),
             detected: RwLock::new(detect_lan_ipv4()),
         });
+        // Older betas used `home.lan`; addresses now live under `.justdns`.
+        if this
+            .config
+            .get()
+            .home
+            .portals
+            .iter()
+            .any(|p| !p.host.ends_with(".justdns"))
+        {
+            match this
+                .config
+                .update(|settings| migrate_hosts(&mut settings.home.portals))
+            {
+                Ok(true) => info!("JustHome portal addresses moved to .{PORTAL_DOMAIN}"),
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "could not move JustHome portal addresses"),
+            }
+        }
         let settings = this.config.get();
         this.refresh(&settings);
         this
@@ -757,19 +820,26 @@ impl HomeService {
             let Ok((id, latency)) = result else {
                 continue;
             };
-            let status = EntryStatus {
-                state: if latency.is_some() {
-                    CheckState::Up
-                } else {
-                    CheckState::Down
-                },
-                latency_ms: latency,
-                checked_at: Some(now),
+            let state = if latency.is_some() {
+                CheckState::Up
+            } else {
+                CheckState::Down
             };
-            self.status
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(id, status);
+            let mut statuses = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            // Keep the change time while the state holds.
+            let since = match statuses.get(&id) {
+                Some(old) if old.state == state => old.since.or(Some(now)),
+                _ => Some(now),
+            };
+            statuses.insert(
+                id,
+                EntryStatus {
+                    state,
+                    latency_ms: latency,
+                    checked_at: Some(now),
+                    since,
+                },
+            );
         }
     }
 }
@@ -885,12 +955,34 @@ struct Labels {
     evening: &'static str,
     night: &'static str,
     subtitle: &'static str,
-    reachable: &'static str,
+    /// `{up} von {all}`, bold part of the state sentence.
+    count: &'static str,
+    /// Rest of the sentence after the count.
+    count_tail: &'static str,
+    all_ok: &'static str,
+    /// `{name}` is the only service that is down.
+    one_down: &'static str,
+    /// `{n}` services are down.
+    many_down: &'static str,
     search: &'static str,
+    search_label: &'static str,
+    tip: &'static str,
+    key_up: &'static str,
+    key_down: &'static str,
+    key_off: &'static str,
+    off_short: &'static str,
+    service: &'static str,
+    services: &'static str,
     public: &'static str,
-    private: &'static str,
+    login_only: &'static str,
     logout: &'static str,
+    made: &'static str,
+    checked: &'static str,
+    /// `{t}` is the time the service went down.
+    down_since: &'static str,
+    no_match: &'static str,
     login_title: &'static str,
+    login_lead: &'static str,
     username: &'static str,
     password: &'static str,
     code: &'static str,
@@ -907,6 +999,7 @@ struct Labels {
     not_found: &'static str,
     up: &'static str,
     down: &'static str,
+    unchecked: &'static str,
 }
 
 const DE: Labels = Labels {
@@ -916,12 +1009,29 @@ const DE: Labels = Labels {
     evening: "Guten Abend",
     night: "Gute Nacht",
     subtitle: "Alle Dienste im Heimnetz an einem Ort.",
-    reachable: "erreichbar",
-    search: "Dienst suchen",
+    count: "{up} von {all}",
+    count_tail: " geprüften Diensten sind da",
+    all_ok: ", alles läuft.",
+    one_down: ", nur {name} meldet sich nicht.",
+    many_down: ", {n} melden sich gerade nicht.",
+    search: "Wohin willst du?",
+    search_label: "Dienst suchen",
+    tip: "Tippen, mit <kbd>↑</kbd> <kbd>↓</kbd> wählen, <kbd>Enter</kbd> öffnet.",
+    key_up: "Da, Antwort in Millisekunden",
+    key_down: "Meldet sich gerade nicht",
+    key_off: "Wird nicht geprüft",
+    off_short: "aus",
+    service: "Dienst",
+    services: "Dienste",
     public: "Öffentlich im Heimnetz",
-    private: "Angemeldet als",
+    login_only: "Nur mit Anmeldung",
     logout: "Abmelden",
+    made: "JustHome von JustDNS",
+    checked: "zuletzt geprüft",
+    down_since: "Antwortet seit {t} nicht",
+    no_match: "Kein Dienst passt zu deiner Suche. Esc leert das Feld.",
     login_title: "Anmelden",
+    login_lead: "Melde dich mit deinem JustDNS-Konto an, um das Portal zu öffnen.",
     username: "Benutzername",
     password: "Passwort",
     code: "Code",
@@ -934,10 +1044,11 @@ const DE: Labels = Labels {
     no_access: "Dieses Konto hat keinen Zugriff auf dieses Portal.",
     enroll_first: "Richte zuerst im JustDNS-Dashboard die Zwei-Faktor-Anmeldung ein.",
     busy: "Gerade ausgelastet, bitte gleich nochmal versuchen.",
-    empty: "Hier ist noch nichts. Einträge kommen im JustDNS-Dashboard unter JustHome dazu.",
+    empty: "Hier ist noch nichts. Dienste kommen im JustDNS-Dashboard unter JustHome dazu.",
     not_found: "Diese Seite gibt es nicht.",
     up: "erreichbar",
     down: "nicht erreichbar",
+    unchecked: "wird nicht geprüft",
 };
 
 const EN: Labels = Labels {
@@ -947,12 +1058,29 @@ const EN: Labels = Labels {
     evening: "Good evening",
     night: "Good night",
     subtitle: "Every service in your network in one place.",
-    reachable: "reachable",
-    search: "Search services",
+    count: "{up} of {all}",
+    count_tail: " checked services are up",
+    all_ok: ", all good.",
+    one_down: ", only {name} is not answering.",
+    many_down: ", {n} are not answering right now.",
+    search: "Where to?",
+    search_label: "Search services",
+    tip: "Type, pick with <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Enter</kbd> opens.",
+    key_up: "Up, answer in milliseconds",
+    key_down: "Not answering right now",
+    key_off: "Not checked",
+    off_short: "off",
+    service: "service",
+    services: "services",
     public: "Open to the home network",
-    private: "Signed in as",
+    login_only: "Sign-in only",
     logout: "Sign out",
+    made: "JustHome by JustDNS",
+    checked: "last checked",
+    down_since: "Not answering since {t}",
+    no_match: "No service matches your search. Esc clears the field.",
     login_title: "Sign in",
+    login_lead: "Sign in with your JustDNS account to open the portal.",
     username: "Username",
     password: "Password",
     code: "Code",
@@ -965,10 +1093,11 @@ const EN: Labels = Labels {
     no_access: "This account has no access to this portal.",
     enroll_first: "Set up two-factor sign-in in the JustDNS dashboard first.",
     busy: "Busy right now, please try again shortly.",
-    empty: "Nothing here yet. Entries are added in the JustDNS dashboard under JustHome.",
+    empty: "Nothing here yet. Services are added in the JustDNS dashboard under JustHome.",
     not_found: "This page does not exist.",
     up: "reachable",
     down: "not reachable",
+    unchecked: "not checked",
 };
 
 fn labels(accept_language: Option<&str>) -> &'static Labels {
@@ -1038,58 +1167,156 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Portal fonts (SIL OFL 1.1, see assets/home-fonts/LICENSE.md).
+const FONTS: [(&str, &[u8]); 5] = [
+    (
+        "bricolage-latin.woff2",
+        include_bytes!("../assets/home-fonts/bricolage-grotesque-400-800-latin.woff2"),
+    ),
+    (
+        "bricolage-latin-ext.woff2",
+        include_bytes!("../assets/home-fonts/bricolage-grotesque-400-800-latin-ext.woff2"),
+    ),
+    (
+        "hanken-latin.woff2",
+        include_bytes!("../assets/home-fonts/hanken-grotesk-400-700-latin.woff2"),
+    ),
+    (
+        "hanken-latin-ext.woff2",
+        include_bytes!("../assets/home-fonts/hanken-grotesk-400-700-latin-ext.woff2"),
+    ),
+    (
+        "plex-mono-latin.woff2",
+        include_bytes!("../assets/home-fonts/ibm-plex-mono-400-latin.woff2"),
+    ),
+];
+
+fn font(name: &str) -> Option<PortalResponse> {
+    let (_, data) = FONTS.iter().find(|(file, _)| *file == name)?;
+    Some(PortalResponse {
+        status: 200,
+        content_type: "font/woff2",
+        headers: vec![(
+            "cache-control",
+            "public, max-age=31536000, immutable".to_owned(),
+        )],
+        body: Bytes::from_static(data),
+    })
+}
+
 const CSS: &str = r#"
-:root{--bg:#0b1f1e;--surface:#10302e;--surface-2:#133735;--text:#e7ece9;--muted:#9fb2ad;--line:rgba(231,236,233,.13);--line-strong:rgba(231,236,233,.24);--signal:#37a97e;--amber:#e6a532;--danger:#e0695f;color-scheme:dark}
+@font-face{font-family:"Bricolage Grotesque";font-weight:400 800;font-display:swap;src:url(/_justhome/fonts/bricolage-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Bricolage Grotesque";font-weight:400 800;font-display:swap;src:url(/_justhome/fonts/bricolage-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Hanken Grotesk";font-weight:400 700;font-display:swap;src:url(/_justhome/fonts/hanken-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Hanken Grotesk";font-weight:400 700;font-display:swap;src:url(/_justhome/fonts/hanken-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(/_justhome/fonts/plex-mono-latin.woff2) format("woff2")}
+:root{--bg:#091a19;--panel:#0c2321;--plate:#10302d;--plate-hi:#143a37;--text:#e7ece9;--muted:#9fb2ad;--faint:#7d938e;--line:color-mix(in srgb,#e7ece9 11%,transparent);--line-strong:color-mix(in srgb,#e7ece9 22%,transparent);--signal:#37a97e;--signal-hi:#4cc193;--danger:#e0695f;--focus:color-mix(in srgb,#4cc193 70%,transparent);--display:"Bricolage Grotesque","Hanken Grotesk",system-ui,sans-serif;--body:"Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;color-scheme:dark light}
+@media (prefers-color-scheme:light){:root{--bg:#eef2f0;--panel:#e2e9e6;--plate:#fff;--plate-hi:#f2f7f5;--text:#0f2b2a;--muted:#4f6260;--faint:#5f716f;--line:color-mix(in srgb,#0f2b2a 11%,transparent);--line-strong:color-mix(in srgb,#0f2b2a 22%,transparent);--signal:#1c8c66;--signal-hi:#156b4e;--danger:#b23f37;--focus:color-mix(in srgb,#1c8c66 60%,transparent)}}
 *{box-sizing:border-box;margin:0}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);min-height:100vh;background:radial-gradient(1200px 500px at 20% -10%,rgba(55,169,126,.16),transparent),var(--bg);line-height:1.45}
+html{background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%;scrollbar-color:var(--line-strong) var(--bg)}
+body{font-family:var(--body);font-size:16px;line-height:1.45;min-height:100vh}
+::selection{background:color-mix(in srgb,var(--signal) 45%,transparent);color:var(--text)}
 a{color:inherit;text-decoration:none}
-.wrap{max-width:1240px;margin:0 auto;padding:26px 32px 30px}
-.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
-.brand i{width:12px;height:12px;border-radius:4px;background:var(--signal);box-shadow:0 0 0 4px rgba(55,169,126,.22)}
-.who{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--muted)}
-.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line-strong);border-radius:8px;padding:8px 14px;background:transparent;color:var(--text);font:inherit;font-size:14px;cursor:pointer}
-.btn:hover{border-color:var(--signal)}
-.btn.primary{background:var(--signal);border-color:var(--signal);color:#06201a;font-weight:600}
-.hero{padding:30px 0 22px}
-.hero h1{font-size:clamp(30px,5vw,44px);letter-spacing:-.02em;line-height:1.1}
-.hero p{color:var(--muted);margin-top:6px}
-.pills{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
-.pill{border:1px solid var(--line-strong);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--muted)}
-.pill.ok{border-color:rgba(55,169,126,.5);color:#6fd3a8}
-.search{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;padding:0 16px;max-width:560px;margin-bottom:26px}
-.search input{flex:1;background:transparent;border:0;color:var(--text);font:inherit;padding:12px 0;outline:none}
-.search kbd{font-family:ui-monospace,monospace;font-size:12px;border:1px solid var(--line-strong);border-radius:5px;padding:1px 6px;color:var(--muted)}
-.secs{display:grid;gap:26px}
-.secs h2{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:500;margin-bottom:12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
-.tile{display:flex;gap:14px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;position:relative;transition:transform .12s,border-color .12s}
-.tile:hover,.tile:focus-visible{border-color:var(--signal);transform:translateY(-1px);outline:none}
-.tt{flex:1;min-width:0}.tt b{display:block;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tt span{display:block;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ic{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;flex:none;overflow:hidden}
-.ic svg{width:24px;height:24px}.ic svg.st{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ic svg.br{fill:currentColor;width:22px;height:22px}
-.ic img{width:100%;height:100%;object-fit:cover}.ic .em{font-size:24px;line-height:1}.ic .le{font-weight:700;font-size:18px}
-.c-green{background:rgba(55,169,126,.22);color:#6fd3a8}.c-blue{background:rgba(107,176,234,.22);color:#9fcdf3}.c-violet{background:rgba(168,144,230,.22);color:#c7b6f2}.c-amber{background:rgba(230,165,50,.22);color:#f0c56f}.c-rose{background:rgba(224,105,95,.22);color:#f09a92}.c-slate{background:rgba(159,178,173,.18);color:#c9d6d2}
-.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--line-strong)}
-.dot.up{background:var(--signal);box-shadow:0 0 0 3px rgba(55,169,126,.22)}.dot.down{background:var(--danger)}
-.empty{color:var(--muted);border:1px dashed var(--line-strong);border-radius:12px;padding:28px;text-align:center}
-.foot{margin-top:34px;display:flex;justify-content:space-between;color:var(--muted);font-size:12.5px;gap:12px;flex-wrap:wrap}
-.hide{display:none!important}
-.card{max-width:380px;margin:12vh auto 0;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px}
-.card h1{font-size:24px;margin:14px 0 18px}
-.card label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
-.card input{width:100%;background:#0c2423;border:1px solid var(--line-strong);border-radius:8px;padding:10px 12px;color:var(--text);font:inherit}
-.card .hint{font-size:12px;color:var(--muted);margin-top:4px}
-.card .err{background:rgba(224,105,95,.14);border:1px solid rgba(224,105,95,.4);color:#f09a92;border-radius:8px;padding:10px 12px;font-size:14px;margin-bottom:6px}
-.card .btn{width:100%;justify-content:center;margin-top:20px;padding:11px}
-@media (max-width:600px){.wrap{padding:18px 16px}}
+:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:8px}
+button{font:inherit;color:inherit}
+.page{max-width:1320px;margin:0 auto;padding:48px 48px 40px;display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:56px;align-items:start}
+.sign{position:sticky;top:48px;display:flex;flex-direction:column;min-height:calc(100vh - 96px)}
+.host{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:13px;color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.host svg{width:18px;height:18px;flex:none;color:var(--signal-hi);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+h1{font-family:var(--display);font-weight:800;font-size:clamp(44px,2rem + 2.6vw,76px);line-height:.95;letter-spacing:-.035em;margin-top:22px;text-wrap:balance;overflow-wrap:anywhere}
+.hello{margin-top:22px;font-size:20px;line-height:1.4;max-width:30ch;text-wrap:pretty}
+.hello b{font-weight:600}
+.hello .bad{color:var(--danger)}
+.find{margin-top:28px}
+.search{position:relative;display:flex;align-items:center}
+.search svg{position:absolute;left:16px;width:19px;height:19px;color:var(--muted);pointer-events:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.search input{width:100%;height:52px;border-radius:14px;border:1px solid var(--line-strong);background:var(--panel);color:var(--text);font:inherit;font-size:16px;padding:0 16px 0 46px;caret-color:var(--signal-hi)}
+.search input::placeholder{color:var(--faint)}
+.search input:focus{outline:none;border-color:var(--signal);box-shadow:0 0 0 3px color-mix(in srgb,var(--signal) 25%,transparent)}
+.tip{margin-top:10px;font-size:13.5px;color:var(--muted)}
+.tip kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line-strong);border-radius:5px;padding:0 6px;color:var(--text)}
+.key{margin-top:36px;display:flex;flex-direction:column;gap:10px;font-size:14px;color:var(--muted)}
+.key div{display:flex;align-items:center;gap:12px}
+.bell.s{width:34px;height:34px;border-width:1.5px}
+.bell.s b{font-size:11px}
+.bell.s.down{border-color:var(--danger);background:none}
+.bell.s.down b{color:var(--danger)}
+.bell.s.unknown{border:1.5px dashed var(--faint);background:none}
+.bell.s.unknown b{color:var(--muted)}
+.who{margin-top:auto;padding-top:32px;display:flex;align-items:center;gap:12px}
+.av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(168,144,230,.2);color:#c7b6f2;font-family:var(--display);font-weight:700;flex:none}
+.who .me{flex:1;min-width:0;line-height:1.3}
+.who .me b{display:block;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who .me span{font-size:13px;color:var(--muted)}
+.out{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line-strong);background:transparent;cursor:pointer;font-size:14px;font-weight:500}
+.out:hover{background:var(--plate)}
+.made{margin-top:18px;font-size:12.5px;color:var(--faint)}
+.board{border-radius:22px;background:var(--panel);border:1px solid var(--line);padding:10px;box-shadow:0 30px 60px -30px rgba(0,0,0,.55)}
+.floor{display:grid;grid-template-columns:150px 1fr;gap:10px}
+.floor.bare{grid-template-columns:1fr}
+.floor+.floor{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.floor h2{font-family:var(--display);font-weight:600;font-size:19px;letter-spacing:-.01em;padding:18px 12px 0 14px;line-height:1.2;overflow-wrap:anywhere}
+.floor h2 small{display:block;margin-top:4px;font-family:var(--body);font-weight:400;font-size:13px;color:var(--muted);letter-spacing:0}
+.plates{display:flex;flex-direction:column;gap:2px;border-radius:14px;overflow:hidden}
+.plate{display:grid;grid-template-columns:44px minmax(0,1fr) auto 52px;align-items:center;gap:16px;padding:12px 14px;min-height:76px;background:var(--plate);transition:background .25s cubic-bezier(.2,.8,.2,1)}
+.plate:hover,.plate.sel{background:var(--plate-hi)}
+.plate:focus-visible{outline-offset:-2px;border-radius:14px}
+.ic{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;overflow:hidden}
+.ic svg{width:22px;height:22px}
+.ic svg.st{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ic svg.br{fill:currentColor;width:21px;height:21px}
+.ic img{width:100%;height:100%;object-fit:cover}
+.ic .le{font-family:var(--display);font-weight:700;font-size:20px}
+.ic .em{font-size:22px;line-height:1}
+.c-green{background:rgba(55,169,126,.2);color:#6fd3a8}.c-blue{background:rgba(107,176,234,.2);color:#9fcdf3}.c-violet{background:rgba(168,144,230,.2);color:#c7b6f2}.c-amber{background:rgba(230,165,50,.2);color:#f0c56f}.c-rose{background:rgba(224,105,95,.2);color:#f09a92}.c-slate{background:rgba(159,178,173,.16);color:#c9d6d2}
+@media (prefers-color-scheme:light){.av{color:#5e45a6}.c-green{color:#16704f}.c-blue{color:#255d93}.c-violet{color:#5e45a6}.c-amber{color:#8a5a08}.c-rose{color:#a63a32}.c-slate{color:#43514f}}
+.name{min-width:0}
+.name b{display:block;font-family:var(--display);font-weight:600;font-size:21px;letter-spacing:-.012em;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name span{display:block;font-size:14.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.url{font-family:var(--mono);font-size:12.5px;color:var(--faint);white-space:nowrap;max-width:24ch;overflow:hidden;text-overflow:ellipsis}
+.bell{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;align-content:center;border:2px solid var(--signal);background:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--signal) 26%,transparent),transparent 70%);font-family:var(--mono);font-variant-numeric:tabular-nums;line-height:1;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.bell b{font-size:15px;font-weight:500}
+.bell small{font-size:11px;color:var(--muted);margin-top:2px}
+.plate:hover .bell,.plate.sel .bell{transform:scale(1.06)}
+.down .bell{border-color:var(--danger);background:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--danger) 22%,transparent),transparent 70%)}
+.down .bell b{font-size:12.5px;color:var(--danger)}
+.down .name span{color:var(--danger)}
+.down .ic{filter:grayscale(1);opacity:.55}
+.unknown .bell{border:2px dashed var(--faint);background:none}
+.unknown .bell b{font-size:12px;color:var(--muted)}
+.plate.hide{display:none}
+.floor[hidden]{display:none}
+.none{display:none;padding:28px 22px;color:var(--muted)}
+.none.show{display:block}
+.empty{padding:36px 24px;color:var(--muted);text-align:center}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.login{min-height:100vh;display:grid;place-items:center;padding:32px 16px}
+.card{width:100%;max-width:400px}
+.card h1{font-size:clamp(40px,8vw,56px);margin-top:18px}
+.card .lead{margin-top:14px;color:var(--muted);font-size:16px}
+.card form{margin-top:28px;display:flex;flex-direction:column;gap:6px}
+.card label{font-size:14px;color:var(--muted);margin-top:12px}
+.card input{height:48px;border-radius:12px;border:1px solid var(--line-strong);background:var(--panel);color:var(--text);font:inherit;padding:0 14px}
+.card input:focus{outline:none;border-color:var(--signal);box-shadow:0 0 0 3px color-mix(in srgb,var(--signal) 25%,transparent)}
+.card .hint{font-size:12.5px;color:var(--faint)}
+.card .err{margin-top:20px;border:1px solid color-mix(in srgb,var(--danger) 45%,transparent);background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger);border-radius:12px;padding:12px 14px;font-size:14.5px}
+.card .go{margin-top:22px;height:50px;border:0;border-radius:12px;background:var(--signal);color:#06201a;font-weight:600;font-size:16px;cursor:pointer}
+.card .go:hover{background:var(--signal-hi)}
+@media (max-width:1100px){.url{display:none}.plate{grid-template-columns:44px minmax(0,1fr) 52px}}
+@media (max-width:860px){.page{grid-template-columns:1fr;gap:28px;padding:20px 16px 28px}.sign{position:static;min-height:0;display:grid;grid-template-columns:1fr auto;align-items:center}.sign>*:not(.host):not(.who){grid-column:1/-1}.host{grid-column:1;grid-row:1}.who{grid-column:2;grid-row:1;gap:10px;margin:0;padding:0}.who .me b{display:none}.av{width:34px;height:34px}.out{height:34px;padding:0 12px}.key,.tip,.made{display:none}h1{margin-top:14px;font-size:44px}.hello{margin-top:12px;font-size:17px;max-width:none}.find{margin-top:18px}.board{border-radius:18px;padding:6px}.floor{grid-template-columns:1fr;gap:0}.floor+.floor{margin-top:6px;padding-top:6px}.floor h2{padding:12px 10px 10px;display:flex;align-items:baseline;gap:8px;font-size:17px}.floor h2 small{display:inline;margin:0}.plate{grid-template-columns:40px minmax(0,1fr) 46px;gap:12px;padding:10px 10px 10px 12px;min-height:68px}.ic{width:40px;height:40px}.name b{font-size:18px}.name span{font-size:13.5px}.bell{width:46px;height:46px}.bell b{font-size:14px}}
+@media (max-width:860px){.who .me span{display:none}.who:not(:has(form)) .me span{display:inline}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 "#;
+
+const ICON_LOCK: &str = "<path d=\"M5 12.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5\"/>";
+const ICON_HOME: &str = "<path d=\"M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5M10 20v-5h4v5\"/>";
+const ICON_SEARCH: &str = "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"M16 16l4 4\"/>";
 
 fn html_page(lang: &str, title: &str, nonce: &str, body: &str, script: &str) -> String {
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-<meta name=\"robots\" content=\"noindex\"><title>{title}</title>\
+<meta name=\"robots\" content=\"noindex\"><meta name=\"color-scheme\" content=\"dark light\"><title>{title}</title>\
 <style nonce=\"{nonce}\">{CSS}</style></head><body>{body}\
 <script nonce=\"{nonce}\">{script}</script></body></html>"
     )
@@ -1116,7 +1343,7 @@ fn icon_html(icon: &HomeIcon) -> String {
             symbol(&icon.name)
         ),
     };
-    format!("<div class=\"ic c-{color}\">{inner}</div>")
+    format!("<div class=\"ic c-{color}\" aria-hidden=\"true\">{inner}</div>")
 }
 
 fn greeting(timezone: &str, labels: &Labels) -> &'static str {
@@ -1133,13 +1360,70 @@ fn greeting(timezone: &str, labels: &Labels) -> &'static str {
     }
 }
 
+/// `host[:port]/path` of a URL for the plate, without the scheme.
+fn short_url(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.trim_end_matches('/')
+}
+
+/// The state sentence after the greeting (HTML, escaped).
+fn state_sentence(up: usize, down: &[&str], labels: &Labels) -> String {
+    let all = up + down.len();
+    if all == 0 {
+        return labels.subtitle.to_owned();
+    }
+    let count = labels
+        .count
+        .replace("{up}", &up.to_string())
+        .replace("{all}", &all.to_string());
+    let tail = match down {
+        [] => labels.all_ok.to_owned(),
+        [name] => format!(
+            "<span class=\"bad\">{}</span>",
+            labels.one_down.replace("{name}", &escape(name))
+        ),
+        many => format!(
+            "<span class=\"bad\">{}</span>",
+            labels.many_down.replace("{n}", &many.len().to_string())
+        ),
+    };
+    format!("<b>{count}</b>{}{tail}", labels.count_tail)
+}
+
 const PORTAL_SCRIPT: &str = r#"
 (function(){
-var q=document.getElementById('q');
-function filter(){var v=q.value.trim().toLowerCase();document.querySelectorAll('section[data-sec]').forEach(function(s){var any=false;s.querySelectorAll('.tile').forEach(function(t){var hit=!v||t.dataset.k.indexOf(v)>=0;t.classList.toggle('hide',!hit);if(hit)any=true;});s.classList.toggle('hide',!any);});}
-if(q){q.addEventListener('input',filter);document.addEventListener('keydown',function(e){if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}if(e.key==='Escape'){q.value='';filter();}});}
-var labels=document.querySelector('.wrap').dataset;
-function poll(){fetch('status.json',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d)return;var up=0,all=0;document.querySelectorAll('.dot[data-id]').forEach(function(el){var s=d[el.dataset.id];if(!s)return;all++;if(s.state==='up')up++;el.className='dot '+s.state;el.title=s.state==='up'?labels.up+(s.latencyMs!=null?' · '+s.latencyMs+' ms':''):labels.down;});var p=document.getElementById('sum');if(p&&all){p.textContent=up+' / '+all+' '+labels.reachable;p.classList.remove('hide');}}).catch(function(){});}
+var root=document.getElementById('board'),L=root.dataset,q=document.getElementById('q'),none=document.getElementById('none'),sel=-1;
+function vis(){return Array.prototype.slice.call(document.querySelectorAll('.plate:not(.hide)'));}
+function mark(i){var v=vis();v.forEach(function(p){p.classList.remove('sel');});sel=Math.max(-1,Math.min(i,v.length-1));if(sel>-1){v[sel].classList.add('sel');v[sel].scrollIntoView({block:'nearest'});}}
+function filter(){var t=q.value.trim().toLowerCase();
+ document.querySelectorAll('.plate').forEach(function(p){p.classList.toggle('hide',!!t&&p.dataset.k.indexOf(t)<0);});
+ document.querySelectorAll('[data-sec]').forEach(function(s){s.hidden=!s.querySelector('.plate:not(.hide)');});
+ var n=vis().length;if(none)none.classList.toggle('show',n===0);mark(t&&n?0:-1);}
+if(q){q.addEventListener('input',filter);
+ q.addEventListener('keydown',function(e){
+  if(e.key==='ArrowDown'){e.preventDefault();mark(sel+1);}
+  else if(e.key==='ArrowUp'){e.preventDefault();mark(sel-1);}
+  else if(e.key==='Enter'){var v=vis();if(sel>-1&&v[sel]){e.preventDefault();window.open(v[sel].href,'_blank','noopener');}}
+  else if(e.key==='Escape'){q.value='';filter();}});
+ document.addEventListener('keydown',function(e){if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}});}
+function hm(ms){var d=new Date(ms);return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);}
+function esc(s){return s.replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
+function poll(){fetch('status.json',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d)return;
+ var up=0,down=[],last=0;
+ document.querySelectorAll('.plate[data-id]').forEach(function(p){var s=d[p.dataset.id];if(!s)return;
+  var bell=p.querySelector('.bell'),desc=p.querySelector('.name span');
+  p.classList.remove('up','down','unknown');p.classList.add(s.state);
+  if(s.checkedAt&&s.checkedAt>last)last=s.checkedAt;
+  if(s.state==='up'){up++;bell.innerHTML='<b>'+(s.latencyMs!=null?s.latencyMs:'')+'</b><small>ms</small><span class="sr">'+L.up+'</span>';if(desc)desc.textContent=p.dataset.d;}
+  else if(s.state==='down'){down.push(p.querySelector('.name b').textContent);bell.innerHTML='<b>'+L.off+'</b><span class="sr">'+L.down+'</span>';
+   if(s.since){if(!desc){desc=document.createElement('span');p.querySelector('.name').appendChild(desc);}desc.textContent=L.since.replace('{t}',hm(s.since));}}
+ });
+ var hello=document.getElementById('state');
+ if(hello&&up+down.length>0){var all=up+down.length,tail;
+  if(down.length===0)tail=L.ok;else if(down.length===1)tail='<span class="bad">'+L.one.replace('{name}',esc(down[0]))+'</span>';else tail='<span class="bad">'+L.many.replace('{n}',down.length)+'</span>';
+  hello.innerHTML='<b>'+L.count.replace('{up}',up).replace('{all}',all)+'</b>'+L.tail+tail;}
+ var made=document.getElementById('checked');if(made&&last)made.textContent=' · '+L.checked+' '+hm(last);
+}).catch(function(){});}
 poll();setInterval(poll,60000);
 })();
 "#;
@@ -1152,85 +1436,173 @@ fn render_portal(
     labels: &Labels,
     nonce: &str,
 ) -> String {
-    let mut body = String::with_capacity(4096);
-    let who = match user {
-        Some(user) => format!(
-            "<span>{} {}</span><form method=\"post\" action=\"logout\"><button class=\"btn\" type=\"submit\">{}</button></form>",
-            labels.private,
-            escape(user),
-            labels.logout
-        ),
-        None => format!("<span>{}</span>", labels.public),
-    };
-    body.push_str(&format!(
-        "<div class=\"wrap\" data-up=\"{up}\" data-down=\"{down}\" data-reachable=\"{reachable}\"><header class=\"top\"><div class=\"brand\"><i></i>{name}</div><div class=\"who\">{who}</div></header>",
-        up = labels.up,
-        down = labels.down,
-        reachable = labels.reachable,
-        name = escape(&portal.name),
-    ));
-    body.push_str(&format!(
-        "<div class=\"hero\"><h1>{}</h1><p>{}</p><div class=\"pills\"><span class=\"pill ok hide\" id=\"sum\"></span></div></div>",
-        greeting(timezone, labels),
-        labels.subtitle
-    ));
-    let entries: usize = portal.sections.iter().map(|s| s.entries.len()).sum();
-    if entries == 0 {
-        body.push_str(&format!("<p class=\"empty\">{}</p>", labels.empty));
-    } else {
-        body.push_str(&format!(
-            "<label class=\"search\"><input id=\"q\" type=\"search\" placeholder=\"{}\" autocomplete=\"off\" aria-label=\"{}\"><kbd>/</kbd></label><div class=\"secs\">",
-            labels.search, labels.search
-        ));
-        for section in &portal.sections {
-            if section.entries.is_empty() {
-                continue;
-            }
-            body.push_str("<section data-sec=\"1\">");
-            if !section.title.is_empty() {
-                body.push_str(&format!("<h2>{}</h2>", escape(&section.title)));
-            }
-            body.push_str("<div class=\"grid\">");
-            for entry in &section.entries {
-                let key =
-                    format!("{} {} {}", entry.title, entry.description, entry.url).to_lowercase();
-                let dot = if entry.check {
-                    let state = statuses
-                        .get(&entry.id)
-                        .map_or(CheckState::Unknown, |s| s.state);
-                    let class = match state {
-                        CheckState::Up => "up",
-                        CheckState::Down => "down",
-                        CheckState::Unknown => "unknown",
-                    };
-                    format!(
-                        "<span class=\"dot {class}\" data-id=\"{}\"></span>",
-                        escape(&entry.id)
-                    )
-                } else {
-                    String::new()
-                };
-                let description = if entry.description.is_empty() {
-                    String::new()
-                } else {
-                    format!("<span>{}</span>", escape(&entry.description))
-                };
-                body.push_str(&format!(
-                    "<a class=\"tile\" href=\"{url}\" rel=\"noopener noreferrer\" data-k=\"{key}\">{icon}<div class=\"tt\"><b>{title}</b>{description}</div>{dot}</a>",
-                    url = escape(&entry.url),
-                    key = escape(&key),
-                    icon = icon_html(&entry.icon),
-                    title = escape(&entry.title),
-                ));
-            }
-            body.push_str("</div></section>");
+    let mut body = String::with_capacity(8192);
+    let entries: Vec<&HomeEntry> = portal.sections.iter().flat_map(|s| &s.entries).collect();
+    let state_of = |entry: &HomeEntry| {
+        if entry.check {
+            statuses
+                .get(&entry.id)
+                .map_or(CheckState::Unknown, |s| s.state)
+        } else {
+            CheckState::Unknown
         }
-        body.push_str("</div>");
-    }
+    };
+    let up = entries
+        .iter()
+        .filter(|e| state_of(e) == CheckState::Up)
+        .count();
+    let down: Vec<&str> = entries
+        .iter()
+        .filter(|e| state_of(e) == CheckState::Down)
+        .map(|e| e.title.as_str())
+        .collect();
+    let greet = greeting(timezone, labels);
+    let hello = match user {
+        Some(user) => format!("{greet}, {}.", escape(user)),
+        None => format!("{greet}."),
+    };
+    let host_icon = if user.is_some() { ICON_LOCK } else { ICON_HOME };
+
+    body.push_str("<div class=\"page\"><aside class=\"sign\">");
     body.push_str(&format!(
-        "<footer class=\"foot\"><span>JustHome · {}</span><span>JustDNS</span></footer></div>",
+        "<div class=\"host\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{host_icon}</svg>{}</div>",
         escape(&portal.host)
     ));
+    body.push_str(&format!("<h1>{}</h1>", escape(&portal.name)));
+    body.push_str(&format!(
+        "<p class=\"hello\">{hello} <span id=\"state\">{}</span></p>",
+        state_sentence(up, &down, labels)
+    ));
+    if !entries.is_empty() {
+        body.push_str(&format!(
+            "<div class=\"find\"><label class=\"search\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{ICON_SEARCH}</svg><input id=\"q\" type=\"search\" placeholder=\"{}\" autocomplete=\"off\" aria-label=\"{}\" aria-controls=\"board\"></label><p class=\"tip\">{}</p></div>",
+            labels.search, labels.search_label, labels.tip
+        ));
+        if entries.iter().any(|e| e.check) {
+            body.push_str(&format!(
+                "<dl class=\"key\"><div><dt><span class=\"bell s\"><b>8</b></span></dt><dd>{}</dd></div><div><dt><span class=\"bell s down\"><b>{}</b></span></dt><dd>{}</dd></div><div><dt><span class=\"bell s unknown\"><b>?</b></span></dt><dd>{}</dd></div></dl>",
+                labels.key_up, labels.off_short, labels.key_down, labels.key_off
+            ));
+        }
+    }
+    match user {
+        Some(user) => {
+            let initial = user
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_default();
+            body.push_str(&format!(
+                "<div class=\"who\"><div class=\"av\" aria-hidden=\"true\">{}</div><div class=\"me\"><b>{}</b><span>{}</span></div><form method=\"post\" action=\"logout\"><button class=\"out\" type=\"submit\">{}</button></form></div>",
+                escape(&initial),
+                escape(user),
+                labels.login_only,
+                labels.logout
+            ));
+        }
+        None => body.push_str(&format!(
+            "<div class=\"who\"><div class=\"me\"><span>{}</span></div></div>",
+            labels.public
+        )),
+    }
+    body.push_str(&format!(
+        "<p class=\"made\">{}<span id=\"checked\"></span></p></aside>",
+        labels.made
+    ));
+
+    body.push_str(&format!(
+        "<main class=\"board\" id=\"board\" data-up=\"{}\" data-down=\"{}\" data-off=\"{}\" data-since=\"{}\" data-count=\"{}\" data-tail=\"{}\" data-ok=\"{}\" data-one=\"{}\" data-many=\"{}\" data-checked=\"{}\">",
+        escape(labels.up),
+        escape(labels.down),
+        escape(labels.off_short),
+        escape(labels.down_since),
+        escape(labels.count),
+        escape(labels.count_tail),
+        escape(labels.all_ok),
+        escape(labels.one_down),
+        escape(labels.many_down),
+        escape(labels.checked),
+    ));
+    if entries.is_empty() {
+        body.push_str(&format!("<p class=\"empty\">{}</p>", labels.empty));
+    }
+    for section in &portal.sections {
+        if section.entries.is_empty() {
+            continue;
+        }
+        if section.title.is_empty() {
+            body.push_str("<section class=\"floor bare\" data-sec=\"1\">");
+        } else {
+            let count = section.entries.len();
+            let noun = if count == 1 {
+                labels.service
+            } else {
+                labels.services
+            };
+            body.push_str(&format!(
+                "<section class=\"floor\" data-sec=\"1\"><h2>{}<small>{count} {noun}</small></h2>",
+                escape(&section.title)
+            ));
+        }
+        body.push_str("<div class=\"plates\">");
+        for entry in &section.entries {
+            let key = format!("{} {} {}", entry.title, entry.description, entry.url).to_lowercase();
+            let (class, bell) = match state_of(entry) {
+                CheckState::Up => {
+                    let ms = statuses
+                        .get(&entry.id)
+                        .and_then(|s| s.latency_ms)
+                        .map(|ms| ms.to_string())
+                        .unwrap_or_default();
+                    (
+                        "up",
+                        format!(
+                            "<b>{ms}</b><small>ms</small><span class=\"sr\">{}</span>",
+                            labels.up
+                        ),
+                    )
+                }
+                CheckState::Down => (
+                    "down",
+                    format!(
+                        "<b>{}</b><span class=\"sr\">{}</span>",
+                        labels.off_short, labels.down
+                    ),
+                ),
+                CheckState::Unknown => (
+                    "unknown",
+                    format!("<b>?</b><span class=\"sr\">{}</span>", labels.unchecked),
+                ),
+            };
+            let id_attr = if entry.check {
+                format!(" data-id=\"{}\"", escape(&entry.id))
+            } else {
+                String::new()
+            };
+            let description = if entry.description.is_empty() {
+                String::new()
+            } else {
+                format!("<span>{}</span>", escape(&entry.description))
+            };
+            body.push_str(&format!(
+                "<a class=\"plate {class}\" href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\" data-k=\"{key}\" data-d=\"{desc}\"{id_attr}>{icon}<div class=\"name\"><b>{title}</b>{description}</div><code class=\"url\">{short}</code><span class=\"bell\">{bell}</span></a>",
+                url = escape(&entry.url),
+                key = escape(&key),
+                desc = escape(&entry.description),
+                icon = icon_html(&entry.icon),
+                title = escape(&entry.title),
+                short = escape(short_url(&entry.url)),
+            ));
+        }
+        body.push_str("</div></section>");
+    }
+    if !entries.is_empty() {
+        body.push_str(&format!(
+            "<p class=\"none\" id=\"none\">{}</p>",
+            labels.no_match
+        ));
+    }
+    body.push_str("</main></div>");
     html_page(
         labels.lang,
         &escape(&portal.name),
@@ -1251,14 +1623,16 @@ fn render_login(
         .map(|e| format!("<p class=\"err\" role=\"alert\">{}</p>", escape(e)))
         .unwrap_or_default();
     let body = format!(
-        "<main class=\"card\"><div class=\"brand\"><i></i>{name}</div><h1>{title}</h1>{error}\
+        "<main class=\"login\"><div class=\"card\"><div class=\"host\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{ICON_LOCK}</svg>{host}</div>\
+<h1>{name}</h1><p class=\"lead\">{lead}</p>{error}\
 <form method=\"post\" action=\"login\">\
 <label for=\"u\">{user_label}</label><input id=\"u\" name=\"username\" autocomplete=\"username\" required value=\"{username}\">\
 <label for=\"p\">{pw_label}</label><input id=\"p\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>\
 <label for=\"c\">{code_label}</label><input id=\"c\" name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\"><p class=\"hint\">{code_hint}</p>\
-<button class=\"btn primary\" type=\"submit\">{submit}</button></form></main>",
+<button class=\"go\" type=\"submit\">{submit}</button></form></div></main>",
+        host = escape(&portal.host),
         name = escape(&portal.name),
-        title = labels.login_title,
+        lead = labels.login_lead,
         user_label = labels.username,
         username = escape(username),
         pw_label = labels.password,
@@ -1280,7 +1654,7 @@ fn security_headers(nonce: &str) -> Vec<(&'static str, String)> {
         (
             "content-security-policy",
             format!(
-                "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+                "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
             ),
         ),
         ("x-content-type-options", "nosniff".to_owned()),
@@ -1374,6 +1748,10 @@ impl HomeService {
                     &nonce,
                 );
                 html(200, &nonce, page)
+            }
+            ("GET" | "HEAD", path) if path.starts_with("/_justhome/fonts/") => {
+                font(&path["/_justhome/fonts/".len()..])
+                    .unwrap_or_else(|| plain(404, labels.not_found))
             }
             ("GET", "/status.json") => {
                 if protected && user.is_none() {
@@ -1916,8 +2294,8 @@ mod tests {
 
     #[test]
     fn normalize_assigns_ids_and_cleans_host() {
-        let p = normalize_portal(&portal(" Home.LAN. "), &[]).unwrap();
-        assert_eq!(p.host, "home.lan");
+        let p = normalize_portal(&portal(" Home.JustDNS. "), &[]).unwrap();
+        assert_eq!(p.host, "home.justdns");
         assert!(p.id.starts_with("portal-"));
         assert!(p.sections[0].id.starts_with("section-"));
         assert!(p.sections[0].entries[0].id.starts_with("entry-"));
@@ -1928,16 +2306,16 @@ mod tests {
 
     #[test]
     fn auto_host_starts_with_home_lan_and_stays_unique() {
-        assert_eq!(auto_host("Familie", |_| false), "home.lan");
+        assert_eq!(auto_host("Familie", |_| false), "home.justdns");
         assert_eq!(
-            auto_host("Für Kinder", |h| h == "home.lan"),
-            "fuer-kinder.home.lan"
+            auto_host("Für Kinder", |h| h == "home.justdns"),
+            "fuer-kinder.justdns"
         );
         assert_eq!(
-            auto_host("Admins", |h| h == "home.lan" || h == "admins.home.lan"),
-            "admins-2.home.lan"
+            auto_host("Admins", |h| h == "home.justdns" || h == "admins.justdns"),
+            "admins-2.justdns"
         );
-        assert_eq!(auto_host("!!!", |h| h == "home.lan"), "portal.home.lan");
+        assert_eq!(auto_host("!!!", |h| h == "home.justdns"), "portal.justdns");
         assert_eq!(slug("Große Straße"), "grosse-strasse");
     }
 
@@ -1951,8 +2329,43 @@ mod tests {
     }
 
     #[test]
+    fn migrate_moves_old_addresses_to_justdns() {
+        let mut portals = vec![
+            portal("home.lan"),
+            portal("home.justdns"),
+            portal("gaeste-wohnung.home.lan"),
+        ];
+        assert!(migrate_hosts(&mut portals));
+        let hosts: Vec<&str> = portals.iter().map(|p| p.host.as_str()).collect();
+        assert_eq!(
+            hosts,
+            ["home-2.justdns", "home.justdns", "gaeste-wohnung.justdns"]
+        );
+        assert!(!migrate_hosts(&mut portals));
+    }
+
+    #[test]
+    fn fonts_are_served_and_unknown_names_are_not() {
+        let hit = font("hanken-latin.woff2").expect("font");
+        assert_eq!(hit.content_type, "font/woff2");
+        assert!(hit.body.len() > 1000);
+        assert!(font("../home.rs").is_none());
+        assert!(font("nope.woff2").is_none());
+    }
+
+    #[test]
+    fn state_sentence_names_the_one_service_that_is_down() {
+        assert_eq!(state_sentence(0, &[], &DE), DE.subtitle);
+        assert!(state_sentence(3, &[], &DE).contains("alles läuft"));
+        let one = state_sentence(2, &["<Drucker>"], &DE);
+        assert!(one.contains("2 von 3") && one.contains("&lt;Drucker&gt;"));
+        assert!(state_sentence(1, &["a", "b"], &DE).contains("2 melden"));
+        assert_eq!(short_url("http://nas.lan:5000/"), "nas.lan:5000");
+    }
+
+    #[test]
     fn normalize_adds_missing_scheme() {
-        let mut p = portal("home.lan");
+        let mut p = portal("home");
         p.sections[0].entries[0].url = "jellyfin.lan:8096".to_owned();
         let p = normalize_portal(&p, &[]).unwrap();
         assert_eq!(p.sections[0].entries[0].url, "http://jellyfin.lan:8096");
@@ -1960,14 +2373,19 @@ mod tests {
 
     #[test]
     fn normalize_rejects_bad_input() {
-        let existing = normalize_portal(&portal("home.lan"), &[]).unwrap();
-        assert!(normalize_portal(&portal("home.lan"), &[existing]).is_err());
+        let existing = normalize_portal(&portal("home"), &[]).unwrap();
+        assert!(normalize_portal(&portal("home"), &[existing]).is_err());
         assert!(normalize_portal(&portal("192.168.1.5"), &[]).is_err());
-        assert!(normalize_portal(&portal("bad_host.lan"), &[]).is_err());
-        let mut p = portal("a.lan");
+        assert!(normalize_portal(&portal("bad_host"), &[]).is_err());
+        assert!(
+            normalize_portal(&portal("home.lan"), &[]).is_err(),
+            "only .justdns"
+        );
+        assert!(normalize_portal(&portal("-x"), &[]).is_err());
+        let mut p = portal("a");
         p.sections[0].entries[0].url = "javascript:alert(1)".to_owned();
         assert!(normalize_portal(&p, &[]).is_err());
-        let mut p = portal("a.lan");
+        let mut p = portal("a");
         p.sections[0].entries[0].icon = HomeIcon {
             kind: "image".to_owned(),
             name: String::new(),
@@ -1975,7 +2393,7 @@ mod tests {
             color: "green".to_owned(),
         };
         assert!(normalize_portal(&p, &[]).is_err());
-        let mut p = portal("a.lan");
+        let mut p = portal("a");
         p.sections[0].entries[0].icon = HomeIcon {
             kind: "brand".to_owned(),
             name: "x".to_owned(),
@@ -2014,7 +2432,7 @@ mod tests {
 
     #[test]
     fn render_escapes_user_text() {
-        let mut p = normalize_portal(&portal("home.lan"), &[]).unwrap();
+        let mut p = normalize_portal(&portal("home"), &[]).unwrap();
         p.name = "<b>x</b>".to_owned();
         p.sections[0].entries[0].title = "\"><script>".to_owned();
         let page = render_portal(&p, None, "UTC", &HashMap::new(), &DE, "n");

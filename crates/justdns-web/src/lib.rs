@@ -13854,7 +13854,7 @@ mod tests {
                 .unwrap()
         }
 
-        const PORTAL: &str = r#"{"name":"Familie","host":"Home.LAN","access":"public","users":[],"sections":[{"id":"","title":"Alltag","entries":[{"id":"","title":"Jellyfin","url":"http://jellyfin.lan:8096","description":"Filme","icon":{"kind":"symbol","name":"film","value":"","color":"rose"},"check":true}]}]}"#;
+        const PORTAL: &str = r#"{"name":"Familie","host":"Home","access":"public","users":[],"sections":[{"id":"","title":"Alltag","entries":[{"id":"","title":"Jellyfin","url":"http://jellyfin.lan:8096","description":"Filme","icon":{"kind":"symbol","name":"film","value":"","color":"rose"},"check":true}]}]}"#;
 
         fn admin_state() -> (AppState, String) {
             let (store, _writer) = Store::in_memory(100).unwrap();
@@ -13888,7 +13888,7 @@ mod tests {
         async fn empty_host_gets_an_automatic_address_that_survives_renames() {
             let (state, cookie) = admin_state();
             let app = router(state.clone());
-            let bare = PORTAL.replace("Home.LAN", "");
+            let bare = PORTAL.replace("\"host\":\"Home\"", "\"host\":\"\"");
             let res = send(
                 &app,
                 json_req(Method::POST, "/api/home/portals", &cookie, &bare),
@@ -13896,7 +13896,7 @@ mod tests {
             .await;
             assert_eq!(res.status(), StatusCode::CREATED);
             let first: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
-            assert_eq!(first["host"], "home.lan");
+            assert_eq!(first["host"], "home.justdns");
             let second = bare.replace("Familie", "Für Admins");
             let res = send(
                 &app,
@@ -13904,7 +13904,7 @@ mod tests {
             )
             .await;
             let second: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
-            assert_eq!(second["host"], "fuer-admins.home.lan");
+            assert_eq!(second["host"], "fuer-admins.justdns");
 
             let id = first["id"].as_str().unwrap();
             let renamed = bare.replace("Familie", "Zuhause");
@@ -13919,7 +13919,7 @@ mod tests {
             )
             .await;
             assert_eq!(res.status(), StatusCode::OK);
-            assert_eq!(state.config.get().home.portals[0].host, "home.lan");
+            assert_eq!(state.config.get().home.portals[0].host, "home.justdns");
         }
 
         #[tokio::test]
@@ -13934,7 +13934,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::CREATED);
             let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
             let id = created["id"].as_str().unwrap().to_owned();
-            assert_eq!(created["host"], "home.lan");
+            assert_eq!(created["host"], "home.justdns");
             assert!(
                 created["sections"][0]["entries"][0]["id"]
                     .as_str()
@@ -14098,10 +14098,12 @@ mod tests {
             )
             .await;
             assert_eq!(res.status(), StatusCode::CREATED);
-            let private = PORTAL.replace("Home.LAN", "admin.lan").replace(
-                r#""access":"public","users":[]"#,
-                r#""access":"login","users":["kid"]"#,
-            );
+            let private = PORTAL
+                .replace("\"host\":\"Home\"", "\"host\":\"admin\"")
+                .replace(
+                    r#""access":"public","users":[]"#,
+                    r#""access":"login","users":["kid"]"#,
+                );
             let res = send(
                 &app,
                 json_req(Method::POST, "/api/home/portals", &cookie, &private),
@@ -14110,7 +14112,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::CREATED);
 
             let home = state.home.clone();
-            assert!(!home.claims("home.lan"), "module still off");
+            assert!(!home.claims("home.justdns"), "module still off");
             state
                 .config
                 .update(|s| {
@@ -14119,24 +14121,24 @@ mod tests {
                 })
                 .unwrap();
             assert!(home.refresh(&state.config.get()));
-            assert!(home.claims("home.lan") && home.claims("admin.lan"));
-            assert!(!home.claims("other.lan"));
+            assert!(home.claims("home.justdns") && home.claims("admin.justdns"));
+            assert!(!home.claims("other.justdns"));
 
             let page = home
-                .serve(portal_request("home.lan", "GET", "/", None, ""))
+                .serve(portal_request("home.justdns", "GET", "/", None, ""))
                 .await;
             assert_eq!(page.status, 200);
             assert!(String::from_utf8_lossy(&page.body).contains("Jellyfin"));
 
             let page = home
-                .serve(portal_request("admin.lan", "GET", "/", None, ""))
+                .serve(portal_request("admin.justdns", "GET", "/", None, ""))
                 .await;
             assert_eq!(page.status, 303);
 
             // A user not on the list is refused.
             let res = home
                 .serve(portal_request(
-                    "admin.lan",
+                    "admin.justdns",
                     "POST",
                     "/login",
                     None,
@@ -14146,7 +14148,7 @@ mod tests {
             assert_eq!(res.status, 403);
             let res = home
                 .serve(portal_request(
-                    "admin.lan",
+                    "admin.justdns",
                     "POST",
                     "/login",
                     None,
@@ -14156,7 +14158,7 @@ mod tests {
             assert_eq!(res.status, 401);
             let res = home
                 .serve(portal_request(
-                    "admin.lan",
+                    "admin.justdns",
                     "POST",
                     "/login",
                     None,
@@ -14173,7 +14175,13 @@ mod tests {
                 .clone();
             let session = set_cookie.split(';').next().unwrap().to_owned();
             let page = home
-                .serve(portal_request("admin.lan", "GET", "/", Some(&session), ""))
+                .serve(portal_request(
+                    "admin.justdns",
+                    "GET",
+                    "/",
+                    Some(&session),
+                    "",
+                ))
                 .await;
             assert_eq!(page.status, 200);
             assert!(String::from_utf8_lossy(&page.body).contains("kid"));

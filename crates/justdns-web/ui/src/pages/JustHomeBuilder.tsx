@@ -35,6 +35,9 @@ import {
   localId,
   noteHomeAvailable,
   portalUrl,
+  PORTAL_DOMAIN,
+  cleanLabel,
+  hostLabel,
   smartIcon,
   titleFromUrl,
   toWire,
@@ -494,7 +497,7 @@ export function JustHomeBuilder() {
     setSaving(true);
     setMessage(null);
     try {
-      // Empty names fall back to the link; host "" keeps the assigned address.
+      // Empty names fall back to the link.
       window.clearTimeout(iconTimer.current);
       const sections = await Promise.all(
         portal.sections.map(async (section) => ({
@@ -516,7 +519,7 @@ export function JustHomeBuilder() {
         })),
       );
       const result = await api.updateHomePortal(
-        toWire({ ...portal, name: portal.name.trim(), host: "", sections }),
+        toWire({ ...portal, name: portal.name.trim(), sections }),
       );
       setDraft(result);
       setSaved(JSON.stringify(result));
@@ -1439,7 +1442,6 @@ function PortalPanel({
   onDelete: () => void;
 }) {
   const { t } = useI18n();
-  const address = portalUrl(portal.host);
   return (
     <fieldset className={styles.panelBody} disabled={!canWrite}>
       <Field label={t("home.portal.name")} error={problems?.name}>
@@ -1456,23 +1458,35 @@ function PortalPanel({
           {t("home.portal.address")}
           <InfoHint label={t("home.portal.address")} text={t("home.reach.hint")} />
         </span>
-        <div className={styles.addressBox} data-size="sm">
-          <span className={styles.addressValue}>{portal.host}</span>
-          <span className={styles.addressActions}>
-            <CopyButton value={address} label={t("home.copy")} />
-            <a
-              className={styles.iconButton}
-              href={address}
-              target="_blank"
-              rel="noreferrer noopener"
-              aria-label={t("home.openPortal")}
-              title={t("home.openPortal")}
-            >
-              {UI.external}
-            </a>
-          </span>
+        <div
+          className={styles.addressBox}
+          data-size="sm"
+          data-invalid={problems?.host ? true : undefined}
+        >
+          <label className={styles.addressEdit}>
+            <input
+              className={styles.addressInput}
+              value={hostLabel(portal.host)}
+              maxLength={63}
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-label={t("home.portal.address")}
+              aria-invalid={problems?.host ? true : undefined}
+              onChange={(e) => onChange({ host: cleanLabel(e.target.value) + PORTAL_DOMAIN })}
+              onBlur={() =>
+                onChange({ host: hostLabel(portal.host).replace(/^-+|-+$/g, "") + PORTAL_DOMAIN })
+              }
+            />
+            <span className={styles.addressSuffix} aria-hidden="true">
+              {PORTAL_DOMAIN}
+            </span>
+          </label>
         </div>
-        <span className={styles.fieldHint}>{t("home.portal.addressHint")}</span>
+        {problems?.host ? (
+          <span className={styles.fieldError}>{t(problems.host)}</span>
+        ) : (
+          <span className={styles.fieldHint}>{t("home.portal.addressHint")}</span>
+        )}
       </div>
       <div className={styles.formField}>
         <span className={styles.fieldLabel} id={`${portal.id}-who`}>
