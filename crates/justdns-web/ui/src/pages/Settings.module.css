@@ -1030,6 +1030,15 @@
   background: color-mix(in srgb, var(--signal) 14%, transparent);
 }
 
+.moduleBeta {
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--amber) 20%, transparent);
+}
+
 .moduleLink {
   font-size: var(--step--1);
   font-weight: 500;

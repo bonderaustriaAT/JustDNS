@@ -14,6 +14,7 @@ const ROLE_LABELS: Record<Role, MessageKey> = {
   admin: "users.roleAdmin",
   editor: "users.roleEditor",
   viewer: "users.roleViewer",
+  portal: "users.rolePortal",
 };
 
 /** What a signed-in non-admin sees when they follow a deep link into an

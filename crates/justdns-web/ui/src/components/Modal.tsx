@@ -22,8 +22,9 @@ export function Modal({
   title: string;
   children: ReactNode;
   /** "palette": wider, edge-to-edge body, title only for screen readers.
-   *  "wide": a regular dialog with room for a longer form. */
-  variant?: "palette" | "wide";
+   *  "wide": a regular dialog with room for a longer form.
+   *  "xwide": room for a picker with a side preview. */
+  variant?: "palette" | "wide" | "xwide";
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -70,7 +71,9 @@ export function Modal({
             ? styles.palette
             : variant === "wide"
               ? `${styles.dialog} ${styles.wide}`
-              : styles.dialog
+              : variant === "xwide"
+                ? `${styles.dialog} ${styles.xwide}`
+                : styles.dialog
         }
         role="dialog"
         aria-modal="true"

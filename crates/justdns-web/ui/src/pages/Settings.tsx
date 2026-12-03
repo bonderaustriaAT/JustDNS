@@ -24,6 +24,7 @@ import {
   type TlsStatus,
 } from "../lib/api";
 import { bytesToBase64, looksEncrypted } from "../lib/backupFile";
+import { useJustHomeAvailable } from "../lib/home";
 import { ICONS } from "../lib/icons";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -2002,6 +2003,70 @@ function ForwardingModuleTile({
   );
 }
 
+/** The JustHome module tile (beta builds only): switch, portal count, link. */
+function JustHomeModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const available = useJustHomeAvailable() === true;
+  const on = modules.justHome?.enabled ?? false;
+  const [portals, setPortals] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!available || !on) return;
+    const controller = new AbortController();
+    api
+      .home(controller.signal)
+      .then((view) => setPortals(view.portals.length))
+      .catch(() => setPortals(null));
+    return () => controller.abort();
+  }, [available, on]);
+
+  if (!available) return null;
+
+  return (
+    <div className={styles.moduleTile} data-on={on}>
+      <div className={styles.moduleTileHead}>
+        <div className={styles.moduleIdent}>
+          <span className={styles.moduleIcon} aria-hidden="true">
+            {ICONS.justhome}
+          </span>
+          <span className={styles.moduleName}>{t("settings.module.home.name")}</span>
+          <span className={styles.moduleBeta}>{t("home.beta")}</span>
+        </div>
+        <Toggle
+          label={t("settings.module.home.name")}
+          checked={on}
+          onChange={(v) => onChange({ ...modules, justHome: { enabled: v } })}
+        />
+      </div>
+      <p className={styles.moduleDesc}>{t("settings.module.home.desc")}</p>
+      <div className={styles.moduleFoot}>
+        <span className={styles.moduleStatus}>
+          <span className={styles.moduleDot} data-on={on} />
+          {on ? t("settings.module.stateOn") : t("settings.module.stateOff")}
+          {on && portals !== null ? (
+            <span className={styles.moduleChip}>
+              {portals === 1
+                ? t("settings.module.home.portalsOne")
+                : t("settings.module.home.portals", { n: portals })}
+            </span>
+          ) : null}
+        </span>
+        {on ? (
+          <NavLink to="/justhome" className={styles.moduleLink}>
+            {t("settings.module.open")}
+          </NavLink>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function Settings() {
   const { t } = useI18n();
   const { settings, update } = useSettings();
@@ -2259,6 +2324,10 @@ export function Settings() {
                       </div>
                     </div>
                     <ForwardingModuleTile
+                      modules={modules}
+                      onChange={(next) => update("modules", next)}
+                    />
+                    <JustHomeModuleTile
                       modules={modules}
                       onChange={(next) => update("modules", next)}
                     />

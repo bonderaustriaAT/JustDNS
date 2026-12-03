@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "../state/auth";
 import { api } from "../lib/api";
+import { useJustHomeAvailable } from "../lib/home";
 import { ICONS } from "../lib/icons";
 import { LANGS, useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -37,12 +38,15 @@ function NavRow({
   label,
   end,
   badge,
+  tag,
 }: {
   to: string;
   icon: string;
   label: string;
   end?: boolean;
   badge?: number;
+  /** Short text pill, e.g. "Beta". */
+  tag?: string;
 }) {
   return (
     <NavLink
@@ -57,6 +61,7 @@ function NavRow({
           {badge > 99 ? "99+" : badge}
         </span>
       )}
+      {tag ? <span className={styles.navTag}>{tag}</span> : null}
     </NavLink>
   );
 }
@@ -214,6 +219,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   // Module pages only show in the nav while their module is on.
   const cfOn = settings.modules?.conditionalForwarding?.enabled ?? false;
+  // JustHome only exists on beta builds.
+  const homeAvailable = useJustHomeAvailable() === true;
+  const homeOn = homeAvailable && (settings.modules?.justHome?.enabled ?? false);
 
   // The slide-in navigation drawer (mobile only).
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -287,7 +295,10 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/zeitplaene") ||
     path.startsWith("/rewrites") ||
     path.startsWith("/conditional-forwarding");
-  const needsAdmin = path.startsWith("/einstellungen") || path.startsWith("/zertifikate");
+  const needsAdmin =
+    path.startsWith("/einstellungen") ||
+    path.startsWith("/zertifikate") ||
+    path.startsWith("/justhome");
   // On a read-only follower every page is read-only — except the HA page itself,
   // which stays usable so the follower can be repaired or take over a dead primary.
   const follower = !isPrimary && !path.startsWith("/ha");
@@ -389,6 +400,12 @@ export function Shell({ children }: { children: ReactNode }) {
                 />
               )}
             </NavSection>
+
+            {homeOn && (
+              <NavSection label={t("nav.sectionServices")}>
+                <NavRow to="/justhome" icon="justhome" label={t("nav.justhome")} tag={t("home.beta")} />
+              </NavSection>
+            )}
 
             <NavSection label={t("nav.sectionSystem")}>
               <button

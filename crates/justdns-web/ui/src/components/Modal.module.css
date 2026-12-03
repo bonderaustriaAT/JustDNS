@@ -33,6 +33,10 @@
   max-inline-size: 640px;
 }
 
+.xwide {
+  max-inline-size: 780px;
+}
+
 .palette {
   inline-size: 100%;
   max-inline-size: 640px;
@@ -83,7 +87,8 @@
 }
 
 @media (max-width: 480px) {
-  .wide {
+  .wide,
+  .xwide {
     padding: var(--space-4) var(--space-3);
   }
 }
