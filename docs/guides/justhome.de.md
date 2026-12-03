@@ -26,20 +26,35 @@ und ändern dürfen nur Admins, alle anderen sehen sie nur.
 
 ## Wie die Adresse funktioniert
 
-JustDNS beantwortet den Namen eines Portals mit **seiner eigenen IP** und liefert die
-Seite auf Port 80 (HTTP) und 443 (HTTPS) aus. Das ist derselbe Webserver wie bei der
-[Block-Seite](block-page.de.md); er läuft, sobald ein Portal aktiv ist, auch wenn die
-Block-Seite aus ist.
+Du musst nichts eintragen. JustDNS vergibt die Adresse selbst: das erste Portal heißt
+`home.lan`, jedes weitere bekommt einen Namen aus seinem Titel, etwa
+`familie.home.lan`. Die Adresse bleibt gleich, auch wenn du das Portal später umbenennst.
 
-- Die IP stellst du oben auf der JustHome-Seite ein. Es ist dieselbe Adresse wie bei der
-  Block-Seite (**Server-IPv4/IPv6**). Im HA-Cluster zeigt jeder Node auf sich selbst.
-- Ein Portal-Name darf nicht schon als normaler [DNS-Rewrite](rewrites.de.md) existieren.
-  Gibt es ihn doch, gewinnt der Rewrite, und JustHome zeigt eine Warnung beim Portal.
-- Die Geräte müssen JustDNS als DNS-Server nutzen, sonst kennen sie den Namen nicht.
+JustDNS beantwortet die Adresse mit **seiner eigenen IP** und liefert die Seite selbst
+aus, auf Port 80 (HTTP) und 443 (HTTPS). Das ist derselbe Dienst wie bei der
+[Block-Seite](block-page.de.md); es startet kein zusätzlicher Webserver. Die eigene IP
+erkennt JustDNS automatisch.
+
+- Die Geräte müssen JustDNS als DNS-Server nutzen, sonst kennen sie die Adresse nicht.
+- Gibt es für die Adresse schon einen eigenen [DNS-Rewrite](rewrites.de.md), gewinnt der
+  Rewrite, und JustHome zeigt eine Warnung beim Portal. Neue Adressen weichen solchen
+  Namen von selbst aus.
+- Bei Diensten reicht die Adresse ohne `http://`, etwa `nas.lan:5000`. JustHome ergänzt
+  `http://` selbst.
 - Für Namen wie `home.lan` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
   einfach `http://home.lan`. Wer ein eigenes Zertifikat hat (zum Beispiel
   `*.home.example.at`), wählt es bei der Block-Seite aus; dann klappt auch HTTPS ohne
   Warnung.
+
+## Im HA-Cluster
+
+Die Portale werden auf alle Nodes abgeglichen, und **jeder Node liefert sie selbst aus**.
+Jeder Node beantwortet die Portal-Adresse mit seiner eigenen IP. Fällt ein Node aus,
+fragen die Geräte ihren zweiten DNS-Server, bekommen dessen IP und landen auf dem Portal
+dieses Nodes. Dafür müssen die Geräte alle Nodes als DNS-Server eingetragen haben.
+
+Eine Anmeldung an einem Portal gilt nur auf dem Node, an dem sie passiert ist. Nach
+einem Ausfall meldet man sich einmal neu an.
 
 ## Portale mit Login
 
@@ -64,13 +79,13 @@ ob der Port antwortet, nicht ob die Seite fehlerfrei lädt.
 - Bis zu 20 Portale, je 20 Abschnitte und 200 Einträge.
 - Eigene Bilder werden auf 96 × 96 Pixel verkleinert, je höchstens 48 KB, zusammen
   höchstens 1 MB.
-- Die Portale werden mit den Einstellungen gesichert und im HA-Cluster abgeglichen.
+- Die Portale werden mit den Einstellungen gesichert.
 
 ## Probleme lösen
 
 | Problem | Lösung |
 |---|---|
-| `home.lan` lädt nicht | Nutzt das Gerät JustDNS als DNS? Ist oben eine Server-IP eingetragen? Ist Port 80 im Container nach außen freigegeben? |
+| `home.lan` lädt nicht | Nutzt das Gerät JustDNS als DNS? Ist Port 80 im Container nach außen freigegeben? Zeigt die JustHome-Seite oben eine Warnung? |
 | Statt dem Portal kommt die Block-Seite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
 | Login klappt nicht | Ist der Benutzer beim Portal erlaubt? Konten mit Zwei-Faktor-Anmeldung brauchen den Code. Nach zu vielen Fehlversuchen kurz warten. |
 | Alle Punkte bleiben grau | Die erste Prüfung läuft bis zu einer Minute nach dem Einschalten. |

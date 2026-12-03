@@ -1,6 +1,9 @@
 import {
+  cloneElement,
+  isValidElement,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -11,6 +14,7 @@ import {
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
 import {
   api,
@@ -24,18 +28,20 @@ import {
   type HomeView,
 } from "../lib/api";
 import {
-  defaultIcon,
   entryCount,
   HOME_LIMITS,
   hostOf,
+  linkOf,
   localId,
   noteHomeAvailable,
-  normalizeHost,
   portalUrl,
+  smartIcon,
+  titleFromUrl,
   toWire,
   useHomeStatus,
   useHomeSymbols,
   useJustHomeAvailable,
+  useUserList,
   validatePortal,
   type EntryField,
   type PortalProblems,
@@ -45,7 +51,13 @@ import type { MessageKey } from "../lib/messages";
 import { useAuth } from "../state/auth";
 import { HomeIconView, StatusDot, UI } from "./HomeIcon";
 import { HomeIconPicker, iconLabel } from "./HomeIconPicker";
-import { AccessSwitch, entriesFromSuggestions } from "./JustHome";
+import {
+  AccessChoice,
+  colorFor,
+  CopyButton,
+  entriesFromSuggestions,
+  UserPicker,
+} from "./JustHome";
 import styles from "./JustHome.module.css";
 
 type DragItem =
@@ -165,13 +177,19 @@ export function JustHomeBuilder() {
   const [showProblems, setShowProblems] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [busy, setBusy] = useState(false);
-  const [userList, setUserList] = useState<string[] | "unavailable" | null>(null);
+  const userList = useUserList(canWrite);
+  // Entries whose icon was picked automatically; it follows link and name edits.
+  const autoIcons = useRef(new Set<string>());
+  const iconTimer = useRef<number | undefined>(undefined);
+  const inspectorRef = useRef<HTMLElement>(null);
 
   const drag = useRef<DragItem | null>(null);
   const [dragging, setDragging] = useState<DragItem | null>(null);
   const [entryDrop, setEntryDrop] = useState<EntryDrop | null>(null);
   const [sectionDrop, setSectionDrop] = useState<number | null>(null);
 
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -208,18 +226,7 @@ export function JustHomeBuilder() {
     return () => controller.abort();
   }, [id, refreshAside]);
 
-  useEffect(() => {
-    if (!canWrite) return;
-    const controller = new AbortController();
-    api
-      .users(controller.signal)
-      .then((list) => setUserList(list.map((user) => user.username)))
-      .catch(() => {
-        // 403 or older server: fall back to typed names.
-        if (!controller.signal.aborted) setUserList("unavailable");
-      });
-    return () => controller.abort();
-  }, [canWrite]);
+  useEffect(() => () => window.clearTimeout(iconTimer.current), []);
 
   const dirty = draft !== null && JSON.stringify(draft) !== saved;
 
@@ -233,8 +240,8 @@ export function JustHomeBuilder() {
   }, [dirty]);
 
   const problems: PortalProblems | null = useMemo(
-    () => (draft && view ? validatePortal(draft, view.portals) : null),
-    [draft, view],
+    () => (draft ? validatePortal(draft) : null),
+    [draft],
   );
   const shown = showProblems ? problems : null;
 
@@ -299,29 +306,63 @@ export function JustHomeBuilder() {
       setMessage(null);
       setDraft(insertEntry(target.portal, target.sectionId, len, entry));
     }
-    setSelected(entry.id);
+    select(entry.id);
+  }
+
+  function select(entryId: string) {
+    setSelected(entryId);
     setPanel("entry");
+    if (window.matchMedia("(max-width: 1200px)").matches) {
+      window.requestAnimationFrame(() =>
+        inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      );
+    }
   }
 
   async function addSuggestion(item: HomeSuggestion, sectionId?: string, index?: number) {
-    const [entry] = await entriesFromSuggestions([item]);
+    const [entry] = await entriesFromSuggestions([item], symbols);
     if (entry) addEntry(entry, sectionId, index);
   }
 
   function addLink(sectionId?: string, index?: number) {
-    const title = t("home.entry.newTitle");
+    const id = localId();
+    autoIcons.current.add(id);
     addEntry(
       {
-        id: localId(),
-        title,
-        url: "https://",
+        id,
+        title: "",
+        url: "",
         description: "",
-        icon: defaultIcon(title, "slate"),
-        check: false,
+        icon: { kind: "symbol", name: "link", value: "", color: "slate" },
+        check: true,
       },
       sectionId,
       index,
     );
+  }
+
+  function changeEntry(entryId: string, patch: Partial<HomeEntry>) {
+    update((p) => patchEntry(p, entryId, patch));
+    if (patch.icon) {
+      autoIcons.current.delete(entryId);
+      return;
+    }
+    if (!autoIcons.current.has(entryId) || (patch.url === undefined && patch.title === undefined)) {
+      return;
+    }
+    window.clearTimeout(iconTimer.current);
+    iconTimer.current = window.setTimeout(() => {
+      const current = draftRef.current;
+      const at = current ? locate(current, entryId) : null;
+      if (!current || !at) return;
+      const entry = current.sections[at.si].entries[at.ei];
+      const title = entry.title.trim() || titleFromUrl(entry.url);
+      if (!title) return;
+      void smartIcon(title, entry.url, symbols, colorFor(title)).then((icon) => {
+        if (!autoIcons.current.has(entryId)) return;
+        setDraft((cur) => (cur ? patchEntry(cur, entryId, { icon }) : cur));
+      });
+    }, 350);
   }
 
   function addSection() {
@@ -414,6 +455,7 @@ export function JustHomeBuilder() {
     if (item.kind === "entry") {
       update((p) => moveEntry(p, item.id, entryTarget.section, entryTarget.index));
       setSelected(item.id);
+      setPanel("entry");
     } else if (item.kind === "suggestion") {
       void addSuggestion(item.item, entryTarget.section, entryTarget.index);
     } else if (item.kind === "link") {
@@ -436,7 +478,7 @@ export function JustHomeBuilder() {
   // --- Save ---
 
   async function save() {
-    if (!portal || !view || !problems) return;
+    if (!portal || !problems) return;
     if (problems.count > 0) {
       setShowProblems(true);
       setMessage({ ok: false, text: t("home.err.fix") });
@@ -452,13 +494,35 @@ export function JustHomeBuilder() {
     setSaving(true);
     setMessage(null);
     try {
+      // Empty names fall back to the link; host "" keeps the assigned address.
+      window.clearTimeout(iconTimer.current);
+      const sections = await Promise.all(
+        portal.sections.map(async (section) => ({
+          ...section,
+          entries: await Promise.all(
+            section.entries.map(async (entry) => {
+              const title = (
+                entry.title.trim() ||
+                titleFromUrl(entry.url) ||
+                t("home.entry.newTitle")
+              ).slice(0, HOME_LIMITS.title);
+              // Auto icon still pending (saved right after typing).
+              const icon = autoIcons.current.has(entry.id)
+                ? await smartIcon(title, entry.url, symbols, colorFor(title))
+                : entry.icon;
+              return { ...entry, title, icon, url: entry.url.trim() };
+            }),
+          ),
+        })),
+      );
       const result = await api.updateHomePortal(
-        toWire({ ...portal, name: portal.name.trim(), host: normalizeHost(portal.host) }),
+        toWire({ ...portal, name: portal.name.trim(), host: "", sections }),
       );
       setDraft(result);
       setSaved(JSON.stringify(result));
       setShowProblems(false);
       setMessage({ ok: true, text: t("home.saved") });
+      autoIcons.current.clear();
       if (at) setSelected(result.sections[at.si]?.entries[at.ei]?.id ?? null);
       api
         .home()
@@ -523,23 +587,17 @@ export function JustHomeBuilder() {
   // --- Render ---
 
   const crumb = (
-    <div className={styles.crumb}>
-      <Link
-        to="/justhome"
-        onClick={(event) => {
-          event.preventDefault();
-          leaveTo("/justhome");
-        }}
-      >
-        {t("home.title")}
-      </Link>
-      {portal ? (
-        <>
-          {" / "}
-          <strong>{portal.name || t("home.portal.unnamed")}</strong>
-        </>
-      ) : null}
-    </div>
+    <Link
+      to="/justhome"
+      className={styles.crumb}
+      onClick={(event) => {
+        event.preventDefault();
+        leaveTo("/justhome");
+      }}
+    >
+      {UI.back}
+      {t("home.title")}
+    </Link>
   );
 
   if (notFound || (loadError && !portal)) {
@@ -565,56 +623,57 @@ export function JustHomeBuilder() {
   const selection = selected ? locate(portal, selected) : null;
   const selectedEntry = selection ? portal.sections[selection.si].entries[selection.ei] : null;
   const conflict = view.hostConflicts.includes(portal.host);
+  const address = portalUrl(portal.host);
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
+      <header className={styles.header}>
+        <div className={styles.headerText}>
           {crumb}
           <h1 className={styles.title}>
-            {canWrite ? t("home.builder.title") : t("home.builder.titleRead")}
+            {portal.name.trim() || t("home.portal.unnamed")}
           </h1>
+          <div className={styles.addressLine}>
+            <span className={styles.tag} data-tone={portal.access === "public" ? "ok" : "info"}>
+              {portal.access === "public" ? UI.globe : UI.lock}
+              {portal.access === "public" ? t("home.access.public") : t("home.access.login")}
+            </span>
+            <a className={styles.hostLink} href={address} target="_blank" rel="noreferrer noopener">
+              <span className={styles.hostText}>{portal.host}</span>
+              {UI.external}
+            </a>
+            <CopyButton value={address} label={t("home.copy")} />
+          </div>
         </div>
-        <div className={styles.headerActions}>
-          {canWrite ? (
+        {canWrite ? (
+          <div className={styles.headerActions}>
             <span className={styles.saveState} data-dirty={dirty || undefined} role="status">
               <span className={styles.dot} data-state={dirty ? "warn" : "up"} />
               {dirty ? t("home.unsaved") : t("home.allSaved")}
             </span>
-          ) : null}
-          <a
-            className={styles.ghostButton}
-            href={portalUrl(portal.host)}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            {UI.external}
-            {t("home.openPortal")}
-          </a>
-          {canWrite ? (
-            <>
-              <button
-                type="button"
-                className={styles.ghostButton}
-                disabled={!dirty || saving}
-                onClick={discard}
-              >
-                {t("home.discard")}
-              </button>
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={!dirty || saving}
-                onClick={() => void save()}
-              >
-                {saving ? t("home.saving") : t("home.save")}
-              </button>
-            </>
-          ) : null}
-        </div>
-      </div>
+            <button
+              type="button"
+              className={styles.ghostButton}
+              disabled={!dirty || saving}
+              onClick={discard}
+            >
+              {t("home.discard")}
+            </button>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={!dirty || saving}
+              onClick={() => void save()}
+            >
+              {saving ? t("home.saving") : t("home.save")}
+            </button>
+          </div>
+        ) : null}
+      </header>
 
-      {!canWrite ? <p className={styles.muted}>{t("home.adminOnly")}</p> : null}
+      {!canWrite ? (
+        <p className={styles.readOnly}>{isAdmin ? t("home.followerOnly") : t("home.adminOnly")}</p>
+      ) : null}
       {conflict ? (
         <p className={styles.conflict} role="status">
           {UI.warn}
@@ -627,20 +686,30 @@ export function JustHomeBuilder() {
         </p>
       ) : null}
 
-      <div className={styles.builder} data-readonly={!canWrite || undefined}>
+      <div
+        className={styles.builder}
+        data-readonly={!canWrite || undefined}
+        data-dragging={dragging ? dragging.kind : undefined}
+      >
         {canWrite ? (
-          <aside className={styles.panel}>
-            <h2 className={styles.panelTitle}>{t("home.palette.detected")}</h2>
-            <input
-              className={styles.input}
-              value={query}
-              placeholder={t("home.palette.search")}
-              aria-label={t("home.palette.search")}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+          <aside className={styles.panel} aria-label={t("home.palette.title")}>
+            <div className={styles.panelHead}>
+              <h2 className={styles.panelTitle}>{t("home.palette.detected")}</h2>
+              <InfoHint label={t("home.palette.detected")} text={t("home.palette.info")} />
+            </div>
+            {suggestions.length > 4 ? (
+              <input
+                className={styles.input}
+                type="search"
+                value={query}
+                placeholder={t("home.palette.search")}
+                aria-label={t("home.palette.search")}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            ) : null}
             {openSuggestions.length === 0 ? (
-              <p className={styles.fieldHint}>
-                {suggestions.length === 0 ? t("home.palette.none") : t("home.icon.noHits")}
+              <p className={styles.paletteEmpty}>
+                {suggestions.length === 0 || !needle ? t("home.palette.none") : t("home.icon.noHits")}
               </p>
             ) : (
               <ul className={styles.paletteList}>
@@ -649,20 +718,21 @@ export function JustHomeBuilder() {
                     <div
                       className={styles.paletteItem}
                       role="button"
-                      tabIndex={canWrite ? 0 : -1}
-                      draggable={canWrite}
+                      tabIndex={0}
+                      draggable
                       aria-label={t("home.palette.addService", { name: item.name })}
                       title={t("home.palette.addService", { name: item.name })}
                       onDragStart={(e) => startDrag(e, { kind: "suggestion", item })}
                       onDragEnd={endDrag}
-                      onClick={() => canWrite && void addSuggestion(item)}
+                      onClick={() => void addSuggestion(item)}
                       onKeyDown={(e) => {
-                        if (canWrite && (e.key === "Enter" || e.key === " ")) {
+                        if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           void addSuggestion(item);
                         }
                       }}
                     >
+                      <span className={styles.tileGrip}>{UI.grip}</span>
                       <span className={styles.paletteText}>
                         <strong>{item.name}</strong>
                         <span className={styles.tileHost}>{hostOf(item.url)}</span>
@@ -679,196 +749,197 @@ export function JustHomeBuilder() {
               <button
                 type="button"
                 className={styles.block}
-                draggable={canWrite}
-                onDragStart={(e) => startDrag(e, { kind: "newSection" })}
-                onDragEnd={endDrag}
-                onClick={addSection}
-              >
-                {UI.layout}
-                {t("home.palette.section")}
-              </button>
-              <button
-                type="button"
-                className={styles.block}
-                draggable={canWrite}
+                draggable
                 onDragStart={(e) => startDrag(e, { kind: "link" })}
                 onDragEnd={endDrag}
                 onClick={() => addLink()}
               >
                 {UI.link}
-                {t("home.palette.link")}
+                <span>{t("home.palette.link")}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.block}
+                draggable
+                onDragStart={(e) => startDrag(e, { kind: "newSection" })}
+                onDragEnd={endDrag}
+                onClick={addSection}
+              >
+                {UI.layout}
+                <span>{t("home.palette.section")}</span>
               </button>
             </div>
             <p className={styles.fieldHint}>{t("home.palette.hint")}</p>
           </aside>
         ) : null}
 
-          {/* Canvas */}
-          <div className={styles.canvas} onDragOver={onCanvasOver} onDrop={onCanvasDrop}>
-            <div className={styles.canvasTool}>
-              <span className={styles.muted}>
-                {t("home.builder.counts", {
-                  sections: portal.sections.length,
-                  entries: total,
-                })}
-              </span>
-              <span className={styles.muted}>
-                {canWrite ? t("home.builder.dragHint") : t("home.builder.clickHint")}
-              </span>
-            </div>
-            {shown?.portal.sections || shown?.portal.entries ? (
-              <p className={styles.fieldError}>
-                {t(shown.portal.sections ?? shown.portal.entries!)}
-              </p>
-            ) : null}
+        <div className={styles.canvas} onDragOver={onCanvasOver} onDrop={onCanvasDrop}>
+          <div className={styles.canvasTool}>
+            <span>
+              {t("home.builder.counts", {
+                sections: portal.sections.length,
+                entries: total,
+              })}
+            </span>
+            <span>{canWrite ? t("home.builder.dragHint") : t("home.builder.clickHint")}</span>
+          </div>
+          {shown?.portal.sections || shown?.portal.entries ? (
+            <p className={styles.fieldError}>{t(shown.portal.sections ?? shown.portal.entries!)}</p>
+          ) : null}
 
-            {portal.sections.map((section, si) => (
-              <SectionCard
-                key={section.id}
-                section={section}
-                index={si}
-                count={portal.sections.length}
-                canWrite={canWrite}
-                problem={shown?.sections[section.id]}
-                dropEdge={
-                  sectionDrop === si
-                    ? "before"
-                    : sectionDrop === si + 1 && si === portal.sections.length - 1
-                      ? "after"
-                      : undefined
-                }
-                dragging={dragging?.kind === "section" && dragging.id === section.id}
-                onRename={(title) =>
-                  update((p) =>
-                    withSections(
-                      p,
-                      p.sections.map((s) => (s.id === section.id ? { ...s, title } : s)),
-                    ),
-                  )
-                }
-                onMove={(to) => update((p) => moveSection(p, section.id, to))}
-                onRemove={() =>
-                  section.entries.length > 0
-                    ? setConfirm({ kind: "section", id: section.id })
-                    : update((p) => withSections(p, p.sections.filter((s) => s.id !== section.id)))
-                }
-                onDragStart={(e) => startDrag(e, { kind: "section", id: section.id })}
-                onDragEnd={endDrag}
-                onDragOver={(e) => onSectionOver(e, section, si)}
-                onDrop={onSectionDrop}
-              >
-                <div className={styles.tileGrid}>
-                  {section.entries.map((entry, ei) => (
-                    <FragmentWithDrop
-                      key={entry.id}
-                      show={entryDrop?.section === section.id && entryDrop.index === ei}
-                      label={t("home.builder.dropHere")}
-                    >
-                      <EntryTile
-                        entry={entry}
-                        symbols={symbols}
-                        status={entry.check ? status[entry.id] : undefined}
-                        selected={selected === entry.id}
-                        invalid={Boolean(shown?.entries[entry.id])}
-                        canWrite={canWrite}
-                        dragging={dragging?.kind === "entry" && dragging.id === entry.id}
-                        t={t}
-                        onSelect={() => {
-                          setSelected(entry.id);
-                          setPanel("entry");
-                        }}
-                        onDragStart={(e) => startDrag(e, { kind: "entry", id: entry.id })}
-                        onDragEnd={endDrag}
-                        onDragOver={(e) => onTileOver(e, section.id, ei)}
-                        onDrop={onSectionDrop}
-                      />
-                    </FragmentWithDrop>
-                  ))}
-                  {entryDrop?.section === section.id &&
-                  entryDrop.index >= section.entries.length ? (
-                    <DropSlot label={t("home.builder.dropHere")} />
-                  ) : null}
-                  {section.entries.length === 0 && entryDrop?.section !== section.id ? (
-                    <p className={styles.sectionEmpty}>
-                      {canWrite ? t("home.section.emptyEdit") : t("home.section.empty")}
-                    </p>
-                  ) : null}
-                </div>
-              </SectionCard>
-            ))}
+          {portal.sections.length === 0 ? (
+            <p className={styles.sectionEmpty}>
+              {canWrite ? t("home.canvas.emptyEdit") : t("home.section.empty")}
+            </p>
+          ) : null}
 
-            {canWrite ? (
-              <button
-                type="button"
-                className={styles.addSection}
-                data-over={dragging?.kind === "newSection" || undefined}
-                onClick={addSection}
-              >
-                {UI.plus}
-                {t("home.section.add")}
-              </button>
-            ) : null}
+          {portal.sections.map((section, si) => (
+            <SectionCard
+              key={section.id}
+              section={section}
+              index={si}
+              count={portal.sections.length}
+              canWrite={canWrite}
+              problem={shown?.sections[section.id]}
+              target={entryDrop?.section === section.id}
+              dropEdge={
+                sectionDrop === si
+                  ? "before"
+                  : sectionDrop === si + 1 && si === portal.sections.length - 1
+                    ? "after"
+                    : undefined
+              }
+              dragging={dragging?.kind === "section" && dragging.id === section.id}
+              onRename={(title) =>
+                update((p) =>
+                  withSections(
+                    p,
+                    p.sections.map((s) => (s.id === section.id ? { ...s, title } : s)),
+                  ),
+                )
+              }
+              onMove={(to) => update((p) => moveSection(p, section.id, to))}
+              onRemove={() =>
+                section.entries.length > 0
+                  ? setConfirm({ kind: "section", id: section.id })
+                  : update((p) => withSections(p, p.sections.filter((s) => s.id !== section.id)))
+              }
+              onDragStart={(e) => startDrag(e, { kind: "section", id: section.id })}
+              onDragEnd={endDrag}
+              onDragOver={(e) => onSectionOver(e, section, si)}
+              onDrop={onSectionDrop}
+            >
+              <div className={styles.tileGrid}>
+                {section.entries.map((entry, ei) => (
+                  <FragmentWithDrop
+                    key={entry.id}
+                    show={entryDrop?.section === section.id && entryDrop.index === ei}
+                    label={t("home.builder.dropHere")}
+                  >
+                    <EntryTile
+                      entry={entry}
+                      symbols={symbols}
+                      status={entry.check ? status[entry.id] : undefined}
+                      selected={selected === entry.id}
+                      invalid={Boolean(shown?.entries[entry.id])}
+                      canWrite={canWrite}
+                      dragging={dragging?.kind === "entry" && dragging.id === entry.id}
+                      t={t}
+                      onSelect={() => select(entry.id)}
+                      onDragStart={(e) => startDrag(e, { kind: "entry", id: entry.id })}
+                      onDragEnd={endDrag}
+                      onDragOver={(e) => onTileOver(e, section.id, ei)}
+                      onDrop={onSectionDrop}
+                    />
+                  </FragmentWithDrop>
+                ))}
+                {entryDrop?.section === section.id && entryDrop.index >= section.entries.length ? (
+                  <DropSlot label={t("home.builder.dropHere")} />
+                ) : null}
+                {section.entries.length === 0 && entryDrop?.section !== section.id ? (
+                  <p className={styles.sectionEmpty}>
+                    {canWrite ? t("home.section.emptyEdit") : t("home.section.empty")}
+                  </p>
+                ) : null}
+              </div>
+            </SectionCard>
+          ))}
+
+          {canWrite ? (
+            <button
+              type="button"
+              className={styles.addSection}
+              data-over={dragging?.kind === "newSection" || undefined}
+              onClick={addSection}
+            >
+              {UI.plus}
+              {dragging?.kind === "newSection" ? t("home.section.dropNew") : t("home.section.add")}
+            </button>
+          ) : null}
+        </div>
+
+        <aside className={styles.panel} ref={inspectorRef} aria-label={t("home.panel.title")}>
+          <div className={styles.tabs} role="group" aria-label={t("home.panel.title")}>
+            <button
+              type="button"
+              aria-pressed={panel === "entry"}
+              data-on={panel === "entry" || undefined}
+              onClick={() => setPanel("entry")}
+            >
+              {t("home.panel.entry")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={panel === "portal"}
+              data-on={panel === "portal" || undefined}
+              onClick={() => setPanel("portal")}
+            >
+              {t("home.panel.portal")}
+            </button>
           </div>
 
-          {/* Inspector */}
-          <aside className={styles.panel}>
-            <div className={styles.segmented} role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={panel === "entry"}
-                data-on={panel === "entry" || undefined}
-                onClick={() => setPanel("entry")}
-              >
-                {t("home.panel.entry")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={panel === "portal"}
-                data-on={panel === "portal" || undefined}
-                onClick={() => setPanel("portal")}
-              >
-                {t("home.panel.portal")}
-              </button>
-            </div>
-
-            {panel === "entry" ? (
-              selectedEntry && selection ? (
-                <EntryPanel
-                  key={selectedEntry.id}
-                  entry={selectedEntry}
-                  portal={portal}
-                  position={selection}
-                  symbols={symbols}
-                  status={selectedEntry.check ? status[selectedEntry.id] : undefined}
-                  problems={shown?.entries[selectedEntry.id]}
-                  canWrite={canWrite}
-                  t={t}
-                  onChange={(patch) => update((p) => patchEntry(p, selectedEntry.id, patch))}
-                  onPickIcon={() => setPicker(true)}
-                  onMove={(sectionId, index) =>
-                    update((p) => moveEntry(p, selectedEntry.id, sectionId, index))
-                  }
-                  onRemove={() => {
-                    update((p) => removeEntry(p, selectedEntry.id));
-                    setSelected(null);
-                  }}
-                />
-              ) : (
-                <p className={styles.fieldHint}>{t("home.panel.noEntry")}</p>
-              )
-            ) : (
-              <PortalPanel
+          {panel === "entry" ? (
+            selectedEntry && selection ? (
+              <EntryPanel
+                key={selectedEntry.id}
+                entry={selectedEntry}
                 portal={portal}
-                problems={shown?.portal}
-                userList={userList}
+                position={selection}
+                symbols={symbols}
+                status={selectedEntry.check ? status[selectedEntry.id] : undefined}
+                problems={shown?.entries[selectedEntry.id]}
                 canWrite={canWrite}
-                onChange={(patch) => update((p) => ({ ...p, ...patch }))}
-                onDelete={() => setConfirm({ kind: "portal" })}
+                t={t}
+                onChange={(patch) => changeEntry(selectedEntry.id, patch)}
+                onPickIcon={() => setPicker(true)}
+                onMove={(sectionId, index) =>
+                  update((p) => moveEntry(p, selectedEntry.id, sectionId, index))
+                }
+                onRemove={() => {
+                  autoIcons.current.delete(selectedEntry.id);
+                  update((p) => removeEntry(p, selectedEntry.id));
+                  setSelected(null);
+                }}
               />
-            )}
-          </aside>
+            ) : (
+              <div className={styles.panelEmpty}>
+                <span className={styles.panelEmptyIcon} aria-hidden="true">
+                  {UI.edit}
+                </span>
+                <p>{canWrite ? t("home.panel.noEntry") : t("home.panel.noEntryRead")}</p>
+              </div>
+            )
+          ) : (
+            <PortalPanel
+              portal={portal}
+              problems={shown?.portal}
+              userList={userList}
+              canWrite={canWrite}
+              onChange={(patch) => update((p) => ({ ...p, ...patch }))}
+              onDelete={() => setConfirm({ kind: "portal" })}
+            />
+          )}
+        </aside>
       </div>
 
       {picker && selectedEntry && canWrite ? (
@@ -879,7 +950,7 @@ export function JustHomeBuilder() {
           symbols={symbols}
           onClose={() => setPicker(false)}
           onApply={(icon) => {
-            update((p) => patchEntry(p, selectedEntry.id, { icon }));
+            changeEntry(selectedEntry.id, { icon });
             setPicker(false);
           }}
         />
@@ -957,6 +1028,7 @@ function SectionCard({
   count,
   canWrite,
   problem,
+  target,
   dropEdge,
   dragging,
   children,
@@ -973,6 +1045,7 @@ function SectionCard({
   count: number;
   canWrite: boolean;
   problem?: MessageKey;
+  target: boolean;
   dropEdge?: "before" | "after";
   dragging: boolean;
   children: ReactNode;
@@ -990,6 +1063,7 @@ function SectionCard({
     <section
       className={styles.section}
       data-drop={dropEdge}
+      data-target={target || undefined}
       data-dragging={dragging || undefined}
       onDragOver={onDragOver}
       onDrop={onDrop}
@@ -1013,11 +1087,12 @@ function SectionCard({
           maxLength={HOME_LIMITS.title}
           placeholder={t("home.section.untitled")}
           aria-label={t("home.section.name")}
+          title={canWrite ? t("home.section.rename") : undefined}
           readOnly={!canWrite}
           data-invalid={problem ? true : undefined}
           onChange={(e) => onRename(e.target.value)}
         />
-        <span className={styles.muted}>
+        <span className={styles.sectionCount}>
           {n === 1 ? t("home.entriesOne") : t("home.entries", { n })}
         </span>
         {canWrite ? (
@@ -1096,6 +1171,8 @@ function EntryTile({
       onSelect();
     }
   }
+  const title = entry.title.trim() || titleFromUrl(entry.url);
+  const host = hostOf(entry.url);
   return (
     <div
       className={styles.tile}
@@ -1116,10 +1193,10 @@ function EntryTile({
       {canWrite ? <span className={styles.tileGrip}>{UI.grip}</span> : null}
       <HomeIconView icon={entry.icon} symbols={symbols} />
       <span className={styles.tileText}>
-        <strong>{entry.title || t("home.entry.untitled")}</strong>
-        <span className={styles.tileHost}>{hostOf(entry.url)}</span>
+        <strong data-placeholder={!title || undefined}>{title || t("home.entry.newTitle")}</strong>
+        <span className={styles.tileHost}>{host || t("home.entry.noLink")}</span>
       </span>
-      {entry.check ? (
+      {entry.check && host ? (
         <StatusDot state={status?.state ?? "unknown"} label={stateLabel(t, status)} />
       ) : null}
     </div>
@@ -1134,18 +1211,29 @@ function Field({
 }: {
   label: string;
   error?: MessageKey;
-  hint?: string;
+  hint?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useI18n();
+  const id = useId();
+  const field = isValidElement<Record<string, unknown>>(children)
+    ? cloneElement(children, {
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": error || hint ? id : undefined,
+      })
+    : children;
   return (
     <label className={styles.formField}>
       <span className={styles.fieldLabel}>{label}</span>
-      {children}
+      {field}
       {error ? (
-        <span className={styles.fieldError}>{t(error)}</span>
+        <span id={id} className={styles.fieldError}>
+          {t(error)}
+        </span>
       ) : hint ? (
-        <span className={styles.fieldHint}>{hint}</span>
+        <span id={id} className={styles.fieldHint}>
+          {hint}
+        </span>
       ) : null}
     </label>
   );
@@ -1180,40 +1268,71 @@ function EntryPanel({
 }) {
   const section = portal.sections[position.si];
   const last = section.entries.length - 1;
+  const link = linkOf(entry.url);
+  const autoTitle = titleFromUrl(entry.url);
+  const urlRef = useRef<HTMLInputElement>(null);
+
+  // A fresh link starts in the link field.
+  useEffect(() => {
+    if (canWrite && !entry.url) urlRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <fieldset className={styles.panelBody} disabled={!canWrite}>
-      <div className={styles.formField}>
-        <span className={styles.fieldLabel}>{t("home.entry.icon")}</span>
-        <div className={styles.iconRow}>
-          <HomeIconView icon={entry.icon} symbols={symbols} />
-          <span className={styles.iconRowLabel}>{iconLabel(entry.icon, symbols, t)}</span>
+      <div className={styles.entryHead}>
+        <HomeIconView icon={entry.icon} symbols={symbols} size="lg" />
+        <span className={styles.entryHeadText}>
+          <strong>{entry.title.trim() || autoTitle || t("home.entry.newTitle")}</strong>
+          <span className={styles.muted}>{iconLabel(entry.icon, symbols, t)}</span>
           {canWrite ? (
             <button type="button" className={styles.smallButton} onClick={onPickIcon}>
               {t("home.entry.changeIcon")}
             </button>
           ) : null}
-        </div>
-        {problems?.icon ? <span className={styles.fieldError}>{t(problems.icon)}</span> : null}
+        </span>
       </div>
-      <Field label={t("home.entry.title")} error={problems?.title}>
+      {problems?.icon ? <span className={styles.fieldError}>{t(problems.icon)}</span> : null}
+
+      <Field
+        label={t("home.entry.url")}
+        error={problems?.url}
+        hint={
+          link ? (
+            <>
+              {t("home.entry.opens")} <span className={styles.mono}>{link}</span>
+            </>
+          ) : (
+            t("home.entry.urlHint")
+          )
+        }
+      >
         <input
-          className={styles.input}
-          value={entry.title}
-          maxLength={HOME_LIMITS.title}
-          data-invalid={problems?.title ? true : undefined}
-          onChange={(e) => onChange({ title: e.target.value })}
-        />
-      </Field>
-      <Field label={t("home.entry.url")} error={problems?.url}>
-        <input
+          ref={urlRef}
           className={`${styles.input} ${styles.monoInput}`}
           value={entry.url}
           maxLength={HOME_LIMITS.url}
           spellCheck={false}
           autoCapitalize="off"
-          placeholder="https://"
+          autoComplete="off"
+          inputMode="url"
+          placeholder={t("home.entry.urlPlaceholder")}
           data-invalid={problems?.url ? true : undefined}
-          onChange={(e) => onChange({ url: e.target.value.trim() })}
+          onChange={(e) => onChange({ url: e.target.value })}
+        />
+      </Field>
+      <Field
+        label={t("home.entry.title")}
+        error={problems?.title}
+        hint={!entry.title.trim() && autoTitle ? t("home.entry.titleAuto") : undefined}
+      >
+        <input
+          className={styles.input}
+          value={entry.title}
+          maxLength={HOME_LIMITS.title}
+          placeholder={autoTitle || t("home.entry.titlePlaceholder")}
+          data-invalid={problems?.title ? true : undefined}
+          onChange={(e) => onChange({ title: e.target.value })}
         />
       </Field>
       <Field label={t("home.entry.description")} error={problems?.description}>
@@ -1221,15 +1340,26 @@ function EntryPanel({
           className={styles.input}
           value={entry.description}
           maxLength={HOME_LIMITS.description}
+          placeholder={t("home.entry.descriptionPlaceholder")}
           data-invalid={problems?.description ? true : undefined}
           onChange={(e) => onChange({ description: e.target.value })}
         />
       </Field>
       <div className={styles.switchRow}>
         <span>
-          <span className={styles.switchLabel}>{t("home.entry.check")}</span>
+          <span className={styles.switchLabel}>
+            {t("home.entry.check")}
+            <InfoHint label={t("home.entry.check")} text={t("home.entry.checkInfo")} />
+          </span>
           <span className={styles.fieldHint}>
-            {entry.check ? stateLabel(t, status) : t("home.entry.checkHint")}
+            {entry.check ? (
+              <span className={styles.statusLine}>
+                <span className={styles.dot} data-state={status?.state ?? "unknown"} />
+                {stateLabel(t, status)}
+              </span>
+            ) : (
+              t("home.entry.checkHint")
+            )}
           </span>
         </span>
         <Toggle
@@ -1263,21 +1393,23 @@ function EntryPanel({
             >
               {UI.right}
             </button>
-            <select
-              className={styles.select}
-              value={section.id}
-              aria-label={t("home.entry.section")}
-              onChange={(e) => {
-                const target = portal.sections.find((s) => s.id === e.target.value);
-                if (target) onMove(target.id, target.entries.length);
-              }}
-            >
-              {portal.sections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title || t("home.section.untitled")}
-                </option>
-              ))}
-            </select>
+            {portal.sections.length > 1 ? (
+              <select
+                className={styles.select}
+                value={section.id}
+                aria-label={t("home.entry.section")}
+                onChange={(e) => {
+                  const target = portal.sections.find((s) => s.id === e.target.value);
+                  if (target) onMove(target.id, target.entries.length);
+                }}
+              >
+                {portal.sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title || t("home.section.untitled")}
+                  </option>
+                ))}
+              </select>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1301,27 +1433,13 @@ function PortalPanel({
 }: {
   portal: HomePortal;
   problems?: PortalProblems["portal"];
-  userList: string[] | "unavailable" | null;
+  userList: ReturnType<typeof useUserList>;
   canWrite: boolean;
   onChange: (patch: Partial<HomePortal>) => void;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
-  const [typed, setTyped] = useState(portal.users.join(", "));
-
-  const names =
-    Array.isArray(userList)
-      ? Array.from(new Set([...userList, ...portal.users])).sort((a, b) => a.localeCompare(b))
-      : [];
-
-  function toggleUser(name: string) {
-    onChange({
-      users: portal.users.includes(name)
-        ? portal.users.filter((user) => user !== name)
-        : [...portal.users, name],
-    });
-  }
-
+  const address = portalUrl(portal.host);
   return (
     <fieldset className={styles.panelBody} disabled={!canWrite}>
       <Field label={t("home.portal.name")} error={problems?.name}>
@@ -1333,82 +1451,49 @@ function PortalPanel({
           onChange={(e) => onChange({ name: e.target.value })}
         />
       </Field>
-      <Field label={t("home.portal.host")} error={problems?.host} hint={t("home.portal.hostHint")}>
-        <input
-          className={`${styles.input} ${styles.monoInput}`}
-          value={portal.host}
-          spellCheck={false}
-          autoCapitalize="off"
-          data-invalid={problems?.host ? true : undefined}
-          onChange={(e) => onChange({ host: e.target.value.trim().toLowerCase() })}
-        />
-      </Field>
       <div className={styles.formField}>
-        <span className={styles.fieldLabel}>{t("home.portal.access")}</span>
-        <AccessSwitch
+        <span className={styles.fieldLabel}>
+          {t("home.portal.address")}
+          <InfoHint label={t("home.portal.address")} text={t("home.reach.hint")} />
+        </span>
+        <div className={styles.addressBox} data-size="sm">
+          <span className={styles.addressValue}>{portal.host}</span>
+          <span className={styles.addressActions}>
+            <CopyButton value={address} label={t("home.copy")} />
+            <a
+              className={styles.iconButton}
+              href={address}
+              target="_blank"
+              rel="noreferrer noopener"
+              aria-label={t("home.openPortal")}
+              title={t("home.openPortal")}
+            >
+              {UI.external}
+            </a>
+          </span>
+        </div>
+        <span className={styles.fieldHint}>{t("home.portal.addressHint")}</span>
+      </div>
+      <div className={styles.formField}>
+        <span className={styles.fieldLabel} id={`${portal.id}-who`}>
+          {t("home.create.who")}
+        </span>
+        <AccessChoice
+          labelledBy={`${portal.id}-who`}
           value={portal.access}
           disabled={!canWrite}
+          compact
           onChange={(access) => onChange({ access })}
         />
-        <span className={styles.fieldHint}>
-          {portal.access === "public" ? t("home.access.publicHint") : t("home.access.loginHint")}
-        </span>
       </div>
       {portal.access === "login" ? (
-        <div className={styles.formField}>
-          <span className={styles.fieldLabel}>{t("home.portal.users")}</span>
-          {Array.isArray(userList) ? (
-            names.length > 0 ? (
-              <div className={styles.chips}>
-                {names.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className={styles.chip}
-                    data-on={portal.users.includes(name) || undefined}
-                    aria-pressed={portal.users.includes(name)}
-                    onClick={() => toggleUser(name)}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-            ) : null
-          ) : canWrite && userList === "unavailable" ? (
-            <input
-              className={styles.input}
-              value={typed}
-              placeholder={t("home.portal.usersTyped")}
-              onChange={(e) => {
-                setTyped(e.target.value);
-                onChange({
-                  users: Array.from(
-                    new Set(
-                      e.target.value
-                        .split(/[,\s]+/)
-                        .map((name) => name.trim())
-                        .filter(Boolean),
-                    ),
-                  ),
-                });
-              }}
-            />
-          ) : (
-            <span className={styles.muted}>
-              {portal.users.length > 0 ? portal.users.join(", ") : t("home.visible.allUsers")}
-            </span>
-          )}
-          <span className={styles.fieldHint}>{t("home.portal.usersHint")}</span>
-        </div>
+        <UserPicker
+          users={portal.users}
+          list={canWrite ? userList : "unavailable"}
+          disabled={!canWrite}
+          onChange={(users) => onChange({ users })}
+        />
       ) : null}
-      <a
-        className={styles.linkButton}
-        href={portalUrl(portal.host)}
-        target="_blank"
-        rel="noreferrer noopener"
-      >
-        {portalUrl(portal.host)}
-      </a>
       {canWrite ? (
         <button type="button" className={styles.dangerButton} onClick={onDelete}>
           {UI.trash}

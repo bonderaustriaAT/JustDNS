@@ -11,6 +11,7 @@ import {
   type HomePortal,
   type HomeStatusView,
   type HomeSymbol,
+  type UserInfo,
 } from "./api";
 import type { HomeBrand } from "./homeBrands";
 import type { MessageKey } from "./messages";
@@ -187,14 +188,134 @@ export function useHomeStatus(active = true): HomeStatusView["entries"] {
   return entries;
 }
 
+// --- Users for login portals ---
+
+/** Dashboard users, "unavailable" when the list may not be read. */
+export function useUserList(active: boolean): UserInfo[] | "unavailable" | null {
+  const [list, setList] = useState<UserInfo[] | "unavailable" | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    api
+      .users(controller.signal)
+      .then((users) => setList([...users].sort((a, b) => a.username.localeCompare(b.username))))
+      .catch(() => {
+        if (!controller.signal.aborted) setList("unavailable");
+      });
+    return () => controller.abort();
+  }, [active]);
+  return list;
+}
+
 // --- Small helpers ---
 
 export function hostOf(url: string): string {
+  const value = url.trim();
+  if (!value) return "";
+  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`;
   try {
-    return new URL(url).host;
+    return new URL(full).host;
   } catch {
-    return url.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
+    return value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split("/")[0] ?? "";
   }
+}
+
+/** A readable name from a link: "nas.lan:5000" -> "Nas". IPs stay as they are. */
+export function titleFromUrl(url: string): string {
+  const host = hostOf(url).replace(/:\d+$/, "");
+  if (!host) return "";
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return host;
+  const label = host.split(".")[0] ?? "";
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : "";
+}
+
+// Keyword -> built-in symbol id, for links without a brand logo.
+const SYMBOL_HINTS: Array<[RegExp, string]> = [
+  [/nas|storage|files?|datei|cloud|drive|share|smb/, "folder"],
+  [/router|fritz|unifi|gateway|switch|opnsense|pfsense|firewall/, "router"],
+  [/cam|nvr|kamera|frigate|surveillance/, "camera"],
+  [/print|drucker|scan/, "printer"],
+  [/film|movie|serie|plex|emby|kodi|video|stream/, "film"],
+  [/tv|media/, "tv"],
+  [/music|musik|audio|spotify|navidrome|radio/, "music"],
+  [/photo|foto|bild|gallery|immich|image/, "image"],
+  [/mail|post/, "mail"],
+  [/vault|pass|key|auth|sso/, "key"],
+  [/vpn|guard|shield|security/, "shield"],
+  [/cert|ssl|tls|acme/, "cert"],
+  [/home|haus|assistant|smart|iot/, "home"],
+  [/stat|monitor|grafana|chart|metric|uptime/, "chart"],
+  [/book|wiki|doc|recipe|rezept|notes?/, "book"],
+  [/game|spiel|steam/, "game"],
+  [/proxmox|pve|server|host|docker|portainer|vm/, "server"],
+];
+
+export function guessSymbol(title: string, url: string, known: HomeSymbol[]): string | null {
+  const text = `${title} ${hostOf(url)}`.toLowerCase();
+  for (const [pattern, id] of SYMBOL_HINTS) {
+    if (pattern.test(text) && (known.length === 0 || known.some((s) => s.id === id))) return id;
+  }
+  return null;
+}
+
+/** Best default icon: brand logo, else a fitting symbol, else the first letter. */
+export async function smartIcon(
+  title: string,
+  url: string,
+  known: HomeSymbol[],
+  color: HomeColor = "green",
+): Promise<HomeIcon> {
+  const brands = await loadBrands().catch(() => [] as HomeBrand[]);
+  const brand = matchBrand(brands, title, url);
+  if (brand) return { kind: "brand", name: brand.slug, value: brand.path, color };
+  const symbol = guessSymbol(title, url, known);
+  if (symbol) return { kind: "symbol", name: symbol, value: "", color };
+  return defaultIcon(title || hostOf(url), color);
+}
+
+/** Address the server will assign (mirrors auto_host in home.rs). */
+export function predictHost(name: string, portals: HomePortal[]): string {
+  const taken = (host: string) => portals.some((portal) => portal.host === host);
+  if (!taken("home.lan")) return "home.lan";
+  let slug = "";
+  for (const char of name.trim().toLowerCase()) {
+    const mapped =
+      char === "ä" ? "ae" : char === "ö" ? "oe" : char === "ü" ? "ue" : char === "ß" ? "ss" : null;
+    if (mapped) slug += mapped;
+    else if (/^[a-z0-9]$/.test(char)) slug += char;
+    else if (slug && !slug.endsWith("-")) slug += "-";
+  }
+  slug = slug.slice(0, 40).replace(/^-+|-+$/g, "") || "portal";
+  let host = `${slug}.home.lan`;
+  for (let n = 2; taken(host); n += 1) host = `${slug}-${n}.home.lan`;
+  return host;
+}
+
+/** Copy text, also on plain HTTP where navigator.clipboard is missing. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
 }
 
 export function portalUrl(host: string): string {
@@ -247,25 +368,27 @@ export function entryCount(portal: HomePortal): number {
 
 // --- Validation (mirrors the server limits) ---
 
-const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-
-export function normalizeHost(host: string): string {
-  return host.trim().toLowerCase().replace(/\.$/, "");
-}
-
-export function isValidHost(host: string): boolean {
-  if (host.length === 0 || host.length > 253) return false;
-  return host.split(".").every((label) => LABEL.test(label));
-}
-
-export function isValidUrl(url: string): boolean {
-  if (url.length > HOME_LIMITS.url) return false;
-  if (!/^https?:\/\/\S+$/i.test(url)) return false;
-  try {
-    return new URL(url).host !== "";
-  } catch {
-    return false;
+/** Problem with an entry link. A missing scheme is fine: the server adds http://. */
+export function urlProblem(url: string): MessageKey | null {
+  const value = url.trim();
+  if (!value) return "home.err.urlEmpty";
+  if (/\s/.test(value)) return "home.err.urlSpace";
+  if (value.length > HOME_LIMITS.url) return "home.err.urlLong";
+  if (/^https?:\/\//i.test(value)) return null;
+  // Like the server: "host:port" is fine, any other "word:" is a foreign scheme.
+  const colon = value.indexOf(":");
+  if (colon >= 0) {
+    const head = value.slice(0, colon);
+    if (!head.includes("/") && !/^\d/.test(value.slice(colon + 1))) return "home.err.urlScheme";
   }
+  return null;
+}
+
+/** The link as it will open: http:// in front when no scheme was typed. */
+export function linkOf(url: string): string {
+  const value = url.trim();
+  if (!value) return "";
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`;
 }
 
 export function iconProblem(icon: HomeIcon): MessageKey | null {
@@ -292,7 +415,7 @@ export function iconProblem(icon: HomeIcon): MessageKey | null {
   }
 }
 
-export type PortalField = "name" | "host" | "sections" | "entries";
+export type PortalField = "name" | "sections" | "entries";
 export type EntryField = "title" | "url" | "description" | "icon";
 
 export interface PortalProblems {
@@ -302,22 +425,11 @@ export interface PortalProblems {
   count: number;
 }
 
-export function hostProblem(host: string, others: HomePortal[], selfId?: string): MessageKey | null {
-  if (!host) return "home.err.hostEmpty";
-  if (!isValidHost(host)) return "home.err.host";
-  if (others.some((other) => other.id !== selfId && normalizeHost(other.host) === host)) {
-    return "home.err.hostTaken";
-  }
-  return null;
-}
-
-export function validatePortal(portal: HomePortal, others: HomePortal[]): PortalProblems {
+export function validatePortal(portal: HomePortal): PortalProblems {
   const out: PortalProblems = { portal: {}, sections: {}, entries: {}, count: 0 };
   const name = portal.name.trim();
   if (!name) out.portal.name = "home.err.nameEmpty";
   else if (Array.from(name).length > HOME_LIMITS.title) out.portal.name = "home.err.titleLong";
-  const host = hostProblem(normalizeHost(portal.host), others, portal.id);
-  if (host) out.portal.host = host;
   if (portal.sections.length > HOME_LIMITS.sections) out.portal.sections = "home.err.tooManySections";
   if (entryCount(portal) > HOME_LIMITS.entries) out.portal.entries = "home.err.tooManyEntries";
   out.count += Object.keys(out.portal).length;
@@ -329,10 +441,12 @@ export function validatePortal(portal: HomePortal, others: HomePortal[]): Portal
     }
     for (const entry of section.entries) {
       const issues: Partial<Record<EntryField, MessageKey>> = {};
-      const title = entry.title.trim();
-      if (!title) issues.title = "home.err.titleEmpty";
-      else if (Array.from(title).length > HOME_LIMITS.title) issues.title = "home.err.titleLong";
-      if (!isValidUrl(entry.url.trim())) issues.url = "home.err.url";
+      // An empty name is filled from the link on save.
+      if (Array.from(entry.title.trim()).length > HOME_LIMITS.title) {
+        issues.title = "home.err.titleLong";
+      }
+      const url = urlProblem(entry.url);
+      if (url) issues.url = url;
       if (Array.from(entry.description).length > HOME_LIMITS.description) {
         issues.description = "home.err.descLong";
       }
@@ -388,10 +502,4 @@ export function imageToDataUrl(file: File): Promise<string> {
     };
     img.src = objectUrl;
   });
-}
-
-/** Suggestion for the server address: the dashboard host when it is an IPv4 literal. */
-export function suggestedIpv4(): string {
-  const host = window.location.hostname;
-  return /^(\d{1,3})(\.\d{1,3}){3}$/.test(host) ? host : "";
 }

@@ -13885,6 +13885,44 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn empty_host_gets_an_automatic_address_that_survives_renames() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let bare = PORTAL.replace("Home.LAN", "");
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, &bare),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let first: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(first["host"], "home.lan");
+            let second = bare.replace("Familie", "Für Admins");
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, &second),
+            )
+            .await;
+            let second: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(second["host"], "fuer-admins.home.lan");
+
+            let id = first["id"].as_str().unwrap();
+            let renamed = bare.replace("Familie", "Zuhause");
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    &format!("/api/home/portals/{id}"),
+                    &cookie,
+                    &renamed,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().home.portals[0].host, "home.lan");
+        }
+
+        #[tokio::test]
         async fn create_update_delete_and_settings_save_keeps_portals() {
             let (state, cookie) = admin_state();
             let app = router(state.clone());
