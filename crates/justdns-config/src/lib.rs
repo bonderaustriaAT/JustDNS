@@ -599,6 +599,47 @@ pub struct HomePortal {
     /// Usernames allowed in with [`HomeAccess::Login`]; empty allows every user.
     pub users: Vec<String>,
     pub sections: Vec<HomeSection>,
+    /// Entry ids shown in the dock, in order (at most 6).
+    pub dock: Vec<String>,
+    pub style: HomeStyle,
+}
+
+/// Look of a portal page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeStyle {
+    /// `berge`, `see`, `duenen`, `wald`, `ruhig` or `foto`.
+    pub background: String,
+    /// Own background photo as JPEG/PNG/WebP data URL (with `foto`).
+    pub photo: String,
+    /// Glass blur in px.
+    pub blur: u8,
+    /// Glass opacity in percent.
+    pub opacity: u8,
+    /// `auto`, `zeit`, `light` or `dark`.
+    pub theme: String,
+}
+
+impl Default for HomeStyle {
+    fn default() -> Self {
+        Self {
+            background: "berge".to_owned(),
+            photo: String::new(),
+            blur: 28,
+            opacity: 56,
+            theme: "auto".to_owned(),
+        }
+    }
+}
+
+/// Tile size on a portal page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeTileSize {
+    S,
+    #[default]
+    M,
+    L,
 }
 
 /// A titled group of tiles on a portal.
@@ -621,6 +662,7 @@ pub struct HomeEntry {
     pub icon: HomeIcon,
     /// Probe the target's port and show whether it is reachable.
     pub check: bool,
+    pub size: HomeTileSize,
 }
 
 impl Default for HomeEntry {
@@ -632,6 +674,7 @@ impl Default for HomeEntry {
             description: String::new(),
             icon: HomeIcon::default(),
             check: true,
+            size: HomeTileSize::M,
         }
     }
 }

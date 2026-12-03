@@ -256,6 +256,8 @@ export interface HomeEntry {
   description: string;
   icon: HomeIcon;
   check: boolean;
+  /** Tile size on the glass page. */
+  size?: "s" | "m" | "l";
 }
 
 export interface HomeSection {
@@ -274,6 +276,17 @@ export interface HomePortal {
   /** Empty with access "login": every JustDNS user may open it. */
   users: string[];
   sections: HomeSection[];
+  /** Entry ids in the dock, at most 6. */
+  dock?: string[];
+  style?: HomeStyle;
+}
+
+export interface HomeStyle {
+  background: string;
+  photo: string;
+  blur: number;
+  opacity: number;
+  theme: string;
 }
 
 /** `GET /api/home`. */

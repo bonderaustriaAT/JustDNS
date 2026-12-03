@@ -4,6 +4,22 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0-rc6] - 2026-12-03 (Beta)
+
+- Update: Eine neue Version wird erst angeboten, wenn ihr Image in der Registry fertig ist. Bisher erschien sie schon
+  direkt nach dem Tag auf GitHub, und das Update schlug beim Herunterladen fehl. Ist die Registry nicht erreichbar,
+  bleibt es beim bisherigen Verhalten.
+- JustHome: neue Portal-Seite „Glas und Tiefe“. Uhr und Gruß, Gruppen aus Milchglas über einer Landschaft (Berge, See,
+  Dünen, Wald, Ruhig oder eigenes Foto), tagsüber hell, nachts mit Sternen. Suche mit `/`, Enter, Esc.
+- JustHome: Kacheln in drei Größen (klein, mittel, groß) und ein Dock für bis zu 6 Lieblingsdienste.
+- JustHome: einziger Live-Wert ist die Erreichbarkeit, pro Kachel schaltbar: online oder offline mit Antwortzeit.
+  Kacheln ohne Prüfung zeigen kein Statuszeichen.
+- JustHome: neuer Konfigurator direkt auf der Seite („Gestalten“ an der Portal-Karte, nur Admins). Wackelmodus: Kacheln,
+  Gruppen und Dock halten und ziehen, Kachel antippen für Größe, Name, Adresse, Symbol, Farbe, Prüfung und Dock. Galerie
+  mit im Netz gefundenen Diensten, eigener Adresse, Hintergrund, Glas-Unschärfe und Deckkraft, hell oder dunkel (Gerät,
+  Uhrzeit, fest). Rückgängig nach Entfernen, Vorschau, Abbrechen mit Rückfrage.
+- JustHome: Hintergrundfoto wird im Browser verkleinert (max 600 KB pro Portal, 2 MB gesamt).
+
 ## [0.55.0-rc5] - 2026-12-03 (Beta)
 
 - Update: kein Passwort mehr nötig. Die Sicherung vor dem Update verschlüsselt der Server selbst mit dem Schlüssel

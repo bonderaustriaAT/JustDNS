@@ -23,7 +23,7 @@ use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::{AuditEntry, AuditStore};
 use justdns_auth::{Role, SessionStore, UserStore};
 use justdns_config::{
-    ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomePortal, HomeSection, Settings,
+    ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomePortal, HomeSection, HomeStyle, Settings,
 };
 use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
 use justdns_rewrite::Rewriter;
@@ -45,6 +45,14 @@ const MAX_IMAGE_BYTES: usize = 48 * 1024;
 /// All image icons of all portals together (settings stay small).
 const MAX_IMAGE_TOTAL: usize = 1024 * 1024;
 const MAX_ID: usize = 40;
+/// Dock places per portal.
+pub const MAX_DOCK: usize = 6;
+/// Decoded size cap of a background photo.
+const MAX_PHOTO_BYTES: usize = 600 * 1024;
+/// All background photos together (settings travel through HA sync).
+const MAX_PHOTO_TOTAL: usize = 2 * 1024 * 1024;
+const BACKGROUNDS: [&str; 6] = ["berge", "see", "duenen", "wald", "ruhig", "foto"];
+const THEMES: [&str; 4] = ["auto", "zeit", "light", "dark"];
 
 const SESSION_COOKIE: &str = "justhome_session";
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -203,13 +211,6 @@ pub const SYMBOLS: &[(&str, &str, &str)] = &[
         r#"<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>"#,
     ),
 ];
-
-fn symbol(name: &str) -> &'static str {
-    SYMBOLS
-        .iter()
-        .find(|(id, _, _)| *id == name)
-        .map_or(SYMBOLS[0].2, |(_, _, svg)| svg)
-}
 
 /// Whether this build shows beta-only features: release candidates
 /// (`vX.Y.Z-rcN`) and local/dev builds. Stable tags never do.
@@ -525,6 +526,7 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
         .collect();
     let id = claim_id(&portal.id, "portal", &mut taken);
     let mut sections = Vec::with_capacity(portal.sections.len());
+    let mut renamed: HashMap<String, String> = HashMap::new();
     for section in &portal.sections {
         let title = section.title.trim();
         if clip_chars(title) > MAX_TITLE {
@@ -552,13 +554,18 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
                 ));
             }
             let icon = normalize_icon(&entry.icon).map_err(|e| format!("{title}: {e}"))?;
+            let claimed = claim_id(&entry.id, "entry", &mut taken);
+            renamed
+                .entry(entry.id.clone())
+                .or_insert_with(|| claimed.clone());
             entries.push(HomeEntry {
-                id: claim_id(&entry.id, "entry", &mut taken),
+                id: claimed,
                 title: title.to_owned(),
                 url: url.to_owned(),
                 description: description.to_owned(),
                 icon,
                 check: entry.check,
+                size: entry.size,
             });
         }
         sections.push(HomeSection {
@@ -567,6 +574,13 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
             entries,
         });
     }
+    let mut dock: Vec<String> = Vec::new();
+    for id in portal.dock.iter().filter_map(|id| renamed.get(id)) {
+        if !dock.contains(id) && dock.len() < MAX_DOCK {
+            dock.push(id.clone());
+        }
+    }
+    let style = normalize_style(&portal.style)?;
     Ok(HomePortal {
         id,
         name: name.to_owned(),
@@ -574,6 +588,46 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
         access: portal.access,
         users,
         sections,
+        dock,
+        style,
+    })
+}
+
+fn normalize_style(style: &HomeStyle) -> Result<HomeStyle, String> {
+    let mut background = if BACKGROUNDS.contains(&style.background.as_str()) {
+        style.background.clone()
+    } else {
+        HomeStyle::default().background
+    };
+    let photo = style.photo.trim();
+    let photo = if photo.is_empty() {
+        String::new()
+    } else {
+        match image_size(photo) {
+            Some(size) if size <= MAX_PHOTO_BYTES => photo.to_owned(),
+            Some(_) => {
+                return Err(format!(
+                    "the background photo is larger than {} KB",
+                    MAX_PHOTO_BYTES / 1024
+                ));
+            }
+            None => return Err("the background photo must be PNG, JPEG or WebP".to_owned()),
+        }
+    };
+    if background == "foto" && photo.is_empty() {
+        background = HomeStyle::default().background;
+    }
+    let theme = if THEMES.contains(&style.theme.as_str()) {
+        style.theme.clone()
+    } else {
+        HomeStyle::default().theme
+    };
+    Ok(HomeStyle {
+        background,
+        photo,
+        blur: style.blur.min(48),
+        opacity: style.opacity.clamp(20, 90),
+        theme,
     })
 }
 
@@ -616,7 +670,6 @@ pub struct EntryStatus {
 #[derive(Default)]
 struct Table {
     active: bool,
-    timezone: String,
     by_host: HashMap<String, Arc<HomePortal>>,
 }
 
@@ -735,11 +788,8 @@ impl HomeService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|id, _| live.contains(id.as_str()));
-        *self.table.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(Table {
-            active,
-            timezone: settings.timezone.clone(),
-            by_host,
-        });
+        *self.table.write().unwrap_or_else(PoisonError::into_inner) =
+            Arc::new(Table { active, by_host });
         if active {
             self.wake.notify_one();
         }
@@ -950,37 +1000,6 @@ async fn probe(host: &str, own: &[IpAddr], port: u16) -> Option<u64> {
 
 struct Labels {
     lang: &'static str,
-    morning: &'static str,
-    day: &'static str,
-    evening: &'static str,
-    night: &'static str,
-    subtitle: &'static str,
-    /// `{up} von {all}`, bold part of the state sentence.
-    count: &'static str,
-    /// Rest of the sentence after the count.
-    count_tail: &'static str,
-    all_ok: &'static str,
-    /// `{name}` is the only service that is down.
-    one_down: &'static str,
-    /// `{n}` services are down.
-    many_down: &'static str,
-    search: &'static str,
-    search_label: &'static str,
-    tip: &'static str,
-    key_up: &'static str,
-    key_down: &'static str,
-    key_off: &'static str,
-    off_short: &'static str,
-    service: &'static str,
-    services: &'static str,
-    public: &'static str,
-    login_only: &'static str,
-    logout: &'static str,
-    made: &'static str,
-    checked: &'static str,
-    /// `{t}` is the time the service went down.
-    down_since: &'static str,
-    no_match: &'static str,
     login_title: &'static str,
     login_lead: &'static str,
     username: &'static str,
@@ -995,41 +1014,11 @@ struct Labels {
     no_access: &'static str,
     enroll_first: &'static str,
     busy: &'static str,
-    empty: &'static str,
     not_found: &'static str,
-    up: &'static str,
-    down: &'static str,
-    unchecked: &'static str,
 }
 
 const DE: Labels = Labels {
     lang: "de",
-    morning: "Guten Morgen",
-    day: "Guten Tag",
-    evening: "Guten Abend",
-    night: "Gute Nacht",
-    subtitle: "Alle Dienste im Heimnetz an einem Ort.",
-    count: "{up} von {all}",
-    count_tail: " geprüften Diensten sind da",
-    all_ok: ", alles läuft.",
-    one_down: ", nur {name} meldet sich nicht.",
-    many_down: ", {n} melden sich gerade nicht.",
-    search: "Wohin willst du?",
-    search_label: "Dienst suchen",
-    tip: "Tippen, mit <kbd>↑</kbd> <kbd>↓</kbd> wählen, <kbd>Enter</kbd> öffnet.",
-    key_up: "Da, Antwort in Millisekunden",
-    key_down: "Meldet sich gerade nicht",
-    key_off: "Wird nicht geprüft",
-    off_short: "aus",
-    service: "Dienst",
-    services: "Dienste",
-    public: "Öffentlich im Heimnetz",
-    login_only: "Nur mit Anmeldung",
-    logout: "Abmelden",
-    made: "JustHome von JustDNS",
-    checked: "zuletzt geprüft",
-    down_since: "Antwortet seit {t} nicht",
-    no_match: "Kein Dienst passt zu deiner Suche. Esc leert das Feld.",
     login_title: "Anmelden",
     login_lead: "Melde dich mit deinem JustDNS-Konto an, um das Portal zu öffnen.",
     username: "Benutzername",
@@ -1044,41 +1033,11 @@ const DE: Labels = Labels {
     no_access: "Dieses Konto hat keinen Zugriff auf dieses Portal.",
     enroll_first: "Richte zuerst im JustDNS-Dashboard die Zwei-Faktor-Anmeldung ein.",
     busy: "Gerade ausgelastet, bitte gleich nochmal versuchen.",
-    empty: "Hier ist noch nichts. Dienste kommen im JustDNS-Dashboard unter JustHome dazu.",
     not_found: "Diese Seite gibt es nicht.",
-    up: "erreichbar",
-    down: "nicht erreichbar",
-    unchecked: "wird nicht geprüft",
 };
 
 const EN: Labels = Labels {
     lang: "en",
-    morning: "Good morning",
-    day: "Hello",
-    evening: "Good evening",
-    night: "Good night",
-    subtitle: "Every service in your network in one place.",
-    count: "{up} of {all}",
-    count_tail: " checked services are up",
-    all_ok: ", all good.",
-    one_down: ", only {name} is not answering.",
-    many_down: ", {n} are not answering right now.",
-    search: "Where to?",
-    search_label: "Search services",
-    tip: "Type, pick with <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Enter</kbd> opens.",
-    key_up: "Up, answer in milliseconds",
-    key_down: "Not answering right now",
-    key_off: "Not checked",
-    off_short: "off",
-    service: "service",
-    services: "services",
-    public: "Open to the home network",
-    login_only: "Sign-in only",
-    logout: "Sign out",
-    made: "JustHome by JustDNS",
-    checked: "last checked",
-    down_since: "Not answering since {t}",
-    no_match: "No service matches your search. Esc clears the field.",
     login_title: "Sign in",
     login_lead: "Sign in with your JustDNS account to open the portal.",
     username: "Username",
@@ -1093,11 +1052,7 @@ const EN: Labels = Labels {
     no_access: "This account has no access to this portal.",
     enroll_first: "Set up two-factor sign-in in the JustDNS dashboard first.",
     busy: "Busy right now, please try again shortly.",
-    empty: "Nothing here yet. Services are added in the JustDNS dashboard under JustHome.",
     not_found: "This page does not exist.",
-    up: "reachable",
-    down: "not reachable",
-    unchecked: "not checked",
 };
 
 fn labels(accept_language: Option<&str>) -> &'static Labels {
@@ -1204,12 +1159,15 @@ fn font(name: &str) -> Option<PortalResponse> {
     })
 }
 
-const CSS: &str = r#"
+const FONT_FACES: &str = r#"
 @font-face{font-family:"Bricolage Grotesque";font-weight:400 800;font-display:swap;src:url(/_justhome/fonts/bricolage-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Bricolage Grotesque";font-weight:400 800;font-display:swap;src:url(/_justhome/fonts/bricolage-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Hanken Grotesk";font-weight:400 700;font-display:swap;src:url(/_justhome/fonts/hanken-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Hanken Grotesk";font-weight:400 700;font-display:swap;src:url(/_justhome/fonts/hanken-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(/_justhome/fonts/plex-mono-latin.woff2) format("woff2")}
+"#;
+
+const CSS: &str = r#"
 :root{--bg:#091a19;--panel:#0c2321;--plate:#10302d;--plate-hi:#143a37;--text:#e7ece9;--muted:#9fb2ad;--faint:#7d938e;--line:color-mix(in srgb,#e7ece9 11%,transparent);--line-strong:color-mix(in srgb,#e7ece9 22%,transparent);--signal:#37a97e;--signal-hi:#4cc193;--danger:#e0695f;--focus:color-mix(in srgb,#4cc193 70%,transparent);--display:"Bricolage Grotesque","Hanken Grotesk",system-ui,sans-serif;--body:"Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;color-scheme:dark light}
 @media (prefers-color-scheme:light){:root{--bg:#eef2f0;--panel:#e2e9e6;--plate:#fff;--plate-hi:#f2f7f5;--text:#0f2b2a;--muted:#4f6260;--faint:#5f716f;--line:color-mix(in srgb,#0f2b2a 11%,transparent);--line-strong:color-mix(in srgb,#0f2b2a 22%,transparent);--signal:#1c8c66;--signal-hi:#156b4e;--danger:#b23f37;--focus:color-mix(in srgb,#1c8c66 60%,transparent)}}
 *{box-sizing:border-box;margin:0}
@@ -1309,306 +1267,120 @@ h1{font-family:var(--display);font-weight:800;font-size:clamp(44px,2rem + 2.6vw,
 "#;
 
 const ICON_LOCK: &str = "<path d=\"M5 12.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5\"/>";
-const ICON_HOME: &str = "<path d=\"M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5M10 20v-5h4v5\"/>";
-const ICON_SEARCH: &str = "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"M16 16l4 4\"/>";
 
 fn html_page(lang: &str, title: &str, nonce: &str, body: &str, script: &str) -> String {
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <meta name=\"robots\" content=\"noindex\"><meta name=\"color-scheme\" content=\"dark light\"><title>{title}</title>\
-<style nonce=\"{nonce}\">{CSS}</style></head><body>{body}\
+<style nonce=\"{nonce}\">{FONT_FACES}{CSS}</style></head><body>{body}\
 <script nonce=\"{nonce}\">{script}</script></body></html>"
     )
 }
 
-fn icon_html(icon: &HomeIcon) -> String {
-    let color = if COLORS.contains(&icon.color.as_str()) {
-        icon.color.as_str()
-    } else {
-        "slate"
-    };
-    let inner = match icon.kind.as_str() {
-        "brand" if valid_brand_path(&icon.value) => format!(
-            "<svg class=\"br\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"/></svg>",
-            escape(&icon.value)
-        ),
-        "emoji" => format!("<span class=\"em\">{}</span>", escape(&icon.value)),
-        "letter" => format!("<span class=\"le\">{}</span>", escape(&icon.value)),
-        "image" if image_size(&icon.value).is_some() => {
-            format!("<img src=\"{}\" alt=\"\">", escape(&icon.value))
-        }
-        _ => format!(
-            "<svg class=\"st\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">{}</svg>",
-            symbol(&icon.name)
-        ),
-    };
-    format!("<div class=\"ic c-{color}\" aria-hidden=\"true\">{inner}</div>")
+const GLASS_CSS: &str = include_str!("../assets/home-glass/glass.css");
+pub(crate) const GLASS_JS: &str = include_str!("../assets/home-glass/glass.js");
+
+/// Where the glass page gets its script: inline with a nonce (portal) or as a
+/// same-origin file (admin designer, whose CSP has no nonce).
+enum GlassScript<'a> {
+    Inline(&'a str),
+    External(&'a str),
 }
 
-fn greeting(timezone: &str, labels: &Labels) -> &'static str {
-    use chrono::Timelike;
-    let hour = timezone
-        .parse::<chrono_tz::Tz>()
-        .map(|tz| chrono::Utc::now().with_timezone(&tz).hour())
-        .unwrap_or_else(|_| chrono::Utc::now().hour());
-    match hour {
-        5..=10 => labels.morning,
-        11..=17 => labels.day,
-        18..=22 => labels.evening,
-        _ => labels.night,
+fn script_json(value: &serde_json::Value) -> String {
+    serde_json::to_string(value)
+        .unwrap_or_else(|_| "{}".to_owned())
+        .replace('<', r"\u003c")
+}
+
+fn symbol_map() -> serde_json::Map<String, serde_json::Value> {
+    SYMBOLS
+        .iter()
+        .map(|(id, _, svg)| ((*id).to_owned(), serde_json::Value::from(*svg)))
+        .collect()
+}
+
+/// Plain links for browsers without JavaScript.
+fn noscript_links(portal: &HomePortal) -> String {
+    let mut out = String::from("<ul class=\"nos\">");
+    for entry in portal.sections.iter().flat_map(|s| &s.entries) {
+        out.push_str(&format!(
+            "<li><a href=\"{}\" rel=\"noopener noreferrer\">{}</a></li>",
+            escape(&entry.url),
+            escape(&entry.title)
+        ));
     }
+    out.push_str("</ul>");
+    out
 }
 
-/// `host[:port]/path` of a URL for the plate, without the scheme.
-fn short_url(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.trim_end_matches('/')
-}
-
-/// The state sentence after the greeting (HTML, escaped).
-fn state_sentence(up: usize, down: &[&str], labels: &Labels) -> String {
-    let all = up + down.len();
-    if all == 0 {
-        return labels.subtitle.to_owned();
-    }
-    let count = labels
-        .count
-        .replace("{up}", &up.to_string())
-        .replace("{all}", &all.to_string());
-    let tail = match down {
-        [] => labels.all_ok.to_owned(),
-        [name] => format!(
-            "<span class=\"bad\">{}</span>",
-            labels.one_down.replace("{name}", &escape(name))
+fn glass_page(
+    lang: &str,
+    portal: &HomePortal,
+    fonts: &str,
+    script: GlassScript<'_>,
+    data: &serde_json::Value,
+) -> String {
+    let faces = FONT_FACES.replace("/_justhome/fonts/", fonts);
+    let (nonce_attr, script_tag) = match script {
+        GlassScript::Inline(nonce) => (
+            format!(" nonce=\"{nonce}\""),
+            format!("<script nonce=\"{nonce}\">{GLASS_JS}</script>"),
         ),
-        many => format!(
-            "<span class=\"bad\">{}</span>",
-            labels.many_down.replace("{n}", &many.len().to_string())
-        ),
+        GlassScript::External(src) => (String::new(), format!("<script src=\"{src}\"></script>")),
     };
-    format!("<b>{count}</b>{}{tail}", labels.count_tail)
+    format!(
+        "<!doctype html><html lang=\"{lang}\" data-theme=\"light\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
+<meta name=\"robots\" content=\"noindex\"><meta name=\"color-scheme\" content=\"light dark\">\
+<title>{title}</title><style{nonce_attr}>{faces}{GLASS_CSS}</style></head>\
+<body><div id=\"bg\" aria-hidden=\"true\"></div><div id=\"app\"></div><noscript>{links}</noscript>\
+<script type=\"application/json\" id=\"jh-data\">{json}</script>{script_tag}</body></html>",
+        title = escape(&portal.name),
+        links = noscript_links(portal),
+        json = script_json(data),
+    )
 }
 
-const PORTAL_SCRIPT: &str = r#"
-(function(){
-var root=document.getElementById('board'),L=root.dataset,q=document.getElementById('q'),none=document.getElementById('none'),sel=-1;
-function vis(){return Array.prototype.slice.call(document.querySelectorAll('.plate:not(.hide)'));}
-function mark(i){var v=vis();v.forEach(function(p){p.classList.remove('sel');});sel=Math.max(-1,Math.min(i,v.length-1));if(sel>-1){v[sel].classList.add('sel');v[sel].scrollIntoView({block:'nearest'});}}
-function filter(){var t=q.value.trim().toLowerCase();
- document.querySelectorAll('.plate').forEach(function(p){p.classList.toggle('hide',!!t&&p.dataset.k.indexOf(t)<0);});
- document.querySelectorAll('[data-sec]').forEach(function(s){s.hidden=!s.querySelector('.plate:not(.hide)');});
- var n=vis().length;if(none)none.classList.toggle('show',n===0);mark(t&&n?0:-1);}
-if(q){q.addEventListener('input',filter);
- q.addEventListener('keydown',function(e){
-  if(e.key==='ArrowDown'){e.preventDefault();mark(sel+1);}
-  else if(e.key==='ArrowUp'){e.preventDefault();mark(sel-1);}
-  else if(e.key==='Enter'){var v=vis();if(sel>-1&&v[sel]){e.preventDefault();window.open(v[sel].href,'_blank','noopener');}}
-  else if(e.key==='Escape'){q.value='';filter();}});
- document.addEventListener('keydown',function(e){if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}});}
-function hm(ms){var d=new Date(ms);return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);}
-function esc(s){return s.replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
-function poll(){fetch('status.json',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(d){if(!d)return;
- var up=0,down=[],last=0;
- document.querySelectorAll('.plate[data-id]').forEach(function(p){var s=d[p.dataset.id];if(!s)return;
-  var bell=p.querySelector('.bell'),desc=p.querySelector('.name span');
-  p.classList.remove('up','down','unknown');p.classList.add(s.state);
-  if(s.checkedAt&&s.checkedAt>last)last=s.checkedAt;
-  if(s.state==='up'){up++;bell.innerHTML='<b>'+(s.latencyMs!=null?s.latencyMs:'')+'</b><small>ms</small><span class="sr">'+L.up+'</span>';if(desc)desc.textContent=p.dataset.d;}
-  else if(s.state==='down'){down.push(p.querySelector('.name b').textContent);bell.innerHTML='<b>'+L.off+'</b><span class="sr">'+L.down+'</span>';
-   if(s.since){if(!desc){desc=document.createElement('span');p.querySelector('.name').appendChild(desc);}desc.textContent=L.since.replace('{t}',hm(s.since));}}
- });
- var hello=document.getElementById('state');
- if(hello&&up+down.length>0){var all=up+down.length,tail;
-  if(down.length===0)tail=L.ok;else if(down.length===1)tail='<span class="bad">'+L.one.replace('{name}',esc(down[0]))+'</span>';else tail='<span class="bad">'+L.many.replace('{n}',down.length)+'</span>';
-  hello.innerHTML='<b>'+L.count.replace('{up}',up).replace('{all}',all)+'</b>'+L.tail+tail;}
- var made=document.getElementById('checked');if(made&&last)made.textContent=' · '+L.checked+' '+hm(last);
-}).catch(function(){});}
-poll();setInterval(poll,60000);
-})();
-"#;
+/// Reachability of the checked entries of one portal.
+fn portal_statuses(
+    portal: &HomePortal,
+    all: &HashMap<String, EntryStatus>,
+) -> HashMap<String, EntryStatus> {
+    portal
+        .sections
+        .iter()
+        .flat_map(|s| s.entries.iter())
+        .filter(|e| e.check)
+        .filter_map(|e| all.get(&e.id).map(|s| (e.id.clone(), *s)))
+        .collect()
+}
 
 fn render_portal(
     portal: &HomePortal,
     user: Option<&str>,
-    timezone: &str,
     statuses: &HashMap<String, EntryStatus>,
     labels: &Labels,
     nonce: &str,
 ) -> String {
-    let mut body = String::with_capacity(8192);
-    let entries: Vec<&HomeEntry> = portal.sections.iter().flat_map(|s| &s.entries).collect();
-    let state_of = |entry: &HomeEntry| {
-        if entry.check {
-            statuses
-                .get(&entry.id)
-                .map_or(CheckState::Unknown, |s| s.state)
-        } else {
-            CheckState::Unknown
-        }
-    };
-    let up = entries
-        .iter()
-        .filter(|e| state_of(e) == CheckState::Up)
-        .count();
-    let down: Vec<&str> = entries
-        .iter()
-        .filter(|e| state_of(e) == CheckState::Down)
-        .map(|e| e.title.as_str())
-        .collect();
-    let greet = greeting(timezone, labels);
-    let hello = match user {
-        Some(user) => format!("{greet}, {}.", escape(user)),
-        None => format!("{greet}."),
-    };
-    let host_icon = if user.is_some() { ICON_LOCK } else { ICON_HOME };
-
-    body.push_str("<div class=\"page\"><aside class=\"sign\">");
-    body.push_str(&format!(
-        "<div class=\"host\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{host_icon}</svg>{}</div>",
-        escape(&portal.host)
-    ));
-    body.push_str(&format!("<h1>{}</h1>", escape(&portal.name)));
-    body.push_str(&format!(
-        "<p class=\"hello\">{hello} <span id=\"state\">{}</span></p>",
-        state_sentence(up, &down, labels)
-    ));
-    if !entries.is_empty() {
-        body.push_str(&format!(
-            "<div class=\"find\"><label class=\"search\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{ICON_SEARCH}</svg><input id=\"q\" type=\"search\" placeholder=\"{}\" autocomplete=\"off\" aria-label=\"{}\" aria-controls=\"board\"></label><p class=\"tip\">{}</p></div>",
-            labels.search, labels.search_label, labels.tip
-        ));
-        if entries.iter().any(|e| e.check) {
-            body.push_str(&format!(
-                "<dl class=\"key\"><div><dt><span class=\"bell s\"><b>8</b></span></dt><dd>{}</dd></div><div><dt><span class=\"bell s down\"><b>{}</b></span></dt><dd>{}</dd></div><div><dt><span class=\"bell s unknown\"><b>?</b></span></dt><dd>{}</dd></div></dl>",
-                labels.key_up, labels.off_short, labels.key_down, labels.key_off
-            ));
-        }
-    }
-    match user {
-        Some(user) => {
-            let initial = user
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().to_string())
-                .unwrap_or_default();
-            body.push_str(&format!(
-                "<div class=\"who\"><div class=\"av\" aria-hidden=\"true\">{}</div><div class=\"me\"><b>{}</b><span>{}</span></div><form method=\"post\" action=\"logout\"><button class=\"out\" type=\"submit\">{}</button></form></div>",
-                escape(&initial),
-                escape(user),
-                labels.login_only,
-                labels.logout
-            ));
-        }
-        None => body.push_str(&format!(
-            "<div class=\"who\"><div class=\"me\"><span>{}</span></div></div>",
-            labels.public
-        )),
-    }
-    body.push_str(&format!(
-        "<p class=\"made\">{}<span id=\"checked\"></span></p></aside>",
-        labels.made
-    ));
-
-    body.push_str(&format!(
-        "<main class=\"board\" id=\"board\" data-up=\"{}\" data-down=\"{}\" data-off=\"{}\" data-since=\"{}\" data-count=\"{}\" data-tail=\"{}\" data-ok=\"{}\" data-one=\"{}\" data-many=\"{}\" data-checked=\"{}\">",
-        escape(labels.up),
-        escape(labels.down),
-        escape(labels.off_short),
-        escape(labels.down_since),
-        escape(labels.count),
-        escape(labels.count_tail),
-        escape(labels.all_ok),
-        escape(labels.one_down),
-        escape(labels.many_down),
-        escape(labels.checked),
-    ));
-    if entries.is_empty() {
-        body.push_str(&format!("<p class=\"empty\">{}</p>", labels.empty));
-    }
-    for section in &portal.sections {
-        if section.entries.is_empty() {
-            continue;
-        }
-        if section.title.is_empty() {
-            body.push_str("<section class=\"floor bare\" data-sec=\"1\">");
-        } else {
-            let count = section.entries.len();
-            let noun = if count == 1 {
-                labels.service
-            } else {
-                labels.services
-            };
-            body.push_str(&format!(
-                "<section class=\"floor\" data-sec=\"1\"><h2>{}<small>{count} {noun}</small></h2>",
-                escape(&section.title)
-            ));
-        }
-        body.push_str("<div class=\"plates\">");
-        for entry in &section.entries {
-            let key = format!("{} {} {}", entry.title, entry.description, entry.url).to_lowercase();
-            let (class, bell) = match state_of(entry) {
-                CheckState::Up => {
-                    let ms = statuses
-                        .get(&entry.id)
-                        .and_then(|s| s.latency_ms)
-                        .map(|ms| ms.to_string())
-                        .unwrap_or_default();
-                    (
-                        "up",
-                        format!(
-                            "<b>{ms}</b><small>ms</small><span class=\"sr\">{}</span>",
-                            labels.up
-                        ),
-                    )
-                }
-                CheckState::Down => (
-                    "down",
-                    format!(
-                        "<b>{}</b><span class=\"sr\">{}</span>",
-                        labels.off_short, labels.down
-                    ),
-                ),
-                CheckState::Unknown => (
-                    "unknown",
-                    format!("<b>?</b><span class=\"sr\">{}</span>", labels.unchecked),
-                ),
-            };
-            let id_attr = if entry.check {
-                format!(" data-id=\"{}\"", escape(&entry.id))
-            } else {
-                String::new()
-            };
-            let description = if entry.description.is_empty() {
-                String::new()
-            } else {
-                format!("<span>{}</span>", escape(&entry.description))
-            };
-            body.push_str(&format!(
-                "<a class=\"plate {class}\" href=\"{url}\" target=\"_blank\" rel=\"noopener noreferrer\" data-k=\"{key}\" data-d=\"{desc}\"{id_attr}>{icon}<div class=\"name\"><b>{title}</b>{description}</div><code class=\"url\">{short}</code><span class=\"bell\">{bell}</span></a>",
-                url = escape(&entry.url),
-                key = escape(&key),
-                desc = escape(&entry.description),
-                icon = icon_html(&entry.icon),
-                title = escape(&entry.title),
-                short = escape(short_url(&entry.url)),
-            ));
-        }
-        body.push_str("</div></section>");
-    }
-    if !entries.is_empty() {
-        body.push_str(&format!(
-            "<p class=\"none\" id=\"none\">{}</p>",
-            labels.no_match
-        ));
-    }
-    body.push_str("</main></div>");
-    html_page(
+    let mut public = portal.clone();
+    public.users.clear();
+    let data = serde_json::json!({
+        "mode": "view",
+        "lang": labels.lang,
+        "user": user,
+        "portal": public,
+        "statuses": portal_statuses(portal, statuses),
+        "symbols": symbol_map(),
+        "statusUrl": "status.json",
+    });
+    glass_page(
         labels.lang,
-        &escape(&portal.name),
-        nonce,
-        &body,
-        PORTAL_SCRIPT,
+        portal,
+        "/_justhome/fonts/",
+        GlassScript::Inline(nonce),
+        &data,
     )
 }
 
@@ -1739,14 +1511,8 @@ impl HomeService {
                 if protected && user.is_none() {
                     return redirect("/login", None);
                 }
-                let page = render_portal(
-                    &portal,
-                    user.as_deref(),
-                    &table.timezone,
-                    &self.statuses(),
-                    labels,
-                    &nonce,
-                );
+                let page =
+                    render_portal(&portal, user.as_deref(), &self.statuses(), labels, &nonce);
                 html(200, &nonce, page)
             }
             ("GET" | "HEAD", path) if path.starts_with("/_justhome/fonts/") => {
@@ -1757,14 +1523,7 @@ impl HomeService {
                 if protected && user.is_none() {
                     return plain(401, "unauthorized");
                 }
-                let all = self.statuses();
-                let mine: HashMap<&str, &EntryStatus> = portal
-                    .sections
-                    .iter()
-                    .flat_map(|s| s.entries.iter())
-                    .filter(|e| e.check)
-                    .filter_map(|e| all.get(&e.id).map(|s| (e.id.as_str(), s)))
-                    .collect();
+                let mine = portal_statuses(&portal, &self.statuses());
                 PortalResponse {
                     status: 200,
                     content_type: "application/json",
@@ -2094,6 +1853,16 @@ fn save_portal(
             ));
             return;
         }
+        if next.iter().map(|p| p.style.photo.len()).sum::<usize>() > MAX_PHOTO_TOTAL {
+            outcome = Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "background photos use more than {} KB in total",
+                    MAX_PHOTO_TOTAL / 1024
+                ),
+            ));
+            return;
+        }
         match index {
             Some(index) => portals[index] = portal.clone(),
             None => portals.push(portal.clone()),
@@ -2224,6 +1993,10 @@ pub(crate) struct Suggestion {
 
 /// `GET /api/home/suggestions`: enabled rewrites not yet on any portal.
 pub(crate) async fn get_suggestions(State(state): State<AppState>) -> Json<Vec<Suggestion>> {
+    Json(suggestions(&state))
+}
+
+fn suggestions(state: &AppState) -> Vec<Suggestion> {
     let settings = state.config.get();
     let mut used: HashSet<String> = settings
         .home
@@ -2242,7 +2015,7 @@ pub(crate) async fn get_suggestions(State(state): State<AppState>) -> Json<Vec<S
             used.insert(host);
         }
     }
-    let suggestions = state
+    state
         .rewrites
         .view()
         .rewrites
@@ -2254,8 +2027,82 @@ pub(crate) async fn get_suggestions(State(state): State<AppState>) -> Json<Vec<S
             url: format!("http://{name}"),
             name,
         })
-        .collect();
-    Json(suggestions)
+        .collect()
+}
+
+/// `GET /api/home/portals/{id}/designer`: the glass page in edit mode (admin).
+pub(crate) async fn designer(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if !state.home.available() {
+        return not_available();
+    }
+    let settings = state.config.get();
+    let Some(portal) = settings.home.portals.iter().find(|p| p.id == id) else {
+        return error(StatusCode::NOT_FOUND, "unknown portal");
+    };
+    let labels = labels(
+        headers
+            .get(axum::http::header::ACCEPT_LANGUAGE)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let data = serde_json::json!({
+        "mode": "edit",
+        "lang": labels.lang,
+        "user": identity.username,
+        "portal": portal,
+        "statuses": state.home.statuses(),
+        "symbols": symbol_map(),
+        "suggestions": suggestions(&state),
+        "statusUrl": "/api/home/status",
+        "saveUrl": format!("/api/home/portals/{}", portal.id),
+        "backUrl": "/justhome",
+    });
+    let page = glass_page(
+        labels.lang,
+        portal,
+        "/api/home/fonts/",
+        GlassScript::External("/api/home/glass.js"),
+        &data,
+    );
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        page,
+    )
+        .into_response()
+}
+
+/// `GET /api/home/glass.js`
+pub(crate) async fn glass_script() -> Response {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/javascript; charset=utf-8",
+        )],
+        GLASS_JS,
+    )
+        .into_response()
+}
+
+/// `GET /api/home/fonts/{name}`
+pub(crate) async fn get_font(Path(name): Path<String>) -> Response {
+    match font(&name) {
+        Some(found) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "font/woff2"),
+                (
+                    axum::http::header::CACHE_CONTROL,
+                    "public, max-age=31536000, immutable",
+                ),
+            ],
+            found.body,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 #[cfg(test)]
@@ -2354,13 +2201,32 @@ mod tests {
     }
 
     #[test]
-    fn state_sentence_names_the_one_service_that_is_down() {
-        assert_eq!(state_sentence(0, &[], &DE), DE.subtitle);
-        assert!(state_sentence(3, &[], &DE).contains("alles läuft"));
-        let one = state_sentence(2, &["<Drucker>"], &DE);
-        assert!(one.contains("2 von 3") && one.contains("&lt;Drucker&gt;"));
-        assert!(state_sentence(1, &["a", "b"], &DE).contains("2 melden"));
-        assert_eq!(short_url("http://nas.lan:5000/"), "nas.lan:5000");
+    fn style_and_dock_are_cleaned() {
+        let mut p = portal("home");
+        let first = p.sections[0].entries[0].id.clone();
+        p.dock = vec![first.clone(), "gone".into(), first.clone()];
+        p.style = HomeStyle {
+            background: "mars".into(),
+            photo: String::new(),
+            blur: 200,
+            opacity: 5,
+            theme: "neon".into(),
+        };
+        let out = normalize_portal(&p, &[]).unwrap();
+        assert_eq!(out.dock, vec![out.sections[0].entries[0].id.clone()]);
+        assert_eq!(out.style.background, "berge");
+        assert_eq!(out.style.blur, 48);
+        assert_eq!(out.style.opacity, 20);
+        assert_eq!(out.style.theme, "auto");
+
+        p.dock.clear();
+        p.style = HomeStyle {
+            background: "foto".into(),
+            ..HomeStyle::default()
+        };
+        assert_eq!(normalize_portal(&p, &[]).unwrap().style.background, "berge");
+        p.style.photo = "data:text/html;base64,PGI+".into();
+        assert!(normalize_portal(&p, &[]).is_err());
     }
 
     #[test]
@@ -2435,10 +2301,15 @@ mod tests {
         let mut p = normalize_portal(&portal("home"), &[]).unwrap();
         p.name = "<b>x</b>".to_owned();
         p.sections[0].entries[0].title = "\"><script>".to_owned();
-        let page = render_portal(&p, None, "UTC", &HashMap::new(), &DE, "n");
+        p.sections[0].entries[0].description = "</script><script>alert(1)</script>".to_owned();
+        p.users = vec!["anna".to_owned()];
+        let page = render_portal(&p, None, &HashMap::new(), &DE, "n");
         assert!(!page.contains("<b>x</b>"));
         assert!(!page.contains("\"><script>"));
+        assert!(!page.contains("</script><script>alert"));
         assert!(page.contains("&lt;b&gt;x&lt;/b&gt;"));
+        assert!(!page.contains("anna"));
+        assert!(page.contains("<script nonce=\"n\">"));
     }
 
     #[test]

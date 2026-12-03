@@ -30,6 +30,10 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Hard cap on a fetched body, so a hostile or broken endpoint cannot exhaust
 /// memory. Tags JSON and a changelog are both well under this.
 const MAX_FETCH_BYTES: u64 = 2 * 1024 * 1024;
+/// Registry the release images are pulled from (manifest list per tag).
+const REGISTRY: &str = "ghcr.io";
+/// Newest release tags checked for a published image per refresh.
+const MAX_IMAGE_PROBES: usize = 5;
 /// A heartbeat newer than this means the updater sidecar is alive and watching.
 const UPDATER_FRESH: Duration = Duration::from_secs(120);
 
@@ -242,6 +246,8 @@ struct UpdaterHeartbeat {
 /// Cheap to share behind an `Arc`; the cached result sits behind an `RwLock`.
 pub struct UpdateChecker {
     repo: String,
+    /// Image path in the registry, e.g. `owner/justdns`.
+    image: String,
     current_raw: String,
     data_dir: PathBuf,
     cache: RwLock<Cached>,
@@ -260,8 +266,14 @@ impl UpdateChecker {
             .filter(|value| !value.trim().is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR));
+        // Image follows the repo name (registry paths are lowercase).
+        let image = std::env::var("JUSTDNS_UPDATE_IMAGE")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| repo.to_lowercase());
         Self {
             current_raw: version.to_owned(),
+            image,
             repo,
             data_dir,
             cache: RwLock::new(Cached::default()),
@@ -434,13 +446,22 @@ impl UpdateChecker {
         let body = self.get(&tags_url)?;
         let tags: Vec<Tag> =
             serde_json::from_str(&body).map_err(|error| format!("bad tags response: {error}"))?;
-        let latest = tags
+        let mut candidates: Vec<(Release, &String)> = tags
             .iter()
             .filter_map(|tag| Release::parse(&tag.name).map(|parsed| (parsed, &tag.name)))
             .filter(|(parsed, _)| parsed.in_channel(channel))
-            .max_by_key(|(parsed, _)| *parsed)
-            .map(|(_, name)| name.clone())
-            .ok_or_else(|| "no release tags found".to_owned())?;
+            .collect();
+        if candidates.is_empty() {
+            return Err("no release tags found".to_owned());
+        }
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+        // Tag exists before its image is built: offer only a tag whose image is
+        // published, else the pull fails. Unknown (registry unreachable) counts
+        // as published, so an odd network never hides updates for good.
+        let names: Vec<&str> = candidates.iter().map(|(_, name)| name.as_str()).collect();
+        let latest = pick_published(&names, MAX_IMAGE_PROBES, |tag| self.image_published(tag))
+            .ok_or_else(|| "no release image published yet".to_owned())?
+            .to_owned();
 
         // The changelog is best-effort: a missing or unreadable file must not hide
         // that an update exists.
@@ -449,6 +470,55 @@ impl UpdateChecker {
             None
         });
         Ok((latest, notes))
+    }
+
+    /// Whether the image for `tag` is in the registry. `None`: unknown.
+    fn image_published(&self, tag: &str) -> Option<bool> {
+        let agent = format!("justdns/{}", self.current_raw);
+        let token_url = format!(
+            "https://{REGISTRY}/token?scope=repository:{}:pull",
+            self.image
+        );
+        let response = ureq::get(&token_url)
+            .config()
+            .timeout_global(Some(FETCH_TIMEOUT))
+            .build()
+            .header("User-Agent", &agent)
+            .call()
+            .ok()?;
+        let mut body = String::new();
+        response
+            .into_body()
+            .into_reader()
+            .take(64 * 1024)
+            .read_to_string(&mut body)
+            .ok()?;
+        let token: RegistryToken = serde_json::from_str(&body).ok()?;
+        let manifest_url = format!("https://{REGISTRY}/v2/{}/manifests/{tag}", self.image);
+        let result = ureq::head(&manifest_url)
+            .config()
+            .timeout_global(Some(FETCH_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .header("User-Agent", &agent)
+            .header("Authorization", &format!("Bearer {}", token.token))
+            .header(
+                "Accept",
+                "application/vnd.oci.image.index.v1+json,                  application/vnd.docker.distribution.manifest.list.v2+json,                  application/vnd.oci.image.manifest.v1+json,                  application/vnd.docker.distribution.manifest.v2+json",
+            )
+            .call();
+        match result {
+            Ok(response) if response.status().is_success() => Some(true),
+            Ok(response) if response.status().as_u16() == 404 => Some(false),
+            Ok(response) => {
+                debug!(status = %response.status(), %tag, "registry check inconclusive");
+                None
+            }
+            Err(error) => {
+                debug!(%error, %tag, "registry unreachable");
+                None
+            }
+        }
     }
 
     /// Fetch `CHANGELOG.md` at `tag` and return the section for that version.
@@ -545,6 +615,26 @@ impl UpdateChecker {
     }
 }
 
+/// Anonymous pull token from the registry.
+#[derive(Deserialize)]
+struct RegistryToken {
+    token: String,
+}
+
+/// Newest tag (list sorted newest first) whose image is published. Only a
+/// definite "missing" skips a tag; unknown counts as published. After `max`
+/// missing tags nothing is offered.
+fn pick_published<'a>(
+    tags: &[&'a str],
+    max: usize,
+    mut published: impl FnMut(&str) -> Option<bool>,
+) -> Option<&'a str> {
+    tags.iter()
+        .take(max)
+        .find(|tag| published(tag) != Some(false))
+        .copied()
+}
+
 /// One entry from the GitHub tags API; we only need the name.
 #[derive(Deserialize)]
 struct Tag {
@@ -601,6 +691,18 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offers_only_tags_whose_image_is_published() {
+        let tags = ["v1.2.0-rc2", "v1.2.0-rc1", "v1.1.0"];
+        // Newest still building: fall back to the one before.
+        let picked = pick_published(&tags, 5, |tag| Some(tag != "v1.2.0-rc2"));
+        assert_eq!(picked, Some("v1.2.0-rc1"));
+        // Registry unreachable: keep the newest.
+        assert_eq!(pick_published(&tags, 5, |_| None), Some("v1.2.0-rc2"));
+        // Nothing published within the probe limit.
+        assert_eq!(pick_published(&tags, 2, |_| Some(false)), None);
+    }
 
     #[test]
     fn parses_and_orders_versions() {
@@ -673,6 +775,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("temp dir");
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
+            image: DEFAULT_REPO.to_lowercase(),
             current_raw: "v0.43.2".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
@@ -702,6 +805,7 @@ mod tests {
         std::fs::create_dir_all(&update_dir).expect("temp dir");
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
+            image: DEFAULT_REPO.to_lowercase(),
             current_raw: "v0.44.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
@@ -748,6 +852,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("backups")).expect("temp dir");
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
+            image: DEFAULT_REPO.to_lowercase(),
             current_raw: "v0.44.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
