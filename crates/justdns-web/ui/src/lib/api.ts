@@ -2203,11 +2203,10 @@ export const api = {
   getUpdate: (signal?: AbortSignal) => getJson<UpdateInfo>("/api/update", signal),
   /** Force a fresh check against GitHub now. */
   checkUpdate: () => sendJson<UpdateInfo>("POST", "/api/update/check"),
-  /** Start a one-click update: write the safety backup to `backupPath` (must be
-   *  under the data volume), encrypted with `password`, and ask the sidecar to
-   *  pull and recreate. The password keeps the on-disk safety backup unreadable. */
-  startUpdate: (backupPath: string, password: string) =>
-    sendJson<UpdateInfo>("POST", "/api/update", { backupPath, password }),
+  /** Start a one-click update: the server writes its safety backup to
+   *  `backupPath` (sealed with the node key), then the sidecar pulls and recreates. */
+  startUpdate: (backupPath: string) =>
+    sendJson<UpdateInfo>("POST", "/api/update", { backupPath }),
   /** The light progress poll, used while an update runs and the UI reconnects. */
   updateStatus: (signal?: AbortSignal) => getJson<UpdateStatus>("/api/update/status", signal),
   /** Switch this node's release channel (stable/beta) and refresh. Per node. */
@@ -2247,16 +2246,16 @@ export const api = {
   /** Set a node's own identity fields from the managing node. */
   haSetNodeConfig: (nodeId: string, config: NodeConfig) =>
     sendJson<void>("PUT", `/api/ha/nodes/${encodeURIComponent(nodeId)}/config`, config),
-  /** Trigger a one-click update on a node from the managing node. The backup
-   *  password encrypts the pre-update safety backup written on that node. */
-  haNodeUpdate: (nodeId: string, password: string) =>
-    sendJson<void>("POST", `/api/ha/nodes/${encodeURIComponent(nodeId)}/update`, { password }),
+  /** Trigger a one-click update on a node from the managing node. The node
+   *  writes its own safety backup first (sealed with its node key). */
+  haNodeUpdate: (nodeId: string) =>
+    sendJson<void>("POST", `/api/ha/nodes/${encodeURIComponent(nodeId)}/update`, {}),
   /** Start a rolling update of the whole cluster from the primary: every follower
    *  first (one at a time, each confirmed back on the new version), then the primary
    *  itself last. Returns at once with the initial progress; poll
    *  `haClusterUpdateStatus` for the rest. */
-  haClusterUpdate: (password: string) =>
-    sendJson<ClusterUpdateState>("POST", "/api/ha/cluster-update", { password }),
+  haClusterUpdate: () =>
+    sendJson<ClusterUpdateState>("POST", "/api/ha/cluster-update", {}),
   /** Poll the progress of a running (or the most recent) cluster-wide update. */
   haClusterUpdateStatus: (signal?: AbortSignal) =>
     getJson<ClusterUpdateState>("/api/ha/cluster-update", signal),

@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0-rc5] - 2026-12-03 (Beta)
+
+- Update: kein Passwort mehr nötig. Die Sicherung vor dem Update verschlüsselt der Server selbst mit dem Schlüssel
+  der Node (gilt auch für Node- und Cluster-Update). Ein Passwort fragt nur noch der aufklappbare, freiwillige
+  Download der Wiederherstellungsdatei ab.
+- Wiederherstellen: Sicherungen vor dem Update ohne Passwort lassen sich auf derselben Node ohne Passwort einspielen.
+
 ## [0.55.0-rc4] - 2026-12-03 (Beta)
 
 - JustHome: Portal-Adressen enden jetzt fest auf `.justdns` (z. B. `home.justdns`). Den Teil davor kann man im
