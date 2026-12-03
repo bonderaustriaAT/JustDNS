@@ -556,6 +556,107 @@ pub struct Modules {
     pub privacy: PrivacyModule,
     /// Conditional Forwarding: send chosen zones to a local resolver.
     pub conditional_forwarding: ConditionalForwardingModule,
+    /// JustHome: homelab start pages served by this node (beta builds only).
+    pub just_home: JustHomeModule,
+}
+
+/// The JustHome module switch. Off by default; while off no portal is served
+/// and no portal name resolves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustHomeModule {
+    pub enabled: bool,
+}
+
+/// The JustHome portals. Changed only through the JustHome endpoints, never by
+/// a plain settings save.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Home {
+    pub portals: Vec<HomePortal>,
+}
+
+/// Who may open a portal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeAccess {
+    /// Anyone in the network.
+    #[default]
+    Public,
+    /// Only signed-in JustDNS users (optionally a chosen few).
+    Login,
+}
+
+/// One start page, served on its own hostname.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomePortal {
+    pub id: String,
+    pub name: String,
+    /// The hostname the portal answers on, e.g. `home.lan`.
+    pub host: String,
+    pub access: HomeAccess,
+    /// Usernames allowed in with [`HomeAccess::Login`]; empty allows every user.
+    pub users: Vec<String>,
+    pub sections: Vec<HomeSection>,
+}
+
+/// A titled group of tiles on a portal.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeSection {
+    pub id: String,
+    pub title: String,
+    pub entries: Vec<HomeEntry>,
+}
+
+/// One link tile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeEntry {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub description: String,
+    pub icon: HomeIcon,
+    /// Probe the target's port and show whether it is reachable.
+    pub check: bool,
+}
+
+impl Default for HomeEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            url: String::new(),
+            description: String::new(),
+            icon: HomeIcon::default(),
+            check: true,
+        }
+    }
+}
+
+/// A tile icon. `kind` picks how `name`/`value` are read: `symbol` (built-in
+/// set, by `name`), `brand` (SVG path in `value`), `emoji`, `letter` or
+/// `image` (PNG/JPEG/WebP data URL in `value`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeIcon {
+    pub kind: String,
+    pub name: String,
+    pub value: String,
+    pub color: String,
+}
+
+impl Default for HomeIcon {
+    fn default() -> Self {
+        Self {
+            kind: "symbol".to_owned(),
+            name: "globe".to_owned(),
+            value: String::new(),
+            color: "slate".to_owned(),
+        }
+    }
 }
 
 /// The Conditional Forwarding module switch. Off by default; while off no rule
@@ -785,6 +886,10 @@ pub struct Settings {
     /// through the forwarding endpoints.
     #[serde(default)]
     pub forwarding: Forwarding,
+    /// JustHome portals. Kept by a settings save; changed only through the
+    /// JustHome endpoints.
+    #[serde(default)]
+    pub home: Home,
 }
 
 impl Default for Settings {
@@ -820,6 +925,7 @@ impl Default for Settings {
             backup_sync: BackupSync::default(),
             modules: Modules::default(),
             forwarding: Forwarding::default(),
+            home: Home::default(),
         }
     }
 }

@@ -29,6 +29,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Block-Seite](guides/block-page.de.md) | Einem geblockten Gerät eine erklärende Seite über HTTP und HTTPS zeigen statt einer leeren Fehlermeldung |
 | [Freigabe-Anfragen](guides/access-requests.de.md) | Ein geblocktes Gerät kann eine Freigabe anfragen; freigeben pro Gerät, Gruppe oder für alle |
 | [Conditional Forwarding](guides/conditional-forwarding.de.md) | Zonen und Netze an eigene DNS-Server weiterleiten (Router, Firma, Tailscale), mit Namen im Protokoll |
+| [JustHome (Beta)](guides/justhome.de.md) | Startseiten fürs Heimnetz mit eigener Adresse, Drag and Drop, Icons, Login und Erreichbarkeit |
 | [Geräte](guides/devices.de.md) | Gib den Clients im Netzwerk sprechende Namen |
 | [Richtlinien pro Gerät & Gruppe](guides/policies.de.md) | Gib einem Gerät oder einer Gruppe eigene Filterregeln |
 | [Zeitpläne](guides/schedules.de.md) | Filterung nach wiederkehrendem Wochenplan pausieren oder verschärfen |

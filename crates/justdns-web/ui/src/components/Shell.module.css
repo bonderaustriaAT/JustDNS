@@ -215,6 +215,17 @@
   text-align: center;
 }
 
+.navTag {
+  flex: none;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
+  color: var(--warn);
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.3rem;
+}
+
 /* The two Block/Allow sub-pages. A quiet guide line and a small indent tie them
    to the parent row, lined up under its label (past the parent icon), with their
    own icons forming a second column of their own. */

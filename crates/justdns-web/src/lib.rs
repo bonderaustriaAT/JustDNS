@@ -60,6 +60,7 @@ mod forwarding;
 mod geo_watch;
 mod ha;
 mod ha_crypto;
+pub mod home;
 pub mod liveness;
 mod metrics;
 mod notify;
@@ -385,6 +386,8 @@ struct AppState {
     forwarder: Arc<justdns_dns::forward::Forwarder>,
     /// Per-session budget for the forwarding test endpoint.
     forward_tests: forwarding::TestLimiter,
+    /// JustHome portals (beta builds only).
+    home: Arc<home::HomeService>,
 }
 
 impl FromRef<AppState> for Store {
@@ -530,6 +533,7 @@ pub async fn serve(
     // which carries the cluster sync key. The same machine key the binary
     // already uses for the account and settings stores.
     sealer: justdns_secret::Sealer,
+    home: Arc<home::HomeService>,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
     // protocol the updater sidecar watches. The periodic check runs on its own
@@ -598,7 +602,9 @@ pub async fn serve(
         privacy: privacy_module::PrivacyRuntime::new(),
         forwarder,
         forward_tests: forwarding::TestLimiter::default(),
+        home,
     };
+    app_state.home.spawn_checks();
 
     // Privacy module: the chaff generator runs for the life of the process but
     // parks on a cheap sleep while the module is off, so a node that never opts
@@ -871,6 +877,16 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/forwarding/templates", get(forwarding::get_templates))
         .route(FORWARD_TEST_PATH, post(forwarding::test_rule))
+        .route("/api/home", get(home::get_home))
+        .route("/api/home/server", put(home::put_server))
+        .route("/api/home/portals", post(home::create_portal))
+        .route(
+            "/api/home/portals/{id}",
+            put(home::update_portal).delete(home::delete_portal),
+        )
+        .route("/api/home/status", get(home::get_status))
+        .route("/api/home/icons", get(home::get_icons))
+        .route("/api/home/suggestions", get(home::get_suggestions))
         .route("/api/classify", get(classify))
         .route("/api/lists", get(get_lists))
         .route(
@@ -1115,9 +1131,13 @@ fn required_role(method: &Method, path: &str) -> Role {
     {
         return Role::Admin;
     }
+    // JustHome decides who may open which portal: an administrator's job.
+    let is_write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if path.starts_with("/api/home") && is_write {
+        return Role::Admin;
+    }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
     // an administrator's job.
-    let is_write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     if (path == "/api/settings"
         || path.starts_with("/api/tls")
         || path.starts_with("/api/services")
@@ -1691,6 +1711,14 @@ async fn auth_login(
         ));
     };
     refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+
+    // JustHome-only accounts never reach the dashboard.
+    if state.users.role_of(&username) == Some(Role::Portal) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "portal account: this account may only open JustHome portals".into(),
+        ));
+    }
 
     // The password was right. Does this user still need a second factor?
     if state.users.mfa_enabled(&username) {
@@ -4768,8 +4796,10 @@ fn autofill_block_page_ips(state: &AppState) {
         return;
     };
 
+    // JustHome portal names point at the same address.
+    let home_on = state.home.available() && state.config.get().modules.just_home.enabled;
     let fill = |block_page: &mut justdns_config::BlockPage| -> bool {
-        if !block_page.enabled {
+        if !block_page.enabled && !home_on {
             return false;
         }
         match ip {
@@ -7413,6 +7443,7 @@ async fn put_settings(
                     settings.backup_sync = std::mem::take(&mut current.backup_sync);
                     settings.cluster = std::mem::take(&mut current.cluster);
                     settings.forwarding = std::mem::take(&mut current.forwarding);
+                    settings.home = std::mem::take(&mut current.home);
                     *current = settings;
                     changed = changed_settings_fields(&before, current);
                 }
@@ -9736,9 +9767,19 @@ mod tests {
 
     fn test_state(store: Store) -> AppState {
         let blocker = test_blocker();
+        let config = test_config();
+        let users = test_users();
+        let audit = test_audit();
+        let home = home::HomeService::new(
+            true,
+            config.clone(),
+            users.clone(),
+            audit.clone(),
+            Arc::new(justdns_rewrite::Rewriter::new()),
+        );
         AppState {
             store,
-            config: test_config(),
+            config,
             lists: test_lists(blocker.clone()),
             rewrites: test_rewrites(),
             clients: test_clients(),
@@ -9746,9 +9787,9 @@ mod tests {
             access: test_access(),
             cache: DnsCache::new(100),
             blocker,
-            users: test_users(),
+            users,
             sessions: SessionStore::new(justdns_auth::DEFAULT_SESSION_TTL),
-            audit: test_audit(),
+            audit,
             throttle: LoginThrottle::new(),
             peer_auth_throttle: LoginThrottle::new(),
             ip_throttle: LoginThrottle::with_limit(MAX_IP_LOGIN_ATTEMPTS),
@@ -9773,6 +9814,7 @@ mod tests {
             privacy: privacy_module::PrivacyRuntime::new(),
             forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
             forward_tests: forwarding::TestLimiter::default(),
+            home,
         }
     }
 
@@ -13789,6 +13831,315 @@ mod tests {
         );
         assert_eq!(after.metrics_token, "metrics-secret-token");
         assert_eq!(after.backup_sync.password, "share-pass");
+    }
+
+    mod home_api {
+        use super::*;
+        use justdns_dns::blockpage::{PortalHandler, PortalRequest};
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("cookie", cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        const PORTAL: &str = r#"{"name":"Familie","host":"Home.LAN","access":"public","users":[],"sections":[{"id":"","title":"Alltag","entries":[{"id":"","title":"Jellyfin","url":"http://jellyfin.lan:8096","description":"Filme","icon":{"kind":"symbol","name":"film","value":"","color":"rose"},"check":true}]}]}"#;
+
+        fn admin_state() -> (AppState, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state, cookie)
+        }
+
+        fn portal_request(
+            host: &str,
+            method: &str,
+            path: &str,
+            cookie: Option<&str>,
+            body: &str,
+        ) -> PortalRequest {
+            PortalRequest {
+                method: method.to_owned(),
+                path: path.to_owned(),
+                query: String::new(),
+                host: host.to_owned(),
+                cookie: cookie.map(str::to_owned),
+                accept_language: Some("de".to_owned()),
+                body: axum::body::Bytes::from(body.to_owned()),
+                client: "192.168.1.20".parse().unwrap(),
+                https: false,
+            }
+        }
+
+        #[tokio::test]
+        async fn create_update_delete_and_settings_save_keeps_portals() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert_eq!(created["host"], "home.lan");
+            assert!(
+                created["sections"][0]["entries"][0]["id"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("entry-")
+            );
+
+            // Same host twice is refused.
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+            let edited = PORTAL.replace("Familie", "Kinder");
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    &format!("/api/home/portals/{id}"),
+                    &cookie,
+                    &edited,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().home.portals[0].name, "Kinder");
+            assert_eq!(state.config.get().home.portals[0].id, id);
+
+            // A plain settings save with a stale home block changes nothing.
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/settings",
+                    &cookie,
+                    r#"{"home":{"portals":[]},"instanceName":"X"}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().home.portals.len(), 1);
+
+            let res = send(&app, get_req("/api/home", &cookie)).await;
+            let view: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(view["available"], true);
+            assert_eq!(view["enabled"], false);
+            assert_eq!(view["portals"][0]["id"], id.as_str());
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/home/portals/{id}"),
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.config.get().home.portals.is_empty());
+        }
+
+        #[tokio::test]
+        async fn only_admins_change_portals() {
+            let (state, _) = admin_state();
+            state
+                .users
+                .add_user("ed", "editorpass12", Role::Editor, false)
+                .unwrap();
+            let editor = cookie_for(&state, "ed");
+            let app = router(state.clone());
+            assert_eq!(
+                send(&app, get_req("/api/home", &editor)).await.status(),
+                StatusCode::OK
+            );
+            assert_eq!(
+                send(&app, get_req("/api/home/icons", &editor))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &editor, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn portal_accounts_never_reach_the_dashboard() {
+            let (state, _) = admin_state();
+            state
+                .users
+                .add_user("kid", "portalpass12", Role::Portal, false)
+                .unwrap();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                Request::post("/api/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"username":"kid","password":"portalpass12"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert!(body_of(res).await.contains("portal"));
+            let kid = cookie_for(&state, "kid");
+            assert_eq!(
+                send(&app, get_req("/api/home", &kid)).await.status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+
+        #[tokio::test]
+        async fn stable_builds_hide_justhome() {
+            let (mut state, cookie) = admin_state();
+            state.home = home::HomeService::new(
+                false,
+                state.config.clone(),
+                state.users.clone(),
+                state.audit.clone(),
+                Arc::new(justdns_rewrite::Rewriter::new()),
+            );
+            let app = router(state.clone());
+            let res = send(&app, get_req("/api/home", &cookie)).await;
+            let view: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(view["available"], false);
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+            state
+                .config
+                .update(|s| s.modules.just_home.enabled = true)
+                .unwrap();
+            assert!(!state.home.refresh(&state.config.get()));
+        }
+
+        #[tokio::test]
+        async fn serves_public_and_login_portals() {
+            let (state, cookie) = admin_state();
+            state
+                .users
+                .add_user("kid", "portalpass12", Role::Portal, false)
+                .unwrap();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let private = PORTAL.replace("Home.LAN", "admin.lan").replace(
+                r#""access":"public","users":[]"#,
+                r#""access":"login","users":["kid"]"#,
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, &private),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+
+            let home = state.home.clone();
+            assert!(!home.claims("home.lan"), "module still off");
+            state
+                .config
+                .update(|s| {
+                    s.modules.just_home.enabled = true;
+                    s.block_page.server_ipv4 = "192.168.1.5".to_owned();
+                })
+                .unwrap();
+            assert!(home.refresh(&state.config.get()));
+            assert!(home.claims("home.lan") && home.claims("admin.lan"));
+            assert!(!home.claims("other.lan"));
+
+            let page = home
+                .serve(portal_request("home.lan", "GET", "/", None, ""))
+                .await;
+            assert_eq!(page.status, 200);
+            assert!(String::from_utf8_lossy(&page.body).contains("Jellyfin"));
+
+            let page = home
+                .serve(portal_request("admin.lan", "GET", "/", None, ""))
+                .await;
+            assert_eq!(page.status, 303);
+
+            // A user not on the list is refused.
+            let res = home
+                .serve(portal_request(
+                    "admin.lan",
+                    "POST",
+                    "/login",
+                    None,
+                    "username=bob&password=viewerpass12",
+                ))
+                .await;
+            assert_eq!(res.status, 403);
+            let res = home
+                .serve(portal_request(
+                    "admin.lan",
+                    "POST",
+                    "/login",
+                    None,
+                    "username=kid&password=wrongwrong1",
+                ))
+                .await;
+            assert_eq!(res.status, 401);
+            let res = home
+                .serve(portal_request(
+                    "admin.lan",
+                    "POST",
+                    "/login",
+                    None,
+                    "username=kid&password=portalpass12",
+                ))
+                .await;
+            assert_eq!(res.status, 303);
+            let set_cookie = res
+                .headers
+                .iter()
+                .find(|(n, _)| *n == "set-cookie")
+                .unwrap()
+                .1
+                .clone();
+            let session = set_cookie.split(';').next().unwrap().to_owned();
+            let page = home
+                .serve(portal_request("admin.lan", "GET", "/", Some(&session), ""))
+                .await;
+            assert_eq!(page.status, 200);
+            assert!(String::from_utf8_lossy(&page.body).contains("kid"));
+        }
     }
 
     mod forwarding_api {

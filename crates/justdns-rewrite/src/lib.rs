@@ -82,6 +82,8 @@ struct RewriteTable {
 #[derive(Debug, Default)]
 pub struct Rewriter {
     table: ArcSwap<RewriteTable>,
+    /// Names other modules own (JustHome portals). A manual rewrite wins.
+    managed: ArcSwap<RewriteTable>,
 }
 
 impl Rewriter {
@@ -89,6 +91,7 @@ impl Rewriter {
     pub fn new() -> Self {
         Self {
             table: ArcSwap::from_pointee(RewriteTable::default()),
+            managed: ArcSwap::from_pointee(RewriteTable::default()),
         }
     }
 
@@ -97,7 +100,29 @@ impl Rewriter {
     /// from the wire still matches a stored entry.
     pub fn lookup(&self, name: &str) -> Option<Vec<IpAddr>> {
         let normalised = normalise(name);
-        self.table.load().by_name.get(&normalised).cloned()
+        if let Some(ips) = self.table.load().by_name.get(&normalised) {
+            return Some(ips.clone());
+        }
+        self.managed.load().by_name.get(&normalised).cloned()
+    }
+
+    /// Replace the module-owned names. Kept apart from the manual table, so a
+    /// rewrite save never drops them and they never show up as manual rewrites.
+    pub fn set_managed<I>(&self, entries: I)
+    where
+        I: IntoIterator<Item = (String, Vec<IpAddr>)>,
+    {
+        let by_name: HashMap<String, Vec<IpAddr>> = entries
+            .into_iter()
+            .map(|(name, ips)| (normalise(&name), ips))
+            .filter(|(_, ips)| !ips.is_empty())
+            .collect();
+        self.managed.store(Arc::new(RewriteTable { by_name }));
+    }
+
+    /// Whether `name` has a manual rewrite (enabled), ignoring managed names.
+    pub fn has_manual(&self, name: &str) -> bool {
+        self.table.load().by_name.contains_key(&normalise(name))
     }
 
     /// Replace the whole table from already-resolved `(name, ips)` pairs. The
@@ -213,6 +238,31 @@ mod tests {
         assert_eq!(ips.len(), 2);
         assert!(rewriter.lookup("other.home").is_none());
         assert_eq!(rewriter.len(), 1);
+    }
+
+    #[test]
+    fn managed_names_resolve_but_manual_rewrite_wins() {
+        let rewriter = Rewriter::new();
+        let lan = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 5));
+        let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        rewriter.set_managed([
+            ("Home.LAN.".to_owned(), vec![lan]),
+            ("nas.home".to_owned(), vec![lan]),
+            ("empty.lan".to_owned(), Vec::new()),
+        ]);
+        rewriter.set(&[Rewrite {
+            name: "nas.home".to_owned(),
+            ips: vec![other],
+            aliases: Vec::new(),
+            enabled: true,
+        }]);
+        assert_eq!(rewriter.lookup("home.lan"), Some(vec![lan]));
+        assert_eq!(rewriter.lookup("nas.home"), Some(vec![other]));
+        assert!(rewriter.lookup("empty.lan").is_none());
+        assert!(rewriter.has_manual("nas.home"));
+        assert!(!rewriter.has_manual("home.lan"));
+        rewriter.set_managed(Vec::new());
+        assert!(rewriter.lookup("home.lan").is_none());
     }
 
     #[test]

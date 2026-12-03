@@ -228,6 +228,91 @@ export interface ModulesSettings {
   privacy: PrivacyModuleSettings;
   /** Absent on an older server: treat as off. */
   conditionalForwarding?: ConditionalForwardingModuleSettings;
+  /** JustHome portals (beta builds only). Absent on an older server: treat as off. */
+  justHome?: JustHomeModuleSettings;
+}
+
+/** The JustHome module switch. */
+export interface JustHomeModuleSettings {
+  enabled: boolean;
+}
+
+export type HomeIconKind = "symbol" | "brand" | "emoji" | "letter" | "image";
+export type HomeColor = "green" | "blue" | "violet" | "amber" | "rose" | "slate";
+
+/** Tile icon. symbol: name = id from /api/home/icons. brand: name = simple-icons
+ *  slug, value = path data. emoji/letter: value. image: value = PNG data URL. */
+export interface HomeIcon {
+  kind: HomeIconKind;
+  name: string;
+  value: string;
+  color: HomeColor;
+}
+
+export interface HomeEntry {
+  id: string;
+  title: string;
+  url: string;
+  description: string;
+  icon: HomeIcon;
+  check: boolean;
+}
+
+export interface HomeSection {
+  id: string;
+  title: string;
+  entries: HomeEntry[];
+}
+
+export type HomeAccess = "public" | "login";
+
+export interface HomePortal {
+  id: string;
+  name: string;
+  host: string;
+  access: HomeAccess;
+  /** Empty with access "login": every JustDNS user may open it. */
+  users: string[];
+  sections: HomeSection[];
+}
+
+/** `GET /api/home`. */
+export interface HomeView {
+  available: boolean;
+  enabled: boolean;
+  serverIpv4: string;
+  serverIpv6: string;
+  /** Portal web server on port 80/443 is running. */
+  listening: boolean;
+  portals: HomePortal[];
+  /** Portal hosts shadowed by a manual DNS rewrite. */
+  hostConflicts: string[];
+}
+
+export type HomeCheckState = "up" | "down" | "unknown";
+
+export interface HomeEntryStatus {
+  state: HomeCheckState;
+  latencyMs?: number;
+  checkedAt?: number;
+}
+
+/** `GET /api/home/status`. */
+export interface HomeStatusView {
+  entries: Record<string, HomeEntryStatus>;
+}
+
+/** One built-in symbol: trusted inner SVG markup for viewBox 0 0 24 24. */
+export interface HomeSymbol {
+  id: string;
+  label: string;
+  svg: string;
+}
+
+/** An enabled DNS rewrite not yet used in any portal. */
+export interface HomeSuggestion {
+  name: string;
+  url: string;
 }
 
 /** The Conditional Forwarding module switch. Matches the Rust module struct. */
@@ -1285,8 +1370,9 @@ export interface RefreshResponse {
   lists: ListsView;
 }
 
-/** An account role, most to least powerful. Matches the Rust `Role`. */
-export type Role = "admin" | "editor" | "viewer";
+/** An account role, most to least powerful. Matches the Rust `Role`. "portal"
+ *  may only open login-protected JustHome portals, not the dashboard. */
+export type Role = "admin" | "editor" | "viewer" | "portal";
 
 /** Whether an admin exists yet and who, if anyone, the caller is logged in as.
  *  `role` is the signed-in user's role, absent when not signed in. */
@@ -1566,6 +1652,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** Raw response body, when the caller read it. */
+    public readonly detail: string = "",
   ) {
     super(message);
     this.name = "ApiError";
@@ -1642,13 +1730,28 @@ async function postJson<Res>(path: string, body: unknown): Promise<Res> {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new ApiError(response.status, `${path} antwortete mit ${response.status}`);
+    const detail = await response.text().catch(() => "");
+    throw new ApiError(response.status, `${path} antwortete mit ${response.status}`, detail);
   }
   // 204 No Content (logout) has no body to parse.
   return (response.status === 204 ? undefined : await response.json()) as Res;
 }
 
 export const api = {
+  /** JustHome: availability, server address and all portals. */
+  home: (signal?: AbortSignal) => getJson<HomeView>("/api/home", signal),
+  setHomeServer: (serverIpv4: string, serverIpv6: string) =>
+    sendJson<HomeView>("PUT", "/api/home/server", { serverIpv4, serverIpv6 }),
+  createHomePortal: (portal: Omit<HomePortal, "id">) =>
+    sendJson<HomePortal>("POST", "/api/home/portals", portal),
+  updateHomePortal: (portal: HomePortal) =>
+    sendJson<HomePortal>("PUT", `/api/home/portals/${encodeURIComponent(portal.id)}`, portal),
+  deleteHomePortal: (id: string) =>
+    sendJson<void>("DELETE", `/api/home/portals/${encodeURIComponent(id)}`),
+  homeStatus: (signal?: AbortSignal) => getJson<HomeStatusView>("/api/home/status", signal),
+  homeIcons: (signal?: AbortSignal) => getJson<HomeSymbol[]>("/api/home/icons", signal),
+  homeSuggestions: (signal?: AbortSignal) =>
+    getJson<HomeSuggestion[]>("/api/home/suggestions", signal),
   /** Conditional Forwarding: module state and all rules. */
   forwarding: (signal?: AbortSignal) => getJson<ForwardingView>("/api/forwarding", signal),
   createForwardRule: (rule: ForwardRuleDraft) =>

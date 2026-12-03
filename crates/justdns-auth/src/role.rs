@@ -3,10 +3,10 @@
 
 //! Account roles: what a signed-in user is allowed to do.
 //!
-//! Three tiers, from most to least powerful. The ordering is meaningful — a
+//! Four tiers, from most to least powerful. The ordering is meaningful — a
 //! higher role can do everything a lower one can — so [`Role`] implements `Ord`
-//! with `Admin > Editor > Viewer`, and the web layer gates each endpoint on a
-//! *minimum* role.
+//! with `Admin > Editor > Viewer > Portal`, and the web layer gates each endpoint
+//! on a *minimum* role. `Portal` reaches no dashboard endpoint at all.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
+    /// JustHome only: may open login-protected portals, never the dashboard.
+    Portal,
     /// Read-only: may view everything but change nothing.
     Viewer,
     /// May change filtering content (lists, rewrites, devices, groups,
@@ -34,6 +36,7 @@ impl Role {
     /// The wire string for this role, for logs and JSON built by hand.
     pub fn as_str(self) -> &'static str {
         match self {
+            Role::Portal => "portal",
             Role::Viewer => "viewer",
             Role::Editor => "editor",
             Role::Admin => "admin",
@@ -56,6 +59,8 @@ mod tests {
     fn ordering_is_admin_highest() {
         assert!(Role::Admin > Role::Editor);
         assert!(Role::Editor > Role::Viewer);
+        assert!(Role::Viewer > Role::Portal);
+        assert!(!Role::Portal.at_least(Role::Viewer));
         assert!(Role::Admin.at_least(Role::Viewer));
         assert!(Role::Editor.at_least(Role::Editor));
         assert!(!Role::Viewer.at_least(Role::Editor));

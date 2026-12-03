@@ -1,0 +1,76 @@
+# JustHome (Beta)
+
+*Eine englische Fassung dieser Anleitung liegt in [justhome.md](justhome.md).*
+
+> **Beta:** JustHome gibt es nur in Beta-Versionen (`vX.Y.Z-rcN`). In einer stabilen
+> Version ist das Modul nicht sichtbar. Stelle dazu auf der Seite *System & Diagnose* in
+> der Update-Karte den **Update-Kanal** auf **Beta**, siehe
+> [JustDNS aktualisieren](updates.de.md#update-kanal).
+
+JustHome baut Startseiten für dein Heimnetz: eine Seite mit allen Diensten, die es bei
+dir gibt, etwa Nextcloud, Jellyfin, Home Assistant oder der Drucker. Du kannst mehrere
+Portale anlegen, zum Beispiel eines für die Familie und eines nur für Admins.
+
+- Jedes Portal hat **eine eigene Adresse**, zum Beispiel `home.lan`. JustDNS legt den
+  DNS-Eintrag dafür selbst an, du musst keinen Rewrite pflegen.
+- Ein Portal ist **öffentlich im Heimnetz** oder **nur mit Login** erreichbar.
+- Einträge ordnest du per **Drag and Drop** in Abschnitten an, jedes mit eigenem
+  **Icon**: Symbol, Dienst-Logo, Emoji, Buchstabe oder eigenes Bild.
+- Auf Wunsch zeigt jeder Eintrag, ob der Dienst gerade **erreichbar** ist.
+
+## Einschalten
+
+Schalte das Modul unter **Einstellungen → Module** auf der Karte **JustHome** ein.
+Danach erscheint die Seite **JustHome** im Menü (mit Beta-Kennzeichen). Portale anlegen
+und ändern dürfen nur Admins, alle anderen sehen sie nur.
+
+## Wie die Adresse funktioniert
+
+JustDNS beantwortet den Namen eines Portals mit **seiner eigenen IP** und liefert die
+Seite auf Port 80 (HTTP) und 443 (HTTPS) aus. Das ist derselbe Webserver wie bei der
+[Block-Seite](block-page.de.md); er läuft, sobald ein Portal aktiv ist, auch wenn die
+Block-Seite aus ist.
+
+- Die IP stellst du oben auf der JustHome-Seite ein. Es ist dieselbe Adresse wie bei der
+  Block-Seite (**Server-IPv4/IPv6**). Im HA-Cluster zeigt jeder Node auf sich selbst.
+- Ein Portal-Name darf nicht schon als normaler [DNS-Rewrite](rewrites.de.md) existieren.
+  Gibt es ihn doch, gewinnt der Rewrite, und JustHome zeigt eine Warnung beim Portal.
+- Die Geräte müssen JustDNS als DNS-Server nutzen, sonst kennen sie den Namen nicht.
+- Für Namen wie `home.lan` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
+  einfach `http://home.lan`. Wer ein eigenes Zertifikat hat (zum Beispiel
+  `*.home.example.at`), wählt es bei der Block-Seite aus; dann klappt auch HTTPS ohne
+  Warnung.
+
+## Portale mit Login
+
+Bei **nur mit Login** meldet man sich direkt auf der Portal-Seite mit einem
+JustDNS-Konto an. Du kannst den Zugriff auf bestimmte Benutzer beschränken; ohne Auswahl
+dürfen alle JustDNS-Benutzer hinein.
+
+Für Familienmitglieder, die nur das Portal brauchen, gibt es unter **Benutzer** die
+Rolle **Nur JustHome**. Ein solches Konto kann sich nur an Portalen anmelden, nicht am
+Dashboard. Ist bei einem Konto die Zwei-Faktor-Anmeldung aktiv, fragt das Portal den
+Code mit ab. Eine Anmeldung gilt 12 Stunden.
+
+## Erreichbarkeit
+
+Ist bei einem Eintrag **Erreichbarkeit prüfen** an, versucht JustDNS jede Minute eine
+Verbindung zum Port der Adresse (80 bei `http://`, 443 bei `https://` oder der Port aus
+der URL). Ein grüner Punkt heißt erreichbar, ein roter nicht erreichbar. Geprüft wird nur,
+ob der Port antwortet, nicht ob die Seite fehlerfrei lädt.
+
+## Grenzen
+
+- Bis zu 20 Portale, je 20 Abschnitte und 200 Einträge.
+- Eigene Bilder werden auf 96 × 96 Pixel verkleinert, je höchstens 48 KB, zusammen
+  höchstens 1 MB.
+- Die Portale werden mit den Einstellungen gesichert und im HA-Cluster abgeglichen.
+
+## Probleme lösen
+
+| Problem | Lösung |
+|---|---|
+| `home.lan` lädt nicht | Nutzt das Gerät JustDNS als DNS? Ist oben eine Server-IP eingetragen? Ist Port 80 im Container nach außen freigegeben? |
+| Statt dem Portal kommt die Block-Seite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
+| Login klappt nicht | Ist der Benutzer beim Portal erlaubt? Konten mit Zwei-Faktor-Anmeldung brauchen den Code. Nach zu vielen Fehlversuchen kurz warten. |
+| Alle Punkte bleiben grau | Die erste Prüfung läuft bis zu einer Minute nach dem Einschalten. |

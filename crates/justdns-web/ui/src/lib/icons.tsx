@@ -84,6 +84,13 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M14 7h3v3M14 17h3v-3" />
     </svg>
   ),
+  justhome: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 11l8-6.5 8 6.5" />
+      <path d="M6 9.5V20h12V9.5" />
+      <rect x="9.5" y="13" width="5" height="4" rx="0.8" />
+    </svg>
+  ),
   rewrites: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M4 7h11l-3-3M4 7l3 3" />

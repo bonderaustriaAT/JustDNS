@@ -17,7 +17,8 @@ use std::time::Duration;
 use arc_swap::{ArcSwap, ArcSwapOption};
 use justdns_config::{BlockPage, EncryptedDns};
 use justdns_dns::blockpage::{
-    BlockContent, Landing, SharedContent, SharedSink, SharedTls, serve_http, serve_https,
+    BlockContent, Landing, SharedContent, SharedPortal, SharedSink, SharedTls, serve_http,
+    serve_https,
 };
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
 use justdns_dns::doh::serve_doh;
@@ -233,6 +234,8 @@ pub struct BlockPageSupervisor {
     target: Arc<ArcSwapOption<BlockPageTarget>>,
     /// Where a visitor's "ask to unblock this" lands, if the feature is wired.
     sink: SharedSink,
+    /// JustHome portals, served on their own hostnames ahead of the block page.
+    portal: SharedPortal,
     http_addr: SocketAddr,
     https_addr: SocketAddr,
     state: Mutex<BlockPageState>,
@@ -241,13 +244,16 @@ pub struct BlockPageSupervisor {
 impl BlockPageSupervisor {
     /// Build the supervisor and bring the block page up to match `settings`.
     /// Must be called from within the Tokio runtime (it spawns tasks).
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         store: Arc<CertStore>,
         target: Arc<ArcSwapOption<BlockPageTarget>>,
         sink: SharedSink,
+        portal: SharedPortal,
         http_addr: SocketAddr,
         https_addr: SocketAddr,
         settings: &BlockPage,
+        portals_active: bool,
     ) -> Arc<Self> {
         let content = Arc::new(ArcSwap::from_pointee(content_of(settings)));
         let https_tls = Arc::new(ArcSwap::from_pointee(
@@ -261,6 +267,7 @@ impl BlockPageSupervisor {
             https_tls,
             target,
             sink,
+            portal,
             http_addr,
             https_addr,
             state: Mutex::new(BlockPageState {
@@ -269,14 +276,16 @@ impl BlockPageSupervisor {
                 cert_id: settings.cert_id.clone(),
             }),
         });
-        this.apply(settings);
+        this.apply(settings, portals_active);
         this
     }
 
     /// Reconcile the block page with `settings`: update the page text and the
     /// served certificate, set or clear the DNS redirect target, and start or
-    /// stop the HTTP/HTTPS listeners. Idempotent.
-    pub fn apply(&self, settings: &BlockPage) {
+    /// stop the HTTP/HTTPS listeners. The listeners also run while JustHome
+    /// serves portals (`portals_active`), even with the block page off.
+    /// Idempotent.
+    pub fn apply(&self, settings: &BlockPage, portals_active: bool) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
 
         self.content.store(Arc::new(content_of(settings)));
@@ -303,7 +312,8 @@ impl BlockPageSupervisor {
         // certificate presented here is the store default, so a blocked `https://`
         // name still warns (we hold no certificate for it) and then redirects — the
         // same, unavoidable behaviour as without a proxy.
-        self.reconcile(&mut state, settings.enabled, settings.enabled);
+        let listen = settings.enabled || portals_active;
+        self.reconcile(&mut state, listen, listen);
     }
 
     /// Rebuild the HTTPS config from the current certificate selection, so a
@@ -333,11 +343,12 @@ impl BlockPageSupervisor {
                 let http_addr = self.http_addr;
                 let content = self.content.clone();
                 let sink = self.sink.clone();
+                let portal = self.portal.clone();
                 state.http = Some(supervise_listener(
                     "blockpage-http",
                     http_addr,
                     |_| {},
-                    move || serve_http(http_addr, content.clone(), sink.clone()),
+                    move || serve_http(http_addr, content.clone(), sink.clone(), portal.clone()),
                 ));
                 info!(%http_addr, "enabled the block-page HTTP listener");
             }
@@ -356,12 +367,19 @@ impl BlockPageSupervisor {
                 let content_https = self.content.clone();
                 let tls = self.https_tls.clone();
                 let sink = self.sink.clone();
+                let portal = self.portal.clone();
                 state.https = Some(supervise_listener(
                     "blockpage-https",
                     https_addr,
                     |_| {},
                     move || {
-                        serve_https(https_addr, content_https.clone(), tls.clone(), sink.clone())
+                        serve_https(
+                            https_addr,
+                            content_https.clone(),
+                            tls.clone(),
+                            sink.clone(),
+                            portal.clone(),
+                        )
                     },
                 ));
                 info!(%https_addr, "enabled the block-page HTTPS listener");

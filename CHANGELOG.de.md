@@ -4,6 +4,18 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0-rc1] - 2026-12-03 (Beta)
+
+- Neu, nur in Beta-Versionen: Modul **JustHome**. Startseiten fürs Heimnetz, jede unter eigener Adresse
+  (z. B. `home.lan`). JustDNS legt den DNS-Eintrag selbst an und liefert die Seite über den Webserver der
+  Block-Seite (Port 80/443) aus, auch wenn die Block-Seite aus ist.
+- JustHome: Baukasten mit Drag and Drop, Abschnitten und Icon pro Eintrag (Symbol, Dienst-Logo, Emoji,
+  Buchstabe, eigenes Bild), Vorschläge aus den DNS-Rewrites.
+- JustHome: Portale öffentlich im Heimnetz oder nur mit Login, optional auf bestimmte Benutzer beschränkt.
+  Neue Rolle **Nur JustHome**: darf Portale öffnen, aber nicht ins Dashboard.
+- JustHome: Erreichbarkeit pro Eintrag (Port-Prüfung jede Minute), grün/rot auf der Portal-Seite.
+- Neue Anleitung **JustHome**.
+
 ## [0.54.0-rc3] - 2026-12-02 (Beta)
 
 - RAM: Eine abgeschaltete Blockliste wird jetzt aus dem Speicher geworfen, außer eine Gruppe, ein Gerät oder ein

@@ -31,6 +31,12 @@ export function Login() {
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 429) {
         setError(t("auth.tooManyAttempts"));
+      } else if (
+        cause instanceof ApiError &&
+        cause.status === 403 &&
+        cause.detail.toLowerCase().includes("portal")
+      ) {
+        setError(t("auth.portalOnly"));
       } else if (cause instanceof ApiError && cause.status === 401) {
         setError(t("auth.wrongCredentials"));
       } else {

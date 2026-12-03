@@ -4,6 +4,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 import { api, ApiError, type Role, type UserInfo } from "../lib/api";
+import { useJustHomeAvailable } from "../lib/home";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
 import { WriteGuard } from "../components/WriteGuard";
@@ -16,7 +17,23 @@ const ROLES: Role[] = ["admin", "editor", "viewer"];
 const MIN_PASSWORD = 8;
 
 function roleLabelKey(role: Role) {
-  return role === "admin" ? "users.roleAdmin" : role === "editor" ? "users.roleEditor" : "users.roleViewer";
+  return role === "admin"
+    ? "users.roleAdmin"
+    : role === "editor"
+      ? "users.roleEditor"
+      : role === "portal"
+        ? "users.rolePortal"
+        : "users.roleViewer";
+}
+
+function roleHintKey(role: Role) {
+  return role === "admin"
+    ? "users.roleAdminHint"
+    : role === "editor"
+      ? "users.roleEditorHint"
+      : role === "portal"
+        ? "users.rolePortalHint"
+        : "users.roleViewerHint";
 }
 
 /** User management (administrators only): create accounts, change roles, require
@@ -27,6 +44,9 @@ export function Users() {
   const { username: me } = useAuth();
   const { settings, update } = useSettings();
   const globalMfa = settings.requireMfa;
+  // "portal" only exists while JustHome does.
+  const homeAvailable = useJustHomeAvailable() === true;
+  const roles: Role[] = homeAvailable ? [...ROLES, "portal"] : ROLES;
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -216,7 +236,7 @@ export function Users() {
                       onChange={(e) => changeRole(u.username, e.target.value as Role)}
                       aria-label={t("users.role")}
                     >
-                      {ROLES.map((r) => (
+                      {(roles.includes(u.role) ? roles : [...roles, u.role]).map((r) => (
                         <option key={r} value={r}>
                           {t(roleLabelKey(r))}
                         </option>
@@ -315,21 +335,13 @@ export function Users() {
               value={role}
               onChange={(e) => setRole(e.target.value as Role)}
             >
-              {ROLES.map((r) => (
+              {roles.map((r) => (
                 <option key={r} value={r}>
                   {t(roleLabelKey(r))}
                 </option>
               ))}
             </select>
-            <span className={styles.hint}>
-              {t(
-                role === "admin"
-                  ? "users.roleAdminHint"
-                  : role === "editor"
-                    ? "users.roleEditorHint"
-                    : "users.roleViewerHint",
-              )}
-            </span>
+            <span className={styles.hint}>{t(roleHintKey(role))}</span>
           </label>
           <label className={styles.toggleField}>
             <input

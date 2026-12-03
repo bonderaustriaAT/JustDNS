@@ -483,6 +483,16 @@ async fn main() -> ExitCode {
         clients: clients.clone(),
         access: access.clone(),
     }));
+    // JustHome portals (beta builds only): own hostnames, served by the
+    // block-page web server ahead of the block page.
+    let home = justdns_web::home::HomeService::new(
+        justdns_web::home::beta_features(&version),
+        config_store.clone(),
+        users.clone(),
+        audit.clone(),
+        rewriter.clone(),
+    );
+    let portal: justdns_dns::blockpage::SharedPortal = Some(home.clone());
     // The block-page web server. Like DoT/DoH it is optional and supervised; it
     // also owns the pipeline's redirect target so a blocked name points at it.
     let block_page = certs.clone().map(|store| {
@@ -490,9 +500,11 @@ async fn main() -> ExitCode {
             store,
             block_page_target.clone(),
             access_sink.clone(),
+            portal.clone(),
             config.blockpage_http_listen,
             config.blockpage_https_listen,
             &settings.block_page,
+            home.active(),
         )
     });
 
@@ -506,6 +518,7 @@ async fn main() -> ExitCode {
         let tuning = cache_tuning.clone();
         let supervisor = supervisor.clone();
         let block_page = block_page.clone();
+        let home = home.clone();
         let dnssec_validate = dnssec_validate.clone();
         let rebuilds = rebuilds.clone();
         let forwarder = forwarder.clone();
@@ -525,8 +538,9 @@ async fn main() -> ExitCode {
             if let Some(supervisor) = &supervisor {
                 supervisor.apply(&settings.encrypted_dns);
             }
+            let portals_active = home.refresh(settings);
             if let Some(block_page) = &block_page {
-                block_page.apply(&settings.block_page);
+                block_page.apply(&settings.block_page, portals_active);
             }
             publish_forwarding(&forwarder, settings, &forward_clients);
 
@@ -625,7 +639,7 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone()) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone()) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;

@@ -118,7 +118,9 @@ export function Account() {
       ? "users.roleAdmin"
       : info.role === "editor"
         ? "users.roleEditor"
-        : "users.roleViewer",
+        : info.role === "portal"
+          ? "users.rolePortal"
+          : "users.roleViewer",
   );
 
   return (

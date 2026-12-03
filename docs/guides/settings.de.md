@@ -74,7 +74,7 @@ kontaktiert**. Siehe [Benachrichtigungen & Alerts](notifications.de.md).
 Zuschaltbare Funktionspakete, die ruhen, bis du sie einschaltest. Das Modul
 **Privatsphäre** macht geräteübergreifende Tracking-Profile sichtbar und kann
 DNS-Rauschen gegen Profiling erzeugen; eingeschaltet verlinkt es auf seine Seite.
-Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwarding** leitet Zonen und Netze an eigene DNS-Server weiter; eingeschaltet erscheint seine Seite im Menü. Siehe [Conditional Forwarding](conditional-forwarding.de.md).
+Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwarding** leitet Zonen und Netze an eigene DNS-Server weiter; eingeschaltet erscheint seine Seite im Menü. Siehe [Conditional Forwarding](conditional-forwarding.de.md). Das Modul **JustHome** (nur in Beta-Versionen) baut Startseiten fürs Heimnetz unter eigener Adresse. Siehe [JustHome](justhome.de.md).
 
 ## Upstream-Resolver
 
