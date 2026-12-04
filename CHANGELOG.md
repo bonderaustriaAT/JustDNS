@@ -3,6 +3,22 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc8] - 2026-12-04 (Beta)
+
+- Page analysis (System & diagnostics): record one device for up to two minutes and see everything a page loads,
+  grouped by company on a timeline with three waves, with what was blocked. Hint for blocked domains that probably
+  belong to the page, allow per device or for everyone right there. Background traffic hidden. Memory only, nothing
+  saved, runs on the node whose dashboard is open.
+- Updater: no port 80/443 override on macvlan, ipvlan or host networks, an override added earlier on such a network
+  is removed. Fixes updates that hung or failed on macvlan, for example on NAS systems.
+- Updater: if the new container does not start because of the block page ports (for example port 80 taken on the
+  host), the update runs again without them and they are not added again. Rollback restores the exact previous
+  state.
+- Updater: an own `docker-compose.override.yml` is no longer replaced.
+- Update: hint when the macvlan address changed during an update, with the tip to set a fixed `ipv4_address`.
+- Community: new Discord invite link in the dashboard and README.
+- Takes effect after pulling the new updater image (`justdns-updater`) and recreating the sidecar.
+
 ## [0.56.0-rc7] - 2026-12-04 (Beta)
 
 - Community: Discord invite in the footer of every dashboard page and on the login and setup screen.

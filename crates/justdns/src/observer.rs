@@ -33,6 +33,8 @@ impl StoreObserver {
 
 impl QueryObserver for StoreObserver {
     fn observe(&self, record: QueryRecord) {
+        // Seitenanalyse, independent of the query log switch.
+        justdns_web::page_capture().offer(&record);
         if !self.query_log.load(Ordering::Relaxed) {
             return;
         }

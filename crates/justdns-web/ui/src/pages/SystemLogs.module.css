@@ -37,6 +37,47 @@
   border-radius: var(--radius-lg);
 }
 
+/* Seitenanalyse entry */
+.paCard {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.paCard .sectionTitle {
+  margin-block-end: 4px;
+}
+
+.paText {
+  color: var(--text-muted);
+  max-inline-size: 52em;
+}
+
+.paOpen {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.paOpen:hover {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
 /* Status: one card, cells divided by hairlines */
 .tiles {
   display: grid;

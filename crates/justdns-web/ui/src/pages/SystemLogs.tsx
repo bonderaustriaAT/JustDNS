@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { UpdateCard } from "../components/UpdateCard";
 import { api, type DiagInfo, type LogVerbosity, type SystemLogRecord } from "../lib/api";
@@ -240,6 +241,19 @@ export function SystemLogs() {
 
       {/* Update: check GitHub, show a new release, one-click update. */}
       <UpdateCard />
+
+      {/* Seitenanalyse */}
+      <section className={styles.paCard} aria-labelledby="pa-card-title">
+        <div>
+          <h2 id="pa-card-title" className={styles.sectionTitle}>
+            {t("pa.cardTitle")}
+          </h2>
+          <p className={styles.paText}>{t("pa.cardText")}</p>
+        </div>
+        <Link className={styles.paOpen} to="/system/page-analysis">
+          {t("pa.cardOpen")}
+        </Link>
+      </section>
 
       {/* Runtime status tiles. */}
       <section aria-label={t("diag.sectionTitle")}>
