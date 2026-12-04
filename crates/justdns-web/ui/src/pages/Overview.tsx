@@ -195,7 +195,9 @@ export function Overview() {
   ) {
     queueMicrotask(() => pickNode("all"));
   }
-  const syncedNodes = clusterNodes.filter((n) => n.isSelf || (n.lastSyncMs && now - n.lastSyncMs < 120_000)).length;
+  // Sync status: current members only, not former nodes still in the log window.
+  const memberNodes = clusterNodes.filter((n) => n.isSelf || n.url);
+  const syncedNodes = memberNodes.filter((n) => n.isSelf || (n.lastSyncMs && now - n.lastSyncMs < 120_000)).length;
 
   const listStats = range ? rangeStats : dayStats;
   const periodLabel = range
@@ -253,12 +255,12 @@ export function Overview() {
             <Link className={styles.ghost} to="/protokoll">
               {t("overview.openLog")}
             </Link>
-            {multiNode && (
+            {memberNodes.length > 1 && (
               <span className={styles.heroNote}>
-                <i aria-hidden="true" data-ok={syncedNodes === clusterNodes.length || undefined} />
-                {syncedNodes === clusterNodes.length
-                  ? t("overview.clusterAllSynced", { n: clusterNodes.length })
-                  : t("overview.clusterSomeBehind", { n: clusterNodes.length, ok: syncedNodes })}
+                <i aria-hidden="true" data-ok={syncedNodes === memberNodes.length || undefined} />
+                {syncedNodes === memberNodes.length
+                  ? t("overview.clusterAllSynced", { n: memberNodes.length })
+                  : t("overview.clusterSomeBehind", { n: memberNodes.length, ok: syncedNodes })}
               </span>
             )}
           </div>

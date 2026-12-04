@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc11] - 2026-12-04 (Beta)
+
+- Overview: the sync status counts only current cluster members. A node that left or was removed no longer shows
+  as "1 of 2 nodes in sync" while its queries are still in the 24 hour window.
+
 ## [0.56.0-rc10] - 2026-12-04 (Beta)
 
 - Cluster: a node that left the cluster or was removed can be joined again from the other side. Switching high
