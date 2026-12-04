@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc10] - 2026-12-04 (Beta)
+
+- Cluster: a node that left the cluster or was removed can be joined again from the other side. Switching high
+  availability on again or saving the cluster key on it opens its cluster API again (before, only a join started
+  on that node itself helped, every other attempt ended in HTTP 404). Logged in the audit log.
+- Audit log: switching high availability on and off with readable names.
+
 ## [0.56.0-rc9] - 2026-12-04 (Beta)
 
 - Cluster join: clear hint on HTTP 404 instead of the raw error. Names the causes: high availability off or no

@@ -1513,6 +1513,8 @@ const de = {
   "audit.a.settings.update": "Einstellungen geändert",
   "audit.a.settings.sync": "Einstellungen aus dem Cluster übernommen",
   "audit.a.backup.restore": "Backup eingespielt",
+  "audit.a.ha.enable": "Hochverfügbarkeit eingeschaltet",
+  "audit.a.ha.disable": "Hochverfügbarkeit ausgeschaltet",
   "audit.a.ha.connect": "Cluster beigetreten",
   "audit.a.ha.disconnect": "Node aus dem Cluster entfernt",
   "audit.a.ha.leave": "Cluster verlassen",
@@ -2004,7 +2006,7 @@ const de = {
   "ha.connect.action": "Beitreten",
   "ha.connect.failed": "Beitritt fehlgeschlagen: {error}",
   "ha.connect.notFound":
-    "Beitritt fehlgeschlagen: Die andere Node antwortet mit 404. Dort Hochverfügbarkeit aktivieren und denselben Cluster-Schlüssel setzen. Wurde die Node zuvor aus dem Cluster entfernt, den Beitritt auf dieser Node starten. Prüfe auch die Adresse: Bei macvlan die eigene IP des JustDNS-Containers verwenden, nicht die IP des Hosts.",
+    "Beitritt fehlgeschlagen: Die andere Node antwortet mit 404. Dort Hochverfügbarkeit aktivieren und denselben Cluster-Schlüssel setzen. Hat die Node den Cluster zuvor verlassen oder wurde sie entfernt, dort Hochverfügbarkeit erneut einschalten oder den Beitritt auf dieser Node starten. Prüfe auch die Adresse: Bei macvlan die eigene IP des JustDNS-Containers verwenden, nicht die IP des Hosts.",
 
   "ha.clusterSize": "{n} Nodes im Cluster",
   "ha.thisNode": "Diese Node",
@@ -4339,6 +4341,8 @@ const en: Catalog = {
   "audit.a.settings.update": "Settings changed",
   "audit.a.settings.sync": "Settings taken over from the cluster",
   "audit.a.backup.restore": "Backup restored",
+  "audit.a.ha.enable": "High availability switched on",
+  "audit.a.ha.disable": "High availability switched off",
   "audit.a.ha.connect": "Joined cluster",
   "audit.a.ha.disconnect": "Node removed from cluster",
   "audit.a.ha.leave": "Left cluster",
@@ -4828,7 +4832,7 @@ const en: Catalog = {
   "ha.connect.action": "Join",
   "ha.connect.failed": "Join failed: {error}",
   "ha.connect.notFound":
-    "Join failed: the other node answers 404. Enable high availability there and set the same cluster key. If that node was removed from the cluster earlier, start the join on that node. Also check the address: with macvlan use the JustDNS container's own IP, not the host IP.",
+    "Join failed: the other node answers 404. Enable high availability there and set the same cluster key. If that node left or was removed from the cluster earlier, switch high availability on there again or start the join on that node. Also check the address: with macvlan use the JustDNS container's own IP, not the host IP.",
 
   "ha.clusterSize": "{n} nodes in the cluster",
   "ha.thisNode": "This node",

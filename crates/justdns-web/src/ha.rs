@@ -1485,6 +1485,33 @@ impl Ha {
         self.state.read().expect("ha state not poisoned").detached
     }
 
+    /// End a detached state by an explicit admin action (HA switched on, key saved):
+    /// reopens the peer API so another node can join this one again. Restamps our
+    /// own entry, so an older removal no longer applies. True if it was detached.
+    pub fn reopen(&self) -> bool {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if !state.detached {
+            return false;
+        }
+        let now = now_ms();
+        state.detached = false;
+        state.joined_at_ms = now;
+        if let Some(url) = state.self_url.clone() {
+            let node = state.node_id.clone();
+            state.roster.insert(
+                node,
+                RosterMember {
+                    url,
+                    at_ms: now,
+                    deleted: false,
+                },
+            );
+        }
+        drop(state);
+        self.save();
+        true
+    }
+
     /// Record that the sync loop ran now; persisted with the next save. A gap past
     /// the tombstone window since the previous run (a restart after long downtime,
     /// or HA switched off for weeks) arms a one-time adopt.
@@ -3007,6 +3034,35 @@ mod tests {
         assert!(!ha.take_adopt_pending(), "only once");
         ha.mark_alive();
         assert!(!ha.take_adopt_pending(), "no gap on the next cycle");
+    }
+
+    #[test]
+    fn reopen_ends_detached_so_another_node_can_join() {
+        let ha = ha_with(
+            temp_dir(),
+            None,
+            Persisted {
+                node_id: "me".to_owned(),
+                self_url: Some("http://me".to_owned()),
+                ..Default::default()
+            },
+        );
+        ha.set_enabled(true);
+        ha.set_key(Some("k".to_owned()));
+        ha.removed_by_peer(now_ms());
+        assert!(ha.detached());
+        assert!(!ha.peer_api_open(), "removed ⇒ closed");
+        assert!(ha.reopen());
+        assert!(ha.peer_api_open(), "reopened ⇒ open again");
+        assert!(!ha.reopen(), "second call is a no-op");
+        // The old removal still circulating in a peer's roster does not detach us.
+        let mut remote = BTreeMap::new();
+        remote.insert("me".to_owned(), tombstone("http://me", now_ms() - 1_000));
+        ha.merge_roster_in(&remote);
+        assert!(!ha.detached(), "an older removal no longer applies");
+        // A joiner announcing itself is learned again.
+        ha.note_announced("n2", "http://n2", now_ms());
+        assert!(ha.roster().get("n2").is_some_and(|m| !m.deleted));
     }
 
     #[test]

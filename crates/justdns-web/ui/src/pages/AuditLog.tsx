@@ -28,6 +28,8 @@ const KNOWN_ACTIONS = new Set([
   "settings.update",
   "settings.sync",
   "backup.restore",
+  "ha.enable",
+  "ha.disable",
   "ha.connect",
   "ha.disconnect",
   "ha.leave",
