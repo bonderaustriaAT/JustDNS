@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
+import { DiscordLink } from "../components/DiscordLink";
 import { MfaEnroll } from "../components/MfaEnroll";
 import styles from "./Auth.module.css";
 
@@ -74,7 +75,10 @@ export function AuthFrame({
       <Horizon />
       <header className={styles.top}>
         <AuthBrand />
-        {aside}
+        <div className={styles.topAside}>
+          {aside}
+          <DiscordLink pill />
+        </div>
       </header>
       <main className={styles.center}>
         <div className={styles.column} data-wide={wide || undefined}>

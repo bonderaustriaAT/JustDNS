@@ -103,6 +103,12 @@
   padding: max(18px, env(safe-area-inset-top)) var(--page-pad) 0;
 }
 
+.topAside {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
