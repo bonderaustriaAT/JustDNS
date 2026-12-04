@@ -6,6 +6,7 @@
 //! binary wires an implementation to the query store.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use justdns_filter::PhishingHit;
@@ -98,6 +99,9 @@ pub struct QueryRecord {
     /// Which stage refused a blocked answer, for the query log's decision trace;
     /// `None` when the answer was not blocked.
     pub block_stage: Option<BlockStage>,
+    /// Key of the list behind a name or CNAME block (empty when the source has
+    /// no list row); `None` otherwise.
+    pub block_list: Option<Arc<str>>,
     /// Whether the troubleshooting pause was in effect, so the protective stages
     /// were skipped for this query. Recorded so the trace can show it.
     pub paused: bool,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { Seg } from "./Seg";
 import { api, type ClusterNodeStats, type ClusterStats as ClusterStatsData } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import styles from "./ClusterStats.module.css";
@@ -102,13 +103,15 @@ export function ClusterStats() {
             <b>{nf.format(data.total)}</b> {t("cluster.statsSayQueries")}
           </p>
         </div>
-        <div className={styles.seg} role="group" aria-label={t("cluster.window")}>
-          {WINDOWS.map((h) => (
-            <button key={h} type="button" aria-pressed={hours === h} onClick={() => setHours(h)}>
-              {t(h === 1 ? "cluster.window1Short" : h === 6 ? "cluster.window6Short" : "cluster.window24Short")}
-            </button>
-          ))}
-        </div>
+        <Seg
+          ariaLabel={t("cluster.window")}
+          value={hours}
+          onChange={setHours}
+          options={WINDOWS.map((h) => ({
+            value: h,
+            label: t(h === 1 ? "cluster.window1Short" : h === 6 ? "cluster.window6Short" : "cluster.window24Short"),
+          }))}
+        />
       </div>
 
       <div className={styles.shareBar} role="img" aria-label={nodes.map((n) => `${n.name} ${Math.round(n.share * 100)} %`).join(", ")}>

@@ -46,7 +46,8 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS queries (
     phishing      VARCHAR DEFAULT '',
     block_reason  VARCHAR DEFAULT '',
     reason        VARCHAR DEFAULT '',
-    trace         VARCHAR DEFAULT ''
+    trace         VARCHAR DEFAULT '',
+    block_list    VARCHAR DEFAULT ''
 );";
 
 /// Schema upgrades for a log written by an older build, applied in order. Each
@@ -71,6 +72,10 @@ const MIGRATIONS: &str = "\
     ALTER TABLE queries ADD COLUMN IF NOT EXISTS block_reason VARCHAR DEFAULT '';
     ALTER TABLE queries ADD COLUMN IF NOT EXISTS reason VARCHAR DEFAULT '';
     ALTER TABLE queries ADD COLUMN IF NOT EXISTS trace VARCHAR DEFAULT '';";
+
+/// Optional column: list key behind a block.
+const BLOCK_LIST_MIGRATION: &str =
+    "ALTER TABLE queries ADD COLUMN IF NOT EXISTS block_list VARCHAR DEFAULT '';";
 
 /// The columns every write fills, by name. Named, not positional, so a log that
 /// a newer build extended with more columns still takes writes from this one
@@ -211,6 +216,8 @@ pub enum StoreError {
 /// The persistent query log.
 pub struct DuckStore {
     conn: Connection,
+    /// Whether the log has the `block_list` column.
+    has_block_list: bool,
 }
 
 impl DuckStore {
@@ -241,7 +248,14 @@ impl DuckStore {
     fn from_connection(conn: Connection) -> Result<Self, StoreError> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(MIGRATIONS)?;
-        Ok(Self { conn })
+        if let Err(error) = conn.execute_batch(BLOCK_LIST_MIGRATION) {
+            tracing::warn!(%error, "query log: column block_list not added, per-list hits off");
+        }
+        let has_block_list = has_column(&conn, "block_list");
+        Ok(Self {
+            conn,
+            has_block_list,
+        })
     }
 
     /// Append a batch of locally answered events to the log (empty `origin`).
@@ -272,6 +286,9 @@ impl DuckStore {
         for column in INSERT_COLUMNS {
             appender.add_column(column)?;
         }
+        if self.has_block_list {
+            appender.add_column("block_list")?;
+        }
         let mut any = false;
         for (event, origin) in rows {
             any = true;
@@ -294,24 +311,34 @@ impl DuckStore {
                 .as_ref()
                 .and_then(|trace| serde_json::to_string(trace).ok())
                 .unwrap_or_default();
-            appender.append_row(params![
-                event.at_ms,
-                client,
-                event.name,
-                i32::from(event.record_type),
-                i32::from(event.response_code),
-                event.source.label(),
-                i64::from(event.duration_ms),
-                i32::from(event.answers),
-                addresses,
-                resolver,
-                dnssec,
-                origin,
-                phishing,
-                block_reason,
-                reason,
-                trace,
-            ])?;
+            let record_type = i32::from(event.record_type);
+            let response_code = i32::from(event.response_code);
+            let source = event.source.label();
+            let duration_ms = i64::from(event.duration_ms);
+            let answers = i32::from(event.answers);
+            let block_list = event.block_list.as_deref().unwrap_or("");
+            let mut row: Vec<&dyn ToSql> = vec![
+                &event.at_ms,
+                &client,
+                &event.name,
+                &record_type,
+                &response_code,
+                &source,
+                &duration_ms,
+                &answers,
+                &addresses,
+                &resolver,
+                &dnssec,
+                &origin,
+                &phishing,
+                &block_reason,
+                &reason,
+                &trace,
+            ];
+            if self.has_block_list {
+                row.push(&block_list);
+            }
+            appender.append_row(row.as_slice())?;
         }
         if any {
             appender.flush()?;
@@ -366,6 +393,7 @@ impl DuckStore {
     pub fn reader(&self) -> Result<DuckReader, StoreError> {
         Ok(DuckReader {
             conn: self.conn.try_clone()?,
+            has_block_list: self.has_block_list,
         })
     }
 
@@ -638,6 +666,7 @@ pub struct QueryFilter {
 /// history view without touching the writer's connection.
 pub struct DuckReader {
     conn: Connection,
+    has_block_list: bool,
 }
 
 impl DuckReader {
@@ -819,14 +848,52 @@ impl DuckReader {
     /// events and cannot loop. Oldest-first lets the puller advance its watermark.
     pub fn since_local(&self, since_ms: i64, limit: usize) -> Result<Vec<QueryEvent>, StoreError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // Peers get the list key too; index 14 follows SELECT_COLUMNS.
+        let block_list = if self.has_block_list {
+            "block_list"
+        } else {
+            "''"
+        };
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SELECT_COLUMNS} FROM queries \
+            "SELECT {SELECT_COLUMNS}, {block_list} FROM queries \
              WHERE origin = '' AND at_ms >= ? ORDER BY at_ms ASC, rowid ASC LIMIT ?"
         ))?;
         let events = stmt
-            .query_map(params![since_ms, limit], row_to_event)?
+            .query_map(params![since_ms, limit], |row| {
+                let mut event = row_to_event(row)?;
+                event.block_list = row
+                    .get::<_, Option<String>>(14)?
+                    .filter(|key| !key.is_empty());
+                Ok(event)
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(events)
+    }
+
+    /// Blocked lookups per list key over `[start_ms, end_ms)`, all origins,
+    /// busiest first, up to `limit` keys. One grouped scan; empty without the
+    /// `block_list` column.
+    pub fn list_hits(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        if !self.has_block_list || end_ms <= start_ms {
+            return Ok(Vec::new());
+        }
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT block_list, COUNT(*) c FROM queries \
+             WHERE at_ms >= ? AND at_ms < ? AND block_list <> '' \
+             GROUP BY block_list ORDER BY c DESC, block_list LIMIT ?",
+        )?;
+        let rows = stmt
+            .query_map(params![start_ms, end_ms, limit], |row| {
+                Ok((row.get::<_, String>(0)?, count(row, 1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Every distinct client address in the log (the raw `client` text), up to
@@ -1247,6 +1314,35 @@ impl DuckReader {
         Ok(summary)
     }
 
+    /// Total and blocked lookups per client over `[start_ms, end_ms)`, all
+    /// origins, busiest first, up to `limit` clients. One grouped scan.
+    pub fn client_tallies(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<ClientTally>, StoreError> {
+        if end_ms <= start_ms {
+            return Ok(Vec::new());
+        }
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT client, COUNT(*) c, COUNT(*) FILTER (WHERE source = 'blocked') \
+             FROM queries WHERE at_ms >= ? AND at_ms < ? \
+             GROUP BY client ORDER BY c DESC, client LIMIT ?",
+        )?;
+        let rows = stmt
+            .query_map(params![start_ms, end_ms, limit], |row| {
+                Ok(ClientTally {
+                    client: row.get(0)?,
+                    count: count(row, 1)?,
+                    blocked: count(row, 2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Per-origin totals over `[start_ms, end_ms)`, ordered by origin (`''` =
     /// this node first). Origins without rows in the window are absent.
     pub fn origin_summaries(
@@ -1585,6 +1681,8 @@ fn row_to_event(row: &duckdb::Row<'_>) -> duckdb::Result<QueryEvent> {
         block_reason: row
             .get::<_, Option<String>>(12)?
             .filter(|label| !label.is_empty()),
+        // Not in SELECT_COLUMNS; `since_local` reads it for peers.
+        block_list: None,
         reason: row
             .get::<_, Option<String>>(13)?
             .as_deref()
@@ -1593,6 +1691,18 @@ fn row_to_event(row: &duckdb::Row<'_>) -> duckdb::Result<QueryEvent> {
         // its own by `trace_for`.
         trace: None,
     })
+}
+
+/// Whether the `queries` table has `column`. False when the check fails.
+fn has_column(conn: &Connection, column: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) FROM information_schema.columns \
+         WHERE table_name = 'queries' AND column_name = ?",
+        params![column],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+    .unwrap_or(false)
 }
 
 /// Join a query's resolved addresses into the comma-separated form stored in the
@@ -1647,6 +1757,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         }
@@ -1736,6 +1847,136 @@ mod tests {
         assert_eq!(rows[1].duration_ms, 7);
         assert!(rows[1].addresses.is_empty());
         assert_eq!(rows[1].resolver, None);
+    }
+
+    /// The 0.56.0-rc1 column set: everything but `block_list`.
+    const RC1_SCHEMA: &str = "CREATE TABLE queries (
+        at_ms BIGINT NOT NULL, client VARCHAR NOT NULL, name VARCHAR NOT NULL,
+        record_type INTEGER NOT NULL, response_code INTEGER NOT NULL,
+        source VARCHAR NOT NULL, duration_ms BIGINT NOT NULL, answers INTEGER NOT NULL,
+        addresses VARCHAR DEFAULT '', resolver VARCHAR DEFAULT '', dnssec VARCHAR DEFAULT '',
+        origin VARCHAR DEFAULT '', phishing VARCHAR DEFAULT '', block_reason VARCHAR DEFAULT '',
+        reason VARCHAR DEFAULT '', trace VARCHAR DEFAULT ''
+    );";
+
+    fn blocked_by(at_ms: i64, list: &str) -> QueryEvent {
+        let mut event = event(at_ms, QuerySource::Blocked, 0);
+        event.block_list = Some(list.to_owned());
+        event
+    }
+
+    #[test]
+    fn rc1_log_gains_block_list_idempotently_and_keeps_old_rows() {
+        let db = TempDb::new();
+        {
+            let conn = Connection::open(&db.path).unwrap();
+            conn.execute_batch(RC1_SCHEMA).unwrap();
+            conn.execute(
+                "INSERT INTO queries (at_ms, client, name, record_type, response_code, source, \
+                 duration_ms, answers, reason) \
+                 VALUES (1000, '192.168.20.10', 'old.test.', 1, 0, 'blocked', 1, 0, 'blocklist')",
+                [],
+            )
+            .unwrap();
+        }
+        // Opened twice: the migration runs again without harm.
+        for _ in 0..2 {
+            let store = DuckStore::open(&db.path).unwrap();
+            assert!(store.has_block_list);
+            assert!(columns(&store).iter().any(|c| c == "block_list"));
+        }
+        let store = DuckStore::open(&db.path).unwrap();
+        store.insert_batch(&[blocked_by(2000, "sub-1")]).unwrap();
+        let rows = store.recent(10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].name, "old.test.");
+        let old: String = store
+            .conn
+            .query_row(
+                "SELECT block_list FROM queries WHERE name = 'old.test.'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old, "", "old rows read back empty");
+        let reader = store.reader().unwrap();
+        let synced = reader.since_local(0, 10).unwrap();
+        assert_eq!(synced[0].block_list, None);
+        assert_eq!(synced[1].block_list.as_deref(), Some("sub-1"));
+        assert_eq!(
+            reader.list_hits(0, 10_000, 10).unwrap(),
+            vec![("sub-1".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn log_without_block_list_column_still_reads_and_writes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(RC1_SCHEMA).unwrap();
+        let store = DuckStore {
+            conn,
+            has_block_list: false,
+        };
+        store.insert_batch(&[blocked_by(10, "sub-1")]).unwrap();
+        store
+            .insert_remote("peer", &[blocked_by(20, "sub-2")])
+            .unwrap();
+        assert_eq!(store.recent(10).unwrap().len(), 1);
+        let reader = store.reader().unwrap();
+        let synced = reader.since_local(0, 10).unwrap();
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].block_list, None);
+        assert!(reader.list_hits(0, 100, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_hits_group_all_origins_in_the_window() {
+        let store = DuckStore::open_in_memory().unwrap();
+        store
+            .insert_batch(&[
+                blocked_by(100, "sub-1"),
+                blocked_by(200, "sub-1"),
+                blocked_by(300, "ads"),
+                event(400, QuerySource::Blocked, 0),
+                blocked_by(5_000, "sub-1"),
+            ])
+            .unwrap();
+        store
+            .insert_remote("peer", &[blocked_by(250, "ads"), blocked_by(260, "ads")])
+            .unwrap();
+        let reader = store.reader().unwrap();
+        assert_eq!(
+            reader.list_hits(0, 1_000, 10).unwrap(),
+            vec![("ads".to_owned(), 3), ("sub-1".to_owned(), 2)]
+        );
+        assert_eq!(reader.list_hits(0, 1_000, 1).unwrap().len(), 1);
+        assert!(reader.list_hits(1_000, 0, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn peer_rows_round_trip_with_and_without_block_list() {
+        // A row from an older peer has no block_list field.
+        let old = r#"{"at_ms":1,"client":"10.0.0.1","name":"a.example.","record_type":1,
+            "response_code":0,"source":"blocked","duration_ms":0,"answers":0}"#;
+        let event: QueryEvent = serde_json::from_str(old).unwrap();
+        assert_eq!(event.block_list, None);
+        // A newer peer may send fields this build does not know.
+        let newer = r#"{"at_ms":2,"client":"10.0.0.1","name":"b.example.","record_type":1,
+            "response_code":0,"source":"blocked","duration_ms":0,"answers":0,
+            "block_list":"sub-9","future_field":"x"}"#;
+        let fresh: QueryEvent = serde_json::from_str(newer).unwrap();
+        assert_eq!(fresh.block_list.as_deref(), Some("sub-9"));
+        // An unset key is not sent, so the wire shape matches older builds.
+        let wire = serde_json::to_string(&event).unwrap();
+        assert!(!wire.contains("block_list"), "{wire}");
+
+        let store = DuckStore::open_in_memory().unwrap();
+        store.insert_remote("peer", &[event, fresh]).unwrap();
+        let reader = store.reader().unwrap();
+        assert_eq!(
+            reader.list_hits(0, 10, 10).unwrap(),
+            vec![("sub-9".to_owned(), 1)]
+        );
     }
 
     #[test]
@@ -1862,6 +2103,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -1910,6 +2152,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -1965,6 +2208,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -2162,6 +2406,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -2223,6 +2468,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -2280,6 +2526,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -2329,6 +2576,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -2412,6 +2660,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         };
@@ -2789,6 +3038,20 @@ mod tests {
         assert_eq!(empty.totals.total, 0);
         assert_eq!(empty.totals.median_ms, None);
         assert!(empty.top_clients.is_empty());
+    }
+
+    #[test]
+    fn client_tallies_count_all_origins_with_blocked() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let all = reader.client_tallies(1_000, 1_500, 100).unwrap();
+        assert_eq!(all.iter().map(|c| c.count).sum::<u64>(), 7);
+        assert_eq!(all.iter().map(|c| c.blocked).sum::<u64>(), 3);
+        assert_eq!(all.len(), 4);
+        assert!(all.windows(2).all(|w| w[0].count >= w[1].count));
+        assert_eq!(reader.client_tallies(1_000, 1_500, 1).unwrap().len(), 1);
+        assert!(reader.client_tallies(1_501, 2_000, 10).unwrap().is_empty());
+        assert!(reader.client_tallies(2_000, 1_000, 10).unwrap().is_empty());
     }
 
     #[test]

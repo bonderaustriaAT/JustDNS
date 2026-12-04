@@ -33,43 +33,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.seg {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
-}
-
-.seg button {
-  block-size: 32px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.867rem;
-  font-weight: 600;
-  transition:
-    background 0.2s var(--ease),
-    color 0.2s;
-}
-
-.seg button[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-}
-
-:root[data-theme="dark"] .seg button[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .seg button[aria-pressed="true"] {
-    background: rgba(255, 255, 255, 0.11);
-  }
-}
-
 .shareBar {
   display: flex;
   gap: 3px;

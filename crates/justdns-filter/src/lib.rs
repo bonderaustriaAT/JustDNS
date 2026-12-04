@@ -108,6 +108,9 @@ pub struct BlockSource {
     /// Display name shown in the dashboard, e.g. "Eigene Blockliste" or
     /// "Hagezi Normal".
     pub label: String,
+    /// Stable id of the list row (subscription id, `ads`, `malware`, `own`,
+    /// `svc:<id>`), recorded with a block. Empty when the source has no row.
+    pub key: Arc<str>,
     /// The domains this source blocks, shared with every other consumer.
     pub set: Arc<DomainSet>,
 }
@@ -343,6 +346,22 @@ impl Policy {
         self.classify(name).is_some()
     }
 
+    /// The key of the source that blocks `name`: `None` when not blocked, an
+    /// empty key for a pause or a source without a list row.
+    pub fn block_list(&self, name: &str) -> Option<Arc<str>> {
+        let name = &domain::normalise(name);
+        if self.allows(name) {
+            return None;
+        }
+        if self.block_all.is_some() {
+            return Some(Arc::from(""));
+        }
+        self.block_sources
+            .iter()
+            .find(|source| source.set.blocks_normalised(name))
+            .map(|source| Arc::clone(&source.key))
+    }
+
     /// Explain why `name` is blocked: the category, the exact rule that matched,
     /// and — for a custom source — the list's display name. The allow sets still
     /// win, so an allow-listed name explains to `None`.
@@ -442,6 +461,12 @@ impl PolicyEngine {
     /// Whether `name` is blocked for `client`.
     pub fn blocks(&self, client: IpAddr, name: &str) -> bool {
         self.classify(client, name).is_some()
+    }
+
+    /// The key of the list that blocks `name` for `client`, see
+    /// [`Policy::block_list`]. `None` when not blocked.
+    pub fn block_list(&self, client: IpAddr, name: &str) -> Option<Arc<str>> {
+        self.resolved.load().policy_for(client).block_list(name)
     }
 
     /// Explain why `name` is blocked for `client`, ignoring nothing — the
@@ -565,6 +590,7 @@ mod tests {
         b.set_block_sources(vec![BlockSource {
             category: BlockCategory::Custom,
             label: "Eigene Blockliste".into(),
+            key: "".into(),
             set: Arc::new(DomainSet::from_rules("tracker.test\n")),
         }]);
         assert_eq!(b.classify("tracker.test"), Some(BlockCategory::Custom));
@@ -583,11 +609,13 @@ mod tests {
             BlockSource {
                 category: BlockCategory::Custom,
                 label: "Eigene Blockliste".into(),
+                key: "".into(),
                 set: Arc::new(DomainSet::from_rules("mine.test\n")),
             },
             BlockSource {
                 category: BlockCategory::Custom,
                 label: "Hagezi Normal".into(),
+                key: "".into(),
                 set: Arc::new(DomainSet::from_rules("ads.feed.test\n")),
             },
         ]);
@@ -607,6 +635,7 @@ mod tests {
         b.set_block_sources(vec![BlockSource {
             category: BlockCategory::Custom,
             label: "Eigene Blockliste".into(),
+            key: "".into(),
             set: Arc::new(DomainSet::from_rules("intra.test\n")),
         }]);
         b.set_allow(Arc::new(DomainSet::from_rules("intra.test\n")));
@@ -634,6 +663,7 @@ mod tests {
         BlockSource {
             category,
             label: label.to_owned(),
+            key: label.into(),
             set: Arc::new(DomainSet::from_rules(rules)),
         }
     }
@@ -676,6 +706,42 @@ mod tests {
         );
         assert_eq!(overridden.classify("ads.example"), None, "allow wins");
         assert!(overridden.explain("ads.example").is_none());
+    }
+
+    #[test]
+    fn block_list_reports_the_first_matching_source_key() {
+        let p = policy(
+            "safe.example\n",
+            vec![
+                source(BlockCategory::Malware, "malware", "evil.example\n"),
+                source(
+                    BlockCategory::Custom,
+                    "sub-1",
+                    "ads.example\nevil.example\n",
+                ),
+            ],
+        );
+        assert_eq!(p.block_list("evil.example").as_deref(), Some("malware"));
+        assert_eq!(p.block_list("x.ads.example").as_deref(), Some("sub-1"));
+        assert_eq!(p.block_list("safe.example"), None);
+        assert_eq!(p.block_list("other.example"), None);
+        let paused = p.into_paused("Abend".to_owned());
+        assert_eq!(paused.block_list("other.example").as_deref(), Some(""));
+
+        let engine = PolicyEngine::new();
+        engine.publish(
+            policy(
+                "",
+                vec![source(BlockCategory::Custom, "sub-2", "t.example\n")],
+            ),
+            vec![],
+        );
+        let client: IpAddr = "10.0.0.1".parse().unwrap();
+        assert_eq!(
+            engine.block_list(client, "t.example").as_deref(),
+            Some("sub-2")
+        );
+        assert_eq!(engine.block_list(client, "u.example"), None);
     }
 
     #[test]

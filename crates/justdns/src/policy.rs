@@ -137,6 +137,7 @@ impl Catalog {
             sources.push(BlockSource {
                 category: BlockCategory::Malware,
                 label: "Schadsoftware".to_owned(),
+                key: MALWARE_ID.into(),
                 set: Arc::clone(&self.malware),
             });
         }
@@ -144,6 +145,7 @@ impl Catalog {
             sources.push(BlockSource {
                 category: BlockCategory::Custom,
                 label: "Eigene Blockliste".to_owned(),
+                key: justdns_lists::OWN_BLOCK_KEY.into(),
                 set: Arc::clone(&self.own_block),
             });
         }
@@ -153,6 +155,7 @@ impl Catalog {
                 sources.push(BlockSource {
                     category: BlockCategory::Custom,
                     label: feed.label.clone(),
+                    key: feed.id.as_str().into(),
                     set: Arc::clone(&feed.set),
                 });
             }
@@ -162,6 +165,7 @@ impl Catalog {
                 sources.push(BlockSource {
                     category: BlockCategory::Custom,
                     label: service.name.clone(),
+                    key: service.id.as_str().into(),
                     set: Arc::clone(&service.set),
                 });
             }
@@ -170,6 +174,7 @@ impl Catalog {
             sources.push(BlockSource {
                 category: BlockCategory::AdsTrackers,
                 label: "Werbung & Tracker".to_owned(),
+                key: ADS_ID.into(),
                 set: Arc::clone(&self.ads),
             });
         }
@@ -202,6 +207,7 @@ fn adhoc_block(label: String, domains: &[String]) -> Option<BlockSource> {
     Some(BlockSource {
         category: BlockCategory::Custom,
         label,
+        key: "".into(),
         set: Arc::new(set),
     })
 }

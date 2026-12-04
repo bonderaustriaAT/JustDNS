@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::response::Json;
 use justdns_auth::Role;
 use justdns_clients::ClientResolver;
-use justdns_store::{OriginScope, SlotCount, Store, WindowTotals};
+use justdns_store::{ClientTally, OriginScope, SlotCount, Store, WindowTotals};
 use serde::{Deserialize, Serialize};
 
 use crate::{AppState, Identity};
@@ -129,6 +129,11 @@ struct Caches {
     range: TtlCache<RangeKey, RangeResponse>,
     cluster: TtlCache<(i64, i64), ClusterResponse>,
     edges: TtlCache<(), Arc<Edges>>,
+    /// Window plus raw tallies.
+    tallies: TtlCache<(), Arc<(i64, i64, Vec<ClientTally>)>>,
+    list_hits: TtlCache<(), Arc<ListHitsResponse>>,
+    /// One 24 h scan at a time on a cache miss.
+    scan: tokio::sync::Mutex<()>,
 }
 
 impl Default for ClockCache {
@@ -138,6 +143,9 @@ impl Default for ClockCache {
             range: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
             cluster: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
             edges: TtlCache::new(EDGES_TTL, 1),
+            tallies: TtlCache::new(RESULT_TTL, 1),
+            list_hits: TtlCache::new(LIST_HITS_TTL, 1),
+            scan: tokio::sync::Mutex::new(()),
         }))
     }
 }
@@ -449,6 +457,137 @@ pub(crate) async fn stats_range(
             .collect(),
     };
     state.clock_cache.0.range.put(key, response.clone());
+    Ok(Json(response))
+}
+
+/// Most clients the per-device share reads.
+const SHARE_CLIENTS_MAX: usize = 5_000;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceShare {
+    /// Named device target, or the bare address of an unnamed client.
+    target: String,
+    total: u64,
+    blocked: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceShareResponse {
+    from_ms: i64,
+    to_ms: i64,
+    devices: Vec<DeviceShare>,
+}
+
+/// `GET /api/clients/share`: total and blocked lookups per device over the last
+/// 24 h, all nodes. Raw tallies cached 30 s; devices resolved per request.
+pub(crate) async fn clients_share(
+    State(state): State<AppState>,
+) -> Result<Json<DeviceShareResponse>, StatusCode> {
+    let cache = &state.clock_cache.0;
+    let cached = match cache.tallies.get(&()) {
+        Some(cached) => cached,
+        None => {
+            let _scan = cache.scan.lock().await;
+            match cache.tallies.get(&()) {
+                Some(cached) => cached,
+                None => {
+                    let to = wall_ms();
+                    let from = to - DAY_MS;
+                    let rows = blocking(&state.store, move |store| {
+                        store.client_tallies(from, to, SHARE_CLIENTS_MAX)
+                    })
+                    .await?;
+                    let entry = Arc::new((from, to, rows));
+                    cache.tallies.put((), entry.clone());
+                    entry
+                }
+            }
+        }
+    };
+    let (from, to, ref tallies) = *cached;
+    let resolver = ClientResolver::new(state.clients.view());
+    let mut by_target: HashMap<String, (u64, u64)> = HashMap::new();
+    for tally in tallies.iter() {
+        let target = tally
+            .client
+            .parse()
+            .ok()
+            .and_then(|ip| resolver.resolve(ip).map(|device| device.target.clone()))
+            .unwrap_or_else(|| tally.client.clone());
+        let entry = by_target.entry(target).or_default();
+        entry.0 += tally.count;
+        entry.1 += tally.blocked;
+    }
+    let mut devices: Vec<DeviceShare> = by_target
+        .into_iter()
+        .map(|(target, (total, blocked))| DeviceShare {
+            target,
+            total,
+            blocked,
+        })
+        .collect();
+    devices.sort_by(|a, b| b.total.cmp(&a.total).then_with(|| a.target.cmp(&b.target)));
+    Ok(Json(DeviceShareResponse {
+        from_ms: from,
+        to_ms: to,
+        devices,
+    }))
+}
+
+/// Per-list hits are refreshed at most this often.
+const LIST_HITS_TTL: Duration = Duration::from_secs(60);
+/// Most list keys the per-list hits read.
+const LIST_HITS_MAX: usize = 1_000;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListHit {
+    /// List key: subscription id, `ads`, `malware`, `own` or `svc:<id>`.
+    list: String,
+    count: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListHitsResponse {
+    from_ms: i64,
+    to_ms: i64,
+    lists: Vec<ListHit>,
+}
+
+/// `GET /api/lists/hits`: blocked lookups per list over the last 24 h, all
+/// nodes. One grouped read, cached 60 s.
+pub(crate) async fn lists_hits(
+    State(state): State<AppState>,
+) -> Result<Json<ListHitsResponse>, StatusCode> {
+    if let Some(cached) = state.clock_cache.0.list_hits.get(&()) {
+        return Ok(Json(cached.as_ref().clone()));
+    }
+    let _scan = state.clock_cache.0.scan.lock().await;
+    if let Some(cached) = state.clock_cache.0.list_hits.get(&()) {
+        return Ok(Json(cached.as_ref().clone()));
+    }
+    let to = wall_ms();
+    let from = to - DAY_MS;
+    let rows = blocking(&state.store, move |store| {
+        store.list_hits(from, to, LIST_HITS_MAX)
+    })
+    .await?;
+    let response = ListHitsResponse {
+        from_ms: from,
+        to_ms: to,
+        lists: rows
+            .into_iter()
+            .map(|(list, count)| ListHit { list, count })
+            .collect(),
+    };
+    state
+        .clock_cache
+        .0
+        .list_hits
+        .put((), Arc::new(response.clone()));
     Ok(Json(response))
 }
 

@@ -175,7 +175,7 @@ const de = {
   "clock.legend": "Innen geblockt, außen durchgelassen",
   "clock.backToNow": "Zurück zu jetzt",
   "clock.hintHours": "Überfahren zeigt eine Stunde, Klicken hält sie fest, Ziehen wählt mehrere. Am Handy antippen, halten und wischen.",
-  "clock.hintQuarters": "Überfahren zeigt eine Viertelstunde, Klicken hält sie fest, Ziehen wählt mehrere. Am Handy antippen, halten und wischen.",
+  "clock.hintQuarters": "Überfahren zeigt eine Viertelstunde, Klicken hält sie fest, Ziehen wählt mehrere. Am Handy wählt Antippen die ganze Stunde, Halten und Wischen einzelne Viertelstunden.",
   "clock.partialData": "Aufzeichnung läuft noch keine 24 Stunden, ältere Strahlen bleiben leer.",
 
   // Privatsphäre-Dashboard (Tracker-Attribution).
@@ -1348,7 +1348,6 @@ const de = {
   "users.delete": "Löschen",
   "users.you": "Du",
   "users.confirmDelete": "Konto „{name}“ wirklich löschen?",
-  "users.confirmResetMfa": "Zwei-Faktor für „{name}“ zurücksetzen? Die Person muss es neu einrichten.",
   "users.newPasswordFor": "Neues Passwort für „{name}“",
   "users.roleAdmin": "Administrator",
   "users.roleEditor": "Bearbeiter",
@@ -2500,6 +2499,24 @@ const de = {
   "settings.hz.unsavedAria": "Ungespeicherte Änderungen",
   "settings.hz.unsavedMany": "{n} ungespeicherte Änderungen",
   "settings.hz.unsavedOne": "1 ungespeicherte Änderung",
+  // Horizont redesign
+  "clients.blockedShare": "{pct} % geblockt",
+  "clients.blockedShareHint": "{blocked} von {total} Anfragen in den letzten 24 Stunden geblockt",
+  "logs.hz.allowDevice": "Nur für dieses Gerät freigeben",
+  "logs.hz.allowDeviceDone": "Für {device} freigegeben. Andere Geräte bleiben geblockt.",
+  "logs.hz.allowDeviceHint": "Nimmt die Domain nur für {device} von der Sperre aus. Andere Geräte bleiben geblockt.",
+  "logs.hz.allowDeviceNewHint": "Für diese Adresse gibt es noch kein Gerät. Beim Freigeben wird es angelegt und bekommt die Freigabe als eigene Regel.",
+  "logs.hz.allowDeviceNoClient": "Ohne gültige Geräteadresse nicht möglich.",
+  "settings.hz.saveFailed": "Nicht gespeichert. Deine Änderungen bleiben offen, JustDNS versucht es weiter.",
+  "settings.hz.saving": "Speichert…",
+  "users.confirmDeleteBody": "Das Konto und seine Anmeldedaten werden entfernt. Das lässt sich nicht rückgängig machen.",
+  "users.confirmResetMfaBody": "Die Person muss Zwei-Faktor beim nächsten Login neu einrichten.",
+  "users.confirmResetMfaTitle": "Zwei-Faktor für „{name}“ zurücksetzen?",
+  "users.hidePassword": "Passwort verbergen",
+  "users.setPassword": "Passwort setzen",
+  "users.showPassword": "Passwort anzeigen",
+  "lists.hitsToday": "{n} Treffer heute",
+  "lists.hitsTodayOne": "1 Treffer heute",
 } as const;
 
 type Catalog = Record<keyof typeof de, string>;
@@ -2668,7 +2685,7 @@ const en: Catalog = {
   "clock.legend": "Inside blocked, outside let through",
   "clock.backToNow": "Back to now",
   "clock.hintHours": "Hover shows an hour, click holds it, drag selects several. On a phone tap, or hold and swipe.",
-  "clock.hintQuarters": "Hover shows a quarter hour, click holds it, drag selects several. On a phone tap, or hold and swipe.",
+  "clock.hintQuarters": "Hover shows a quarter hour, click holds it, drag selects several. On a phone a tap picks the whole hour, hold and swipe for single quarters.",
   "clock.partialData": "Recording has not run for 24 hours yet, older rays stay empty.",
 
   // Privacy dashboard (tracker attribution).
@@ -3823,7 +3840,6 @@ const en: Catalog = {
   "users.delete": "Delete",
   "users.you": "You",
   "users.confirmDelete": "Really delete the account “{name}”?",
-  "users.confirmResetMfa": "Reset two-factor for “{name}”? They will have to set it up again.",
   "users.newPasswordFor": "New password for “{name}”",
   "users.roleAdmin": "Administrator",
   "users.roleEditor": "Editor",
@@ -4971,6 +4987,24 @@ const en: Catalog = {
   "settings.hz.unsavedAria": "Unsaved changes",
   "settings.hz.unsavedMany": "{n} unsaved changes",
   "settings.hz.unsavedOne": "1 unsaved change",
+  // Horizont redesign
+  "clients.blockedShare": "{pct}% blocked",
+  "clients.blockedShareHint": "{blocked} of {total} queries blocked in the last 24 hours",
+  "logs.hz.allowDevice": "Allow for this device only",
+  "logs.hz.allowDeviceDone": "Allowed for {device}. Other devices stay blocked.",
+  "logs.hz.allowDeviceHint": "Exempts the domain from blocking for {device} only. Other devices stay blocked.",
+  "logs.hz.allowDeviceNewHint": "There is no device for this address yet. Allowing creates one and gives it the exemption as its own rule.",
+  "logs.hz.allowDeviceNoClient": "Not possible without a valid device address.",
+  "settings.hz.saveFailed": "Not saved. Your changes stay open and JustDNS keeps trying.",
+  "settings.hz.saving": "Saving…",
+  "users.confirmDeleteBody": "The account and its sign-in data are removed. This cannot be undone.",
+  "users.confirmResetMfaBody": "They will have to set up two-factor again at their next login.",
+  "users.confirmResetMfaTitle": "Reset two-factor for “{name}”?",
+  "users.hidePassword": "Hide password",
+  "users.setPassword": "Set password",
+  "users.showPassword": "Show password",
+  "lists.hitsToday": "{n} hits today",
+  "lists.hitsTodayOne": "1 hit today",
 };
 
 export type MessageKey = keyof typeof de;

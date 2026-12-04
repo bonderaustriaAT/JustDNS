@@ -436,10 +436,51 @@ function RuleCard({
   );
 }
 
+/** How often the per-list hit counts are re-read (server caches 60 s). */
+const HITS_REFRESH_MS = 60_000;
+
+/** Blocked lookups per list key over the last 24 h; null until loaded. */
+function useListHits(): Map<string, number> | null {
+  const [hits, setHits] = useState<Map<string, number> | null>(null);
+  useEffect(() => {
+    let controller = new AbortController();
+    const load = () => {
+      controller.abort();
+      controller = new AbortController();
+      api
+        .listHits(controller.signal)
+        .then((data) => setHits(new Map(data.lists.map((hit) => [hit.list, hit.count]))))
+        .catch(() => {
+          // Keep the last counts; the badge stays hidden until a read succeeds.
+        });
+    };
+    load();
+    const timer = setInterval(load, HITS_REFRESH_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, []);
+  return hits;
+}
+
+/** "x Treffer heute" for an active block list. */
+function HitsBadge({ count }: { count: number }) {
+  const { t, locale } = useI18n();
+  return (
+    <span className={styles.hits} data-zero={count === 0 || undefined}>
+      {count === 1
+        ? t("lists.hitsTodayOne")
+        : t("lists.hitsToday", { n: count.toLocaleString(locale) })}
+    </span>
+  );
+}
+
 /** One card in the curated catalogue. */
 function PresetCard({
   preset,
   sub,
+  hits,
   pending,
   canEdit,
   onToggle,
@@ -447,6 +488,8 @@ function PresetCard({
 }: {
   preset: Preset;
   sub?: Subscription;
+  /** Blocked lookups today; undefined while unknown. */
+  hits?: number;
   pending: boolean;
   canEdit: boolean;
   onToggle: (on: boolean) => void;
@@ -492,7 +535,10 @@ function PresetCard({
 
       <div className={styles.presetFoot}>
         {preset.active && sub ? (
-          <p className={styles.presetStatus}>{feedStatusText(sub, t, lang)}</p>
+          <div className={styles.presetMeta}>
+            <p className={styles.presetStatus}>{feedStatusText(sub, t, lang)}</p>
+            {preset.kind === "block" && hits !== undefined ? <HitsBadge count={hits} /> : null}
+          </div>
         ) : (
           <span />
         )}
@@ -518,6 +564,7 @@ function FeedRow({
   pending,
   canEdit,
   fresh,
+  hits,
   onToggle,
   onRemove,
   onSimulate,
@@ -526,6 +573,8 @@ function FeedRow({
   pending: boolean;
   canEdit: boolean;
   fresh: boolean;
+  /** Blocked lookups today; undefined while unknown. */
+  hits?: number;
   onToggle: (on: boolean) => void;
   onRemove: () => void;
   onSimulate: () => void;
@@ -579,6 +628,9 @@ function FeedRow({
             <span className={styles.tag} data-kind={feed.kind}>
               {kindLabel(feed.kind, t)}
             </span>
+          ) : null}
+          {feed.enabled && feed.kind === "block" && hits !== undefined ? (
+            <HitsBadge count={hits} />
           ) : null}
         </span>
         <span className={styles.rowDesc} title={feed.url}>
@@ -651,6 +703,7 @@ export function Lists({ section }: { section: ListsSection }) {
   const [freshFeed, setFreshFeed] = useState<string | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const hits = useListHits();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -977,6 +1030,7 @@ export function Lists({ section }: { section: ListsSection }) {
                     pending={pending.has(`feed:${feed.id}`)}
                     canEdit={canEdit}
                     fresh={freshFeed === feed.id}
+                    hits={hits ? (hits.get(feed.id) ?? 0) : undefined}
                     onToggle={(on) =>
                       run(`feed:${feed.id}`, () => api.setSubscriptionEnabled(feed.id, on))
                     }
@@ -1202,13 +1256,12 @@ export function Lists({ section }: { section: ListsSection }) {
       {messages}
 
       <div className={styles.tools}>
-        <div className={styles.seg} role="tablist" aria-label={t("lists.filterAria")}>
+        <div className={styles.seg} role="group" aria-label={t("lists.filterAria")}>
           {filterChips.map((chip) => (
             <button
               key={chip.key}
               type="button"
-              role="tab"
-              aria-selected={presetFilter === chip.key}
+              aria-pressed={presetFilter === chip.key}
               className={styles.segButton}
               onClick={() => setPresetFilter(chip.key)}
             >
@@ -1234,21 +1287,25 @@ export function Lists({ section }: { section: ListsSection }) {
                 </span>
               </div>
               <div className={styles.presetGrid}>
-                {group.presets.map((preset) => (
-                  <PresetCard
-                    key={preset.key}
-                    preset={preset}
-                    sub={view.subscriptions.find((sub) => sub.preset === preset.key)}
-                    pending={pending.has(`preset:${preset.key}`)}
-                    canEdit={canEdit}
-                    onToggle={(on) =>
-                      run(`preset:${preset.key}`, () => api.setPreset(preset.key, on))
-                    }
-                    onSimulate={() =>
-                      setSimTarget({ kind: "preset", key: preset.key, name: preset.name })
-                    }
-                  />
-                ))}
+                {group.presets.map((preset) => {
+                  const sub = view.subscriptions.find((item) => item.preset === preset.key);
+                  return (
+                    <PresetCard
+                      key={preset.key}
+                      preset={preset}
+                      sub={sub}
+                      hits={hits && sub ? (hits.get(sub.id) ?? 0) : undefined}
+                      pending={pending.has(`preset:${preset.key}`)}
+                      canEdit={canEdit}
+                      onToggle={(on) =>
+                        run(`preset:${preset.key}`, () => api.setPreset(preset.key, on))
+                      }
+                      onSimulate={() =>
+                        setSimTarget({ kind: "preset", key: preset.key, name: preset.name })
+                      }
+                    />
+                  );
+                })}
               </div>
             </section>
           );
@@ -1308,13 +1365,12 @@ function SimulateModal({
       <div className={styles.sim}>
         <p className={styles.simLead}>{t("lists.simulateLead")}</p>
 
-        <div className={styles.seg} role="tablist" aria-label={t("lists.simulateWindow")}>
+        <div className={styles.seg} role="group" aria-label={t("lists.simulateWindow")}>
           {[24, 168].map((hours) => (
             <button
               key={hours}
               type="button"
-              role="tab"
-              aria-selected={windowHours === hours}
+              aria-pressed={windowHours === hours}
               className={styles.segButton}
               onClick={() => setWindowHours(hours)}
             >

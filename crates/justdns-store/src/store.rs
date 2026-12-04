@@ -17,9 +17,9 @@ use tokio::task::JoinHandle;
 use tracing::{error, warn};
 
 use crate::duck::{
-    AddressCountRow, Cursor, DuckReader, DuckStore, HistoryRow, OriginScope, OriginSummary,
-    PeriodReport, QueryFilter, SlotCount, StoreError, TrackerScanRow, WindowSummary, natural_key,
-    wall_now_ms,
+    AddressCountRow, ClientTally, Cursor, DuckReader, DuckStore, HistoryRow, OriginScope,
+    OriginSummary, PeriodReport, QueryFilter, SlotCount, StoreError, TrackerScanRow, WindowSummary,
+    natural_key, wall_now_ms,
 };
 use crate::event::{QueryEvent, QueryTrace};
 use crate::recorder::{
@@ -500,6 +500,28 @@ impl Store {
         self.reader().window_summary(start_ms, end_ms, scope, top_n)
     }
 
+    /// Total and blocked lookups per client over `[start_ms, end_ms)`, all
+    /// origins, up to `limit` clients. Blocking read.
+    pub fn client_tallies(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<ClientTally>, StoreError> {
+        self.reader().client_tallies(start_ms, end_ms, limit)
+    }
+
+    /// Blocked lookups per list key over `[start_ms, end_ms)`, all origins, up
+    /// to `limit` keys. Blocking read.
+    pub fn list_hits(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        self.reader().list_hits(start_ms, end_ms, limit)
+    }
+
     /// Per-origin totals over `[start_ms, end_ms)`. Blocking read.
     pub fn origin_summaries(
         &self,
@@ -837,6 +859,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         }

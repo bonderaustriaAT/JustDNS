@@ -53,6 +53,11 @@ impl QueryObserver for StoreObserver {
             dnssec: record.dnssec.map(map_dnssec),
             phishing: record.phishing.map(map_phishing),
             block_reason: record.block_reason.map(str::to_owned),
+            block_list: record
+                .block_list
+                .as_deref()
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned),
             reason,
             trace: Some(trace),
         });
@@ -276,6 +281,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             block_stage: Some(BlockStage::NameBlock),
             paused: false,
             forward: None,

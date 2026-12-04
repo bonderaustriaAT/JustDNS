@@ -4,6 +4,22 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc2] - 2026-12-04 (Beta)
+
+- Query-Log: im Detail einer geblockten Anfrage neu "Nur für dieses Gerät freigeben". Trägt die Domain in die eigene
+  Regel des Geräts ein, andere Geräte bleiben geblockt. Eine Adresse ohne Gerät bekommt eines.
+- Geräte: jedes Gerät zeigt "x % geblockt" der letzten 24 Stunden mit dünnem Balken.
+- Listen: jede aktive Blockliste und jede aktive fertige Liste zeigt "x Treffer heute" (letzte 24 Stunden, alle
+  Nodes). Query-Log: neue Spalte `block_list`, wird beim Start automatisch ergänzt, ältere Einträge bleiben ohne Liste.
+- Updates: das Dashboard lädt nach einem Update von selbst die neue Version (Service Worker und Caches einmal
+  geleert), kein Shift+F5 mehr nötig.
+- Einstellungen: "Gespeichert" erst nach Bestätigung durch den Server, ein fehlgeschlagenes Speichern behält die
+  Änderungen, zeigt einen Fehler und versucht es automatisch weiter.
+- Benutzer: Passwort zurücksetzen, 2FA zurücksetzen und Löschen in eigenen Dialogen statt Browser-Abfragen.
+- Tagesuhr: am Handy wählt Antippen in der Viertelstunden-Ansicht die ganze Stunde, Halten und Wischen einzelne
+  Viertelstunden.
+- Barrierefreiheit: einheitliche Segment-Schalter, Konto-Menü als einfaches Aufklapp-Element.
+
 ## [0.56.0-rc1] - 2026-12-04 (Beta)
 
 - Neu: komplett neues Dashboard **Horizont**. Neue Schriften (lokal mitgeliefert, keine Google Fonts mehr), helles

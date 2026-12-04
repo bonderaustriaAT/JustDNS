@@ -18,6 +18,7 @@ import {
   emptyDelta,
   type ClientRow,
   type ClientsView,
+  type DeviceShare,
   type DeviceKind,
   type DevicePolicy,
   type DomainCount,
@@ -297,6 +298,23 @@ export function Clients() {
       });
     return () => controller.abort();
   }, [t]);
+
+  // Blocked share per device over 24 h, refreshed each minute.
+  const [shares, setShares] = useState<Map<string, DeviceShare>>(new Map());
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = () =>
+      api
+        .clientsShare(controller.signal)
+        .then((view) => setShares(new Map(view.devices.map((d) => [d.target, d]))))
+        .catch(() => undefined);
+    load();
+    const timer = window.setInterval(load, 60_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (composerOpen) nameRef.current?.focus();
@@ -610,6 +628,7 @@ export function Clients() {
                           <span className={styles.share} aria-hidden="true">
                             <i style={{ transform: `scaleX(${share})` }} />
                           </span>
+                          <BlockedShare share={shares.get(row.target)} />
                         </span>
                         <span className={styles.policyCell}>
                           {policy ? (
@@ -717,6 +736,27 @@ export function Clients() {
 }
 
 /** Panel content for one device: who it is, what it did, what applies. */
+/** "x % geblockt" over 24 h with a thin bar; nothing without lookups. */
+function BlockedShare({ share }: { share: DeviceShare | undefined }) {
+  const { t, locale } = useI18n();
+  if (!share || share.total === 0) return null;
+  const ratio = share.blocked / share.total;
+  const pct = new Intl.NumberFormat(locale, { maximumFractionDigits: ratio > 0 && ratio < 0.01 ? 1 : 0 }).format(
+    ratio * 100,
+  );
+  return (
+    <span
+      className={styles.blockedShare}
+      title={t("clients.blockedShareHint", { blocked: share.blocked, total: share.total })}
+    >
+      <span className={styles.blockedText}>{t("clients.blockedShare", { pct })}</span>
+      <span className={styles.blockedBar} aria-hidden="true">
+        <i style={{ transform: `scaleX(${ratio})` }} />
+      </span>
+    </span>
+  );
+}
+
 function ClientDetail({
   row,
   policy,

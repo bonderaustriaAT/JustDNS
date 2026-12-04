@@ -19,8 +19,8 @@ mod store;
 pub use net_guard::host_is_disallowed;
 pub use presets::{Preset, preset, presets};
 pub use store::{
-    BlockFeedEntry, ListEntry, ListError, ListObject, ListStore, ListsView, PresetView,
-    RefreshOutcome, ResolvedLists, Subscription, UserLists,
+    BlockFeedEntry, ListEntry, ListError, ListObject, ListStore, ListsView, OWN_BLOCK_KEY,
+    PresetView, RefreshOutcome, ResolvedLists, Subscription, UserLists,
 };
 
 use serde::{Deserialize, Serialize};

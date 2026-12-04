@@ -54,6 +54,11 @@ function useClassify(name: string, enabled: boolean) {
   return result;
 }
 
+/** Plain IPv4 or IPv6 address, the only client the device allow accepts. */
+function isAddress(value: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(value) || (value.includes(":") && /^[0-9a-fA-F:.]+$/.test(value));
+}
+
 function phishingKind(row: LogRow, t: (key: MessageKey) => string): string {
   if (!row.phishing) return "";
   const kind =
@@ -159,7 +164,11 @@ export function LogDetail({
     classify === undefined ? undefined : classify === null ? null : (classify.name ?? blockListLabel(classify.list, lang));
   const why = useWhy(row, row.isBlocked ? listName : null);
   const [action, setAction] = useState<ActionState>("idle");
+  const [deviceAction, setDeviceAction] = useState<ActionState>("idle");
+  const [deviceTarget, setDeviceTarget] = useState("");
+  const clientUsable = isAddress(row.client);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const deviceNoteRef = useRef<HTMLParagraphElement>(null);
 
   // Drawer and sheet layouts take focus; the side column leaves it on the row.
   useEffect(() => {
@@ -174,6 +183,18 @@ export function LogDetail({
       setAction("done");
     } catch {
       setAction("error");
+    }
+  }
+
+  async function allowDevice() {
+    setDeviceAction("pending");
+    try {
+      const result = await api.allowForClient(row.client, row.name);
+      setDeviceTarget(result.target);
+      setDeviceAction("done");
+      window.requestAnimationFrame(() => deviceNoteRef.current?.focus());
+    } catch {
+      setDeviceAction("error");
     }
   }
 
@@ -277,6 +298,13 @@ export function LogDetail({
         </p>
       ) : null}
 
+      {deviceAction === "done" ? (
+        <p className={styles.note} role="status" ref={deviceNoteRef} tabIndex={-1}>
+          <Icon name="check" />
+          {t("logs.hz.allowDeviceDone", { device: row.deviceName ?? deviceTarget })}
+        </p>
+      ) : null}
+
       <div className={styles.detailActions}>
         {canEdit && action !== "done" ? (
           row.isBlocked ? (
@@ -307,8 +335,38 @@ export function LogDetail({
             </button>
           )
         ) : null}
+        {canEdit && row.isBlocked && action !== "done" && deviceAction !== "done" ? (
+          <button
+            type="button"
+            className={styles.btnGhost}
+            data-size="sm"
+            data-busy={deviceAction === "pending" || undefined}
+            disabled={!clientUsable || deviceAction === "pending"}
+            title={
+              !clientUsable
+                ? t("logs.hz.allowDeviceNoClient")
+                : row.deviceName
+                  ? t("logs.hz.allowDeviceHint", { device: row.deviceName })
+                  : t("logs.hz.allowDeviceNewHint")
+            }
+            onClick={allowDevice}
+          >
+            {deviceAction !== "pending" && <Icon name="check" />}
+            {deviceAction === "pending" ? t("logs.hz.saving") : t("logs.hz.allowDevice")}
+          </button>
+        ) : null}
         <CopyButton text={row.name} />
       </div>
+      {canEdit && row.isBlocked && deviceAction === "idle" && action !== "done" && !row.deviceName ? (
+        <p className={styles.traceNote}>
+          {clientUsable ? t("logs.hz.allowDeviceNewHint") : t("logs.hz.allowDeviceNoClient")}
+        </p>
+      ) : null}
+      {deviceAction === "error" ? (
+        <p className={styles.fieldError} role="alert">
+          {t("logDetail.saveError")}
+        </p>
+      ) : null}
       {action === "error" ? (
         <p className={styles.fieldError} role="alert">
           {t("logDetail.saveError")}
