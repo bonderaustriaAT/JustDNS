@@ -5835,6 +5835,10 @@ async fn ha_hello(State(state): State<AppState>, headers: HeaderMap) -> Response
         &ha::Hello {
             node_id: state.ha.node_id(),
             version: state.status.version().to_owned(),
+            updater: Some(ha::HelloUpdater {
+                present: state.update.updater_present(),
+                rc: state.update.updater_supports_rc(),
+            }),
         },
     )
 }
@@ -6458,6 +6462,9 @@ struct ClusterUpdateNode {
     phase: NodeUpdatePhase,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// Known cause for the UI: `noUpdater` or `updaterNoRc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<&'static str>,
 }
 
 /// Live progress of a cluster-wide rolling update. Held behind a mutex in
@@ -6510,6 +6517,38 @@ fn plan_follower(current: Option<&str>, target: &str) -> NodeUpdatePlan {
             None if version == target => NodeUpdatePlan::Skip,
             None => NodeUpdatePlan::Update,
         },
+    }
+}
+
+/// Why a node cannot auto-update to `target`, from its hello.
+fn updater_blocker(updater: Option<ha::HelloUpdater>, target: &str) -> Option<&'static str> {
+    let updater = updater?;
+    if !updater.present {
+        Some("noUpdater")
+    } else if update::is_prerelease(target) && !updater.rc {
+        Some("updaterNoRc")
+    } else {
+        None
+    }
+}
+
+fn updater_blocker_message(hint: &str) -> &'static str {
+    match hint {
+        "noUpdater" => "the updater sidecar is not running on this node; nothing was updated",
+        _ => {
+            "this node's updater sidecar is too old for pre-release (-rc) versions; nothing was updated"
+        }
+    }
+}
+
+/// Known cause from a follower's refusal text (nodes without updater state in hello).
+fn updater_hint_from_error(error: &str) -> Option<&'static str> {
+    if error.contains("updater sidecar is not running") {
+        Some("noUpdater")
+    } else if error.contains("too old for pre-release") {
+        Some("updaterNoRc")
+    } else {
+        None
     }
 }
 
@@ -6574,6 +6613,12 @@ async fn cluster_update_start(
             ));
         }
     };
+    if update::is_prerelease(&target) && !state.update.updater_supports_rc() {
+        return Err((
+            StatusCode::CONFLICT,
+            "this node's updater sidecar is too old for pre-release (-rc) versions".to_owned(),
+        ));
+    }
 
     // Build the node list (followers, then the primary last) from the roster. This is
     // a plain state read — the live per-node version check that decides skip / update /
@@ -6594,6 +6639,7 @@ async fn cluster_update_start(
             is_primary: false,
             phase: NodeUpdatePhase::Pending,
             error: None,
+            hint: None,
         });
         followers.push(FollowerWork {
             node_id,
@@ -6610,6 +6656,7 @@ async fn cluster_update_start(
         is_primary: true,
         phase: NodeUpdatePhase::Pending,
         error: None,
+        hint: None,
     });
 
     let initial = ClusterUpdate {
@@ -6682,6 +6729,16 @@ fn set_cluster_node_phase(
 
 /// Mark a node as failed and stop the whole run (the primary is left untouched).
 fn abort_cluster_update(state: &AppState, node_id: &str, message: &str) {
+    abort_cluster_update_with(state, node_id, message, None);
+}
+
+/// Like [`abort_cluster_update`], with a known cause for the UI.
+fn abort_cluster_update_with(
+    state: &AppState,
+    node_id: &str,
+    message: &str,
+    hint: Option<&'static str>,
+) {
     {
         let mut cluster = lock_cluster(state);
         if let Some(node) = cluster
@@ -6691,6 +6748,7 @@ fn abort_cluster_update(state: &AppState, node_id: &str, message: &str) {
         {
             node.phase = NodeUpdatePhase::Failed;
             node.error = Some(message.to_owned());
+            node.hint = hint;
         }
         cluster.phase = ClusterUpdatePhase::Aborted;
         cluster.message = Some(message.to_owned());
@@ -6709,6 +6767,38 @@ fn abort_cluster_update(state: &AppState, node_id: &str, message: &str) {
 /// followers are healthy updates the primary itself. Any failure, timeout or
 /// unreachable node aborts with the primary left running.
 fn run_cluster_update(state: &AppState, password: &str, target: &str, followers: &[FollowerWork]) {
+    // Pre-check: every follower that needs the update must be reachable and able
+    // to run it, before any node is touched. Older nodes report no updater state
+    // (unknown, checked again by their own refusal).
+    let mut blocked: Vec<(&FollowerWork, &'static str)> = Vec::new();
+    for follower in followers {
+        let Some(hello) = state.ha.peer_hello(&follower.url) else {
+            abort_cluster_update(
+                state,
+                &follower.node_id,
+                "the node is not reachable; nothing was updated",
+            );
+            return;
+        };
+        if plan_follower(Some(&hello.version), target) != NodeUpdatePlan::Update {
+            continue;
+        }
+        if let Some(hint) = updater_blocker(hello.updater, target) {
+            blocked.push((follower, hint));
+        }
+    }
+    if !blocked.is_empty() {
+        for (follower, hint) in &blocked {
+            abort_cluster_update_with(
+                state,
+                &follower.node_id,
+                updater_blocker_message(hint),
+                Some(hint),
+            );
+        }
+        return;
+    }
+
     for follower in followers {
         match plan_follower(
             state.ha.peer_hello_version(&follower.url).as_deref(),
@@ -6738,10 +6828,11 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
             .ha
             .post_sealed_json(&follower.url, "api/ha/update", &body)
         {
-            abort_cluster_update(
+            abort_cluster_update_with(
                 state,
                 &follower.node_id,
                 &format!("could not start the update on this node: {error}"),
+                updater_hint_from_error(&error),
             );
             return;
         }
@@ -10489,6 +10580,49 @@ mod tests {
             plan_follower(Some("v0.30.0"), "v0.29.0"),
             NodeUpdatePlan::Skip
         );
+    }
+
+    #[test]
+    fn updater_blocker_reads_hello_state() {
+        let ready = ha::HelloUpdater {
+            present: true,
+            rc: true,
+        };
+        let no_rc = ha::HelloUpdater {
+            present: true,
+            rc: false,
+        };
+        let missing = ha::HelloUpdater {
+            present: false,
+            rc: false,
+        };
+        // Older node without updater state: unknown, not blocked.
+        assert_eq!(updater_blocker(None, "v0.56.0-rc4"), None);
+        assert_eq!(updater_blocker(Some(ready), "v0.56.0-rc4"), None);
+        assert_eq!(updater_blocker(Some(missing), "v0.56.0"), Some("noUpdater"));
+        assert_eq!(
+            updater_blocker(Some(no_rc), "v0.56.0-rc4"),
+            Some("updaterNoRc")
+        );
+        // Stable target needs no rc support.
+        assert_eq!(updater_blocker(Some(no_rc), "v0.56.0"), None);
+    }
+
+    #[test]
+    fn updater_hint_from_follower_refusal() {
+        assert_eq!(
+            updater_hint_from_error(
+                "http status 409: the updater sidecar is not running on this install"
+            ),
+            Some("noUpdater")
+        );
+        assert_eq!(
+            updater_hint_from_error(
+                "http status 409: this node's updater sidecar is too old for pre-release (-rc) versions; refresh"
+            ),
+            Some("updaterNoRc")
+        );
+        assert_eq!(updater_hint_from_error("http status 409"), None);
     }
 
     #[tokio::test]

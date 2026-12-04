@@ -3,7 +3,7 @@
 
 import type { ClusterNodePhase, ClusterUpdateState } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { CLUSTER_NODE_PHASE_KEY, CLUSTER_PHASE_KEY } from "../lib/useClusterUpdate";
+import { CLUSTER_NODE_PHASE_KEY, CLUSTER_PHASE_KEY, clusterNodeErrorText } from "../lib/useClusterUpdate";
 import styles from "./ClusterUpdateProgress.module.css";
 
 /** How full each node's ring reads for a given phase. The rolling update reports
@@ -82,7 +82,9 @@ export function ClusterUpdateProgress({ state }: { state: ClusterUpdateState }) 
         <span className={styles.pct}>{overall}%</span>
       </div>
 
-      {state.message ? <p className={styles.message}>{state.message}</p> : null}
+      {state.message && !state.nodes.some((node) => node.hint) ? (
+        <p className={styles.message}>{state.message}</p>
+      ) : null}
 
       <ul className={styles.tiles}>
         {nodes.map((node) => {
@@ -116,7 +118,9 @@ export function ClusterUpdateProgress({ state }: { state: ClusterUpdateState }) 
               <span className={styles.tilePhase} data-tone={tone}>
                 {t(CLUSTER_NODE_PHASE_KEY[node.phase])}
               </span>
-              {node.error ? <span className={styles.tileError}>{node.error}</span> : null}
+              {node.hint || node.error ? (
+                <span className={styles.tileError}>{clusterNodeErrorText(node, t)}</span>
+              ) : null}
             </li>
           );
         })}

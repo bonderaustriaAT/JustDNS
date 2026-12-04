@@ -482,7 +482,7 @@ const de = {
   "update.channelBetaWarn":
     "Beta bezieht Vorabversionen vor dem Stable-Release. Nur auf Test-Nodes verwenden.",
   "update.updaterTooOld":
-    "Der Updater-Sidecar auf dieser Node ist zu alt für Beta-Versionen (-rc) und lehnt sie ab. Bitte das Image justdns-updater neu ziehen und den Sidecar neu starten, sonst schlägt die Aktualisierung fehl.",
+    "Der Updater-Sidecar auf dieser Node ist zu alt für Beta-Versionen (-rc) und lehnt sie ab. Bitte das Image justdns-updater neu ziehen und den Sidecar neu erstellen, sonst schlägt die Aktualisierung fehl.",
   "update.checking": "Suche nach Updates …",
   "update.upToDate": "JustDNS ist aktuell.",
   "update.currentIs": "Läuft: Version {version}",
@@ -1813,6 +1813,8 @@ const de = {
   "ha.cluster.node.healthy": "gesund",
   "ha.cluster.node.skipped": "schon aktuell",
   "ha.cluster.node.failed": "fehlgeschlagen",
+  "ha.cluster.hint.noUpdater": "Auf dieser Node läuft kein Updater, darum gehen hier keine Ein-Klick-Updates. Das Update hält vor dieser Node an. Aktualisiere diese Node von Hand (Image neu ziehen, Container neu erstellen) oder richte den Updater-Sidecar ein und starte das Update dann erneut.",
+  "ha.cluster.hint.updaterNoRc": "Der Updater auf dieser Node ist zu alt für Beta-Versionen (-rc). Das Update hält vor dieser Node an. Ziehe das Image justdns-updater neu, erstelle den Sidecar neu und starte das Update dann erneut.",
 
   "blocking.title": "Schutz pausieren",
   "blocking.subtitle": "Blocklisten, Phishing-Schutz und NRD",
@@ -3036,7 +3038,7 @@ const en: Catalog = {
   "update.channelBetaWarn":
     "Beta pulls pre-release builds ahead of the stable release. Use on test nodes only.",
   "update.updaterTooOld":
-    "This node's updater sidecar is too old for beta (-rc) versions and rejects them. Pull a fresh justdns-updater image and restart the sidecar, otherwise the update will fail.",
+    "This node's updater sidecar is too old for beta (-rc) versions and rejects them. Pull a fresh justdns-updater image and recreate the sidecar, otherwise the update will fail.",
   "update.checking": "Checking for updates …",
   "update.upToDate": "JustDNS is up to date.",
   "update.currentIs": "Running: version {version}",
@@ -4351,6 +4353,8 @@ const en: Catalog = {
   "ha.cluster.node.healthy": "healthy",
   "ha.cluster.node.skipped": "already current",
   "ha.cluster.node.failed": "failed",
+  "ha.cluster.hint.noUpdater": "This node has no updater running, so one-click updates do not work here. The update stops before this node. Update this node by hand (pull the image, recreate the container) or set up the updater sidecar, and then start the update again.",
+  "ha.cluster.hint.updaterNoRc": "The updater on this node is too old for beta (-rc) versions. The update stops before this node. Pull the justdns-updater image again, recreate the sidecar and then start the update again.",
 
   "blocking.title": "Pause protection",
   "blocking.subtitle": "Block lists, phishing protection and NRD",

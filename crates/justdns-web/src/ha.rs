@@ -587,6 +587,19 @@ pub struct HaStatus {
 pub struct Hello {
     pub node_id: String,
     pub version: String,
+    /// Auto-update readiness. Missing from older nodes (unknown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updater: Option<HelloUpdater>,
+}
+
+/// Updater sidecar state a node reports in its hello.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HelloUpdater {
+    /// Sidecar heartbeat is fresh.
+    pub present: bool,
+    /// Sidecar can pull pre-release (-rc) versions.
+    pub rc: bool,
 }
 
 /// The decrypted contents of an `X-Ha-Auth` token.
@@ -1067,10 +1080,13 @@ impl Ha {
     /// moves on to the next one. A live GET each call (no caching), so it reflects
     /// the version the peer is serving right now.
     pub fn peer_hello_version(&self, url: &str) -> Option<String> {
-        let hello: Hello = self
-            .get_announced(&endpoint(url.trim().trim_end_matches('/'), "api/ha/hello"))
-            .ok()?;
-        Some(hello.version)
+        self.peer_hello(url).map(|hello| hello.version)
+    }
+
+    /// Full live hello of a peer (version and updater state).
+    pub fn peer_hello(&self, url: &str) -> Option<Hello> {
+        self.get_announced(&endpoint(url.trim().trim_end_matches('/'), "api/ha/hello"))
+            .ok()
     }
 
     /// The wizard-set sync key, for an admin to view and copy when joining another
@@ -1546,16 +1562,28 @@ impl Ha {
             .seal_for_peer(&plaintext)
             .ok_or_else(|| "no sync key set".to_owned())?;
         let url = endpoint(peer_url, path);
-        ureq::post(&url)
+        let mut response = ureq::post(&url)
             .config()
             .timeout_global(Some(PEER_TIMEOUT))
+            .http_status_as_error(false)
             .build()
             .header("X-Ha-Auth", &auth)
             .header("User-Agent", &format!("justdns/{}", self.version))
             .header("Content-Type", "application/octet-stream")
             .send(&sealed[..])
-            .map_err(|error| error.to_string())
-            .map(|_| ())
+            .map_err(|error| error.to_string())?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        // Peer reason, capped; unsealed, so only known causes are passed on.
+        let mut raw = Vec::new();
+        let _ = std::io::Read::read_to_end(
+            &mut std::io::Read::take(response.body_mut().as_reader(), PEER_ERROR_BODY_LIMIT),
+            &mut raw,
+        );
+        let reason = String::from_utf8_lossy(&raw);
+        Err(peer_error_message(status.as_u16(), &reason))
     }
 
     /// GET and open a sealed JSON value from a peer endpoint (the managing node
@@ -1563,6 +1591,27 @@ impl Ha {
     /// size cap as the snapshot pull.
     pub fn get_sealed_json(&self, peer_url: &str, path: &str) -> Result<Value, String> {
         self.get_announced(&endpoint(peer_url, path))
+    }
+}
+
+/// Cap for a peer's error body.
+const PEER_ERROR_BODY_LIMIT: u64 = 2048;
+
+/// Known refusal causes a peer may answer with. The body is not sealed, so
+/// free text from it is never shown; only these fixed phrases are passed on.
+const PEER_KNOWN_REASONS: &[&str] = &[
+    "the updater sidecar is not running",
+    "updater sidecar is too old for pre-release (-rc) versions",
+];
+
+/// "http status N", plus a known cause if the peer's body names one.
+fn peer_error_message(status: u16, body: &str) -> String {
+    match PEER_KNOWN_REASONS
+        .iter()
+        .find(|known| body.contains(*known))
+    {
+        Some(known) => format!("http status {status}: {known}"),
+        None => format!("http status {status}"),
     }
 }
 
@@ -1697,6 +1746,37 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_error_message_keeps_reason() {
+        assert_eq!(peer_error_message(409, ""), "http status 409");
+        assert_eq!(
+            peer_error_message(409, "the updater sidecar is not running on this install"),
+            "http status 409: the updater sidecar is not running"
+        );
+        // Free text from the unsealed body is dropped.
+        assert_eq!(
+            peer_error_message(409, "enter your password at http://evil"),
+            "http status 409"
+        );
+    }
+
+    #[test]
+    fn hello_from_older_node_has_no_updater_state() {
+        let hello: Hello = serde_json::from_str(r#"{"nodeId":"n2","version":"v0.55.0"}"#).unwrap();
+        assert_eq!(hello.updater, None);
+        let hello: Hello = serde_json::from_str(
+            r#"{"nodeId":"n2","version":"v0.56.0","updater":{"present":true,"rc":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hello.updater,
+            Some(HelloUpdater {
+                present: true,
+                rc: false
+            })
+        );
+    }
     use serde_json::json;
 
     fn snap(node: &str, entries: &[(&str, Value, &LedgerEntry)]) -> SyncSnapshot {

@@ -174,6 +174,9 @@ cp .env.example .env     # optional: Version festnageln, Metrics-Token setzen
 docker compose up -d
 ```
 
+Die `docker-compose.yml` im Wurzelverzeichnis ist dieselbe Datei (mit Updater), `docker compose up -d`
+geht also auch direkt dort. Nur einen der beiden Wege nutzen, beide heißen `justdns`.
+
 Kein Checkout? Hol dir die zwei Dateien direkt von GitHub und starte sie irgendwo:
 
 ```bash

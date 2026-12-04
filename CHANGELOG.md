@@ -3,6 +3,17 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc4] - 2026-12-04 (Beta)
+
+- Cluster update: before any node is touched, every node is checked. Is a node unreachable, has no updater
+  (for example an Unraid or `docker run` install) or one too old for beta versions, the update does not start and
+  the node shows what to do. Several such nodes are all listed at once.
+- Cluster update: instead of a bare "http status 409" the actual cause from the node is shown.
+- Compose: the `docker-compose.yml` in the repository root now matches `deploy/docker-compose.yml` and includes the
+  updater sidecar. Who used the old root file: it had other volume names (`<folder>_justdns-data`), copy the data
+  into `justdns-data` and `justdns-keys` first.
+- Texts: the hint for an old updater now says to recreate the sidecar (restarting is not enough).
+
 ## [0.56.0-rc3] - 2026-12-04 (Beta)
 
 - Updates: new full-screen view while an update runs. Ring with the five steps (backup, download, restart, check,

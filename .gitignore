@@ -14,4 +14,7 @@ crates/justdns-web/ui/dist/
 
 # Local
 .env
+# Written by the updater sidecar next to the compose file
+/docker-compose.override.yml
+/deploy/docker-compose.override.yml
 .DS_Store
