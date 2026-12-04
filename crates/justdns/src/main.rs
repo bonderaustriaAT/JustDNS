@@ -483,10 +483,9 @@ async fn main() -> ExitCode {
         clients: clients.clone(),
         access: access.clone(),
     }));
-    // JustHome portals (beta builds only): own hostnames, served by the
-    // block-page web server ahead of the block page.
+    // JustHome portals: own hostnames, served by the block-page web server
+    // ahead of the block page.
     let home = justdns_web::home::HomeService::new(
-        justdns_web::home::beta_features(&version),
         config_store.clone(),
         users.clone(),
         audit.clone(),

@@ -228,7 +228,7 @@ export interface ModulesSettings {
   privacy: PrivacyModuleSettings;
   /** Absent on an older server: treat as off. */
   conditionalForwarding?: ConditionalForwardingModuleSettings;
-  /** JustHome portals (beta builds only). Absent on an older server: treat as off. */
+  /** JustHome portals. Absent on an older server: treat as off. */
   justHome?: JustHomeModuleSettings;
 }
 

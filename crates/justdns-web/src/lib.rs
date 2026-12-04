@@ -388,7 +388,7 @@ struct AppState {
     forwarder: Arc<justdns_dns::forward::Forwarder>,
     /// Per-session budget for the forwarding test endpoint.
     forward_tests: forwarding::TestLimiter,
-    /// JustHome portals (beta builds only).
+    /// JustHome portals.
     home: Arc<home::HomeService>,
 }
 
@@ -9776,7 +9776,6 @@ mod tests {
         let users = test_users();
         let audit = test_audit();
         let home = home::HomeService::new(
-            true,
             config.clone(),
             users.clone(),
             audit.clone(),
@@ -14168,33 +14167,6 @@ mod tests {
                 send(&app, get_req("/api/home", &kid)).await.status(),
                 StatusCode::FORBIDDEN
             );
-        }
-
-        #[tokio::test]
-        async fn stable_builds_hide_justhome() {
-            let (mut state, cookie) = admin_state();
-            state.home = home::HomeService::new(
-                false,
-                state.config.clone(),
-                state.users.clone(),
-                state.audit.clone(),
-                Arc::new(justdns_rewrite::Rewriter::new()),
-            );
-            let app = router(state.clone());
-            let res = send(&app, get_req("/api/home", &cookie)).await;
-            let view: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
-            assert_eq!(view["available"], false);
-            let res = send(
-                &app,
-                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
-            )
-            .await;
-            assert_eq!(res.status(), StatusCode::NOT_FOUND);
-            state
-                .config
-                .update(|s| s.modules.just_home.enabled = true)
-                .unwrap();
-            assert!(!state.home.refresh(&state.config.get()));
         }
 
         #[tokio::test]

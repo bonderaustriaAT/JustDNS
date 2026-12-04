@@ -71,16 +71,6 @@
   flex-wrap: wrap;
 }
 
-.betaTag {
-  font-family: var(--font-body);
-  font-size: 0.72rem;
-  font-weight: 650;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  color: var(--warn);
-  background: color-mix(in srgb, var(--amber) 18%, transparent);
-  letter-spacing: 0.02em;
-}
 
 .muted {
   color: var(--text-muted);
@@ -649,6 +639,24 @@
   padding: 0;
   border: 0;
   min-inline-size: 0;
+}
+
+/* Portal settings (name, address, access) */
+.settingsCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-inline-size: 640px;
+  margin: 0;
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-inline-size: 0;
+}
+
+.settingsCard > .dangerButton {
+  align-self: flex-start;
 }
 
 .dialogActions {

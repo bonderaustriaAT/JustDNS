@@ -556,7 +556,7 @@ pub struct Modules {
     pub privacy: PrivacyModule,
     /// Conditional Forwarding: send chosen zones to a local resolver.
     pub conditional_forwarding: ConditionalForwardingModule,
-    /// JustHome: homelab start pages served by this node (beta builds only).
+    /// JustHome: homelab start pages served by this node.
     pub just_home: JustHomeModule,
 }
 

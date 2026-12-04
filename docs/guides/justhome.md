@@ -1,10 +1,6 @@
-# JustHome (beta)
+# JustHome
 
 *A German version of this guide is kept in [justhome.de.md](justhome.de.md).*
-
-> **Beta:** JustHome is only part of beta releases (`vX.Y.Z-rcN`). A stable release does
-> not show the module. To try it, set the **update channel** to **Beta** in the update
-> card on the *System & diagnostics* page, see [Updating JustDNS](updates.md#update-channel).
 
 JustHome builds start pages for your home network: one page with every service you run,
 such as Nextcloud, Jellyfin, Home Assistant or the printer. You can create several
@@ -13,22 +9,43 @@ portals, for example one for the family and one for admins only.
 - Every portal has **its own address**, for example `home.justdns`. JustDNS creates the DNS
   entry for it on its own, there is no rewrite to maintain.
 - A portal is either **open to the home network** or **login only**.
-- You arrange entries in sections by **drag and drop**, each with its own **icon**:
-  symbol, service logo, emoji, letter or your own image.
-- Optionally every entry shows whether the service is **reachable** right now.
+- You design it **right on the page**: drag tiles into groups, pick a size, put up to 6
+  favourite services in the **dock**, set background and glass.
+- Optionally every tile shows whether the service is **reachable** right now. That is the
+  only live value; JustHome deliberately shows no system values like disk or CPU.
 
 ## Turning it on
 
 Switch the module on under **Settings → Modules** on the **JustHome** card. The
-**JustHome** page then shows up in the menu (marked beta). Only admins can create and
+**JustHome** page then shows up in the menu. Only admins can create and
 change portals, everyone else can view them.
+
+## Designing a portal
+
+On the **JustHome** page, **Edit** on a portal card opens the portal page in edit mode.
+The tiles wiggle while you design.
+
+- **Hold and drag** arranges tiles, groups and the dock. Dragging a tile onto the dock
+  puts it there, dragging it out of the dock takes it out again.
+- **Tap** a tile to open its menu: size (small, medium, large), check reachability, name,
+  address, line, symbol, color, in the dock and remove.
+- Rename groups right in the title. **Group** adds a new one.
+- **Add** opens the gallery with the services JustDNS found in your DNS rewrites and a
+  field for your own address.
+- **Background and style**: mountains, lake, dunes, forest, calm or your own photo, glass
+  blur and opacity, light or dark (like the device, by time of day or fixed).
+- After removing something there is **Undo**. **Preview** shows the page without the edit
+  bar, **Done** saves, **Cancel** discards after asking.
+
+Name, address and who may open the portal are set on the portal card under **Settings**.
+The portal can be deleted there too.
 
 ## How the address works
 
 There is nothing to enter. Every portal address ends in `.justdns`, so it is clear it comes
 from JustDNS. The first portal is `home.justdns`, every further one gets a name from its
-title, such as `family.justdns`. You can change the part before `.justdns` in the builder
-under **Portal**; the ending stays fixed. Renaming the portal keeps the address. Older
+title, such as `family.justdns`. You can change the part before `.justdns` under
+**Settings** on the portal; the ending stays fixed. Renaming the portal keeps the address. Older
 addresses like `home.lan` move to `.justdns` on their own with the update.
 
 JustDNS answers the address with **its own IP** and serves the page itself on port 80
@@ -70,14 +87,19 @@ hours.
 
 ## Reachability
 
-With **Check reachability** on, JustDNS tries to connect to the address's port every
-minute (80 for `http://`, 443 for `https://`, or the port in the URL). On the portal page the round bell next to every service shows the state: green with the answer time in milliseconds, red with "off" (plus since when the service has not answered), "?" when it is not checked. A sentence at the top names a service that is down. Only the port is checked, not whether the page loads
+With **Check reachability** on for a tile, JustDNS tries to connect to the address's port every
+minute (80 for `http://`, 443 for `https://`, or the port in the URL). The tile then shows a green dot with the answer time in
+milliseconds or red "offline". Before the first check the ring is dashed. Tiles without
+the check show no status sign. The top of the page says how many checked services are
+reachable and names a service that is down. Only the port is checked, not whether the page loads
 without errors.
 
 ## Limits
 
 - Up to 20 portals, each with 20 sections and 200 entries.
 - Your own images are scaled to 96 × 96 pixels, at most 48 KB each and 1 MB in total.
+- Your own background photo is shrunk in the browser, at most 600 KB per portal and 2 MB
+  for all portals together.
 - Portals are part of the settings backup.
 
 ## Troubleshooting
@@ -87,4 +109,4 @@ without errors.
 | `home.justdns` does not load | Typed with `http://` in front? Does the device use JustDNS for DNS? Is port 80 of the container published? Does the JustHome page show a warning at the top? |
 | The block page shows instead of the portal | The name is on a block list or taken by a rewrite. Check the warning on the portal. |
 | Sign-in fails | Is the user allowed on this portal? Accounts with two-factor sign-in need the code. After too many failed tries, wait a moment. |
-| All dots stay grey | The first check runs up to a minute after switching on. |
+| Status rings stay dashed | The first check runs up to a minute after switching on. |

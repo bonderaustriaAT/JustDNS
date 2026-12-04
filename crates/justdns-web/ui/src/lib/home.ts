@@ -42,7 +42,7 @@ export const HOME_LIMITS = {
 
 export const STATUS_POLL_MS = 30000;
 
-// --- Availability (beta builds only) ---
+// --- Availability (older servers have no JustHome) ---
 
 let available: boolean | null = null;
 let availableLoad: Promise<boolean> | null = null;
@@ -348,6 +348,11 @@ export function isLocalId(id: string): boolean {
 }
 
 /** The portal as the server expects it: new ids blank. */
+/** The glass designer of one portal (served by the API, admins only). */
+export function designerUrl(id: string): string {
+  return `/api/home/portals/${encodeURIComponent(id)}/designer`;
+}
+
 export function toWire(portal: HomePortal): HomePortal {
   return {
     ...portal,

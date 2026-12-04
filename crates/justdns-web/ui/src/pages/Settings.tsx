@@ -2003,7 +2003,7 @@ function ForwardingModuleTile({
   );
 }
 
-/** The JustHome module tile (beta builds only): switch, portal count, link. */
+/** The JustHome module tile: switch, portal count, link. */
 function JustHomeModuleTile({
   modules,
   onChange,
@@ -2036,7 +2036,6 @@ function JustHomeModuleTile({
             {ICONS.justhome}
           </span>
           <span className={styles.moduleName}>{t("settings.module.home.name")}</span>
-          <span className={styles.moduleBeta}>{t("home.beta")}</span>
         </div>
         <Toggle
           label={t("settings.module.home.name")}

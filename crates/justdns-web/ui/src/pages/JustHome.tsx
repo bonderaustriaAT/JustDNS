@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate, NavLink, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink } from "react-router-dom";
 
 import { InfoHint } from "../components/InfoHint";
 import { Modal } from "../components/Modal";
@@ -19,6 +19,7 @@ import {
 } from "../lib/api";
 import {
   copyText,
+  designerUrl,
   entryCount,
   HOME_LIMITS,
   hostOf,
@@ -67,7 +68,6 @@ export async function entriesFromSuggestions(
 
 export function JustHome() {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const { isAdmin, isPrimary } = useAuth();
   const canWrite = isAdmin && isPrimary;
   const { settings, loaded } = useSettings();
@@ -119,7 +119,6 @@ export function JustHome() {
         <div className={styles.headerText}>
           <h1 className={styles.title}>
             {t("home.title")}
-            <span className={styles.betaTag}>{t("home.beta")}</span>
             <InfoHint label={t("home.title")} text={t("home.hint")} />
           </h1>
           <p className={styles.lead}>{t("home.lead")}</p>
@@ -236,7 +235,7 @@ export function JustHome() {
           }}
           onEdit={(portal) => {
             setCreating(false);
-            navigate(`/justhome/${encodeURIComponent(portal.id)}`);
+            window.location.href = designerUrl(portal.id);
           }}
         />
       ) : null}
@@ -432,28 +431,41 @@ function PortalCard({
             <CopyButton value={portalUrl(portal.host)} label={t("home.copy")} />
           </span>
         </div>
-        <Link
-          to={editTo}
-          className={styles.ghostButton}
-          data-compact
-          aria-label={`${canWrite ? t("home.edit") : t("home.view")}: ${portal.name}`}
-          title={canWrite ? t("home.edit") : t("home.view")}
-        >
-          {canWrite ? UI.edit : UI.external}
-          <span>{canWrite ? t("home.edit") : t("home.view")}</span>
-        </Link>
         {canWrite ? (
-          <a
-            href={`/api/home/portals/${encodeURIComponent(portal.id)}/designer`}
+          <>
+            <Link
+              to={editTo}
+              className={styles.ghostButton}
+              data-compact
+              aria-label={`${t("home.settings")}: ${portal.name}`}
+              title={t("home.settingsHint")}
+            >
+              {UI.settings}
+              <span>{t("home.settings")}</span>
+            </Link>
+            <a
+              href={designerUrl(portal.id)}
+              className={styles.ghostButton}
+              data-compact
+              aria-label={`${t("home.edit")}: ${portal.name}`}
+              title={t("home.designHint")}
+            >
+              {UI.edit}
+              <span>{t("home.edit")}</span>
+            </a>
+          </>
+        ) : (
+          <Link
+            to={editTo}
             className={styles.ghostButton}
             data-compact
-            aria-label={`${t("home.design")}: ${portal.name}`}
-            title={t("home.designHint")}
+            aria-label={`${t("home.view")}: ${portal.name}`}
+            title={t("home.view")}
           >
-            {UI.layout}
-            <span>{t("home.design")}</span>
-          </a>
-        ) : null}
+            {UI.external}
+            <span>{t("home.view")}</span>
+          </Link>
+        )}
       </div>
       <div className={styles.tagLine}>
         {portal.access === "public" ? (

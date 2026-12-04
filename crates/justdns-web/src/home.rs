@@ -212,13 +212,6 @@ pub const SYMBOLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Whether this build shows beta-only features: release candidates
-/// (`vX.Y.Z-rcN`) and local/dev builds. Stable tags never do.
-pub fn beta_features(version: &str) -> bool {
-    let version = version.trim();
-    version.is_empty() || version == "dev" || version.contains("-rc")
-}
-
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
@@ -675,7 +668,6 @@ struct Table {
 
 /// Serves the portals and runs the reachability checks.
 pub struct HomeService {
-    beta: bool,
     config: ConfigStore,
     users: UserStore,
     audit: AuditStore,
@@ -695,14 +687,12 @@ pub struct HomeService {
 
 impl HomeService {
     pub fn new(
-        beta: bool,
         config: ConfigStore,
         users: UserStore,
         audit: AuditStore,
         rewriter: Arc<Rewriter>,
     ) -> Arc<Self> {
         let this = Arc::new(Self {
-            beta,
             config,
             users,
             audit,
@@ -739,9 +729,10 @@ impl HomeService {
         this
     }
 
-    /// Whether this build offers JustHome at all.
+    /// Whether this build offers JustHome at all (always; the API field stays
+    /// for older dashboards).
     pub fn available(&self) -> bool {
-        self.beta
+        true
     }
 
     /// Whether portals are being served right now.
@@ -759,8 +750,7 @@ impl HomeService {
     /// Rebuild the host table and the managed names from `settings`. Returns
     /// whether portals are served (the web listeners must then run).
     pub fn refresh(&self, settings: &Settings) -> bool {
-        let active =
-            self.beta && settings.modules.just_home.enabled && !settings.home.portals.is_empty();
+        let active = settings.modules.just_home.enabled && !settings.home.portals.is_empty();
         let by_host: HashMap<String, Arc<HomePortal>> = if active {
             settings
                 .home
@@ -2128,15 +2118,6 @@ mod tests {
             }],
             ..HomePortal::default()
         }
-    }
-
-    #[test]
-    fn beta_only_on_release_candidates_and_dev() {
-        assert!(beta_features("v0.55.0-rc1"));
-        assert!(beta_features("dev"));
-        assert!(beta_features(""));
-        assert!(!beta_features("v0.55.0"));
-        assert!(!beta_features("0.54.0"));
     }
 
     #[test]
