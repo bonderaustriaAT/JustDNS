@@ -100,7 +100,7 @@ static PRESETS: &[Preset] = &[
         description: "Die schlanke Einsteigerliste: blockt die verbreitetsten Werbe- und \
 Tracking-Domains, bewusst zurückhaltend gehalten. Guter Start, wenn bisher gar nichts geblockt \
 wurde.",
-        false_positive: "Sehr gering. Für den Alltag die sicherste Wahl — hier geht praktisch \
+        false_positive: "Sehr gering. Für den Alltag die sicherste Wahl, hier geht praktisch \
 nie etwas Gewünschtes verloren.",
         fp_level: 1,
     },
@@ -114,7 +114,7 @@ nie etwas Gewünschtes verloren.",
         description: "Die empfohlene Standardliste: Werbung, Tracker, Telemetrie und bekannte \
 Badware in einem ausgewogenen Paket. Für die meisten Haushalte die richtige Wahl.",
         false_positive: "Gering. Gelegentlich kann ein Tracking-Dienst betroffen sein, den eine \
-Website zum Laden braucht — im Zweifel die Domain auf die eigene Allowlist setzen.",
+Website zum Laden braucht. Im Zweifel die Domain auf die eigene Allowlist setzen.",
         fp_level: 2,
     },
     Preset {
@@ -290,7 +290,7 @@ Betrugsseiten. Ergänzt Threat Intelligence gezielt um Online-Betrug.",
 Geräte im Netz an JustDNS vorbeimogeln könnten. Hält den Filter auch dort durchsetzbar, wo Apps \
 eigenes DNS mitbringen.",
         false_positive: "Mittel. Wer selbst einen DoH-Dienst oder ein VPN nutzen will, muss \
-dessen Domain freigeben — sonst funktioniert es nicht mehr.",
+dessen Domain freigeben, sonst funktioniert es nicht mehr.",
         fp_level: 3,
     },
     Preset {
@@ -407,7 +407,7 @@ Tracking-Anbieter zeigen.",
         kind: ListKind::Block,
         description: "Die hauseigene DACH-Ergänzung: deutschsprachige Reichweitenmessung und \
 Tracking, die internationale Listen erfahrungsgemäß schwächer abdecken (INFOnline/IVW, VG Wort \
-METIS, ÖWA). Jede Domain einzeln geprüft — als Zusatz zu Hagezi Normal gedacht, nicht als Ersatz.",
+METIS, ÖWA). Jede Domain einzeln geprüft, als Zusatz zu Hagezi Normal gedacht, nicht als Ersatz.",
         false_positive: "Sehr gering. Bewusst nur reine Mess-Beacons ohne Seitenfunktion; im \
 Zweifel bleibt eine Domain draußen.",
         fp_level: 1,
@@ -483,7 +483,7 @@ Rund 46 MB.",
         description: "Eine Freigabeliste (keine Sperrliste): gibt Referral- und \
 Gutschein-Domains frei, die von den strengeren Sperrlisten mitgeblockt werden und sonst \
 Partnerlinks oder Cashback-Dienste lahmlegen. Sinnvoll zusätzlich zu Pro oder Pro++.",
-        false_positive: "Diese Liste erlaubt gezielt — sie lässt einige Tracking-nahe \
+        false_positive: "Diese Liste erlaubt gezielt: Sie lässt einige Tracking-nahe \
 Referral-Dienste wieder durch. Nur aktivieren, wenn solche Links tatsächlich gebraucht werden.",
         fp_level: 1,
     },

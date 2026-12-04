@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { Toggle } from "../components/Toggle";
 import {
@@ -12,34 +13,107 @@ import {
   type ResolverStat,
 } from "../lib/api";
 import { RECORD_TYPES, RESPONSE_CODES, recordTypeLabel, responseCodeLabel, sourceLabel } from "../lib/dns";
-import { countryName, describeGeo } from "../lib/geo";
 import { useI18n } from "../lib/i18n";
+import type { MessageKey } from "../lib/messages";
 import { REASON_KEY } from "../lib/trace";
 import { LOG_LIMIT, useHistory, useLogs, type LogRow } from "../lib/useLogs";
-import { ClientName } from "./ClientName";
 import { LogDetail } from "./LogDetail";
 import styles from "./Logs.module.css";
 
 /** Wait this long after the last keystroke before filtering, so typing a word
  *  does not fire a request per character. */
 const SEARCH_DEBOUNCE_MS = 250;
+const PULSE_REFRESH_MS = 10_000;
 
-/** The source facets, in the order they read as pills: the signal worth seeing
- *  first, then the ordinary outcomes. */
+/** All source facets, for the fine-grained chips in the filter panel. */
 const SOURCE_FACETS: QuerySource[] = ["blocked", "cache", "upstream", "local", "rewrite"];
 
-/** The phishing filter options, in the order the select lists them. `null` is
+/** The decision segments above the table. Each maps to a set of source facets;
+ *  "Erlaubt" covers both upstream and local answers. */
+const SEGMENTS: { id: Decision | "all"; sources: QuerySource[]; label: MessageKey }[] = [
+  { id: "all", sources: [], label: "logs.hz.segAll" },
+  { id: "block", sources: ["blocked"], label: "source.blocked" },
+  { id: "ok", sources: ["upstream", "local"], label: "logs.hz.allowed" },
+  { id: "cache", sources: ["cache"], label: "source.cache" },
+  { id: "rewrite", sources: ["rewrite"], label: "source.rewrite" },
+];
+
+/** The phishing filter options, in the order the menu lists them. `null` is
  *  "no phishing filter". */
 const PHISHING_OPTIONS: (PhishingQuery | null)[] = [null, "any", "warn", "block"];
 
-/** Record-type and response-code options for the selects, by ascending wire
- *  value so the common ones (A, then AAAA; NOERROR, then the errors) lead. */
 const RECORD_TYPE_OPTIONS = Object.keys(RECORD_TYPES)
   .map(Number)
   .sort((a, b) => a - b);
 const RESPONSE_CODE_OPTIONS = Object.keys(RESPONSE_CODES)
   .map(Number)
   .sort((a, b) => a - b);
+
+/** The four decision colours a row can carry. */
+export type Decision = "block" | "ok" | "cache" | "rewrite";
+
+export function decisionOf(source: QuerySource): Decision {
+  if (source === "blocked") return "block";
+  if (source === "cache") return "cache";
+  if (source === "rewrite") return "rewrite";
+  return "ok";
+}
+
+/** Line icons, one stroke weight, drawn in currentColor. */
+const ICON_PATHS = {
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.5 16.5L21 21",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  x: "M6 6l12 12M18 6L6 18",
+  block: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8",
+  chev: "M9 6l6 6-6 6",
+  swap: "M4 8h14l-3-3M20 16H6l3 3",
+  bolt: "M13 3L5 13.5h6L10 21l8-10.5h-6z",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  sliders: "M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5",
+  home: "M4 11l8-6 8 6v8H4z",
+} as const;
+
+export type IconName = keyof typeof ICON_PATHS;
+
+export function Icon({ name, className }: { name: IconName; className?: string }) {
+  return (
+    <svg
+      className={className ? `${styles.ic} ${className}` : styles.ic}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={ICON_PATHS[name]} />
+    </svg>
+  );
+}
+
+const MARK_ICON: Record<Decision, IconName> = {
+  ok: "check",
+  cache: "bolt",
+  block: "block",
+  rewrite: "swap",
+};
+
+/** The decision label for a row: upstream reads "Erlaubt", local "Lokal". */
+export function decisionLabel(row: LogRow, t: (key: MessageKey) => string, lang: "de" | "en"): string {
+  if (row.source === "upstream") return t("logs.hz.allowed");
+  return sourceLabel(row.source, lang);
+}
+
+/** Round dot with symbol plus label, coloured by decision. */
+export function DecisionMark({ row, large = false }: { row: LogRow; large?: boolean }) {
+  const { t, lang } = useI18n();
+  const decision = decisionOf(row.source);
+  return (
+    <span className={styles.mark} data-decision={decision} data-large={large || undefined}>
+      <i className={styles.markDot}>
+        <Icon name={MARK_ICON[decision]} />
+      </i>
+      {decisionLabel(row, t, lang)}
+    </span>
+  );
+}
 
 /** A `datetime-local` value is local wall-clock text; turn it into epoch ms, or
  *  `null` when empty or unparseable. */
@@ -49,9 +123,28 @@ function toMs(local: string): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
+/** Stable identity for a row across polls (index shifts as new rows arrive). */
+function baseKey(row: LogRow): string {
+  return `${row.at_ms}|${row.client}|${row.rawName}|${row.recordTypeNum}|${row.origin ?? ""}`;
+}
+
+function keyRows(rows: LogRow[]): { key: string; row: LogRow }[] {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const base = baseKey(row);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return { key: n === 0 ? base : `${base}#${n}`, row };
+  });
+}
+
+function sameSet(a: QuerySource[], b: QuerySource[]): boolean {
+  return a.length === b.length && a.every((value) => b.includes(value));
+}
+
 /** Load the cluster roster so a row's origin can read as a server hostname
  *  instead of a node-id prefix. A single-node instance gets just itself, and
- *  then `showNodes` is false so the badges stay hidden. */
+ *  then `showNodes` is false so the node column stays hidden. */
 function useNodeLabels() {
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
   useEffect(() => {
@@ -60,7 +153,7 @@ function useNodeLabels() {
       .nodes(controller.signal)
       .then((res) => setNodes(res.nodes))
       .catch(() => {
-        /* no roster just means the node badges stay hidden */
+        /* no roster just means the node column stays hidden */
       });
     return () => controller.abort();
   }, []);
@@ -71,14 +164,17 @@ function useNodeLabels() {
     return map;
   }, [nodes]);
   const selfLabel = useMemo(() => nodes.find((node) => node.self)?.label ?? "", [nodes]);
-  // Only worth showing which server answered once there is more than one.
-  return { nodeLabels, selfLabel, showNodes: nodes.length > 1 };
+  const labelFor = useCallback(
+    (row: LogRow) =>
+      !row.origin ? selfLabel : (nodeLabels.get(row.origin) ?? row.origin.slice(0, 8)),
+    [nodeLabels, selfLabel],
+  );
+  return { labelFor, showNodes: nodes.length > 1 };
 }
 
-/** The phishing filter: a pill trigger with a themed popover, so the choice list
- *  matches the dark UI instead of the browser's native (OS-styled) select. Behaves
- *  like a listbox — open on click or arrow key, pick with click or Enter, close on
- *  Escape or an outside click, and the active row carries a check. */
+/** The phishing filter: a pill trigger with a themed popover. Behaves like a
+ *  listbox: open on click or arrow key, pick with click or Enter, close on
+ *  Escape or an outside click; the active row carries a check. */
 function PhishingFilter({
   value,
   onChange,
@@ -90,33 +186,28 @@ function PhishingFilter({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  // While open, dismiss on an outside click or Escape. The listeners live only for
-  // the open window so a closed menu costs nothing.
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
         setOpen(false);
       }
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     document.addEventListener("mousedown", onPointer);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
 
-  // On open, land focus on the current choice so keyboard users start from where
-  // they are, not the top of the list.
   useEffect(() => {
     if (!open) return;
-    wrapRef.current
-      ?.querySelector<HTMLButtonElement>("[role='option'][data-selected]")
-      ?.focus();
+    wrapRef.current?.querySelector<HTMLButtonElement>("[role='option'][data-selected]")?.focus();
   }, [open]);
 
   const optionLabel = (option: PhishingQuery | null) =>
@@ -128,23 +219,19 @@ function PhishingFilter({
           ? t("logs.phishingWarn")
           : t("logs.phishingBlock");
 
-  const triggerLabel = value === null ? t("logs.filterPhishing") : optionLabel(value);
-
-  // Roving focus across the option rows for the arrow keys.
   const moveFocus = (delta: number) => {
     const items = wrapRef.current?.querySelectorAll<HTMLButtonElement>("[role='option']");
     if (!items || items.length === 0) return;
     const list = Array.from(items);
     const current = list.findIndex((el) => el === document.activeElement);
-    const next = (current + delta + list.length) % list.length;
-    list[next]?.focus();
+    list[(current + delta + list.length) % list.length]?.focus();
   };
 
   return (
     <div className={styles.phishingFilter} ref={wrapRef}>
       <button
         type="button"
-        className={styles.pillSelect}
+        className={styles.selectPill}
         data-on={value !== null || undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -158,21 +245,14 @@ function PhishingFilter({
           }
         }}
       >
-        <span
-          className={styles.pillDot}
-          data-phishing
-          data-mode={value ?? "off"}
-          aria-hidden="true"
-        />
-        <span className={styles.pillSelectLabel}>{triggerLabel}</span>
-        <span className={styles.pillCaret} data-open={open || undefined} aria-hidden="true">
-          ›
-        </span>
+        <span className={styles.phishDot} data-mode={value ?? "off"} aria-hidden="true" />
+        <span className={styles.selectPillLabel}>{optionLabel(value)}</span>
+        <Icon name="chev" className={styles.selectCaret} />
       </button>
       {open && (
         <ul
           id="phishing-filter-listbox"
-          className={styles.phishingPopover}
+          className={styles.popover}
           role="listbox"
           aria-label={t("logs.filterPhishing")}
           onKeyDown={(event) => {
@@ -188,29 +268,21 @@ function PhishingFilter({
           {PHISHING_OPTIONS.map((option) => {
             const selected = option === value;
             return (
-              <li key={option ?? "off"} className={styles.phishingItem}>
+              <li key={option ?? "off"}>
                 <button
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  className={styles.phishingOption}
+                  className={styles.popoverOption}
                   data-selected={selected || undefined}
                   onClick={() => {
                     onChange(option);
                     setOpen(false);
                   }}
                 >
-                  <span
-                    className={styles.phishingOptionDot}
-                    data-mode={option ?? "off"}
-                    aria-hidden="true"
-                  />
-                  <span className={styles.phishingOptionLabel}>{optionLabel(option)}</span>
-                  {selected && (
-                    <span className={styles.phishingOptionCheck} aria-hidden="true">
-                      ✓
-                    </span>
-                  )}
+                  <span className={styles.phishDot} data-mode={option ?? "off"} aria-hidden="true" />
+                  <span className={styles.popoverLabel}>{optionLabel(option)}</span>
+                  {selected && <Icon name="check" className={styles.popoverCheck} />}
                 </button>
               </li>
             );
@@ -222,14 +294,17 @@ function PhishingFilter({
 }
 
 export function Logs() {
-  const { t, lang } = useI18n();
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
+  const { t, lang, locale } = useI18n();
+  // "?q=<domain>" from links elsewhere (e.g. the overview) pre-fills the search.
+  const [searchParams] = useSearchParams();
+  const paramQ = searchParams.get("q") ?? "";
+  const [input, setInput] = useState(paramQ);
+  const [query, setQuery] = useState(paramQ);
   const [live, setLive] = useState(true);
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  // The secondary filters (type, code, resolver, device, geo, time) fold behind
-  // a disclosure so the bar stays a search plus a row of source pills by default.
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [selected, setSelected] = useState<{ key: string; row: LogRow } | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const lastRowRef = useRef<HTMLElement | null>(null);
 
   // Facet filters. Any one of them switches the page into history mode.
   const [sources, setSources] = useState<QuerySource[]>([]);
@@ -244,19 +319,22 @@ export function Logs() {
   const [resolverOptions, setResolverOptions] = useState<ResolverStat[]>([]);
   const [deviceOptions, setDeviceOptions] = useState<ClientRow[]>([]);
   const [groupOptions, setGroupOptions] = useState<Group[]>([]);
-  // Country (ISO 3166-1 alpha-2) and ASN refine the *live* feed only: the geo
-  // lookup runs on the read path over the hot ring, and durable history has no
-  // geo index, so these stay separate from the history facets below.
+  // Country and ASN refine the live feed only (geo runs on the hot ring;
+  // durable history has no geo index).
   const [geoCountry, setGeoCountry] = useState("");
   const [geoAsn, setGeoAsn] = useState("");
+
+  useEffect(() => {
+    if (!paramQ) return;
+    setInput(paramQ);
+    setQuery(paramQ);
+  }, [paramQ]);
 
   useEffect(() => {
     const id = setTimeout(() => setQuery(input), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(id);
   }, [input]);
 
-  // The resolver options for the select come from the same per-day stats the
-  // response-time view uses; a cache-only instance simply gets none.
   useEffect(() => {
     const controller = new AbortController();
     api
@@ -268,9 +346,6 @@ export function Logs() {
     return () => controller.abort();
   }, []);
 
-  // The device and group options for the filter come from the devices view. Only
-  // named devices can be filtered on (an unnamed client has no device to belong
-  // to); a fresh instance with neither simply gets an empty, disabled select.
   useEffect(() => {
     const controller = new AbortController();
     api
@@ -288,8 +363,6 @@ export function Logs() {
   const startMs = useMemo(() => toMs(startStr), [startStr]);
   const endMs = useMemo(() => toMs(endStr), [endStr]);
 
-  // Normalise the live geo filter: an upper-cased country code and a parsed ASN,
-  // each left undefined when blank or unparseable so the feed is not narrowed.
   const geoCountryVal = geoCountry.trim().toUpperCase() || undefined;
   const geoAsnVal = useMemo(() => {
     const raw = geoAsn.trim();
@@ -309,11 +382,25 @@ export function Logs() {
     startMs !== null ||
     endMs !== null;
 
-  // How many of the folded-away filters are set, so the disclosure can show a
-  // count without opening (the source pills and phishing live outside it). The
-  // geo filter only counts while it actually applies: a history facet disables
-  // it (it is live-only), so counting it then would overstate what is in effect.
-  const moreActiveCount =
+  const activeSegment = SEGMENTS.find((segment) => sameSet(segment.sources, sources))?.id ?? null;
+
+  // Keep the active segment visible when the bar scrolls sideways (phone).
+  const segRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = segRef.current;
+    const on = bar?.querySelector<HTMLElement>("[aria-pressed='true']");
+    if (!bar || !on) return;
+    const left = on.offsetLeft - bar.offsetLeft;
+    if (left < bar.scrollLeft || left + on.offsetWidth > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollTo({ left: Math.max(0, left - 12), behavior: "smooth" });
+    }
+  }, [activeSegment]);
+
+  // Panel-only filters, for the count on the filter button. Geo only counts
+  // while it applies (a history facet disables it).
+  const panelActiveCount =
+    (activeSegment === null ? 1 : 0) +
+    (phishing !== null ? 1 : 0) +
     (recordType !== null ? 1 : 0) +
     (responseCode !== null ? 1 : 0) +
     (resolver !== null ? 1 : 0) +
@@ -321,8 +408,6 @@ export function Logs() {
     (startMs !== null || endMs !== null ? 1 : 0) +
     (!facetsActive && (geoCountryVal !== undefined || geoAsnVal !== undefined) ? 1 : 0);
 
-  // Memoised so its identity is stable between renders: the history hook keys
-  // its first-page load on this object.
   const historyFilter = useMemo<HistoryFilter>(
     () => ({
       sources,
@@ -339,18 +424,51 @@ export function Logs() {
     [sources, phishing, recordType, responseCode, resolver, device, group, startMs, endMs, query],
   );
 
-  // A text search is a filter too, so it reads the full durable history (DuckDB),
-  // not the in-memory ring: a name entered minutes later still turns up, instead
-  // of ageing out of the hot ring the moment newer queries push it off.
+  // A text search reads the full durable history, unless a geo filter is set
+  // (live only), then the search stays live.
   const searching = query.trim().length > 0;
-  // A country/ASN filter applies only to the live feed, so when one is set a
-  // search stays live (needle plus geo) instead of switching to the history view,
-  // which has no geo filter and would silently drop it.
   const geoActive = geoCountryVal !== undefined || geoAsnVal !== undefined;
   const explore = facetsActive || (searching && !geoActive);
 
+  // Switching live/history swaps the list, so a selection from the other list goes.
+  useEffect(() => {
+    setSelected(null);
+  }, [explore]);
+
   const liveState = useLogs(query, live, !explore, geoCountryVal, geoAsnVal);
   const history = useHistory(historyFilter, explore);
+
+  // The unfiltered ring feeds the per-minute sentence and the segment counts.
+  // Reuses the live feed when that already is the unfiltered ring.
+  const ringSeparate = explore || searching || geoActive;
+  // Background ring for the sentence: slower poll than the visible feed.
+  const pulseState = useLogs("", live, ringSeparate, undefined, undefined, PULSE_REFRESH_MS);
+  const ring = ringSeparate ? pulseState.rows : liveState.rows;
+
+  const pulse = useMemo(() => {
+    if (!ring) return null;
+    const now = Date.now();
+    const within = ring.filter((row) => now - row.at_ms <= 60_000).length;
+    if (ring.length >= LOG_LIMIT && within === ring.length) {
+      // Ring saturated within the minute: extrapolate from its time span.
+      const oldest = Math.min(...ring.map((row) => row.at_ms));
+      const span = Math.max(now - oldest, 1_000);
+      return { n: Math.round((ring.length * 60_000) / span), approx: true };
+    }
+    return { n: within, approx: false };
+  }, [ring]);
+
+  const counts = useMemo(() => {
+    const c: Record<Decision | "all", number> = { all: 0, block: 0, ok: 0, cache: 0, rewrite: 0 };
+    for (const row of ring ?? []) {
+      c.all += 1;
+      c[decisionOf(row.source)] += 1;
+    }
+    return c;
+  }, [ring]);
+
+  const nf = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const { labelFor, showNodes } = useNodeLabels();
 
   function toggleSource(source: QuerySource) {
     setSources((prev) =>
@@ -372,99 +490,208 @@ export function Logs() {
     setGeoAsn("");
   }
 
+  function resetAll() {
+    resetFilters();
+    setInput("");
+    setQuery("");
+    searchRef.current?.focus();
+  }
+
+  const select = useCallback((entry: { key: string; row: LogRow } | null, from?: HTMLElement) => {
+    if (from) lastRowRef.current = from;
+    setSelected((prev) => (entry && prev?.key === entry.key ? null : entry));
+  }, []);
+
+  const closeDetail = useCallback(() => {
+    setSelected(null);
+    lastRowRef.current?.focus();
+  }, []);
+
+  // Escape closes the detail, "/" jumps to the search.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "SELECT" ||
+        target?.tagName === "TEXTAREA" ||
+        !!target?.isContentEditable;
+      if (event.key === "Escape" && selected && !document.querySelector('[aria-modal="true"]')) {
+        closeDetail();
+      } else if (event.key === "/" && !typing) {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selected, closeDetail]);
+
   const term = query.trim();
+  const liveOn = live && !explore;
+
+  let say: ReactNode;
+  if (explore) {
+    say = t("logs.hz.sayHistory");
+  } else if (!live) {
+    say = t("logs.hz.sayPaused");
+  } else if (!pulse) {
+    say = t("logs.hz.sayLiveIdle");
+  } else {
+    const template = t(pulse.approx ? "logs.hz.sayLiveApprox" : "logs.hz.sayLive");
+    const [before, after = ""] = template.split("{n}");
+    say = (
+      <>
+        {before}
+        <b className={styles.sayNum}>{nf.format(pulse.n)}</b>
+        {after}
+      </>
+    );
+  }
+
+  const results = explore ? (
+    <HistoryResults
+      state={history}
+      selectedKey={selected?.key ?? null}
+      onSelect={select}
+      searching={searching}
+      term={term}
+      onReset={resetAll}
+      labelFor={showNodes ? labelFor : null}
+    />
+  ) : (
+    <LiveResults
+      state={liveState}
+      selectedKey={selected?.key ?? null}
+      onSelect={select}
+      searching={searching}
+      term={term}
+      onReset={resetAll}
+      labelFor={showNodes ? labelFor : null}
+      animate={liveOn}
+    />
+  );
 
   return (
     <div className={styles.page}>
       <header className={styles.head}>
-        <div className={styles.headline}>
-          <h1 className={styles.title}>{t("logs.title")}</h1>
-          <label className={styles.live}>
-            <span className={styles.liveLabel} data-on={live && !explore}>
-              <span className={styles.liveDot} aria-hidden="true" />
-              {explore ? t("logs.paused") : live ? t("logs.live") : t("logs.paused")}
-            </span>
-            <Toggle
-              checked={live && !explore}
-              onChange={setLive}
-              label={t("logs.liveToggle")}
-              disabled={explore}
-            />
-          </label>
+        <div>
+          <h1 className={styles.title}>{t("logs.hz.title")}</h1>
+          <p className={styles.say} aria-live="polite">
+            {say}
+          </p>
         </div>
-        <p className={styles.scopeNote}>{t("logs.scopeNote")}</p>
+      </header>
 
-        <div className={styles.search}>
-          <svg
-            className={styles.searchIcon}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="M16.5 16.5L21 21" />
-          </svg>
+      <div className={styles.tools}>
+        <label className={styles.search}>
+          <Icon name="search" className={styles.searchIcon} />
           <input
+            ref={searchRef}
             type="search"
             className={styles.searchInput}
-            placeholder={t("logs.searchPlaceholder")}
+            placeholder={t("logs.hz.searchPlaceholder")}
+            aria-label={t("logs.hz.searchLabel")}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             autoComplete="off"
             spellCheck={false}
           />
-        </div>
+        </label>
 
-        <div className={styles.filterBar} aria-label={t("logs.filters")}>
-          {SOURCE_FACETS.map((source) => {
-            const on = sources.includes(source);
+        <div className={styles.seg} ref={segRef} role="group" aria-label={t("logs.hz.segLabel")}>
+          {SEGMENTS.map((segment) => {
+            const on = activeSegment === segment.id;
             return (
               <button
-                key={source}
+                key={segment.id}
                 type="button"
-                className={styles.pill}
-                data-on={on || undefined}
                 aria-pressed={on}
-                onClick={() => toggleSource(source)}
+                onClick={() => setSources(segment.sources)}
               >
-                <span className={styles.pillDot} data-source={source} aria-hidden="true" />
-                {sourceLabel(source, lang)}
+                {segment.id !== "all" && (
+                  <span className={styles.segDot} data-decision={segment.id} aria-hidden="true" />
+                )}
+                {t(segment.label)}
+                {ring ? <span className={styles.segCount}>{nf.format(counts[segment.id])}</span> : null}
               </button>
             );
           })}
-
-          <PhishingFilter value={phishing} onChange={setPhishing} />
-
-          <button
-            type="button"
-            className={styles.moreButton}
-            data-on={moreActiveCount > 0 || undefined}
-            aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((value) => !value)}
-          >
-            {t("logs.moreFilters")}
-            {moreActiveCount > 0 ? <span className={styles.moreCount}>{moreActiveCount}</span> : null}
-            <span className={styles.caret} data-open={moreOpen || undefined} aria-hidden="true">
-              ›
-            </span>
-          </button>
-
-          {facetsActive && (
-            <button type="button" className={styles.reset} onClick={resetFilters}>
-              {t("logs.filterReset")}
-            </button>
-          )}
         </div>
 
-        {moreOpen && (
-          <div className={styles.morePanel}>
+        <button
+          type="button"
+          className={styles.filterButton}
+          data-on={panelActiveCount > 0 || undefined}
+          aria-expanded={panelOpen}
+          aria-controls="log-filter-panel"
+          onClick={() => setPanelOpen((value) => !value)}
+        >
+          <Icon name="sliders" />
+          {t("logs.filters")}
+          {panelActiveCount > 0 ? <span className={styles.filterCount}>{panelActiveCount}</span> : null}
+        </button>
+
+        {(facetsActive || geoActive) && (
+          <button type="button" className={styles.textButton} onClick={resetFilters}>
+            {t("logs.filterReset")}
+          </button>
+        )}
+
+        <label className={styles.liveSwitch} title={explore ? t("logs.hz.liveHistoryHint") : undefined}>
+          <span className={styles.liveLabel} data-on={liveOn || undefined}>
+            <span className={styles.liveDot} aria-hidden="true" />
+            {t("logs.live")}
+          </span>
+          <Toggle
+            checked={liveOn}
+            onChange={setLive}
+            label={t("logs.liveToggle")}
+            disabled={explore}
+          />
+        </label>
+      </div>
+
+      {panelOpen && (
+        <section id="log-filter-panel" className={styles.panel} aria-label={t("logs.filters")}>
+          <p className={styles.panelNote}>{t("logs.hz.scopeNote")}</p>
+          <div className={styles.panelGrid}>
+            <div className={styles.field} role="group" aria-labelledby="log-filter-source">
+              <span className={styles.fieldLabel} id="log-filter-source">
+                {t("logDetail.source")}
+              </span>
+              <div className={styles.chips}>
+                {SOURCE_FACETS.map((source) => {
+                  const on = sources.includes(source);
+                  return (
+                    <button
+                      key={source}
+                      type="button"
+                      className={styles.chip}
+                      aria-pressed={on}
+                      onClick={() => toggleSource(source)}
+                    >
+                      <span
+                        className={styles.segDot}
+                        data-decision={decisionOf(source)}
+                        aria-hidden="true"
+                      />
+                      {sourceLabel(source, lang)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>{t("logs.filterPhishing")}</span>
+              <PhishingFilter value={phishing} onChange={setPhishing} />
+            </div>
+
             <label className={styles.field}>
               <span className={styles.fieldLabel}>{t("logs.filterType")}</span>
               <select
-                className={styles.select}
+                className={styles.input}
                 value={recordType ?? ""}
                 onChange={(event) =>
                   setRecordType(event.target.value === "" ? null : Number(event.target.value))
@@ -482,7 +709,7 @@ export function Logs() {
             <label className={styles.field}>
               <span className={styles.fieldLabel}>{t("logs.filterCode")}</span>
               <select
-                className={styles.select}
+                className={styles.input}
                 value={responseCode ?? ""}
                 onChange={(event) =>
                   setResponseCode(event.target.value === "" ? null : Number(event.target.value))
@@ -500,7 +727,7 @@ export function Logs() {
             <label className={styles.field}>
               <span className={styles.fieldLabel}>{t("logs.filterResolver")}</span>
               <select
-                className={styles.select}
+                className={styles.input}
                 value={resolver ?? ""}
                 onChange={(event) => setResolver(event.target.value === "" ? null : event.target.value)}
                 disabled={resolverOptions.length === 0}
@@ -517,7 +744,7 @@ export function Logs() {
             <label className={styles.field}>
               <span className={styles.fieldLabel}>{t("logs.filterDeviceGroup")}</span>
               <select
-                className={styles.select}
+                className={styles.input}
                 value={device != null ? `d:${device}` : group != null ? `g:${group}` : ""}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -560,7 +787,7 @@ export function Logs() {
               <span className={styles.fieldLabel}>{t("logs.filterFrom")}</span>
               <input
                 type="datetime-local"
-                className={styles.select}
+                className={styles.input}
                 value={startStr}
                 onChange={(event) => setStartStr(event.target.value)}
               />
@@ -570,7 +797,7 @@ export function Logs() {
               <span className={styles.fieldLabel}>{t("logs.filterTo")}</span>
               <input
                 type="datetime-local"
-                className={styles.select}
+                className={styles.input}
                 value={endStr}
                 onChange={(event) => setEndStr(event.target.value)}
               />
@@ -581,52 +808,140 @@ export function Logs() {
               <div className={styles.geoInputs}>
                 <input
                   type="text"
-                  className={styles.select}
+                  className={styles.input}
                   value={geoCountry}
                   onChange={(event) => setGeoCountry(event.target.value)}
                   placeholder={t("logs.filterGeoCountry")}
+                  aria-label={t("logs.filterGeoCountry")}
                   maxLength={2}
                   autoComplete="off"
                   spellCheck={false}
                 />
                 <input
                   type="number"
-                  className={styles.select}
+                  className={styles.input}
                   value={geoAsn}
                   onChange={(event) => setGeoAsn(event.target.value)}
                   placeholder={t("logs.filterGeoAsn")}
+                  aria-label={t("logs.filterGeoAsn")}
                   min={0}
                   step={1}
                   autoComplete="off"
                 />
               </div>
               <span className={styles.fieldHint}>
-                {facetsActive ? t("logs.filterGeoLiveOnly") : t("logs.filterGeoHint")}
+                {facetsActive ? t("logs.hz.geoLiveOnly") : t("logs.filterGeoHint")}
               </span>
             </fieldset>
           </div>
-        )}
-      </header>
+        </section>
+      )}
 
-      <section className={styles.results}>
-        {explore ? (
-          <HistoryResults
-            state={history}
-            openKey={openKey}
-            setOpenKey={setOpenKey}
-            searching={searching}
-            term={term}
-          />
-        ) : (
-          <LiveResults
-            state={liveState}
-            openKey={openKey}
-            setOpenKey={setOpenKey}
-            searching={searching}
-            term={term}
-          />
-        )}
-      </section>
+      <div className={styles.logwrap} data-open={selected ? true : undefined}>
+        <section className={styles.results} aria-label={t("logs.hz.tableLabel")}>
+          {results}
+        </section>
+
+        {selected ? (
+          <div className={styles.scrim} onClick={closeDetail} aria-hidden="true" />
+        ) : null}
+        <aside
+          className={styles.detail}
+          data-open={selected ? true : undefined}
+          aria-label={t("logs.hz.detailLabel")}
+        >
+          {selected ? (
+            <LogDetail
+              key={selected.key}
+              row={selected.row}
+              nodeLabel={labelFor(selected.row)}
+              showNode={showNodes}
+              onClose={closeDetail}
+            />
+          ) : (
+            <div className={styles.detailHint}>
+              <svg viewBox="0 0 44 44" aria-hidden="true">
+                <circle cx="8" cy="22" r="3" />
+                <circle cx="22" cy="22" r="3" />
+                <circle cx="36" cy="22" r="3" />
+                <path d="M11 22h8M25 22h8" />
+              </svg>
+              <p>
+                {t("logs.hz.hintTitle")}
+                <br />
+                {t("logs.hz.hintText")}
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+type SelectFn = (entry: { key: string; row: LogRow } | null, from?: HTMLElement) => void;
+
+interface ResultsProps {
+  selectedKey: string | null;
+  onSelect: SelectFn;
+  searching: boolean;
+  term: string;
+  onReset: () => void;
+  labelFor: ((row: LogRow) => string) | null;
+}
+
+/** Friendly empty and error states: a line drawing, a title, one sentence, one action. */
+function EmptyState({
+  title,
+  text,
+  action,
+  tone,
+}: {
+  title: string;
+  text: string;
+  action?: ReactNode;
+  tone?: "error";
+}) {
+  return (
+    <div className={styles.empty} data-tone={tone}>
+      <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+        <path d="M2 44c14-2 20-18 34-18s16 12 28 12 14-22 28-22 16 14 26 16" />
+        <path d="M2 54h116" strokeDasharray="2 5" />
+      </svg>
+      <h3 className={styles.emptyTitle}>{title}</h3>
+      <p className={styles.emptyText}>{text}</p>
+      {action}
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className={styles.card} aria-busy="true">
+      <TableHead labelFor={null} />
+      {Array.from({ length: 9 }, (_, i) => (
+        <div key={i} className={styles.skel} style={{ animationDelay: `${i * 40}ms` }}>
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TableHead({ labelFor }: { labelFor: ResultsProps["labelFor"] }) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.thead} data-nodes={labelFor ? true : undefined} aria-hidden="true">
+      <span>{t("logs.colTime")}</span>
+      <span>{t("logs.hz.colDevice")}</span>
+      <span>{t("logs.colDomain")}</span>
+      <span>{t("logDetail.type")}</span>
+      <span>{t("logs.hz.colDecision")}</span>
+      {labelFor ? <span>{t("logs.nodeBadge")}</span> : null}
+      <span className={styles.alignEnd}>{t("logDetail.duration")}</span>
     </div>
   );
 }
@@ -634,265 +949,268 @@ export function Logs() {
 /** The ring-backed live view: the newest entries, polled while live is on. */
 function LiveResults({
   state,
-  openKey,
-  setOpenKey,
-  searching,
-  term,
-}: {
-  state: ReturnType<typeof useLogs>;
-  openKey: string | null;
-  setOpenKey: (key: string | null) => void;
-  searching: boolean;
-  term: string;
-}) {
+  animate,
+  ...props
+}: ResultsProps & { state: ReturnType<typeof useLogs>; animate: boolean }) {
   const { t } = useI18n();
   const { rows, error, loading } = state;
 
   if (rows === null) {
-    return (
-      <p className={styles.note}>
-        {error ? t("logs.unreachable", { error }) : loading ? t("logs.loading") : t("common.noData")}
-      </p>
-    );
+    if (error) {
+      return (
+        <div className={styles.card}>
+          <EmptyState
+            tone="error"
+            title={t("logs.hz.errorTitle")}
+            text={t("logs.unreachable", { error })}
+          />
+        </div>
+      );
+    }
+    return loading ? <Skeleton /> : <div className={styles.card}><EmptyState title={t("logs.hz.emptyTitle")} text={t("logs.hz.emptyText")} /></div>;
   }
   if (rows.length === 0) {
     return (
-      <p className={styles.note}>
-        {searching ? t("logs.noMatches", { term }) : t("logs.noneRecorded")}
-      </p>
+      <div className={styles.card}>
+        {props.searching ? (
+          <EmptyState
+            title={t("logs.hz.noMatchTitle", { term: props.term })}
+            text={t("logs.hz.noMatchText")}
+            action={
+              <button type="button" className={styles.btnGhost} onClick={props.onReset}>
+                {t("logs.filterReset")}
+              </button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title={t("logs.hz.emptyTitle")}
+            text={t("logs.hz.emptyText")}
+            action={
+              <Link className={styles.btnGhost} to="/geraete">
+                {t("logs.hz.emptyAction")}
+              </Link>
+            }
+          />
+        )}
+      </div>
     );
   }
   return (
     <>
-      <p className={styles.count}>
-        {searching
+      <p className={styles.caption}>
+        {props.searching
           ? rows.length === LOG_LIMIT
             ? t("logs.matchesPlus", { n: rows.length })
             : t("logs.matches", { n: rows.length })
           : t("logs.recent", { n: rows.length })}
-        {error ? t("logs.updatesInterrupted") : ""}
+        {error ? <span className={styles.captionWarn}>{t("logs.hz.updatesInterrupted")}</span> : null}
       </p>
-      <LogList rows={rows} openKey={openKey} setOpenKey={setOpenKey} />
+      <div className={styles.card}>
+        <LogTable rows={rows} animate={animate} {...props} />
+      </div>
     </>
   );
 }
 
 /** The DuckDB-backed history view: filtered results with "load older" paging. */
-function HistoryResults({
-  state,
-  openKey,
-  setOpenKey,
-  searching,
-  term,
-}: {
-  state: ReturnType<typeof useHistory>;
-  openKey: string | null;
-  setOpenKey: (key: string | null) => void;
-  searching: boolean;
-  term: string;
-}) {
+function HistoryResults({ state, ...props }: ResultsProps & { state: ReturnType<typeof useHistory> }) {
   const { t } = useI18n();
   const { rows, error, loading, loadingMore, hasMore, loadMore } = state;
 
   if (rows === null) {
-    return (
-      <p className={styles.note}>
-        {error ? t("logs.historyError", { error }) : t("logs.loading")}
-      </p>
-    );
+    if (error) {
+      return (
+        <div className={styles.card}>
+          <EmptyState
+            tone="error"
+            title={t("logs.hz.errorTitle")}
+            text={t("logs.historyError", { error })}
+          />
+        </div>
+      );
+    }
+    return <Skeleton />;
   }
   if (rows.length === 0) {
-    const empty = searching ? t("logs.noMatches", { term }) : t("logs.historyEmpty");
-    return <p className={styles.note}>{error ? t("logs.historyError", { error }) : empty}</p>;
+    return (
+      <div className={styles.card}>
+        {error ? (
+          <EmptyState tone="error" title={t("logs.hz.errorTitle")} text={t("logs.historyError", { error })} />
+        ) : (
+          <EmptyState
+            title={
+              props.searching ? t("logs.hz.noMatchTitle", { term: props.term }) : t("logs.hz.noFilterMatchTitle")
+            }
+            text={t("logs.hz.noMatchText")}
+            action={
+              <button type="button" className={styles.btnGhost} onClick={props.onReset}>
+                {t("logs.filterReset")}
+              </button>
+            }
+          />
+        )}
+      </div>
+    );
   }
   return (
     <>
-      <p className={styles.count}>
+      <p className={styles.caption}>
         {t("logs.historyShown", { n: rows.length })}
-        {error ? t("logs.historyError", { error }) : ""}
+        {error ? <span className={styles.captionWarn}>{t("logs.historyError", { error })}</span> : null}
       </p>
-      <LogList rows={rows} openKey={openKey} setOpenKey={setOpenKey} showDate />
-      {hasMore ? (
-        <button
-          type="button"
-          className={styles.loadMore}
-          onClick={loadMore}
-          disabled={loadingMore || loading}
-        >
-          {loadingMore ? t("logs.loadingOlder") : t("logs.loadOlder")}
-        </button>
-      ) : (
-        <p className={styles.endNote}>{t("logs.historyEnd")}</p>
-      )}
+      <div className={styles.card} aria-busy={loading || undefined} data-busy={loading || undefined}>
+        <LogTable rows={rows} showDate animate={false} {...props} />
+        <div className={styles.more}>
+          {hasMore ? (
+            <button
+              type="button"
+              className={styles.btnGhostSm}
+              data-busy={loadingMore || undefined}
+              onClick={loadMore}
+              disabled={loadingMore || loading}
+            >
+              {loadingMore ? t("logs.loadingOlder") : t("logs.loadOlder")}
+            </button>
+          ) : (
+            <p className={styles.endNote}>{t("logs.historyEnd")}</p>
+          )}
+        </div>
+      </div>
     </>
   );
 }
 
-/** The stream: one expandable row per entry. A colour-coded dot carries the
- *  source, the domain leads, and only the tags a row actually has (phishing,
- *  geo, the answering node) show up — so an ordinary row stays quiet. In the
- *  history view the rows span several days, so the time also shows the date. */
-function LogList({
+/** Phishing, warning, watched and response-code tags beside a domain. Only the
+ *  tags a row actually has show up, so an ordinary row stays quiet. */
+function RowTags({ row }: { row: LogRow }) {
+  const { t } = useI18n();
+  const tags: ReactNode[] = [];
+  if (row.phishing) {
+    const kindLabel =
+      row.phishing.kind === "lookalike"
+        ? t("phishing.kindLookalike")
+        : row.phishing.kind === "punycode"
+          ? t("phishing.kindPunycode")
+          : t("phishing.kindNrd");
+    const verdict = row.phishing.blocked ? t("phishing.badgeBlock") : t("phishing.badgeWarn");
+    const detail = row.phishing.brand ? `${kindLabel} · ${row.phishing.brand}` : kindLabel;
+    tags.push(
+      <span
+        key="phish"
+        className={styles.tag}
+        data-tone={row.phishing.blocked ? "danger" : "warn"}
+        title={`${t("phishing.title")}: ${detail} · ${verdict}`}
+      >
+        {t("phishing.badge")}
+      </span>,
+    );
+  } else if (row.reason && row.reason !== "blocklist") {
+    tags.push(
+      <span
+        key="reason"
+        className={styles.tag}
+        data-tone={row.reason === "warning" ? "warn" : "danger"}
+        title={t(REASON_KEY[row.reason])}
+      >
+        {t(REASON_KEY[row.reason])}
+      </span>,
+    );
+  }
+  if (row.watched) {
+    tags.push(
+      <span key="watch" className={styles.tag} data-tone="warn" title={t("logs.watchedHint")}>
+        {t("logs.watchedBadge")}
+      </span>,
+    );
+  }
+  if (row.rcodeTone !== "none") {
+    tags.push(
+      <span
+        key="rcode"
+        className={styles.tag}
+        data-tone={row.rcodeTone === "danger" ? "danger" : undefined}
+        title={row.rcodeDesc}
+      >
+        {row.rcode}
+      </span>,
+    );
+  }
+  return tags.length > 0 ? <>{tags}</> : null;
+}
+
+/** The table: one button row per entry. New live rows slide in; a new block
+ *  draws its strike once. Mobile turns each row into a two-line card. */
+function LogTable({
   rows,
-  openKey,
-  setOpenKey,
+  selectedKey,
+  onSelect,
+  labelFor,
   showDate = false,
-}: {
-  rows: LogRow[];
-  openKey: string | null;
-  setOpenKey: (key: string | null) => void;
-  showDate?: boolean;
-}) {
-  const { t, lang } = useI18n();
-  const { nodeLabels, selfLabel, showNodes } = useNodeLabels();
+  animate,
+}: ResultsProps & { rows: LogRow[]; showDate?: boolean; animate: boolean }) {
+  const { t } = useI18n();
+  const keyed = useMemo(() => keyRows(rows), [rows]);
+
+  // Keys already shown, so only rows that arrived with this poll animate.
+  const seenRef = useRef<Set<string> | null>(null);
+  const fresh = useMemo(() => {
+    const seen = seenRef.current;
+    if (!seen || !animate) return new Set<string>();
+    return new Set(keyed.filter((entry) => !seen.has(entry.key)).map((entry) => entry.key));
+  }, [keyed, animate]);
+  useEffect(() => {
+    seenRef.current = new Set(keyed.map((entry) => entry.key));
+  }, [keyed]);
+
   return (
-    <ol className={styles.list}>
-      {rows.map((row, index) => {
-        const key = `${row.at_ms}-${index}`;
-        const open = openKey === key;
-        return (
-          <li
-            key={key}
-            className={styles.item}
-            data-blocked={row.isBlocked || undefined}
-            data-watched={row.watched || undefined}
-          >
+    <>
+      <TableHead labelFor={labelFor} />
+      <div className={styles.rows}>
+        {keyed.map(({ key, row }) => {
+          const on = key === selectedKey;
+          const deviceText = row.deviceName ?? row.ptrName ?? row.client;
+          const duration = row.durationMs === 0 ? t("logs.hz.instant") : `${row.durationMs} ms`;
+          const nodeLabel = labelFor ? labelFor(row) : "";
+          return (
             <button
+              key={key}
               type="button"
               className={styles.row}
-              aria-expanded={open}
-              onClick={() => setOpenKey(open ? null : key)}
+              data-decision={decisionOf(row.source)}
+              data-new={fresh.has(key) || undefined}
+              data-nodes={labelFor ? true : undefined}
+              aria-expanded={on}
+              onClick={(event) => onSelect({ key, row }, event.currentTarget)}
             >
-              <span
-                className={styles.dot}
-                data-source={row.source}
-                title={row.sourceText}
-                aria-label={row.sourceText}
-              />
-              <span className={styles.time}>
-                {showDate && <span className={styles.date}>{row.date}</span>}
+              <span className={styles.cTime}>
+                {showDate && <span className={styles.cDate}>{row.date}</span>}
                 {row.time}
+                <span className={styles.cTimeDev}> · {deviceText}</span>
               </span>
-              <span className={styles.client}>
-                <span className={styles.clientIp}>{row.client}</span>
-                <ClientName row={row} />
+              <span className={styles.cDev} title={row.deviceName || row.ptrName ? row.client : undefined}>
+                {deviceText}
               </span>
-              <span className={styles.domainCell}>
-                <span className={styles.domainLine}>
-                  <span className={styles.domain} title={row.name}>
-                    {row.name}
-                  </span>
-                  {row.phishing &&
-                    (() => {
-                      const kindLabel =
-                        row.phishing.kind === "lookalike"
-                          ? t("phishing.kindLookalike")
-                          : row.phishing.kind === "punycode"
-                            ? t("phishing.kindPunycode")
-                            : t("phishing.kindNrd");
-                      const verdict = row.phishing.blocked
-                        ? t("phishing.badgeBlock")
-                        : t("phishing.badgeWarn");
-                      const detail = row.phishing.brand
-                        ? `${kindLabel} · ${row.phishing.brand}`
-                        : kindLabel;
-                      return (
-                        <span
-                          className={styles.phishingPill}
-                          data-mode={row.phishing.blocked ? "block" : "warn"}
-                          title={`${t("phishing.title")}: ${detail} · ${verdict}`}
-                        >
-                          {t("phishing.badge")}
-                        </span>
-                      );
-                    })()}
-                  {!row.isBlocked && row.forwardedVia ? (
-                    <span
-                      className={styles.forwardPill}
-                      title={t("logs.forwardedVia", { name: row.forwardedVia })}
-                    >
-                      {t("logs.forwardedVia", { name: row.forwardedVia })}
-                    </span>
-                  ) : null}
-                  {!row.phishing && row.reason && (
-                    <span
-                      className={styles.reasonPill}
-                      data-reason={row.reason}
-                      title={t(REASON_KEY[row.reason])}
-                    >
-                      {t(REASON_KEY[row.reason])}
-                    </span>
-                  )}
+              <span className={styles.cDom}>
+                <span className={styles.domain} data-struck={row.isBlocked || undefined} title={row.name}>
+                  {row.name}
                 </span>
-                {row.addresses.length > 0 ? (
-                  <span className={styles.resolved} title={row.addresses.join(", ")}>
-                    <span className={styles.resolvedArrow} aria-hidden="true">
-                      →
-                    </span>{" "}
-                    {row.addresses.join(", ")}
-                  </span>
-                ) : null}
-                {row.networks && row.networks.length > 0 ? (
-                  <span className={styles.networks}>
-                    {row.watched && (
-                      <span className={styles.watchedBadge} title={t("logs.watchedHint")}>
-                        {t("logs.watchedBadge")}
-                      </span>
-                    )}
-                    {row.networks.map((net, i) => (
-                      <span
-                        key={i}
-                        className={styles.network}
-                        title={
-                          net.asn != null
-                            ? `${countryName(net.country, lang)} · AS${net.asn}${
-                                net.org ? ` ${net.org}` : ""
-                              }`
-                            : countryName(net.country, lang)
-                        }
-                      >
-                        {describeGeo(net, lang)}
-                      </span>
-                    ))}
-                  </span>
-                ) : null}
+                <RowTags row={row} />
               </span>
-              <span className={styles.meta}>
-                {showNodes &&
-                  (() => {
-                    const isSelf = !row.origin;
-                    const label = isSelf
-                      ? selfLabel
-                      : (nodeLabels.get(row.origin!) ?? row.origin!.slice(0, 8));
-                    if (!label) return null;
-                    return (
-                      <span
-                        className={styles.node}
-                        data-self={isSelf || undefined}
-                        title={`${t("logs.nodeBadge")}: ${label}${
-                          isSelf ? ` (${t("logs.thisNode")})` : ""
-                        }`}
-                      >
-                        {label}
-                      </span>
-                    );
-                  })()}
-                <span className={styles.type}>{row.type}</span>
-                {row.rcodeTone !== "none" && (
-                  <span className={styles.rcode} data-tone={row.rcodeTone}>
-                    {row.rcode}
-                  </span>
-                )}
-                <span className={styles.duration}>{row.durationMs}&thinsp;ms</span>
-                <span className={styles.chevron} data-open={open || undefined} aria-hidden="true">
-                  ›
+              <span className={styles.cType}>{row.type}</span>
+              <span className={styles.cDecision}>
+                <DecisionMark row={row} />
+              </span>
+              {labelFor ? (
+                <span className={styles.cNode} data-self={!row.origin || undefined} title={nodeLabel}>
+                  {nodeLabel}
                 </span>
-              </span>
+              ) : null}
+              <span className={styles.cMs}>{duration}</span>
             </button>
-            {open && <LogDetail row={row} />}
-          </li>
-        );
-      })}
-    </ol>
+          );
+        })}
+      </div>
+    </>
   );
 }

@@ -1,44 +1,34 @@
-/* The first-run setup wizard. It borrows the auth screen's card, brand and form
-   styles (Auth.module.css) and adds only what a multi-step flow needs: a step
-   indicator, segmented choices, and a two-button nav row. */
+/* First-run setup. Frame, type and fields come from Auth.module.css;
+   this adds the step bar, choice cards and the nav row. */
 
-.card {
-  inline-size: min(100%, 480px);
+.card[data-plain] {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
-/* Brand on the left, language switch on the right, so the user can set the
-   wizard's language before anything else — the header's switch is not shown
-   during setup. */
-.brandRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
+/* Language switch, top right */
 .langSwitch {
   display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  padding: 4px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
 }
 
 .langButton {
-  font: inherit;
-  font-size: var(--step--2);
-  letter-spacing: 0.02em;
+  min-inline-size: 44px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--text-muted);
-  background: none;
-  border: none;
+  font: 600 0.867rem var(--font-body);
   cursor: pointer;
-  padding: var(--space-1) var(--space-2);
-  transition:
-    color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.langButton + .langButton {
-  border-inline-start: 1px solid var(--line-strong);
+  transition: background 0.2s, color 0.2s;
 }
 
 .langButton:hover {
@@ -46,136 +36,128 @@
 }
 
 .langButton[data-active] {
-  color: var(--bg);
-  background: var(--signal);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .langButton {
-    transition: none;
+:root[data-theme="dark"] .langButton[data-active] {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .langButton[data-active] {
+    background: rgba(255, 255, 255, 0.11);
   }
 }
 
-/* Step indicator: a dot per step with the current one filled and the passed
-   ones marked done, plus the step's name next to the active dot. */
+.langButton:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+/* Step bar: 4px segments that fill as you go */
 .steps {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 16px;
+  margin-block-end: -8px;
+}
+
+.stepBars {
+  flex: 1;
+  display: flex;
+  gap: 6px;
 }
 
 .step {
-  inline-size: 9px;
-  block-size: 9px;
-  border-radius: 50%;
+  position: relative;
+  flex: 1;
+  block-size: 4px;
+  border-radius: 2px;
   background: var(--line-strong);
-  transition: background 0.15s ease;
+  overflow: hidden;
 }
 
-.step[data-state="done"] {
+.step::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
   background: var(--signal);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.6s var(--ease);
 }
 
-.step[data-state="current"] {
-  background: var(--signal-strong);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 22%, transparent);
+.step[data-state="done"]::after,
+.step[data-state="current"]::after {
+  transform: scaleX(1);
 }
 
 .stepName {
-  margin-inline-start: auto;
-  font-size: var(--step--1);
+  flex: none;
+  font-size: 0.867rem;
+  font-weight: 600;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* A segmented control: several choices sharing one outline, the active one
-   filled. Used for the block level and the upstream profile. */
-.segmented {
-  display: flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.segment {
-  flex: 1;
-  font: inherit;
-  font-size: var(--step--1);
-  text-align: center;
-  color: var(--text-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: var(--space-2) var(--space-3);
-  transition:
-    color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.segment + .segment {
-  border-inline-start: 1px solid var(--line-strong);
-}
-
-.segment:hover {
-  color: var(--text);
-}
-
-.segment[data-active] {
-  color: #fff;
-  background: var(--signal-strong);
-}
-
-/* The first screen's two big choices (fresh setup vs. restore): stacked cards,
-   each a title over a plain-language description, the picked one marked with the
-   signal spine the app uses for an active row. */
+/* Mode choice: two large cards */
 .choices {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 12px;
 }
 
 .choice {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 16px;
   inline-size: 100%;
+  padding: 20px 20px 20px 18px;
   text-align: start;
-  padding: var(--space-3) var(--space-4);
   font: inherit;
   color: var(--text);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  background: var(--glass);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  backdrop-filter: blur(26px) saturate(1.35);
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease);
 }
 
 .choice:hover,
 .choice[data-active] {
-  border-color: var(--signal);
+  border-color: var(--signal-strong);
+}
+
+.choice:active {
+  transform: scale(0.985);
 }
 
 .choice:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
 .choiceIcon {
   flex: none;
   display: grid;
   place-items: center;
-  inline-size: 38px;
-  block-size: 38px;
-  border-radius: var(--radius-sm);
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: 14px;
   color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 16%, transparent);
+  background: var(--signal-soft);
 }
 
 .choiceIcon svg {
-  inline-size: 20px;
-  block-size: 20px;
+  inline-size: 22px;
+  block-size: 22px;
+  stroke-width: 1.6;
 }
 
 .choiceBody {
@@ -183,110 +165,194 @@
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .choiceTitle {
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: var(--step-0);
-  color: var(--text);
+  font: 600 1.2rem var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 .choiceText {
-  font-size: var(--step--1);
+  font-size: 0.933rem;
   color: var(--text-muted);
+  text-wrap: pretty;
 }
 
 .choiceArrow {
   flex: none;
-  inline-size: 18px;
-  block-size: 18px;
-  color: var(--text-muted);
-  transition: transform 0.15s ease, color 0.15s ease;
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--text-faint);
+  transition: transform 0.25s var(--ease), color 0.2s;
 }
 
 .choice:hover .choiceArrow {
   color: var(--signal-strong);
-  transform: translateX(2px);
+  transform: translateX(4px);
 }
 
 .choiceHint {
-  margin-block-start: var(--space-1);
-  font-size: var(--step--1);
+  margin-block-start: 6px;
+  font-size: 0.867rem;
   color: var(--text-muted);
+  text-align: center;
+  max-inline-size: none;
 }
 
-/* The backup file picker on the restore step: the browser's own control, only
-   sized to sit tidily with the field's label and hint. */
-.file {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-}
-
-/* The description that explains the currently chosen option, with its own
-   false-positive note underneath. */
-.choiceDesc {
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  max-inline-size: 60ch;
-}
-
-.fpNote {
+/* Upstream profile: radio-style option cards */
+.options {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-size: var(--step--1);
+  flex-direction: column;
+  gap: 10px;
 }
 
-.fpLabel {
+.option {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  padding: 14px 18px 14px 48px;
+  text-align: start;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease);
+}
+
+.option::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 18px;
+  inset-block-start: 17px;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
+  transition: border 0.2s;
+}
+
+.option:hover {
+  border-color: var(--text-faint);
+}
+
+.option:active {
+  transform: scale(0.985);
+}
+
+.option[aria-pressed="true"] {
+  border-color: var(--signal-strong);
+  background: var(--signal-soft);
+}
+
+.option[aria-pressed="true"]::before {
+  border: 6px solid var(--signal);
+}
+
+.option:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.optionTitle {
+  display: block;
+  font-weight: 600;
+}
+
+.optionText {
+  display: block;
+  margin-block-start: 2px;
+  font-size: 0.933rem;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+/* Backup file picker */
+.file {
+  inline-size: 100%;
+  font: inherit;
+  font-size: 0.933rem;
   color: var(--text-muted);
 }
 
-.fpValue {
-  font-weight: 500;
+.file::file-selector-button {
+  block-size: 40px;
+  margin-inline-end: 12px;
+  padding: 0 16px;
+  font: 600 0.933rem var(--font-body);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
 }
 
-.fpValue[data-risk="low"] {
-  color: var(--signal-strong);
+.file::file-selector-button:hover {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
 }
 
-.fpValue[data-risk="medium"] {
-  color: var(--warn);
+.file:focus-visible {
+  outline: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--focus-ring);
 }
 
-.fpValue[data-risk="high"] {
-  color: var(--danger);
-}
-
-/* A plain select, matching the settings page's controls. */
+/* Retention select */
 .select {
+  inline-size: 100%;
+  block-size: 48px;
+  padding: 0 44px 0 20px;
   font: inherit;
   color: var(--text);
-  background: var(--field);
+  background: var(--field)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808f8a' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E")
+    no-repeat right 16px center / 18px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  appearance: none;
+  cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-/* The review list on the final step: label/value rows. */
+.select:hover {
+  border-color: var(--text-faint);
+}
+
+.select:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.select option {
+  color: var(--text);
+  background: var(--surface);
+}
+
+/* Summary rows */
 .summary {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
 }
 
 .summaryRow {
   display: flex;
   justify-content: space-between;
-  gap: var(--space-3);
-  font-size: var(--step--1);
-  padding-block: var(--space-1);
-  border-block-start: 1px dashed var(--line);
+  gap: 16px;
+  padding: 12px 18px;
+  border-block-start: 1px solid var(--line);
+}
+
+.summaryRow:first-child {
+  border-block-start: 0;
 }
 
 .summaryLabel {
@@ -294,58 +360,66 @@
 }
 
 .summaryValue {
-  font-weight: 500;
+  font-weight: 600;
   text-align: end;
+  overflow-wrap: anywhere;
 }
 
-/* Two-button navigation: Back on the left, the primary action on the right. */
+/* Nav row */
 .nav {
   display: flex;
-  gap: var(--space-2);
-  margin-block-start: var(--space-1);
+  gap: 10px;
+  margin-block-start: 4px;
+}
+
+.back,
+.next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 48px;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  font: 600 1rem var(--font-body);
+  cursor: pointer;
+  transition: transform 0.18s var(--ease), background 0.2s, border-color 0.2s;
 }
 
 .back {
-  font: inherit;
   color: var(--text);
-  background: var(--field);
+  background: transparent;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
 }
 
-.back:hover {
-  border-color: var(--text-muted);
+.back:hover:not(:disabled) {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
 }
 
 .next {
   flex: 1;
-  font: inherit;
-  font-weight: 600;
-  color: #fff;
-  background: var(--signal-strong);
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-  transition: background 0.15s ease;
+  color: var(--signal-ink);
+  background: var(--signal);
+  border: 0;
 }
 
 .next:hover:not(:disabled) {
-  background: var(--signal);
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
 }
 
+.back:active:not(:disabled),
+.next:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.back:focus-visible,
+.next:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.back:disabled,
 .next:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .step,
-  .segment,
-  .choice,
-  .next {
-    transition: none;
-  }
+  opacity: 0.55;
+  cursor: not-allowed;
 }

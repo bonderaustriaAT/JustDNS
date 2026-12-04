@@ -1,3 +1,4 @@
+@import "./fonts.css";
 @import "./tokens.css";
 
 *,
@@ -7,32 +8,45 @@
 }
 
 html {
+  font-size: 15px;
   -webkit-text-size-adjust: 100%;
-  /* Always reserve room for the vertical scrollbar, so a page that grows past
-     the viewport on one view and not another (e.g. switching settings category)
-     does not make the bar appear and disappear and shift the whole layout
-     sideways. */
+  text-size-adjust: 100%;
+  scroll-padding-top: 90px;
+  /* Reserve the scrollbar so switching views does not shift the layout. */
   scrollbar-gutter: stable;
 }
 
 body {
   margin: 0;
-  background: var(--bg);
+  min-height: 100vh;
+  background: var(--bg1);
   color: var(--text);
-  font-family: var(--font-body);
-  font-size: var(--step-0);
-  line-height: 1.55;
+  font: 400 var(--step-0) / 1.55 var(--font-body);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+/* Soft horizon behind every page. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(min(900px, 120vw) 520px at 92% 0%, var(--glow), transparent 62%),
+    linear-gradient(var(--bg0), var(--bg1) 62%);
 }
 
 h1,
 h2,
 h3 {
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.1;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   margin: 0;
 }
 
@@ -48,17 +62,58 @@ a {
 
 a:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
 }
 
 button {
-  font: inherit;
   cursor: pointer;
+}
+
+input,
+textarea {
+  caret-color: var(--signal-strong);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--signal) 32%, transparent);
+  color: var(--text);
 }
 
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+kbd {
+  font: 500 0.733rem var(--font-body);
+  color: var(--text-faint);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -66,6 +121,7 @@ button {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

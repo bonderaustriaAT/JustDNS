@@ -13,13 +13,13 @@ import styles from "./FeatureGuide.module.css";
 
 type T = ReturnType<typeof useI18n>["t"];
 
-/** The release this build runs as — the same string the footer shows. Local
+/** The release this build runs as, the same string the footer shows. Local
  *  builds say "dev"; only real release versions (X.Y.Z) count as "new", so the
  *  dot never shows in development. */
 const APP_VERSION: string = __APP_VERSION__;
 const RELEASE = /^v?\d+\.\d+\.\d+$/;
 
-/** Whether `since` names the currently running release — the entry counts as
+/** Whether `since` names the currently running release: the entry counts as
  *  "new in this version" and gets the dot. */
 function isNewHere(entry: FeatureEntry): boolean {
   return (
@@ -30,7 +30,7 @@ function isNewHere(entry: FeatureEntry): boolean {
 }
 
 /** How well an entry matches `needle`: 3 a title hit, 2 a keyword hit,
- *  1 a description hit, 0 no match. Keeps the ranking local and transparent —
+ *  1 a description hit, 0 no match. Keeps the ranking local and transparent:
  *  substring search is entirely sufficient for a catalogue this size. */
 function score(entry: FeatureEntry, needle: string, lang: "de" | "en", t: T): number {
   const title = t(entry.titleKey).toLowerCase();
@@ -43,7 +43,7 @@ function score(entry: FeatureEntry, needle: string, lang: "de" | "en", t: T): nu
 }
 
 /** The searchable index of every feature on this box: type a name or a
- *  keyword, see what JustDNS can do, jump straight there — or follow the
+ *  keyword, see what JustDNS can do, jump straight there, or follow the
  *  "learn more" link into the matching guide. Opened from the top bar, the
  *  drawer or Ctrl/Cmd+K, and filtered to the entries the signed-in role can
  *  actually act on. */
@@ -109,7 +109,7 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={t("guide.open")} variant="palette">
+    <Modal open={open} onClose={onClose} title={t("nav.allAreas")} variant="palette">
       <div className={styles.body} onKeyDown={onKeyDown}>
         <div className={styles.searchRow}>
           <span className={styles.searchIcon} aria-hidden="true">
@@ -119,8 +119,10 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
             ref={inputRef}
             type="search"
             className={styles.search}
-            placeholder={t("guide.searchPlaceholder")}
-            aria-label={t("guide.searchPlaceholder")}
+            placeholder={t("guide.searchAreas")}
+            aria-label={t("guide.searchAreas")}
+            aria-controls="feature-guide-list"
+            aria-activedescendant={hits[active] ? `feature-guide-${hits[active].id}` : undefined}
             value={needle}
             onChange={(event) => setNeedle(event.target.value)}
             autoFocus
@@ -130,9 +132,23 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
           </button>
         </div>
         {hits.length === 0 ? (
-          <p className={styles.empty}>{t("guide.noResults")}</p>
+          <div className={styles.empty} role="status">
+            <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+              <path d="M4 50c18-14 30-20 46-20s28 8 40 8 16-6 26-12" />
+              <circle cx="56" cy="22" r="10" />
+              <path d="M63 29l9 9" />
+            </svg>
+            <p className={styles.emptyTitle}>{t("guide.noResults")}</p>
+            <p className={styles.emptyHint}>{t("guide.noResultsHint")}</p>
+          </div>
         ) : (
-          <ul className={styles.hits} ref={listRef} role="listbox" aria-label={t("guide.open")}>
+          <ul
+            className={styles.hits}
+            ref={listRef}
+            id="feature-guide-list"
+            role="listbox"
+            aria-label={t("nav.allAreas")}
+          >
             {hits.map((entry, index) => {
               const header = grouped && (index === 0 || hits[index - 1].category !== entry.category);
               const isActive = index === active;
@@ -145,18 +161,23 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
                   )}
                   <div
                     role="option"
+                    id={`feature-guide-${entry.id}`}
                     aria-selected={isActive}
                     data-index={index}
-                    className={isActive ? styles.hitActive : styles.hit}
-                    onMouseEnter={() => setActive(index)}
+                    className={styles.hit}
+                    onMouseMove={() => setActive(index)}
                     onClick={() => go(entry)}
                   >
                     <span className={styles.hitIcon} aria-hidden="true">
                       {ICONS[entry.icon]}
                     </span>
-                    <span className={styles.hitTitle}>{t(entry.titleKey)}</span>
-                    {isNewHere(entry) && <span className={styles.newBadge}>{t("guide.newBadge")}</span>}
-                    <span className={styles.hitDesc}>{t(entry.descKey)}</span>
+                    <span className={styles.hitText}>
+                      <span className={styles.hitTitle}>
+                        {t(entry.titleKey)}
+                        {isNewHere(entry) && <span className={styles.newBadge}>{t("guide.newBadge")}</span>}
+                      </span>
+                      <span className={styles.hitDesc}>{t(entry.descKey)}</span>
+                    </span>
                     {entry.guide && (
                       <a
                         href={`https://github.com/bonderaustriaAT/JustDNS/blob/main/docs/guides/${entry.guide}.${lang === "de" ? "de.md" : "md"}`}
@@ -164,13 +185,14 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
                         rel="noreferrer noopener"
                         className={styles.guideLink}
                         title={t("guide.moreInfo")}
+                        tabIndex={isActive ? 0 : -1}
                         onClick={(event) => event.stopPropagation()}
                       >
                         {t("guide.moreInfo")}
                       </a>
                     )}
-                    <kbd className={isActive ? styles.enter : styles.enterHidden} aria-hidden="true">
-                      ↵
+                    <kbd className={styles.enter} aria-hidden="true">
+                      Enter
                     </kbd>
                   </div>
                 </li>
@@ -184,10 +206,14 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
             <kbd>↓</kbd> {t("guide.hintMove")}
           </span>
           <span>
-            <kbd>↵</kbd> {t("guide.hintOpen")}
+            <kbd>Enter</kbd> {t("guide.hintOpen")}
           </span>
           <span>
             <kbd>Esc</kbd> {t("guide.hintClose")}
+          </span>
+          <span className={styles.footerShortcut}>
+            <kbd>{t("nav.shortcutMod")}</kbd>
+            <kbd>K</kbd>
           </span>
         </div>
       </div>

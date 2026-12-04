@@ -1,539 +1,640 @@
+/* DNS-Rewrites (Horizont): Regel-Tabelle mit Composer oben, darunter die
+   Adressobjekte in eigener Karte. */
 .page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
+  --lift: var(--surface);
 }
 
-.header {
+:root[data-theme="dark"] .page {
+  --lift: rgba(255, 255, 255, 0.11);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .page {
+    --lift: rgba(255, 255, 255, 0.11);
+  }
+}
+
+.page > * {
+  animation: rise 0.5s var(--ease) both;
+}
+
+.page > :nth-child(2) {
+  animation-delay: 0.05s;
+}
+
+.page > :nth-child(3) {
+  animation-delay: 0.1s;
+}
+
+.ic {
+  width: 1.2em;
+  height: 1.2em;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.93em;
+  letter-spacing: -0.01em;
+}
+
+/* Seitenkopf */
+.head {
+  padding-top: clamp(24px, 5vh, 48px);
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: 16px 24px;
+}
+
+.headText {
+  min-width: 0;
 }
 
 .title {
-  font-size: var(--step-3);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+  gap: 10px;
+  font: 600 var(--step-4) / 1.05 var(--font-display);
+  letter-spacing: -0.03em;
 }
 
-.lead {
+.say {
+  margin-top: 8px;
+  max-width: 34em;
   color: var(--text-muted);
-  font-size: var(--step--1);
-  max-inline-size: var(--measure);
-  margin-block-start: 2px;
+  font: 400 1.2rem/1.4 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+}
+
+.say b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .banner {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  margin-top: 20px;
+  max-width: none;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
   color: var(--danger);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
 }
 
-.addForm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+/* Knöpfe */
+.btn,
+.btnGhost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font: 600 1rem/1 var(--font-body);
+  white-space: nowrap;
+  transition: transform 0.18s var(--ease), background 0.2s, border-color 0.2s;
 }
 
-.addRow {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+.btn[data-size="sm"],
+.btnGhost[data-size="sm"] {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 0.933rem;
 }
 
-.input {
-  flex: 1;
-  min-inline-size: 12ch;
-  font: inherit;
-  color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-}
-
-.input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-color: var(--signal);
-}
-
-.addButton {
-  flex: none;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--surface);
+.btn {
   background: var(--signal);
-  border: 1px solid var(--signal-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
+  color: var(--signal-ink);
 }
 
-.addButton:hover:not(:disabled) {
-  background: var(--signal-strong);
+.btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
 }
 
-.addButton:disabled {
-  opacity: 0.55;
-  cursor: progress;
-}
-
-.cancelButton {
-  flex: none;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text-muted);
+.btnGhost {
   background: transparent;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-
-.cancelButton:hover:not(:disabled) {
   color: var(--text);
-  border-color: var(--text-muted);
+  border-color: var(--line-strong);
 }
 
-.cancelButton:disabled {
-  opacity: 0.55;
-  cursor: progress;
+.btnGhost:hover:not(:disabled) {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
+.btn:active,
+.btnGhost:active,
+.iconBtn:active,
+.chip:active {
+  transform: scale(0.96);
+}
+
+.btn:disabled,
+.btnGhost:disabled,
+.iconBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn[data-busy]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.iconBtn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-faint);
+  transition: background 0.2s, color 0.2s, transform 0.18s var(--ease);
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--signal-soft);
+  color: var(--text);
+}
+
+.iconBtn[data-danger]:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.btn:focus-visible,
+.btnGhost:focus-visible,
+.iconBtn:focus-visible,
+.chip:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+/* Felder */
+.inp {
+  width: 100%;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.inp::placeholder {
+  color: var(--text-faint);
+  font-family: var(--font-body);
+}
+
+.inp:hover {
+  border-color: var(--text-faint);
+}
+
+.inp:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
 }
 
 .hint {
+  max-width: 60em;
   color: var(--text-muted);
-  font-size: var(--step--2);
-  margin-block-start: calc(-1 * var(--space-3));
+  font-size: 0.867rem;
 }
 
-.empty {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  font-style: italic;
+/* Karte und Composer */
+.card {
+  margin-top: 26px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  overflow: hidden;
 }
 
-.entries {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.composer {
   display: grid;
-  /* Shared columns so the name, the arrow/addresses and the actions line up in
-     neat columns across every row — each row is a subgrid of these tracks. */
-  grid-template-columns: auto max-content 1fr auto;
-  column-gap: var(--space-3);
+  gap: 12px;
+  padding: 20px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--signal-soft);
 }
 
-.entry {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-  padding-block: var(--space-3);
-  border-block-start: 1px solid var(--line);
-}
-
-.entryToggle {
-  flex: none;
-  display: flex;
-  align-items: center;
-}
-
-.entryValue {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  min-inline-size: 0;
-}
-
-/* A disabled rewrite is listed but not answered — dim the name and addresses so
-   its "off" state reads at a glance. The toggle and actions stay full strength. */
-.entry[data-off] .entryName,
-.entry[data-off] .entryValue {
-  opacity: 0.5;
-}
-
-/* The row being edited inline, marked with the signal accent. */
-.entry[data-editing] {
-  box-shadow: inset 2px 0 0 var(--signal);
-}
-
-.entryActions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.action {
-  flex: none;
-  font: inherit;
-  font-size: var(--step--2);
-  color: var(--text-muted);
+.composer[data-quiet] {
   background: transparent;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-3);
-  cursor: pointer;
 }
 
-.action:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--text-muted);
+.composerTitle {
+  font: 600 1.133rem/1.3 var(--font-display);
+  letter-spacing: -0.01em;
 }
 
-.action:disabled {
-  opacity: 0.4;
-  cursor: progress;
+.composerRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-.entryName {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text);
+.composerRow > .inp {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .arrow {
-  color: var(--text-muted);
-  font-size: var(--step--1);
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--text-faint);
 }
 
-.ips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.ip {
-  font-family: var(--font-mono);
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  background: var(--field);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-2);
-}
-
-/* An address-object reference on a rewrite row: a chip set apart from a plain
-   address with the signal accent and a small leading mark, so you can see at a
-   glance that this target is an object, not a literal IP. */
-.aliasRef {
-  font-family: var(--font-mono);
-  font-size: var(--step--2);
-  color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--signal) 40%, transparent);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-2);
-}
-
-.aliasRef::before {
-  content: "⇢ ";
-  opacity: 0.7;
-}
-
-/* The object picker in a rewrite form: a label and a row of toggle chips. */
 .aliasPick {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .aliasPickLabel {
+  margin-right: 4px;
+  font-size: 0.867rem;
+  font-weight: 600;
   color: var(--text-muted);
-  font-size: var(--step--2);
 }
 
 .aliasPickEmpty {
-  color: var(--text-muted);
-  font-size: var(--step--2);
-  font-style: italic;
+  color: var(--text-faint);
+  font-size: 0.867rem;
 }
 
-.aliasPickChips {
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font: 550 0.867rem/1.2 var(--font-mono);
+  transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.2s var(--ease);
+}
+
+.chip .ic {
+  width: 15px;
+  height: 15px;
+  color: var(--text-faint);
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--lift);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--s-rw);
+  background: color-mix(in srgb, var(--s-rw) 14%, transparent);
+  color: var(--text);
+}
+
+.chip[aria-pressed="true"] .ic {
+  color: var(--s-rw);
+}
+
+/* Tabelle */
+.thead,
+.row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 28px minmax(0, 1.25fr) auto;
+  gap: 14px;
+  align-items: center;
+}
+
+.thead {
+  height: 40px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  min-height: 60px;
+  padding: 10px 14px 10px 22px;
+  border-top: 1px solid var(--line);
+  transition: background 0.15s;
+}
+
+.rows > .row:first-child {
+  border-top: 0;
+}
+
+.row:hover {
+  background: var(--signal-soft);
+}
+
+.row[data-editing] {
+  grid-template-columns: 52px minmax(0, 1fr);
+  background: var(--signal-soft);
+  padding-block: 16px;
+}
+
+.row[data-kind="object"][data-editing] {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+.row[data-off] .name,
+.row[data-off] .targets {
+  opacity: 0.5;
+}
+
+.row[data-off] .name {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-faint);
+}
+
+.rowSwitch {
+  display: flex;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 1rem/1.3 var(--font-mono);
+  letter-spacing: -0.01em;
+}
+
+.nameBlock {
+  display: grid;
+  min-width: 0;
+}
+
+.usage {
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+
+.targets {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: 6px;
+  min-width: 0;
 }
 
-.aliasPickChip {
-  font-family: var(--font-mono);
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-2);
-  cursor: pointer;
-}
-
-.aliasPickChip:hover:not(:disabled) {
+.ip {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  font: 400 0.867rem/1.3 var(--font-mono);
+  letter-spacing: -0.01em;
   color: var(--text);
-  border-color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
-.aliasPickChip[data-on] {
-  color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 14%, transparent);
-  border-color: var(--signal);
+.objRef {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--s-rw) 45%, transparent);
+  color: var(--text);
+  font: 400 0.867rem/1.3 var(--font-mono);
 }
 
-.aliasPickChip:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.objRef .ic {
+  width: 15px;
+  height: 15px;
+  color: var(--s-rw);
 }
 
-.aliasPickChip:disabled {
-  opacity: 0.55;
-  cursor: progress;
+.objGlyph {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--s-rw) 14%, transparent);
+  color: var(--s-rw);
 }
 
-/* The "Address objects" section below the rewrites, with its own heading. */
-.section {
+.row[data-kind="object"] {
+  grid-template-columns: 40px minmax(0, 1fr) 28px minmax(0, 1.25fr) auto;
+}
+
+.rowActions {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding-block-start: var(--space-4);
-  border-block-start: 1px solid var(--line);
-}
-
-.sectionHead {
-  display: flex;
-  flex-direction: column;
   gap: 2px;
 }
 
+.rowEdit {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.editActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Abschnitt Adressobjekte */
+.section {
+  margin-top: 44px;
+}
+
+.sectionHead {
+  padding: 0 4px;
+}
+
 .sectionTitle {
-  font-size: var(--step-1);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+  gap: 8px;
+  font: 600 1.467rem/1.2 var(--font-display);
+  letter-spacing: -0.015em;
 }
 
 .sectionLead {
+  margin-top: 4px;
   color: var(--text-muted);
-  font-size: var(--step--1);
-  max-inline-size: var(--measure);
+  font-size: 0.933rem;
 }
 
-/* Address-object rows: like the rewrite rows but with no on/off toggle, so three
-   columns — name, addresses, actions. */
-.aliasEntries {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.section .card {
+  margin-top: 14px;
+}
+
+/* Leer und Laden */
+.empty {
   display: grid;
-  grid-template-columns: max-content 1fr auto;
-  column-gap: var(--space-3);
+  justify-items: center;
+  gap: 8px;
+  padding: 48px 28px;
+  text-align: center;
 }
 
-.aliasEntry {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-  padding-block: var(--space-3);
-  border-block-start: 1px solid var(--line);
+.empty[data-size="sm"] {
+  padding: 26px 22px;
 }
 
-.aliasEntry[data-editing] {
-  box-shadow: inset 2px 0 0 var(--signal);
+.art {
+  width: 120px;
+  height: 60px;
+  margin-bottom: 8px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.aliasEntryName {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text);
+.empty h3 {
+  font: 600 1.467rem var(--font-display);
+  letter-spacing: -0.015em;
 }
 
-.remove {
-  flex: none;
-  inline-size: 1.75rem;
-  block-size: 1.75rem;
-  display: grid;
-  place-items: center;
-  font-size: 0.8rem;
+.empty p {
+  max-width: 34em;
   color: var(--text-muted);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
+  text-wrap: pretty;
 }
 
-.remove:hover:not(:disabled) {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+.skeleton {
+  display: grid;
 }
 
-.remove:disabled {
-  opacity: 0.4;
-  cursor: progress;
+.skeleton i {
+  height: 60px;
+  border-top: 1px solid var(--line);
+  background: linear-gradient(90deg, transparent 20%, var(--line) 40%, transparent 60%) 0 0 / 300% 100%;
+  animation: shim 1.3s linear infinite;
 }
 
-/* Inline edit: the name/addresses area of a row turns into this little form, so
-   editing happens in place instead of jumping back to the top add form. A
-   rewrite editor stacks its inputs row above the object picker; an object editor
-   has only the inputs row. */
-.rowEdit {
-  grid-column: 2 / -1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-inline-size: 0;
+.skeleton i:first-child {
+  border-top: 0;
 }
 
-/* An object row has no toggle column, so its inline editor spans from the first
-   column rather than the second. */
-.aliasEntry .rowEdit {
-  grid-column: 1 / -1;
+@keyframes shim {
+  to {
+    background-position: -150% 0;
+  }
 }
 
-.rowEditInputs {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  min-inline-size: 0;
-}
+/* Breiten */
+@media (max-width: 860px) {
+  .head {
+    padding-top: 18px;
+  }
 
-.rowEditInput {
-  flex: 1;
-  min-inline-size: 10ch;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-}
-
-.rowEditInput:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-color: var(--signal);
-}
-
-.rowSave {
-  flex: none;
-  font: inherit;
-  font-size: var(--step--2);
-  color: var(--surface);
-  background: var(--signal);
-  border: 1px solid var(--signal-strong);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-3);
-  cursor: pointer;
-}
-
-.rowSave:hover:not(:disabled) {
-  background: var(--signal-strong);
-}
-
-.rowCancel {
-  flex: none;
-  font: inherit;
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  background: transparent;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-3);
-  cursor: pointer;
-}
-
-.rowCancel:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--text-muted);
-}
-
-.rowSave:disabled,
-.rowCancel:disabled {
-  opacity: 0.55;
-  cursor: progress;
-}
-
-/* On a phone the four-column row can't hold the name, addresses and actions side
-   by side without colliding, so it stacks: the switch keeps its own column at
-   the left, the name and the actions share the top row, and the addresses sit on
-   a line beneath them. The inline editor fills the whole area beside the switch. */
-@media (max-width: 540px) {
   .title {
-    font-size: var(--step-2);
+    font-size: 2.133rem;
   }
 
-  .entries {
-    display: flex;
-    flex-direction: column;
+  .say {
+    font-size: 1.067rem;
   }
 
-  .entry {
-    grid-template-columns: auto 1fr auto;
-    grid-template-areas:
-      "toggle name  actions"
-      "toggle value value";
-    column-gap: var(--space-3);
-    row-gap: var(--space-1);
+  .card {
+    margin-top: 18px;
   }
 
-  .entryToggle {
-    grid-area: toggle;
+  .composer {
+    padding: 18px 16px;
   }
 
-  .entryName {
-    grid-area: name;
+  .composerRow {
+    flex-wrap: wrap;
   }
 
-  .entryValue {
-    grid-area: value;
+  .composerRow > .inp {
+    flex-basis: 100%;
   }
 
-  .entryActions {
-    grid-area: actions;
+  .composerRow > .arrow {
+    display: none;
   }
 
-  .rowEdit {
-    grid-column: 2 / -1;
-    grid-row: 1 / -1;
+  .composerRow > .btn,
+  .composerRow > .btnGhost {
+    width: 100%;
   }
 
-  .aliasEntries {
-    display: flex;
-    flex-direction: column;
+  .thead {
+    display: none;
   }
 
-  .aliasEntry {
-    grid-template-columns: 1fr auto;
-    grid-template-areas:
-      "name  actions"
-      "value value";
-    column-gap: var(--space-3);
-    row-gap: var(--space-1);
+  .row,
+  .row[data-kind="object"] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 14px 10px 14px 16px;
   }
 
-  .aliasEntryName {
-    grid-area: name;
+  .row > .name,
+  .row > .nameBlock {
+    grid-column: 2;
+    grid-row: 1;
   }
 
-  .aliasEntry .entryValue {
-    grid-area: value;
+  .row > .arrow {
+    display: none;
   }
 
-  .aliasEntry .entryActions {
-    grid-area: actions;
+  .row > .targets {
+    grid-column: 2;
+    grid-row: 2;
   }
 
-  .aliasEntry .rowEdit {
-    grid-column: 1 / -1;
-    grid-row: 1 / -1;
+  .row > .rowActions {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+
+  .iconBtn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .row[data-editing],
+  .row[data-kind="object"][data-editing] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .editActions > * {
+    flex: 1;
   }
 }

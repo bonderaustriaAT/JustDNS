@@ -650,7 +650,8 @@ mod tests {
 
     #[test]
     fn policy_allow_wins_and_reports_the_source_category() {
-        let guarded = policy("safe.example\n",
+        let guarded = policy(
+            "safe.example\n",
             vec![
                 source(BlockCategory::Malware, "Malware", "evil.example\n"),
                 source(BlockCategory::Custom, "Eigene Blockliste", "ads.example\n"),
@@ -665,7 +666,8 @@ mod tests {
             Some(BlockCategory::Custom)
         );
         // The allow set wins even when a block source would catch the name.
-        let overridden = policy("ads.example\n",
+        let overridden = policy(
+            "ads.example\n",
             vec![source(
                 BlockCategory::Custom,
                 "Eigene Blockliste",
@@ -678,7 +680,8 @@ mod tests {
 
     #[test]
     fn policy_explain_names_the_list_only_for_custom() {
-        let policy = policy("",
+        let policy = policy(
+            "",
             vec![
                 source(BlockCategory::Malware, "Malware", "evil.example\n"),
                 source(BlockCategory::Custom, "Hagezi", "ads.feed\n"),
@@ -695,7 +698,8 @@ mod tests {
     fn paused_policy_blocks_everything_but_the_allow_set() {
         // A normal policy, then paused: it now blocks any name, yet the allow set
         // still wins and the block reports the schedule's label.
-        let policy = policy("school.example\n",
+        let policy = policy(
+            "school.example\n",
             vec![source(BlockCategory::Custom, "Eigene", "ads.example\n")],
         )
         .into_paused("Schlafenszeit".to_owned());
@@ -726,7 +730,8 @@ mod tests {
     #[test]
     fn engine_unknown_client_falls_back_to_global() {
         let engine = PolicyEngine::new();
-        let global = policy("",
+        let global = policy(
+            "",
             vec![source(BlockCategory::Custom, "Global", "blocked.example\n")],
         );
         engine.publish(global, vec![]);
@@ -738,12 +743,14 @@ mod tests {
     #[test]
     fn engine_device_policy_overrides_global_for_that_client() {
         let engine = PolicyEngine::new();
-        let global = policy("",
+        let global = policy(
+            "",
             vec![source(BlockCategory::Custom, "Global", "ads.example\n")],
         );
         // The device both un-blocks ads (empty block set) by having its own
         // resolved policy and blocks a name of its own instead.
-        let device = policy("",
+        let device = policy(
+            "",
             vec![source(BlockCategory::Custom, "Kids", "games.example\n")],
         );
         let matcher = justdns_clients::parse_target("192.168.20.10").unwrap();
@@ -777,10 +784,12 @@ mod tests {
     fn engine_prefers_the_most_specific_device_match() {
         let engine = PolicyEngine::new();
         let global = policy("", vec![]);
-        let range = policy("",
+        let range = policy(
+            "",
             vec![source(BlockCategory::Custom, "Guest range", "r.example\n")],
         );
-        let host = policy("",
+        let host = policy(
+            "",
             vec![source(BlockCategory::Custom, "Guest host", "h.example\n")],
         );
         engine.publish(

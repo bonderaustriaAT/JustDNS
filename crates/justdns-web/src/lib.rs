@@ -56,6 +56,7 @@ use tokio::net::TcpListener;
 use tracing::{info, warn};
 
 mod backup_sync;
+mod clock;
 mod forwarding;
 mod geo_watch;
 mod ha;
@@ -390,6 +391,8 @@ struct AppState {
     forward_tests: forwarding::TestLimiter,
     /// JustHome portals.
     home: Arc<home::HomeService>,
+    /// Short-lived cache for `/api/stats/clock`.
+    clock_cache: clock::ClockCache,
 }
 
 impl FromRef<AppState> for Store {
@@ -606,6 +609,7 @@ pub async fn serve(
         forwarder,
         forward_tests: forwarding::TestLimiter::default(),
         home,
+        clock_cache: clock::ClockCache::default(),
     };
     app_state.home.spawn_checks();
 
@@ -739,9 +743,7 @@ pub async fn serve(
 /// - `style-src` allows `'unsafe-inline'` because the UI sets inline `style`
 ///   attributes (e.g. meter-bar widths); scripts carry no such allowance, as the
 ///   build emits only external, self-hosted modules.
-/// - the Google Fonts hosts are allowed for the web fonts the dashboard loads
-///   (`fonts.googleapis.com` for the stylesheet, `fonts.gstatic.com` for the
-///   files). Self-hosting them later would let these drop out.
+/// - fonts are bundled with the dashboard, so `font-src` stays on `'self'`.
 ///
 /// `frame-ancestors 'none'` blocks clickjacking; `object-src 'none'` and
 /// `base-uri 'self'` close off plugin and base-tag tricks.
@@ -751,8 +753,8 @@ object-src 'none'; \
 frame-ancestors 'none'; \
 form-action 'self'; \
 script-src 'self'; \
-style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
-font-src 'self' https://fonts.gstatic.com; \
+style-src 'self' 'unsafe-inline'; \
+font-src 'self'; \
 img-src 'self' data:; \
 connect-src 'self'; \
 worker-src 'self'; \
@@ -859,6 +861,9 @@ fn router(state: AppState) -> Router {
         .route("/api/stats/day", get(stats_day))
         .route("/api/stats/top-domains", get(top_domains))
         .route("/api/stats/resolvers", get(resolvers))
+        .route("/api/stats/clock", get(clock::stats_clock))
+        .route("/api/stats/range", get(clock::stats_range))
+        .route("/api/cluster/stats", get(clock::cluster_stats))
         .route("/api/activity", get(activity))
         .route("/api/queries", get(queries))
         .route("/api/queries/history", get(queries_history))
@@ -4136,7 +4141,7 @@ async fn download_cert_ca(
             .into_response()),
         None => Err((
             StatusCode::NOT_FOUND,
-            "no local CA — the certificate was uploaded".to_owned(),
+            "no local CA, the certificate was uploaded".to_owned(),
         )),
     }
 }
@@ -4276,7 +4281,7 @@ async fn restore_backup(
         if password.is_empty() {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "this backup is encrypted — enter its password".to_owned(),
+                "this backup is encrypted, enter its password".to_owned(),
             ));
         }
         blocking(move || {
@@ -7634,7 +7639,7 @@ fn release_for_group(state: &AppState, req: &AccessRequest, domain: &str) -> Res
         .resolve(client)
         .and_then(|device| device.group.clone())
         .ok_or_else(|| {
-            "this device is not in a group — release for the device or for everyone instead"
+            "this device is not in a group, release for the device or for everyone instead"
                 .to_owned()
         })?;
     let group = state
@@ -9820,6 +9825,7 @@ mod tests {
             forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
             forward_tests: forwarding::TestLimiter::default(),
             home,
+            clock_cache: clock::ClockCache::default(),
         }
     }
 
@@ -10233,12 +10239,13 @@ mod tests {
             assert!(csp.contains("default-src 'self'"), "{label}: {csp}");
             assert!(csp.contains("frame-ancestors 'none'"), "{label}: {csp}");
             assert!(csp.contains("object-src 'none'"), "{label}: {csp}");
-            // The SPA needs inline styles and the Google Fonts hosts; scripts do not.
+            // The SPA needs inline styles; fonts are self-hosted; scripts stay strict.
             assert!(
                 csp.contains("style-src 'self' 'unsafe-inline'"),
                 "{label}: {csp}"
             );
-            assert!(csp.contains("fonts.googleapis.com"), "{label}: {csp}");
+            assert!(!csp.contains("fonts.googleapis.com"), "{label}: {csp}");
+            assert!(csp.contains("font-src 'self';"), "{label}: {csp}");
             assert!(csp.contains("script-src 'self';"), "{label}: {csp}");
             assert!(
                 !csp.contains("script-src 'self' 'unsafe-inline'"),
@@ -11790,6 +11797,323 @@ mod tests {
             body.contains("\"client\":\"10.0.0.2\",\"count\":1"),
             "{body}"
         );
+    }
+
+    /// Local rows at `at_ms` plus peer rows, flushed to the durable log.
+    fn seed_dashboard_log(store: &Store, at_ms: i64) {
+        let at = |client, name, source, ms| {
+            let mut event = sample(client, name, source);
+            event.at_ms = at_ms;
+            event.duration_ms = ms;
+            event
+        };
+        store.record(at(
+            Ipv4Addr::new(10, 0, 0, 1),
+            "a.example",
+            QuerySource::Upstream,
+            10,
+        ));
+        store.record(at(
+            Ipv4Addr::new(10, 0, 0, 1),
+            "ad.doubleclick.net",
+            QuerySource::Blocked,
+            0,
+        ));
+        store.record(at(
+            Ipv4Addr::new(10, 0, 0, 2),
+            "b.example",
+            QuerySource::Cache,
+            2,
+        ));
+        store.ingest_remote(
+            "peer-x",
+            &[at(
+                Ipv4Addr::new(10, 0, 0, 9),
+                "c.example",
+                QuerySource::Cache,
+                4,
+            )],
+        );
+        store.flush_blocking();
+    }
+
+    async fn json_of(app: &Router, cookie: &str, path: &str) -> serde_json::Value {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        serde_json::from_str(&body_of(res).await).unwrap()
+    }
+
+    fn slot_sum(body: &serde_json::Value, field: &str) -> u64 {
+        body["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slot| slot[field].as_u64().unwrap())
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn stats_clock_returns_96_quarter_slots_per_node_scope() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let now = now_ms() as i64;
+        seed_dashboard_log(&store, now);
+        let (app, cookie) = app_and_cookie(store.clone());
+
+        let all = json_of(&app, &cookie, "/api/stats/clock").await;
+        let slots = all["slots"].as_array().unwrap();
+        assert_eq!(slots.len(), 96);
+        let first = slots[0]["slotMs"].as_i64().unwrap();
+        let last = slots[95]["slotMs"].as_i64().unwrap();
+        assert_eq!(last - first, 95 * 900_000);
+        assert_eq!(first % 900_000, 0);
+        assert!(last <= now && now < last + 900_000, "current quarter last");
+        assert_eq!(all["nodeScope"], "all");
+        assert_eq!(all["firstDataMs"].as_i64(), Some(now));
+        assert!(all["generatedMs"].as_i64().unwrap() >= now);
+        assert_eq!(slot_sum(&all, "total"), 4);
+        assert_eq!(slot_sum(&all, "blocked"), 1);
+        assert_eq!(slot_sum(&all, "cached"), 2);
+
+        let local = json_of(&app, &cookie, "/api/stats/clock?node=local").await;
+        assert_eq!(local["nodeScope"], "local");
+        assert_eq!(slot_sum(&local, "total"), 3);
+        let peer = json_of(&app, &cookie, "/api/stats/clock?node=peer-x").await;
+        assert_eq!(peer["nodeScope"], "peer-x");
+        assert_eq!(slot_sum(&peer, "total"), 1);
+        // Unknown node ids are refused, never cached.
+        for bad in ["ghost", "local2"] {
+            let res = send(
+                &app,
+                Request::get(format!("/api/stats/clock?node={bad}"))
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+
+        // Served from the short cache: a new row is not seen yet.
+        let mut extra = sample(
+            Ipv4Addr::new(10, 0, 0, 3),
+            "d.example",
+            QuerySource::Upstream,
+        );
+        extra.at_ms = now;
+        store.record(extra);
+        store.flush_blocking();
+        let again = json_of(&app, &cookie, "/api/stats/clock").await;
+        assert_eq!(slot_sum(&again, "total"), 4);
+    }
+
+    #[tokio::test]
+    async fn stats_range_reports_window_totals_median_and_tops() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        // Minute aligned: windows below differ in their cache key.
+        let at = 1_700_000_040_000_i64;
+        seed_dashboard_log(&store, at);
+        let (app, cookie) = app_and_cookie(store);
+
+        let path = format!("/api/stats/range?from={at}&to={}", at + 1);
+        let all = json_of(&app, &cookie, &path).await;
+        assert_eq!(all["total"], 4);
+        assert_eq!(all["blocked"], 1);
+        assert_eq!(all["cached"], 2);
+        assert_eq!(all["upstream"], 1);
+        assert_eq!(all["activeClients"], 3);
+        // Durations 10, 0, 2, 4.
+        assert_eq!(all["medianMs"].as_f64(), Some(3.0));
+        assert_eq!(all["topClients"][0]["client"], "10.0.0.1");
+        assert_eq!(all["topClients"][0]["count"], 2);
+        assert_eq!(all["topClients"][0]["blocked"], 1);
+        assert_eq!(all["topBlocked"][0]["name"], "ad.doubleclick.net");
+        assert_eq!(all["topBlocked"][0]["count"], 1);
+
+        let local = json_of(&app, &cookie, &format!("{path}&node=local")).await;
+        assert_eq!(local["total"], 3);
+        assert_eq!(local["activeClients"], 2);
+
+        // `to` is exclusive.
+        let before = json_of(
+            &app,
+            &cookie,
+            &format!("/api/stats/range?from={}&to={at}", at - 1000),
+        )
+        .await;
+        assert_eq!(before["total"], 0);
+        assert!(before["medianMs"].is_null());
+
+        // Longer than 24 h is clamped to the last 24 h before `to`.
+        let to = at + 1;
+        let wide = json_of(&app, &cookie, &format!("/api/stats/range?from=0&to={to}")).await;
+        assert_eq!(wide["fromMs"].as_i64(), Some(to - 86_400_000));
+        assert_eq!(wide["total"], 4);
+    }
+
+    #[tokio::test]
+    async fn cluster_stats_lists_only_own_node_while_ha_is_off() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let at = 1_700_000_000_000_i64;
+        seed_dashboard_log(&store, at);
+        let (app, cookie) = app_and_cookie(store);
+
+        let path = format!("/api/cluster/stats?from={}&to={}", at - 1000, at + 1);
+        let body = json_of(&app, &cookie, &path).await;
+        assert_eq!(body["haEnabled"], false);
+        let nodes = body["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1, "{body}");
+        let own = &nodes[0];
+        assert_eq!(own["isSelf"], true);
+        assert!(!own["nodeId"].as_str().unwrap().is_empty());
+        assert_eq!(own["total"], 3);
+        assert_eq!(own["blocked"], 1);
+        assert_eq!(own["cached"], 1);
+        assert_eq!(own["upstream"], 1);
+        assert_eq!(own["activeClients"], 2);
+        assert_eq!(own["medianMs"].as_f64(), Some(2.0));
+        assert_eq!(own["share"].as_f64(), Some(1.0));
+        assert_eq!(own["lastRowMs"].as_i64(), Some(at));
+        assert!(own.get("role").is_none());
+        let hourly = own["hourly"].as_array().unwrap();
+        assert_eq!(hourly.len(), 24);
+        assert_eq!(
+            hourly
+                .iter()
+                .map(|h| h["total"].as_u64().unwrap())
+                .sum::<u64>(),
+            3
+        );
+        assert_eq!(hourly[23]["total"], 3);
+        assert_eq!(body["total"], 3);
+
+        // A window without rows still names the node, with its newest row.
+        let empty = json_of(&app, &cookie, "/api/cluster/stats?from=0&to=1000").await;
+        assert_eq!(empty["nodes"][0]["total"], 0);
+        assert_eq!(empty["nodes"][0]["lastRowMs"].as_i64(), Some(at));
+        assert_eq!(empty["nodes"][0]["share"].as_f64(), Some(0.0));
+
+        // Full day not hour aligned: 25 buckets, head hour included.
+        let from = at - 10;
+        assert_ne!(from % 3_600_000, 0);
+        let path = format!("/api/cluster/stats?from={from}&to={}", from + 86_400_000);
+        let day = json_of(&app, &cookie, &path).await;
+        let own = &day["nodes"][0];
+        let hourly = own["hourly"].as_array().unwrap();
+        assert_eq!(hourly.len(), 25);
+        assert_eq!(hourly[0]["hourMs"].as_i64(), Some(from - from % 3_600_000));
+        let sum: u64 = hourly.iter().map(|h| h["total"].as_u64().unwrap()).sum();
+        assert_eq!(sum, own["total"].as_u64().unwrap());
+        assert_eq!(sum, 3);
+    }
+
+    #[tokio::test]
+    async fn cluster_stats_lists_peers_roles_and_shares_with_ha_on() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let at = 1_700_000_000_000_i64;
+        seed_dashboard_log(&store, at);
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "peer-x".to_owned();
+        state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
+        state.ha.push_test_peer("peer-x", "http://10.0.0.9:8080");
+        state.ha.push_test_peer("peer-y", "http://10.0.0.8:8080/");
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let viewer = cookie_for(&state, "bob");
+        let app = router(state);
+
+        let path = format!("/api/cluster/stats?from={}&to={}", at - 1000, at + 1);
+        let body = json_of(&app, &cookie, &path).await;
+        assert_eq!(body["haEnabled"], true);
+        assert_eq!(body["total"], 4);
+        let nodes = body["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3, "{body}");
+        let own = &nodes[0];
+        assert_eq!(own["isSelf"], true);
+        assert_eq!(own["role"], "follower");
+        assert_eq!(own["share"].as_f64(), Some(0.75));
+        let x = &nodes[1];
+        assert_eq!(x["nodeId"], "peer-x");
+        assert_eq!(x["name"], "10.0.0.9:8080");
+        assert_eq!(x["role"], "primary");
+        assert_eq!(x["isSelf"], false);
+        assert_eq!(x["total"], 1);
+        assert_eq!(x["share"].as_f64(), Some(0.25));
+        assert_eq!(x["lastRowMs"].as_i64(), Some(at));
+        assert!(x["lastSyncMs"].as_u64().is_some());
+        let y = &nodes[2];
+        assert_eq!(y["nodeId"], "peer-y");
+        assert_eq!(y["name"], "10.0.0.8:8080");
+        assert_eq!(y["total"], 0);
+        assert!(y["lastRowMs"].is_null());
+        assert!(y["medianMs"].is_null());
+        assert_eq!(y["hourly"].as_array().unwrap().len(), 24);
+        assert_eq!(x["url"], "http://10.0.0.9:8080");
+
+        // Viewers: peer url and sync time hidden, names and own version kept.
+        let seen = json_of(&app, &viewer, &path).await;
+        let own = &seen["nodes"][0];
+        assert!(own["version"].is_string());
+        for peer in &seen["nodes"].as_array().unwrap()[1..] {
+            assert!(peer.get("url").is_none(), "{peer}");
+            assert!(peer.get("version").is_none(), "{peer}");
+            assert!(peer.get("lastSyncMs").is_none(), "{peer}");
+        }
+        assert_eq!(seen["nodes"][1]["name"], "10.0.0.9:8080");
+
+        // A known peer without rows is a valid scope.
+        let peer = json_of(&app, &cookie, "/api/stats/clock?node=peer-y").await;
+        assert_eq!(peer["nodeScope"], "peer-y");
+        assert!(peer["firstDataMs"].is_null());
+    }
+
+    #[tokio::test]
+    async fn dashboard_aggregates_are_readable_by_viewers_not_anonymous() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let cookie = cookie_for(&state, "bob");
+        let app = router(state);
+        for path in [
+            "/api/stats/clock",
+            "/api/stats/range?from=0&to=1000",
+            "/api/cluster/stats",
+        ] {
+            let bare = path.split('?').next().unwrap();
+            assert!(
+                matches!(required_role(&Method::GET, bare), Role::Viewer),
+                "{path}"
+            );
+            let res = send(
+                &app,
+                Request::get(path)
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let res = send(&app, Request::get(path).body(Body::empty()).unwrap()).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { ClusterStats } from "../components/ClusterStats";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Toggle } from "../components/Toggle";
 import {
@@ -78,7 +79,7 @@ function useHaStatus() {
 }
 
 export function HighAvailability() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const { status, error, reload } = useHaStatus();
 
   if (error && !status) {
@@ -103,7 +104,10 @@ export function HighAvailability() {
       {status.paired ? (
         <Cluster status={status} lang={lang} reload={reload} />
       ) : (
-        <Wizard status={status} reload={reload} />
+        <>
+          <p className={styles.hint}>{t("ha.leadMore")}</p>
+          <Wizard status={status} reload={reload} />
+        </>
       )}
     </div>
   );
@@ -830,6 +834,9 @@ function Cluster({
       {synced && <p className={styles.fieldOk}>{t("ha.synced")}</p>}
       {actionError && <p className={styles.fieldError}>{actionError}</p>}
 
+      <ClusterStats />
+
+      <h2 className={styles.sectionTitle}>{t("ha.nodesTitle")}</h2>
       <ul className={styles.nodeList}>
         <SelfNode status={status} reload={reload} />
         {status.peers.map((peer) => (

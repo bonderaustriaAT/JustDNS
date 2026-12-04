@@ -107,8 +107,17 @@ export function Account() {
 
   if (!info) {
     return (
-      <div className={styles.page}>
-        <p className={styles.hint}>…</p>
+      <div className={styles.page} aria-busy="true">
+        <header className={styles.head}>
+          <div className={styles.headText}>
+            <h1 className={styles.title}>{t("account.title")}</h1>
+            <p className={styles.lead}>{t("account.lede")}</p>
+          </div>
+        </header>
+        <div className={`${styles.card} ${styles.skeleton}`} aria-hidden="true">
+          <i />
+          <i />
+        </div>
       </div>
     );
   }
@@ -125,27 +134,30 @@ export function Account() {
 
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>{t("account.title")}</h1>
-        <p className={styles.lead}>{t("account.lede")}</p>
+      <header className={styles.head}>
+        <div className={styles.headText}>
+          <h1 className={styles.title}>{t("account.title")}</h1>
+          <p className={styles.lead}>{t("account.lede")}</p>
+        </div>
       </header>
 
       {/* Identity + role. */}
-      <section className={styles.card}>
-        <div className={styles.row}>
-          <div className={styles.field}>
-            <span className={styles.label}>{t("auth.username")}</span>
-            <strong>{info.username}</strong>
-          </div>
-          <div className={styles.field}>
-            <span className={styles.label}>{t("account.roleLabel")}</span>
-            <span className={styles.badge}>{roleLabel}</span>
-          </div>
+      <section className={`${styles.card} ${styles.identity}`}>
+        <span className={styles.avatarLg} aria-hidden="true">
+          {info.username.trim().charAt(0).toUpperCase() || "?"}
+        </span>
+        <div className={styles.identityText}>
+          <span className={styles.label}>{t("auth.username")}</span>
+          <strong className={styles.identityName}>{info.username}</strong>
+        </div>
+        <div className={styles.identityRole}>
+          <span className={styles.label}>{t("account.roleLabel")}</span>
+          <span className={styles.badge}>{roleLabel}</span>
         </div>
       </section>
 
       {/* Change password. */}
-      <section className={styles.card}>
+      <section className={`${styles.card} ${styles.cardPad}`}>
         <h2 className={styles.sectionTitle}>{t("account.changePassword")}</h2>
         <form className={styles.formNarrow} onSubmit={onChangePassword}>
           {pwMsg && (
@@ -196,7 +208,7 @@ export function Account() {
       </section>
 
       {/* Two-factor. */}
-      <section className={styles.card}>
+      <section className={`${styles.card} ${styles.cardPad}`}>
         <h2 className={styles.sectionTitle}>
           {t("account.mfaTitle")}
           <span className={info.mfaEnabled ? styles.badgeOn : styles.badge}>

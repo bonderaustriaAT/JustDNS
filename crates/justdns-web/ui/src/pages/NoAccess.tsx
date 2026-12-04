@@ -29,6 +29,11 @@ export function NoAccess() {
 
   return (
     <div className={styles.page}>
+      <svg className={styles.art} viewBox="0 0 120 60" aria-hidden="true">
+        <rect x="42" y="24" width="36" height="28" rx="6" />
+        <path d="M50 24v-6a10 10 0 0 1 20 0v6M60 34v8" />
+        <path d="M4 52h30M86 52h30" />
+      </svg>
       <h1 className={styles.title}>{t("common.noAccessTitle")}</h1>
       <p className={styles.lead}>{t("common.noAccessBody", { role: label })}</p>
       {!isPrimary && (
@@ -38,6 +43,9 @@ export function NoAccess() {
         </p>
       )}
       <Link className={styles.back} to="/">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M19 12H5M11 6l-6 6 6 6" />
+        </svg>
         {t("common.backToOverview")}
       </Link>
     </div>

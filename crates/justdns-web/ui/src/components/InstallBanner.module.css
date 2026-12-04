@@ -1,32 +1,55 @@
-/* A quiet install prompt, centred with the same measure and gutter as the page
-   content. It sits between the header and the page body. */
+/* Quiet pill bar under the top bar. Same shape as UpdateBanner. */
 .banner {
-  inline-size: min(100% - 2 * var(--space-4), 960px);
-  margin-inline: auto;
-  margin-block-start: var(--space-3);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  gap: 12px;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 2 * var(--page-pad));
+  margin: 12px auto 0;
+  padding: 6px 6px 6px 8px;
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  backdrop-filter: blur(22px) saturate(1.35);
+  animation: barIn 0.5s var(--ease) both;
+}
+
+.glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 50%;
+  color: var(--signal-strong);
+  background: var(--signal-soft);
+}
+
+.glyph svg {
+  inline-size: 17px;
+  block-size: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-inline-size: 0;
 }
 
 .title {
-  font-weight: 600;
+  font-weight: 550;
 }
 
 .hint {
-  font-size: var(--step--1);
+  font-size: 0.867rem;
   color: var(--text-muted);
 }
 
@@ -34,48 +57,77 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
+}
+
+.install,
+.later {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font: 600 0.933rem var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  border: 0;
+  transition: transform 0.18s var(--ease), background 0.2s, color 0.2s;
 }
 
 .install {
-  font: inherit;
-  font-size: var(--step--1);
-  font-weight: 600;
-  color: var(--surface);
+  color: var(--signal-ink);
   background: var(--signal);
-  border: 1px solid var(--signal-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-3);
-  cursor: pointer;
 }
 
 .install:hover {
-  background: var(--signal-strong);
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
 }
 
 .later {
-  font: inherit;
-  font-size: var(--step--1);
   color: var(--text-muted);
-  background: none;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-3);
-  cursor: pointer;
+  background: transparent;
 }
 
 .later:hover {
   color: var(--text);
-  border-color: var(--text-muted);
+  background: var(--signal-soft);
 }
 
-@media (max-width: 540px) {
+.install:active,
+.later:active {
+  transform: scale(0.96);
+}
+
+.install:focus-visible,
+.later:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes barIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+}
+
+@media (max-width: 600px) {
   .banner {
-    flex-direction: column;
-    align-items: stretch;
+    inline-size: auto;
+    margin-inline: var(--page-pad);
+    max-inline-size: none;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding: 10px;
+    border-radius: 22px;
+  }
+
+  .text {
+    flex: 1 1 0;
   }
 
   .actions {
-    justify-content: flex-end;
+    margin-inline-start: auto;
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -14,6 +14,13 @@ import { ForwardRuleEditor, type DeviceOption } from "./ForwardRuleEditor";
 import { ForwardTestDialog } from "./ForwardTestDialog";
 import { ForwardTutorial } from "./ForwardTutorial";
 import styles from "./ConditionalForwarding.module.css";
+
+/** Translated sentence with its numbers set in bold (placeholders §0§, §1§). */
+function rich(text: string, values: ReactNode[]): ReactNode[] {
+  return text.split(/§(\d)§/).map((part, i) =>
+    i % 2 === 1 ? <b key={i}>{values[Number(part)]}</b> : part,
+  );
+}
 
 type Editing = { mode: "new" } | { mode: "edit"; rule: ForwardRule } | null;
 
@@ -118,14 +125,20 @@ export function ConditionalForwarding() {
     return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
   }
 
+  const activeCount = rules?.filter((rule) => rule.enabled).length ?? 0;
+
   const header = (
-    <div className={styles.header}>
-      <div>
+    <header className={styles.header}>
+      <div className={styles.headText}>
         <h1 className={styles.title}>
           {t("nav.forwarding")}
           <InfoHint label={t("nav.forwarding")} text={t("cf.hint")} />
         </h1>
-        <p className={styles.lead}>{t("cf.lead")}</p>
+        <p className={styles.lead}>
+          {rules && rules.length > 0
+            ? rich(t(rules.length === 1 ? "cf.sentenceOne" : "cf.sentence", { n: "§0§", on: "§1§" }), [rules.length, activeCount])
+            : t("cf.lead")}
+        </p>
       </div>
       <div className={styles.headerActions}>
         <button type="button" className={styles.ghostButton} onClick={() => setTutorial("manual")}>
@@ -134,12 +147,16 @@ export function ConditionalForwarding() {
         {moduleOn ? (
           <WriteGuard>
             <button type="button" className={styles.primaryButton} onClick={startNew}>
-              {t("cf.newRule")}
+              <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              {/* Plus kommt aus dem Icon */}
+              {t("cf.newRule").replace(/^\+\s*/, "")}
             </button>
           </WriteGuard>
         ) : null}
       </div>
-    </div>
+    </header>
   );
 
   return (
@@ -165,6 +182,12 @@ export function ConditionalForwarding() {
         !error ? <p className={styles.muted}>{t("common.loading")}</p> : null
       ) : rules.length === 0 ? (
         <div className={styles.empty}>
+          <svg className={styles.art} viewBox="0 0 120 60" aria-hidden="true">
+            <circle cx="16" cy="30" r="7" />
+            <path d="M23 30h26M49 30l18-14h26M49 30l18 14h26" />
+            <rect x="93" y="9" width="18" height="14" rx="3" />
+            <rect x="93" y="37" width="18" height="14" rx="3" />
+          </svg>
           <p className={styles.emptyTitle}>{t("cf.emptyTitle")}</p>
           <p className={styles.muted}>{t("cf.emptyBody")}</p>
           {moduleOn ? (
@@ -180,7 +203,9 @@ export function ConditionalForwarding() {
           <table className={styles.table}>
             <thead>
               <tr>
-                <th aria-label={t("cf.col.status")} />
+                <th className={styles.switchHead}>
+                  <span className={styles.srOnly}>{t("cf.col.status")}</span>
+                </th>
                 <th>{t("cf.col.zone")}</th>
                 <th>{t("cf.col.target")}</th>
                 <th>{t("cf.col.appliesTo")}</th>
@@ -204,21 +229,31 @@ export function ConditionalForwarding() {
                     : rule.name;
                 return (
                   <tr key={rule.id} data-off={!rule.enabled || undefined}>
-                    <td>
-                      <span
-                        className={styles.statusDot}
-                        data-on={rule.enabled}
-                        title={rule.enabled ? t("cf.state.on") : t("cf.state.off")}
-                        aria-label={rule.enabled ? t("cf.state.on") : t("cf.state.off")}
-                      />
+                    <td className={styles.switchCell}>
+                      <WriteGuard>
+                        <Toggle
+                          label={
+                            rule.enabled
+                              ? t("cf.disable", { zone: scope })
+                              : t("cf.enable", { zone: scope })
+                          }
+                          checked={rule.enabled}
+                          disabled={busy}
+                          onChange={(enabled) =>
+                            void mutate(`en:${rule.id}`, () =>
+                              api.updateForwardRule({ ...rule, enabled }),
+                            )
+                          }
+                        />
+                      </WriteGuard>
                     </td>
-                    <td>
+                    <td data-label={t("cf.col.zone")}>
                       <div className={styles.zoneCell}>
                         <span className={styles.zone}>{scope}</span>
                         {subtitle ? <span className={styles.subtitle}>{subtitle}</span> : null}
                       </div>
                     </td>
-                    <td>
+                    <td data-label={t("cf.col.target")}>
                       {first ? (
                         <div className={styles.targetCell}>
                           <span className={styles.mono}>{first.address}</span>
@@ -241,8 +276,10 @@ export function ConditionalForwarding() {
                         </div>
                       ) : null}
                     </td>
-                    <td className={styles.applies}>{appliesTo(rule)}</td>
-                    <td>
+                    <td className={styles.applies} data-label={t("cf.col.appliesTo")}>
+                      {appliesTo(rule)}
+                    </td>
+                    <td data-label={t("cf.col.options")}>
                       <div className={styles.tagLine}>
                         {rule.filter ? (
                           <span className={styles.tag} data-tone="ok">
@@ -256,7 +293,7 @@ export function ConditionalForwarding() {
                         {rule.dnssec ? <span className={styles.tag}>DNSSEC</span> : null}
                       </div>
                     </td>
-                    <td>
+                    <td className={styles.actionsCell}>
                       <div className={styles.rowActions}>
                         <button
                           type="button"
@@ -280,20 +317,6 @@ export function ConditionalForwarding() {
                                 <path d="M13.5 6.5l4 4" />
                               </svg>
                             </button>
-                            <Toggle
-                              label={
-                                rule.enabled
-                                  ? t("cf.disable", { zone: scope })
-                                  : t("cf.enable", { zone: scope })
-                              }
-                              checked={rule.enabled}
-                              disabled={busy}
-                              onChange={(enabled) =>
-                                void mutate(`en:${rule.id}`, () =>
-                                  api.updateForwardRule({ ...rule, enabled }),
-                                )
-                              }
-                            />
                             <button
                               type="button"
                               className={styles.iconButton}

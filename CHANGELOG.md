@@ -3,6 +3,25 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc1] - 2026-12-04 (Beta)
+
+- New: completely new dashboard **Horizont**. New fonts (bundled, no Google Fonts anymore), light and dark theme
+  with a switch at the top, navigation as a bar with six areas, sub-pages as tabs, "All areas" with `Ctrl K`. On
+  phones a floating tab bar at the bottom.
+- Overview: **day clock** of the last 24 hours. Rays per hour or quarter hour, blocked inside, let through outside.
+  Hover shows a period in the middle of the clock (queries, blocked, cache, median), click holds it, drag selects
+  several. Busiest devices and most blocked domains follow the period. Keyboard and touch.
+- Overview: in a cluster the clock shows all nodes by default, switchable to a single node.
+- Overview: "Just now", "Last blocked" with Allow, protection, cluster and resolvers at a glance.
+- High availability: new view **Load per node**. Per node answered, blocked, cache, upstream, median, devices, share
+  and a 24 hour trend, period 1, 6 or 24 hours.
+- Query log: every row explains its decision, the query's path as stations, detail on the right or as a sheet on
+  phones, filters in one panel, `?q=` in the address pre-fills the search.
+- Lists, devices, protection, settings and system pages in the new style, all functions stay.
+- Settings: save bar with discard, upstream test per server.
+- New endpoints: `/api/stats/clock`, `/api/stats/range`, `/api/cluster/stats` (read only, from the query log).
+- Security: the Content-Security-Policy no longer allows the Google Fonts hosts.
+
 ## [0.55.0] - 2026-12-04
 
 Everything from the betas 0.54.0-rc1 to 0.55.0-rc6 in one stable release.

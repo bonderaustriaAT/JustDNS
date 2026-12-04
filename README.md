@@ -30,15 +30,15 @@ leaves your box: no accounts, no cloud.
 > versions; the [changelog](CHANGELOG.md) lists every change.
 
 <p align="center">
-  <img src="docs/assets/dashboard.gif" alt="The JustDNS dashboard: live counters ticking up, a query-rate graph and 24-hour stats" width="820">
+  <img src="docs/assets/dashboard.jpg" alt="The JustDNS overview: a 24-hour day clock of allowed and blocked queries, the busiest devices and the most blocked domains" width="820">
 </p>
 
 <p align="center">
-  <img src="docs/assets/privacy-dashboard.png" alt="The privacy dashboard: which companies each device contacts, the blocked share, and a per-device breakdown" width="820">
+  <img src="docs/assets/privacy-dashboard.jpg" alt="The privacy dashboard: which companies each device contacts, the blocked share, and a per-device breakdown" width="820">
 </p>
 
 <p align="center">
-  <img src="docs/assets/world-map.png" alt="An offline world map shading each country by how many answers resolved into it, with the networks (ASNs) behind them" width="820">
+  <img src="docs/assets/world-map.jpg" alt="An offline world map shading each country by how many answers resolved into it, with the networks (ASNs) behind them" width="820">
 </p>
 
 ## Highlights

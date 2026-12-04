@@ -1,238 +1,567 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
-import { ActivityChart } from "../components/ActivityChart";
 import { BlockingPause } from "../components/BlockingPause";
+import { DayClock, type ClockMode, type ClockRange } from "../components/DayClock";
 import { WhatsNew } from "../components/WhatsNew";
+import { api, type RangeStats, type QuerySource } from "../lib/api";
 import { useBlockingPause } from "../lib/useBlockingPause";
 import { useI18n } from "../lib/i18n";
+import { ICONS } from "../lib/icons";
 import { useOverview } from "../lib/useOverview";
 import { useAuth } from "../state/auth";
 import styles from "./Overview.module.css";
 
-/** Which unit the live rate is shown in. Remembered per viewer. */
 type RateUnit = "sec" | "min";
 const RATE_UNIT_KEY = "justdns.rateUnit";
+const MODE_KEY = "justdns.clockMode";
+const NODE_KEY = "justdns.clockNode";
+const RANGE_DEBOUNCE_MS = 220;
+const DAY_RANGE_REFRESH_MS = 30_000;
 
-function readRateUnit(): RateUnit {
+function readKey<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
-    return localStorage.getItem(RATE_UNIT_KEY) === "min" ? "min" : "sec";
+    const value = localStorage.getItem(key);
+    return value && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
   } catch {
-    return "sec";
+    return fallback;
   }
 }
 
-function timeAgo(seconds: number, t: ReturnType<typeof useI18n>["t"]): string {
-  if (seconds < 5) return t("time.justNow");
-  if (seconds < 60) return t("time.secondsAgo", { n: seconds });
-  const minutes = Math.round(seconds / 60);
-  if (minutes === 1) return t("time.oneMinuteAgo");
-  if (minutes < 60) return t("time.minutesAgo", { n: minutes });
-  const hours = Math.round(minutes / 60);
-  return hours === 1 ? t("time.oneHourAgo") : t("time.hoursAgo", { n: hours });
+function writeKey(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* storage blocked */
+  }
+}
+
+function hms(ms: number): string {
+  const d = new Date(ms);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function Mark({ kind, label }: { kind: QuerySource; label: string }) {
+  return (
+    <span className={styles.mark} data-kind={kind}>
+      <i aria-hidden="true" />
+      {label}
+    </span>
+  );
 }
 
 export function Overview() {
-  const { data, error, loading } = useOverview();
   const { t, locale } = useI18n();
-  const { isAdmin } = useAuth();
+  const { isAdmin, canEdit } = useAuth();
+  const [node, setNode] = useState<string>(() => {
+    try {
+      return localStorage.getItem(NODE_KEY) || "all";
+    } catch {
+      return "all";
+    }
+  });
+  const { data, error, loading } = useOverview(node);
   const { untilMs, isPaused, setUntilMs } = useBlockingPause();
   const nf = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const nf1 = useMemo(
-    () => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }),
+    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
     [locale],
   );
 
-  const [rateUnit, setRateUnit] = useState<RateUnit>(readRateUnit);
+  const [rateUnit, setRateUnit] = useState<RateUnit>(() => readKey(RATE_UNIT_KEY, ["sec", "min"], "sec"));
+  const [mode, setMode] = useState<ClockMode>(() => readKey(MODE_KEY, ["h", "q"], "h"));
+  const [showPause, setShowPause] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [range, setRange] = useState<ClockRange | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const [rangeStats, setRangeStats] = useState<RangeStats | null>(null);
+  const [dayStats, setDayStats] = useState<RangeStats | null>(null);
+  const [clearToken, setClearToken] = useState(0);
+  const [allowed, setAllowed] = useState<Record<string, boolean>>({});
+  const [allowBusy, setAllowBusy] = useState(false);
+  const [allowError, setAllowError] = useState(false);
+
   useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const pickNode = (next: string) => {
+    setNode(next);
+    writeKey(NODE_KEY, next);
+    setRange(null);
+  };
+  const pickMode = (next: ClockMode) => {
+    setMode(next);
+    writeKey(MODE_KEY, next);
+  };
+  const toggleUnit = () => {
+    const next = rateUnit === "min" ? "sec" : "min";
+    setRateUnit(next);
+    writeKey(RATE_UNIT_KEY, next);
+  };
+
+  // 24 h figures for the chosen scope.
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer = 0;
+    const load = async () => {
+      try {
+        const to = Date.now();
+        setDayStats(await api.statsRange(to - 86_400_000, to, node, controller.signal));
+      } catch {
+        /* keep last figures */
+      }
+      if (controller.signal.aborted) return;
+      timer = window.setTimeout(load, DAY_RANGE_REFRESH_MS);
+    };
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [node]);
+
+  // Selected range, debounced so hovering does not flood the server.
+  // Open end ("now") keyed without the moving end, no refetch per second.
+  const rangeKey = range ? `${range.fromMs}-${range.toNow ? "now" : range.toMs}` : "";
+  useEffect(() => {
+    setRangeStats(null);
+    if (!range) return;
+    const controller = new AbortController();
+    const id = window.setTimeout(() => {
+      api
+        .statsRange(range.fromMs, range.toNow ? Date.now() : range.toMs, node, controller.signal)
+        .then(setRangeStats)
+        .catch(() => undefined);
+    }, RANGE_DEBOUNCE_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeKey, node]);
+
+  const onRange = useCallback((next: ClockRange | null, isPinned: boolean) => {
+    setRange(next);
+    setPinned(isPinned);
+  }, []);
+
+  const allow = async (domain: string) => {
+    setAllowBusy(true);
+    setAllowError(false);
     try {
-      localStorage.setItem(RATE_UNIT_KEY, rateUnit);
+      await api.addAllow(domain);
+      setAllowed((prev) => ({ ...prev, [domain]: true }));
     } catch {
-      // A viewer with storage blocked just loses the remembered choice.
+      setAllowError(true);
+    } finally {
+      setAllowBusy(false);
     }
-  }, [rateUnit]);
+  };
 
   if (!data) {
     return (
       <div className={styles.page}>
-        <p className={styles.caption}>
-          {error
-            ? t("overview.unreachable", { error })
-            : loading
-              ? t("overview.loading")
-              : t("common.noData")}
+        <p className={styles.loading}>
+          {error ? t("overview.unreachable", { error }) : loading ? t("overview.loading") : t("common.noData")}
         </p>
       </div>
     );
   }
 
+  const slots = data.clock?.slots ?? [];
+  const day = slots.reduce(
+    (acc, s) => ({ total: acc.total + s.total, blocked: acc.blocked + s.blocked, cached: acc.cached + s.cached }),
+    { total: 0, blocked: 0, cached: 0 },
+  );
+  const cachePct = day.total ? Math.round((day.cached / day.total) * 100) : 0;
+  const activeDevices = dayStats?.activeClients ?? data.activeClients;
+  const median = dayStats?.medianMs ?? (data.day.total ? data.day.medianDurationMs : null);
+
   const rate = data.liveRatePerSec;
-  const rateDisplay =
-    rate == null
-      ? "—"
-      : rateUnit === "min"
-        ? nf.format(Math.round(rate * 60))
-        : nf1.format(rate);
-  const rateUnitLabel = t(rateUnit === "min" ? "overview.perMinuteUnit" : "overview.perSecondUnit");
+  const rateText =
+    rate == null ? "…" : rateUnit === "min" ? nf.format(Math.round(rate * 60)) : nf1.format(rate);
+
+  const cluster = data.cluster;
+  const clusterNodes = cluster?.haEnabled ? cluster.nodes : [];
+  const multiNode = clusterNodes.length > 1;
+  // Stale stored node (cluster dissolved, node removed): back to all.
+  if (
+    cluster &&
+    node !== "all" &&
+    (!multiNode || (node !== "local" && !clusterNodes.some((n) => !n.isSelf && n.nodeId === node)))
+  ) {
+    queueMicrotask(() => pickNode("all"));
+  }
+  const syncedNodes = clusterNodes.filter((n) => n.isSelf || (n.lastSyncMs && now - n.lastSyncMs < 120_000)).length;
+
+  const listStats = range ? rangeStats : dayStats;
+  const periodLabel = range
+    ? t("clock.rangeLabel", {
+        from: new Date(range.fromMs).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+        to: range.toNow
+          ? t("clock.now")
+          : new Date(range.toMs).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+      })
+    : t("overview.period24h");
+
+  const topDevices = listStats?.topClients ?? [];
+  const topBlocked = (listStats?.topBlocked ?? []).map((d) => ({ ...d, name: d.name.replace(/\.$/, "") }));
+  const maxDev = topDevices[0]?.count || 1;
+  const maxDom = topBlocked[0]?.count || 1;
+  const last = data.lastBlocked;
+  const freed = last ? allowed[last.domain] : false;
 
   return (
     <div className={styles.page}>
       <WhatsNew />
-      <p className={styles.status} data-paused={isPaused || undefined}>
-        <span className={styles.dot} aria-hidden="true" />
-        {isPaused ? t("overview.protectionPaused") : t("overview.protectionActive")}
-      </p>
-
-      {isAdmin && <BlockingPause untilMs={untilMs} onChange={setUntilMs} />}
-
-      <div className={styles.grid}>
-        <section className={`${styles.card} ${styles.hero}`}>
-          <div className={styles.heroHead}>
-            <span className={styles.caption}>{t("overview.resolved")}</span>
-            <span className={styles.scopeTag}>{t("overview.scopeTotal")}</span>
+      <section className={styles.stage}>
+        <div className={styles.hero}>
+          <h1 className={styles.title}>
+            {isPaused ? t("overview.heroPaused") : t("overview.heroLine1")}
+            <br />
+            {isPaused ? t("overview.heroPaused2") : t("overview.heroLine2")}
+            <span className={styles.titleDot}>.</span>
+          </h1>
+          <p className={styles.say}>
+            {t("overview.sayPrefix")} <b>{nf.format(day.total)}</b> {t("overview.sayQueries")}{" "}
+            <b>{nf.format(day.blocked)}</b> {t("overview.sayBlocked")}
+            {median != null && (
+              <>
+                {" "}
+                {t("overview.sayMedian")} <b>{nf1.format(median)}&#8239;ms</b>
+              </>
+            )}
+            .
+          </p>
+          <div className={styles.heroAct}>
+            {isAdmin && (
+              <button
+                type="button"
+                className={styles.primary}
+                aria-expanded={showPause || isPaused}
+                onClick={() => setShowPause((v) => !v)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 6v12M15 6v12" />
+                </svg>
+                {isPaused ? t("overview.pauseRunning") : t("overview.pause")}
+              </button>
+            )}
+            <Link className={styles.ghost} to="/protokoll">
+              {t("overview.openLog")}
+            </Link>
+            {multiNode && (
+              <span className={styles.heroNote}>
+                <i aria-hidden="true" data-ok={syncedNodes === clusterNodes.length || undefined} />
+                {syncedNodes === clusterNodes.length
+                  ? t("overview.clusterAllSynced", { n: clusterNodes.length })
+                  : t("overview.clusterSomeBehind", { n: clusterNodes.length, ok: syncedNodes })}
+              </span>
+            )}
           </div>
-          <h1 className={styles.figure}>{nf.format(data.total)}</h1>
-          <dl className={styles.heroChips}>
-            <div>
-              <dt>{t("overview.blocked")}</dt>
-              <dd>{nf.format(data.blocked)}</dd>
+          {isAdmin && (showPause || isPaused) && (
+            <div className={styles.pause}>
+              <BlockingPause untilMs={untilMs} onChange={setUntilMs} />
             </div>
-            <div>
-              <dt>{t("overview.fromCache")}</dt>
-              <dd>{data.cacheRate}&thinsp;%</dd>
-            </div>
-            <div>
-              <dt>{t("overview.activeDevices")}</dt>
-              <dd>{data.activeClients}</dd>
-            </div>
-          </dl>
-        </section>
+          )}
+        </div>
 
-        <section className={`${styles.card} ${styles.live}`}>
-          <div className={styles.liveRateHead}>
-            <p className={styles.rateValue}>
-              {rateDisplay}
-              <span className={styles.rateUnit}>{rateUnitLabel}</span>
-            </p>
-            <div className={styles.rateSwitch} role="group" aria-label={t("overview.liveRate")}>
-              {(["sec", "min"] as const).map((unit) => (
-                <button
-                  key={unit}
-                  type="button"
-                  className={styles.rateButton}
-                  data-active={unit === rateUnit || undefined}
-                  aria-pressed={unit === rateUnit}
-                  onClick={() => setRateUnit(unit)}
-                >
-                  {t(unit === "min" ? "overview.perMinute" : "overview.perSecond")}
+        <div className={styles.dialWrap}>
+          <DayClock
+            slots={slots}
+            mode={mode}
+            rangeMedianMs={rangeStats?.medianMs ?? null}
+            liveTotal={node === "all" || node === "local" ? data.total : undefined}
+            liveBlocked={node === "all" || node === "local" ? data.blocked : undefined}
+            onRange={onRange}
+            clearToken={clearToken}
+            ariaLabel={t("clock.aria")}
+            idle={
+              <>
+                <b className={styles.clk}>
+                  {new Date(now).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+                </b>
+                <span className={styles.rate}>
+                  <b>{rateText}</b> {t("clock.queriesWord")}{" "}
+                  <button type="button" className={styles.unit} onClick={toggleUnit} title={t("clock.unitSwitch")}>
+                    {rateUnit === "min" ? t("clock.perMinute") : t("clock.perSecond")}
+                  </button>
+                </span>
+              </>
+            }
+          />
+        </div>
+
+        <div className={styles.dlow}>
+          <div className={styles.dtool}>
+            <div className={styles.seg} role="group" aria-label={t("clock.resolution")}>
+              {(["h", "q"] as const).map((m) => (
+                <button key={m} type="button" aria-pressed={mode === m} onClick={() => pickMode(m)}>
+                  {m === "h" ? t("clock.hours") : t("clock.quarters")}
                 </button>
               ))}
             </div>
+            {multiNode && (
+              <div className={styles.seg} role="group" aria-label={t("clock.nodeScope")}>
+                <button type="button" aria-pressed={node === "all"} onClick={() => pickNode("all")}>
+                  {t("clock.allNodes")}
+                </button>
+                {clusterNodes.map((n) => {
+                  const value = n.isSelf ? "local" : n.nodeId;
+                  return (
+                    <button
+                      key={n.nodeId}
+                      type="button"
+                      className={styles.mono}
+                      aria-pressed={node === value}
+                      onClick={() => pickNode(value)}
+                    >
+                      {n.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <span className={styles.dkey}>
+              <svg viewBox="0 0 56 12" aria-hidden="true">
+                <rect className={styles.keyB} x="0" y="2" width="14" height="8" rx="1" />
+                <rect className={styles.keyT} x="16" y="2" width="40" height="8" rx="3" />
+              </svg>
+              <span>{t("clock.legend")}</span>
+            </span>
+            {pinned && (
+              <button type="button" className={styles.back} onClick={() => setClearToken((v) => v + 1)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+                </svg>
+                {t("clock.backToNow")}
+              </button>
+            )}
           </div>
-          <ActivityChart values={data.activity} />
-        </section>
+          <p className={styles.dnote}>{mode === "h" ? t("clock.hintHours") : t("clock.hintQuarters")}</p>
+          {data.clock?.firstDataMs != null && data.clock.firstDataMs > data.clock.fromMs && (
+            <p className={styles.dnote}>{t("clock.partialData")}</p>
+          )}
+          <div className={styles.under} data-period={range ? "" : undefined}>
+            <div>
+              <h2>
+                {t("overview.topDevices")}
+                <span>{periodLabel}</span>
+              </h2>
+              <ol className={styles.rank}>
+                {topDevices.length === 0 && <li className={styles.none}>{t("overview.noDevicesPeriod")}</li>}
+                {topDevices.map((d) => {
+                  const share = d.count ? d.blocked / d.count : 0;
+                  return (
+                    <li key={d.client}>
+                      <div className={styles.rankRow}>
+                        <span className={styles.rankName} title={d.name ? d.client : undefined}>
+                          {d.name ?? d.client}
+                        </span>
+                        <span className={styles.rankCount}>{nf.format(d.count)}</span>
+                      </div>
+                      <div className={styles.split}>
+                        <div className={styles.barTrack} style={{ inlineSize: `${(d.count / maxDev) * 100}%` }}>
+                          <i className={styles.ok} style={{ flex: 1 - share }} />
+                          <i style={{ flex: share }} />
+                        </div>
+                        <small>{t("overview.blockedPct", { pct: Math.round(share * 100) })}</small>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+            <div>
+              <h2>
+                {t("overview.topBlocked")}
+                <span>{periodLabel}</span>
+              </h2>
+              <ol className={styles.rank}>
+                {topBlocked.length === 0 && <li className={styles.none}>{t("overview.noBlockedPeriod")}</li>}
+                {topBlocked.map((d) => (
+                  <li key={d.name}>
+                    <Link className={styles.rankRow} to={`/protokoll?q=${encodeURIComponent(d.name)}`}>
+                      <span className={`${styles.rankName} ${styles.mono}`}>{d.name}</span>
+                      <span className={styles.rankCount}>{nf.format(d.count)}</span>
+                    </Link>
+                    <div className={styles.barTrack} style={{ inlineSize: `${(d.count / maxDom) * 100}%` }}>
+                      <i />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        </div>
 
-        <section className={styles.day}>
-          <h2 className={styles.sectionTitle}>{t("overview.last24h")}</h2>
-          <dl className={styles.dayTiles}>
-            <div className={styles.tile}>
-              <dt>{t("overview.last24hQueries")}</dt>
-              <dd>{nf.format(data.day.total)}</dd>
+        <section className={styles.stream} aria-labelledby="ov-recent">
+          <div className={styles.ph}>
+            <h2 id="ov-recent">
+              <i className={styles.liveDot} aria-hidden="true" />
+              {t("overview.justNow")}
+            </h2>
+            <Link className={styles.link} to="/protokoll">
+              {t("overview.fullLog")}
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </Link>
+          </div>
+          {data.recent.length === 0 ? (
+            <p className={styles.none}>{t("overview.noneRecorded")}</p>
+          ) : (
+            <ol className={styles.streamList}>
+              {data.recent.map((row) => (
+                <li key={`${row.atMs}-${row.name}-${row.client}`}>
+                  <span className={styles.st}>{hms(row.atMs)}</span>
+                  <span className={styles.sd}>
+                    <span className={row.kind === "blocked" ? styles.struck : undefined}>{row.name}</span>
+                  </span>
+                  <Mark kind={row.kind} label={row.source} />
+                  <span className={styles.who} title={row.clientTitle}>
+                    {row.client}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </section>
+
+      <p className={styles.nums}>
+        {t("overview.numsTotal")} <b>{nf.format(data.total)}</b> {t("overview.numsResolved")}{" "}
+        <b>{nf.format(data.blocked)}</b> {t("overview.numsBlocked")} <b>{cachePct}&#8239;%</b>{" "}
+        {t("overview.numsCache")} <b>{nf.format(activeDevices)}</b>{" "}
+        {t(activeDevices === 1 ? "overview.numsDevice" : "overview.numsDevices")}
+      </p>
+
+      {last && (
+        <section className={styles.fbar} aria-labelledby="ov-last">
+          <div className={styles.fbHead}>
+            <h2 id="ov-last">{t("overview.lastBlocked")}</h2>
+            <span>
+              <b>{nf.format(day.blocked)}</b> {t("overview.last24Short")}
+            </span>
+          </div>
+          <div className={styles.fbBody} key={`${last.atMs}-${last.domain}`}>
+            <div className={styles.fbText}>
+              <p className={styles.fbDom}>{last.domain}</p>
+              <p className={styles.fbWhy}>
+                {t("overview.lastBlockedWhy", { client: last.client, time: hms(last.atMs) })}
+              </p>
             </div>
-            <div className={styles.tile}>
-              <dt>{t("overview.blocked")}</dt>
-              <dd>{nf.format(data.day.blocked)}</dd>
-            </div>
-            <div className={styles.tile}>
-              <dt>{t("overview.medianResponse")}</dt>
-              {data.day.total === 0 ? (
-                <dd>—</dd>
-              ) : (
-                <dd>
-                  {nf1.format(data.day.medianDurationMs)}&thinsp;
-                  <span className={styles.unit}>ms</span>
-                </dd>
+            <div className={styles.fbAct}>
+              {canEdit &&
+                (freed ? (
+                  <span className={styles.freed}>{t("overview.allowedNow")}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    disabled={allowBusy}
+                    onClick={() => void allow(last.domain)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m5 12 5 5 9-10" />
+                    </svg>
+                    {t("overview.allow")}
+                  </button>
+                ))}
+              <Link className={styles.ghost} to={`/protokoll?q=${encodeURIComponent(last.domain)}`}>
+                {t("overview.viewInLog")}
+              </Link>
+              {allowError && (
+                <span className={styles.allowError} role="alert">
+                  {t("common.saveFailed")}
+                </span>
               )}
             </div>
-          </dl>
+          </div>
+        </section>
+      )}
+
+      <div className={styles.lower}>
+        <section className={styles.sec}>
+          <h2>{t("overview.protectionTitle")}</h2>
+          <p>{t("overview.protectionText")}</p>
+          <ul className={styles.rows}>
+            {(
+              [
+                ["/listen/url", "lists", "overview.rowLists", "overview.rowListsSub"],
+                ["/phishing", "phishing", "overview.rowPhishing", "overview.rowPhishingSub"],
+                ["/dnssec", "dnssec", "overview.rowDnssec", "overview.rowDnssecSub"],
+                ["/privatsphaere", "privacy", "overview.rowPrivacy", "overview.rowPrivacySub"],
+              ] as const
+            ).map(([to, icon, title, sub]) => (
+              <li key={to}>
+                <Link to={to}>
+                  <span className={styles.gl}>{ICONS[icon]}</span>
+                  <span className={styles.tx}>
+                    <b>{t(title)}</b>
+                    <span>{t(sub)}</span>
+                  </span>
+                  <svg className={styles.chev} viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                </Link>
+              </li>
+            ))}
+          </ul>
         </section>
 
-        <section className={`${styles.card} ${styles.clients}`}>
-          <h2 className={styles.sectionTitle}>{t("overview.topClients")}</h2>
-          {data.topClients.length === 0 ? (
-            <p className={styles.caption}>{t("overview.noClients")}</p>
+        {multiNode && (
+          <section className={styles.sec}>
+            <h2>{t("overview.clusterTitle")}</h2>
+            <p>{t("overview.clusterText")}</p>
+            <ul className={styles.rows}>
+              {clusterNodes.map((n) => (
+                <li key={n.nodeId}>
+                  <Link to={isAdmin ? "/ha" : "/"} className={styles.nodeRow}>
+                    <span className={styles.nodeDot} data-ok={n.isSelf || (n.lastSyncMs != null && now - n.lastSyncMs < 120_000) || undefined} />
+                    <span className={styles.tx}>
+                      <b className={styles.mono}>{n.name}</b>
+                      <span>
+                        {n.role === "primary" ? t("overview.nodePrimary") : t("overview.nodeFollower")}
+                        {", "}
+                        {t("overview.nodeAnswered", { n: nf.format(n.total) })}
+                      </span>
+                    </span>
+                    <span className={styles.share}>
+                      <i style={{ inlineSize: `${Math.round(n.share * 100)}%` }} />
+                    </span>
+                    <span className={styles.v}>{Math.round(n.share * 100)}&#8239;%</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className={styles.sec}>
+          <h2>{t("overview.resolvers")}</h2>
+          <p>{t("overview.resolversText")}</p>
+          {data.resolvers.length === 0 ? (
+            <p className={styles.none}>{t("overview.noResolvers")}</p>
           ) : (
-            <ul className={styles.clientList}>
-              {data.topClients.map((entry) => {
-                const share = data.day.total === 0 ? 0 : entry.count / data.day.total;
+            <ul className={styles.rows}>
+              {data.resolvers.slice(0, 4).map((r) => {
+                const maxMs = Math.max(...data.resolvers.map((x) => x.median_duration_ms), 1);
                 return (
-                  <li key={entry.client} className={styles.clientRow}>
-                    <span
-                      className={styles.clientIp}
-                      title={entry.name ? entry.client : undefined}
-                    >
-                      {entry.name ?? entry.client}
+                  <li key={r.resolver} title={t("overview.resolverP95Title", { n: nf1.format(r.p95_duration_ms) })}>
+                    <span className={styles.tx}>
+                      <b>{r.resolver}</b>
+                      <span>{t("overview.resolverAnswers", { n: nf.format(r.count) })}</span>
                     </span>
-                    <span className={styles.clientBar} aria-hidden="true">
-                      <span
-                        className={styles.clientBarFill}
-                        style={{ inlineSize: `${Math.max(share * 100, 2)}%` }}
-                      />
+                    <span className={styles.share}>
+                      <i style={{ inlineSize: `${Math.round((r.median_duration_ms / maxMs) * 100)}%` }} />
                     </span>
-                    <span className={styles.clientMeta}>
-                      {nf.format(entry.count)}
-                      <span className={styles.clientShare}>{Math.round(share * 100)}&thinsp;%</span>
-                    </span>
+                    <span className={styles.v}>{nf1.format(r.median_duration_ms)}&#8239;ms</span>
                   </li>
                 );
               })}
-            </ul>
-          )}
-        </section>
-
-        <section className={`${styles.card} ${styles.resolvers}`}>
-          <h2 className={styles.sectionTitle}>{t("overview.resolvers")}</h2>
-          {data.resolvers.length === 0 ? (
-            <p className={styles.caption}>{t("overview.noResolvers")}</p>
-          ) : (
-            <ul className={styles.resolverList}>
-              {data.resolvers.map((entry) => (
-                <li
-                  key={entry.resolver}
-                  className={styles.resolverRow}
-                  title={t("overview.resolverP95Title", {
-                    n: nf1.format(entry.p95_duration_ms),
-                  })}
-                >
-                  <span className={styles.resolverName}>{entry.resolver}</span>
-                  <span className={styles.resolverTime}>
-                    {nf1.format(entry.median_duration_ms)}&thinsp;
-                    <span className={styles.unit}>ms</span>
-                  </span>
-                  <span className={styles.resolverCount}>
-                    {t("overview.resolverAnswers", { n: nf.format(entry.count) })}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className={`${styles.card} ${styles.recent}`}>
-          <h2 className={styles.recentTitle}>{t("overview.recentTitle")}</h2>
-          {data.recent.length === 0 ? (
-            <p className={styles.caption}>{t("overview.noneRecorded")}</p>
-          ) : (
-            <ul className={styles.list}>
-              {data.recent.map((entry, index) => (
-                <li key={`${entry.name}-${index}`} className={styles.row}>
-                  <span className={styles.domain}>{entry.name}</span>
-                  <span className={styles.client} title={entry.clientTitle}>
-                    {entry.client}
-                  </span>
-                  <span className={styles.tag}>{entry.type}&thinsp;·&thinsp;{entry.source}</span>
-                  <span className={styles.ago}>{timeAgo(entry.secondsAgo, t)}</span>
-                </li>
-              ))}
             </ul>
           )}
         </section>

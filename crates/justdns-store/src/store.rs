@@ -6,6 +6,7 @@
 //! dedicated writer thread that batches writes into the DuckDB log, so the DNS
 //! path is never blocked on disk I/O. Reads are served from the hot view.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
@@ -16,8 +17,9 @@ use tokio::task::JoinHandle;
 use tracing::{error, warn};
 
 use crate::duck::{
-    AddressCountRow, Cursor, DuckReader, DuckStore, HistoryRow, PeriodReport, QueryFilter,
-    StoreError, TrackerScanRow, natural_key, wall_now_ms,
+    AddressCountRow, Cursor, DuckReader, DuckStore, HistoryRow, OriginScope, OriginSummary,
+    PeriodReport, QueryFilter, SlotCount, StoreError, TrackerScanRow, WindowSummary, natural_key,
+    wall_now_ms,
 };
 use crate::event::{QueryEvent, QueryTrace};
 use crate::recorder::{
@@ -461,6 +463,65 @@ impl Store {
         top_n: usize,
     ) -> Result<PeriodReport, StoreError> {
         self.reader().period_report(start_ms, end_ms, top_n)
+    }
+
+    /// Gapless slot grid over `[start_ms, end_ms)` for `scope`. Blocking read.
+    pub fn slot_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        slot_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<SlotCount>, StoreError> {
+        self.reader().slot_counts(start_ms, end_ms, slot_ms, scope)
+    }
+
+    /// Slot grids per origin, see [`DuckReader::slot_counts_by_origin`]. Blocking read.
+    pub fn slot_counts_by_origin(
+        &self,
+        grid_start_ms: i64,
+        slot_ms: i64,
+        slots: usize,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<HashMap<String, Vec<SlotCount>>, StoreError> {
+        self.reader()
+            .slot_counts_by_origin(grid_start_ms, slot_ms, slots, from_ms, to_ms)
+    }
+
+    /// Totals and top lists over `[start_ms, end_ms)` for `scope`. Blocking read.
+    pub fn window_summary(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+        top_n: usize,
+    ) -> Result<WindowSummary, StoreError> {
+        self.reader().window_summary(start_ms, end_ms, scope, top_n)
+    }
+
+    /// Per-origin totals over `[start_ms, end_ms)`. Blocking read.
+    pub fn origin_summaries(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<Vec<OriginSummary>, StoreError> {
+        self.reader().origin_summaries(start_ms, end_ms)
+    }
+
+    /// Oldest and newest row per origin, see [`DuckReader::origin_edges`]. Blocking read.
+    pub fn origin_edges(&self) -> Result<Vec<crate::OriginEdge>, StoreError> {
+        self.reader().origin_edges()
+    }
+
+    /// Oldest row time for `scope`. Blocking read.
+    pub fn first_row_ms(&self, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        self.reader().first_row_ms(scope)
+    }
+
+    /// Newest row time for `scope`. Blocking read.
+    pub fn last_row_ms(&self, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        self.reader().last_row_ms(scope)
     }
 
     /// How many **blocked** lookups each client made over `[start_ms, end_ms)`,

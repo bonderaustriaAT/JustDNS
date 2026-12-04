@@ -6,6 +6,7 @@ import { LANGS, useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { useAuth } from "../state/auth";
 import authStyles from "./Auth.module.css";
+import { AuthError, AuthFrame } from "./Login";
 import styles from "./Wizard.module.css";
 
 /// Mirrored from the server's own check so a too-short password is caught here.
@@ -175,56 +176,52 @@ export function SetupWizard() {
   const titleKey = `wizard.${stepName}.title` as MessageKey;
   const ledeKey = `wizard.${stepName}.lede` as MessageKey;
 
-  return (
-    <div className={authStyles.screen}>
-      <div className={`${authStyles.card} ${styles.card}`}>
-        <div className={styles.brandRow}>
-          <div className={authStyles.brand}>
-            <span className={authStyles.mark} aria-hidden="true" />
-            <span className={authStyles.wordmark}>JustDNS</span>
-          </div>
-          <div className={styles.langSwitch} role="group" aria-label={t("lang.label")}>
-            {LANGS.map((code) => (
-              <button
-                key={code}
-                type="button"
-                className={styles.langButton}
-                data-active={code === lang || undefined}
-                aria-pressed={code === lang}
-                onClick={() => setLang(code)}
-              >
-                {t(`lang.${code}`)}
-              </button>
-            ))}
-          </div>
-        </div>
+  const langSwitch = (
+    <div className={styles.langSwitch} role="group" aria-label={t("lang.label")}>
+      {LANGS.map((code) => (
+        <button
+          key={code}
+          type="button"
+          className={styles.langButton}
+          data-active={code === lang || undefined}
+          aria-pressed={code === lang}
+          onClick={() => setLang(code)}
+        >
+          {t(`lang.${code}`)}
+        </button>
+      ))}
+    </div>
+  );
 
+  return (
+    <AuthFrame aside={langSwitch} wide>
         {stepName !== "mode" && (
-          <div className={styles.steps} aria-hidden="true">
-            {steps.map((name, i) => (
-              <span
-                key={name}
-                className={styles.step}
-                data-state={i === step ? "current" : i < step ? "done" : "todo"}
-              />
-            ))}
+          <div className={styles.steps}>
+            <span className={styles.stepBars} aria-hidden="true">
+              {steps.map((name, i) => (
+                <span
+                  key={name}
+                  className={styles.step}
+                  data-state={i === step ? "current" : i < step ? "done" : "todo"}
+                />
+              ))}
+            </span>
             <span className={styles.stepName}>
               {t("wizard.stepCounter", { n: step + 1, total: steps.length })}
             </span>
           </div>
         )}
-
-        <div className={authStyles.head}>
+        <div className={authStyles.head} key={stepName}>
           <h1 className={authStyles.title}>{t(titleKey)}</h1>
           <p className={authStyles.lede}>{t(ledeKey)}</p>
         </div>
 
-        <form className={authStyles.form} onSubmit={onSubmit}>
-          {error && (
-            <p className={authStyles.error} role="alert">
-              {error}
-            </p>
-          )}
+        <form
+          className={`${authStyles.card} ${styles.card}`}
+          data-plain={stepName === "mode" || undefined}
+          onSubmit={onSubmit}
+        >
+          {error && <AuthError text={error} />}
 
           {stepName === "mode" && (
             <div className={styles.choices} role="group" aria-label={t("wizard.mode.title")}>
@@ -348,23 +345,22 @@ export function SetupWizard() {
 
           {stepName === "upstream" && (
             <>
-              <div className={styles.segmented} role="group" aria-label={t("wizard.upstream.title")}>
+              <div className={styles.options} role="group" aria-label={t("wizard.upstream.title")}>
                 {PROFILES.map((profile) => (
                   <button
                     key={profile}
                     type="button"
-                    className={styles.segment}
-                    data-active={speedProfile === profile || undefined}
+                    className={styles.option}
                     aria-pressed={speedProfile === profile}
                     onClick={() => setSpeedProfile(profile)}
                   >
-                    {t(`settings.profile.${profile}` as MessageKey)}
+                    <span className={styles.optionTitle}>{t(`settings.profile.${profile}` as MessageKey)}</span>
+                    <span className={styles.optionText}>
+                      {t(`settings.profile.${profile}Desc` as MessageKey)}
+                    </span>
                   </button>
                 ))}
               </div>
-              <p className={styles.choiceDesc}>
-                {t(`settings.profile.${speedProfile}Desc` as MessageKey)}
-              </p>
             </>
           )}
 
@@ -429,7 +425,6 @@ export function SetupWizard() {
             </div>
           )}
         </form>
-      </div>
-    </div>
+    </AuthFrame>
   );
 }

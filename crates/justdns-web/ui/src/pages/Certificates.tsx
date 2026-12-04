@@ -68,10 +68,10 @@ function AddCertificate({ onSaved }: { onSaved: (list: CertListItem[]) => void }
   }
 
   return (
-    <section className={styles.addCard} aria-label={t("certs.addTitle")}>
-      <h2 className={styles.addTitle}>{t("certs.addTitle")}</h2>
-
-      <div className={styles.modeSwitch} role="group" aria-label={t("certs.addTitle")}>
+    <section className={styles.addCard} aria-label={t("certs.addTitle")} id="cert-add">
+      <div className={styles.addHead}>
+        <h2 className={styles.addTitle}>{t("certs.addTitle")}</h2>
+        <div className={styles.modeSwitch} role="group" aria-label={t("certs.addTitle")}>
         {(["generate", "upload"] as const).map((m) => (
           <button
             key={m}
@@ -84,6 +84,7 @@ function AddCertificate({ onSaved }: { onSaved: (list: CertListItem[]) => void }
             {t(m === "generate" ? "certs.modeGenerate" : "certs.modeUpload")}
           </button>
         ))}
+        </div>
       </div>
 
       <label className={styles.field}>
@@ -149,6 +150,7 @@ function AddCertificate({ onSaved }: { onSaved: (list: CertListItem[]) => void }
           className={styles.primaryButton}
           onClick={submit}
           disabled={!canSubmit || busy}
+          data-busy={busy || undefined}
         >
           {busy
             ? t("certs.busy")
@@ -294,10 +296,12 @@ export function Certificates() {
   return (
     <WriteGuard>
     <div className={styles.page}>
-      <div className={styles.header}>
-        <h1 className={styles.title}>{t("certs.title")}</h1>
-      </div>
-      <p className={styles.lead}>{t("certs.intro")}</p>
+      <header className={styles.head}>
+        <div className={styles.headText}>
+          <h1 className={styles.title}>{t("certs.title")}</h1>
+          <p className={styles.lead}>{t("certs.intro")}</p>
+        </div>
+      </header>
 
       {error ? (
         <p className={styles.banner} role="alert">
@@ -306,95 +310,107 @@ export function Certificates() {
       ) : null}
 
       {certs === null ? (
-        <p className={styles.lead}>{t("common.loading")}</p>
+        <div className={`${styles.card} ${styles.skeleton}`} aria-busy="true">
+          <span className={styles.srOnly}>{t("common.loading")}</span>
+          <i />
+          <i />
+        </div>
       ) : storeUnavailable ? (
         <p className={styles.banner}>{t("certs.unavailable")}</p>
       ) : (
         <>
           {certs.length === 0 ? (
-            <p className={styles.empty}>{t("certs.empty")}</p>
-          ) : (
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>{t("certs.colName")}</th>
-                    <th>{t("certs.colType")}</th>
-                    <th>{t("certs.colSubject")}</th>
-                    <th>{t("certs.colExpiry")}</th>
-                    <th>{t("certs.colFingerprint")}</th>
-                    <th>{t("certs.colUsedBy")}</th>
-                    <th className={styles.actionsHead}>{t("certs.colActions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {certs.map((cert) => {
-                    const soon = !cert.expired && cert.notAfterMs <= soonCutoff;
-                    return (
-                      <tr key={cert.id}>
-                        <td className={styles.nameCell}>{cert.name}</td>
-                        <td>
-                          {t(cert.kind === "auto" ? "certs.kindAuto" : "certs.kindUploaded")}
-                        </td>
-                        <td className={styles.subjectCell} title={cert.subject}>
-                          {cert.subject || "—"}
-                        </td>
-                        <td className={styles.expiryCell}>
-                          <span>{formatExpiry(cert.notAfterMs, lang)}</span>
-                          {cert.expired ? (
-                            <span className={styles.badgeExpired}>{t("certs.badgeExpired")}</span>
-                          ) : soon ? (
-                            <span className={styles.badgeSoon}>{t("certs.badgeSoon")}</span>
-                          ) : null}
-                        </td>
-                        <td className={styles.fingerprintCell} title={cert.fingerprint}>
-                          {cert.fingerprint}
-                        </td>
-                        <td className={styles.usedCell}>
-                          {cert.usedBy.length === 0 ? (
-                            <span className={styles.usedNone}>{t("certs.usedByNone")}</span>
-                          ) : (
-                            <span className={styles.usedTags}>
-                              {cert.usedBy.map((id) => (
-                                <span key={id} className={styles.usedTag}>
-                                  {USED_BY_LABEL[id] ? t(USED_BY_LABEL[id]) : id}
-                                </span>
-                              ))}
-                            </span>
-                          )}
-                        </td>
-                        <td className={styles.actionsCell}>
-                          {cert.hasCa ? (
-                            <button
-                              type="button"
-                              className={styles.rowButton}
-                              onClick={() => downloadCa(cert)}
-                            >
-                              {t("certs.downloadCa")}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className={styles.rowButton}
-                            onClick={() => setRenewTarget(cert)}
-                          >
-                            {t("certs.renew")}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.rowButtonDanger}
-                            onClick={() => setDeleteTarget(cert)}
-                            disabled={cert.usedBy.length > 0}
-                          >
-                            {t("certs.delete")}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className={`${styles.card} ${styles.empty}`}>
+              <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+                <rect x="38" y="8" width="44" height="34" rx="6" />
+                <path d="M48 20h24M48 28h16" />
+                <circle cx="74" cy="44" r="8" />
+                <path d="M70 51l-2 8 6-3 6 3-2-8" />
+              </svg>
+              <h2 className={styles.emptyTitle}>{t("certs.empty")}</h2>
+              <p className={styles.emptyText}>{t("certs.emptyHint")}</p>
             </div>
+          ) : (
+            <ul className={`${styles.card} ${styles.certList}`}>
+              {certs.map((cert) => {
+                const soon = !cert.expired && cert.notAfterMs <= soonCutoff;
+                return (
+                  <li key={cert.id} className={styles.certRow} data-state={cert.expired ? "expired" : soon ? "soon" : undefined}>
+                    <span className={styles.glyph} aria-hidden="true">
+                      <svg viewBox="0 0 24 24">
+                        <rect x="5" y="10.5" width="14" height="10" rx="2.5" />
+                        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+                      </svg>
+                    </span>
+                    <div className={styles.certMain}>
+                      <span className={styles.certName}>
+                        {cert.name}
+                        <span className={styles.kind}>
+                          {t(cert.kind === "auto" ? "certs.kindAuto" : "certs.kindUploaded")}
+                        </span>
+                      </span>
+                      <span className={styles.certSub}>
+                        <span className={styles.subject} title={`${t("certs.colSubject")}: ${cert.subject}`}>
+                          {cert.subject || "…"}
+                        </span>
+                        <span className={styles.fingerprint} title={`${t("certs.colFingerprint")}: ${cert.fingerprint}`}>
+                          {cert.fingerprint}
+                        </span>
+                      </span>
+                    </div>
+                    <div className={styles.expiry}>
+                      <span className={styles.cellLabel}>{t("certs.colExpiry")}</span>
+                      <span className={styles.expiryDate}>{formatExpiry(cert.notAfterMs, lang)}</span>
+                      {cert.expired ? (
+                        <span className={styles.badgeExpired}>{t("certs.badgeExpired")}</span>
+                      ) : soon ? (
+                        <span className={styles.badgeSoon}>{t("certs.badgeSoon")}</span>
+                      ) : null}
+                    </div>
+                    <div className={styles.used}>
+                      <span className={styles.cellLabel}>{t("certs.colUsedBy")}</span>
+                      {cert.usedBy.length === 0 ? (
+                        <span className={styles.usedNone}>{t("certs.usedByNone")}</span>
+                      ) : (
+                        <span className={styles.usedTags}>
+                          {cert.usedBy.map((id) => (
+                            <span key={id} className={styles.usedTag}>
+                              {USED_BY_LABEL[id] ? t(USED_BY_LABEL[id]) : id}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </div>
+                    <div className={styles.rowActions}>
+                      {cert.hasCa ? (
+                        <button
+                          type="button"
+                          className={styles.rowButton}
+                          onClick={() => downloadCa(cert)}
+                        >
+                          {t("certs.downloadCa")}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className={styles.rowButton}
+                        onClick={() => setRenewTarget(cert)}
+                      >
+                        {t("certs.renew")}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.rowButtonDanger}
+                        onClick={() => setDeleteTarget(cert)}
+                        disabled={cert.usedBy.length > 0}
+                      >
+                        {t("certs.delete")}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
 
           <AddCertificate onSaved={setCerts} />

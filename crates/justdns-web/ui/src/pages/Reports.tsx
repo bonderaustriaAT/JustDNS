@@ -120,8 +120,10 @@ export function Reports() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <h1 className={styles.title}>{t("reports.title")}</h1>
-        <p className={styles.lead}>{t("reports.lead")}</p>
+        <div className={styles.headText}>
+          <h1 className={styles.title}>{t("reports.title")}</h1>
+          <p className={styles.lead}>{t("reports.lead")}</p>
+        </div>
       </header>
 
       {msg && (
@@ -256,7 +258,21 @@ export function Reports() {
           <p className={styles.cardLead}>{t("reports.clusterNote")}</p>
         </div>
         {list.length === 0 ? (
-          <p className={styles.empty}>{t("reports.empty")}</p>
+          <div className={styles.emptyState}>
+            <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+              <rect x="34" y="6" width="52" height="48" rx="6" />
+              <path d="M44 42V32M54 42V24M64 42V28M74 42V18" />
+            </svg>
+            <p className={styles.emptyText}>{t("reports.empty")}</p>
+            <button
+              type="button"
+              className={styles.button}
+              disabled={running !== null}
+              onClick={() => runReport("daily")}
+            >
+              {running === "daily" ? t("reports.running") : t("reports.runDaily")}
+            </button>
+          </div>
         ) : (
           <ul className={styles.list}>
             {list.map((item) => (
@@ -316,12 +332,12 @@ function ReportView({
   const hasDnssec =
     s.dnssecSecure + s.dnssecInsecure + s.dnssecBogus + s.dnssecIndeterminate > 0;
 
-  const sources: { key: MessageKey; value: number }[] = [
-    { key: "reports.sourceCache", value: s.cache },
-    { key: "reports.sourceUpstream", value: s.upstream },
-    { key: "reports.sourceLocal", value: s.local },
-    { key: "reports.sourceRewrite", value: s.rewrite },
-    { key: "reports.sourceBlocked", value: s.blocked },
+  const sources: { key: MessageKey; value: number; tone: string }[] = [
+    { key: "reports.sourceCache", value: s.cache, tone: "cache" },
+    { key: "reports.sourceUpstream", value: s.upstream, tone: "ok" },
+    { key: "reports.sourceLocal", value: s.local, tone: "ok" },
+    { key: "reports.sourceRewrite", value: s.rewrite, tone: "rw" },
+    { key: "reports.sourceBlocked", value: s.blocked, tone: "block" },
   ];
 
   return (
@@ -360,14 +376,23 @@ function ReportView({
 
           <div className={styles.breakdown}>
             <span className={styles.breakdownTitle}>{t("reports.breakdownTitle")}</span>
-            <div className={styles.chips}>
+            <ul className={styles.bars}>
               {sources.map((src) => (
-                <span key={src.key} className={styles.chip}>
-                  <span className={styles.chipLabel}>{t(src.key)}</span>
-                  <span className={styles.chipValue}>{num(src.value)}</span>
-                </span>
+                <li key={src.key} className={styles.barRow}>
+                  <span className={styles.barLabel}>{t(src.key)}</span>
+                  <span className={styles.barTrack} aria-hidden="true">
+                    <i
+                      data-tone={src.tone}
+                      style={{ transform: `scaleX(${s.total > 0 ? src.value / s.total : 0})` }}
+                    />
+                  </span>
+                  <span className={styles.barValue}>
+                    {num(src.value)}
+                    <small>{percent(src.value, s.total, locale)}</small>
+                  </span>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
 
           {hasDnssec && (
@@ -399,11 +424,13 @@ function ReportView({
               title={t("reports.topDomains")}
               head={t("reports.colDomain")}
               rows={s.topDomains}
+              tone="ok"
             />
             <TopTable
               title={t("reports.topBlocked")}
               head={t("reports.colDomain")}
               rows={s.topBlocked}
+              tone="block"
             />
             <TopClientTable title={t("reports.topClients")} head={t("reports.colClient")} rows={s.topClients} />
           </div>
@@ -422,13 +449,24 @@ function Kpi({ label, value, accent }: { label: string; value: string; accent?: 
   );
 }
 
-function TopTable({ title, head, rows }: { title: string; head: string; rows: TopName[] }) {
+function TopTable({
+  title,
+  head,
+  rows,
+  tone,
+}: {
+  title: string;
+  head: string;
+  rows: TopName[];
+  tone: "ok" | "block";
+}) {
   const { t, lang } = useI18n();
+  const max = rows.reduce((m, row) => Math.max(m, row.count), 0);
   return (
     <div className={styles.topBlock}>
       <span className={styles.topTitle}>{title}</span>
       {rows.length === 0 ? (
-        <p className={styles.topEmpty}>—</p>
+        <p className={styles.topEmpty}>…</p>
       ) : (
         <table className={styles.topTable}>
           <thead>
@@ -441,7 +479,10 @@ function TopTable({ title, head, rows }: { title: string; head: string; rows: To
             {rows.map((row) => (
               <tr key={row.name}>
                 <td className={styles.topTd} title={row.name}>
-                  {row.name}
+                  <span className={styles.topName}>{row.name}</span>
+                  <span className={styles.share} aria-hidden="true">
+                    <i data-tone={tone} style={{ transform: `scaleX(${max > 0 ? row.count / max : 0})` }} />
+                  </span>
                 </td>
                 <td className={styles.topTdNum}>{row.count.toLocaleString(lang)}</td>
               </tr>
@@ -455,11 +496,12 @@ function TopTable({ title, head, rows }: { title: string; head: string; rows: To
 
 function TopClientTable({ title, head, rows }: { title: string; head: string; rows: TopClient[] }) {
   const { t, lang } = useI18n();
+  const max = rows.reduce((m, row) => Math.max(m, row.count), 0);
   return (
     <div className={styles.topBlock}>
       <span className={styles.topTitle}>{title}</span>
       {rows.length === 0 ? (
-        <p className={styles.topEmpty}>—</p>
+        <p className={styles.topEmpty}>…</p>
       ) : (
         <table className={styles.topTable}>
           <thead>
@@ -473,13 +515,16 @@ function TopClientTable({ title, head, rows }: { title: string; head: string; ro
               <tr key={row.client}>
                 <td className={styles.topTd} title={row.client}>
                   {row.deviceName ? (
-                    <>
+                    <span className={styles.topName}>
                       <span className={styles.clientName}>{row.deviceName}</span>
                       <span className={styles.clientAddr}>{row.client}</span>
-                    </>
+                    </span>
                   ) : (
-                    row.client
+                    <span className={styles.topName}>{row.client}</span>
                   )}
+                  <span className={styles.share} aria-hidden="true">
+                    <i style={{ transform: `scaleX(${max > 0 ? row.count / max : 0})` }} />
+                  </span>
                 </td>
                 <td className={styles.topTdNum}>{row.count.toLocaleString(lang)}</td>
               </tr>

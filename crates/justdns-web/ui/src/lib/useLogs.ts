@@ -70,6 +70,8 @@ export interface LogRow {
   ptrName?: string;
   /** Rule name of a conditionally forwarded answer (`forward:<name>`). */
   forwardedVia?: string;
+  /** Answering upstream label, absent for forwards, cache, blocks. */
+  resolver?: string;
   name: string;
   /** The raw stored name (with trailing dot), as the trace lookup needs it to
    *  match the durable row; `name` is the display form. */
@@ -107,7 +109,7 @@ export interface LogRow {
 
 function rcodeTone(responseCode: number, isBlocked: boolean): RcodeTone {
   if (isBlocked || responseCode === 0) return "none";
-  if (responseCode === 2) return "danger"; // SERVFAIL — a real failure
+  if (responseCode === 2) return "danger"; // SERVFAIL, a real failure
   return "neutral";
 }
 
@@ -130,6 +132,8 @@ function toLogRow(row: QueryRow, lang: Lang, fmt: ReturnType<typeof formatters>)
     forwardedVia: row.resolver?.startsWith("forward:")
       ? row.resolver.slice("forward:".length)
       : undefined,
+    resolver:
+      row.resolver && !row.resolver.startsWith("forward:") ? row.resolver : undefined,
     name: displayName(row.name),
     rawName: row.name,
     type: recordTypeLabel(row.record_type),
@@ -164,6 +168,7 @@ export function useLogs(
   enabled = true,
   geoCountry?: string,
   geoAsn?: number,
+  intervalMs = LIVE_REFRESH_MS,
 ): LogsState {
   const { lang, t, locale } = useI18n();
   const [state, setState] = useState<LogsState>({
@@ -208,7 +213,7 @@ export function useLogs(
     let timer: number | undefined;
     const tick = async () => {
       await load();
-      if (active && live) timer = window.setTimeout(tick, LIVE_REFRESH_MS);
+      if (active && live) timer = window.setTimeout(tick, intervalMs);
     };
     void tick();
     return () => {
@@ -220,7 +225,7 @@ export function useLogs(
     // rebuilt in the new language when the user switches. `geoCountry`/`geoAsn`
     // are primitives so a changed geo filter re-runs the poll without an object
     // identity re-triggering it every render.
-  }, [query, live, enabled, geoCountry, geoAsn, lang, locale, t]);
+  }, [query, live, enabled, geoCountry, geoAsn, intervalMs, lang, locale, t]);
 
   return state;
 }

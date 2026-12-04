@@ -63,52 +63,80 @@ export function AuditLog() {
 
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>{t("audit.title")}</h1>
-        <p className={styles.lead}>{t("audit.lede")}</p>
-      </header>
-
-      <section className={styles.cardWide}>
-        <div className={styles.actions}>
-          <button type="button" className={styles.button} onClick={refresh} disabled={loading}>
+      <header className={styles.head}>
+        <div className={styles.headText}>
+          <h1 className={styles.title}>{t("audit.title")}</h1>
+          <p className={styles.lead}>{t("audit.lede")}</p>
+        </div>
+        <div className={styles.headActions}>
+          <button
+            type="button"
+            className={styles.button}
+            onClick={refresh}
+            disabled={loading}
+            data-busy={loading || undefined}
+          >
             {t("audit.refresh")}
           </button>
         </div>
+      </header>
 
+      <section className={`${styles.card} ${styles.auditTable}`} aria-busy={loading}>
         {entries.length === 0 ? (
-          <p className={styles.empty}>{t("audit.empty")}</p>
+          loading ? (
+            <div className={styles.skeleton} aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+          ) : (
+            <div className={styles.empty}>
+              <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+                <path d="M60 8l22 9v14c0 12-9 19-22 23-13-4-22-11-22-23V17z" />
+                <path d="M51 31l6 6 12-12" />
+                <path d="M4 54h30M86 54h30" />
+              </svg>
+              <h2 className={styles.emptyTitle}>{t("audit.empty")}</h2>
+              <p className={styles.emptyText}>{t("audit.emptyHint")}</p>
+            </div>
+          )
         ) : (
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th className={styles.th}>{t("audit.time")}</th>
-                  <th className={styles.th}>{t("audit.actor")}</th>
-                  <th className={styles.th}>{t("audit.action")}</th>
-                  <th className={styles.th}>{t("audit.target")}</th>
-                  <th className={styles.th}>{t("audit.outcome")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((e, i) => (
-                  <tr key={`${e.time}-${i}`}>
-                    <td className={styles.td}>{formatTime(e.time)}</td>
-                    <td className={styles.td}>{e.actor}</td>
-                    <td className={styles.td}>
+          <>
+            <div className={styles.auditHead} aria-hidden="true">
+              <span>{t("audit.time")}</span>
+              <span>{t("audit.actor")}</span>
+              <span>{t("audit.action")}</span>
+              <span>{t("audit.target")}</span>
+              <span>{t("audit.outcome")}</span>
+            </div>
+            <ul className={styles.auditList}>
+              {entries.map((e, i) => {
+                const ok = e.outcome === "success";
+                return (
+                  <li key={`${e.time}-${i}`} className={styles.auditRow} data-outcome={ok ? "ok" : "fail"}>
+                    <span className={styles.auditTime}>{formatTime(e.time)}</span>
+                    <span className={styles.auditActor}>{e.actor}</span>
+                    <span className={styles.auditAction}>
                       {actionLabel(e.action)}
-                      {e.detail && <span className={styles.auditDetail}> · {e.detail}</span>}
-                    </td>
-                    <td className={styles.td}>{e.target ?? "—"}</td>
-                    <td className={styles.td}>
-                      <span className={e.outcome === "success" ? styles.badgeOn : styles.badge}>
-                        {e.outcome === "success" ? t("audit.success") : t("audit.failure")}
+                      {e.detail && <span className={styles.auditDetail}>{e.detail}</span>}
+                    </span>
+                    <span className={styles.auditTarget}>{e.target ?? "…"}</span>
+                    <span className={styles.auditOutcome}>
+                      <span className={styles.mk} data-ok={ok || undefined}>
+                        <i aria-hidden="true">
+                          <svg viewBox="0 0 24 24">
+                            {ok ? <path d="M5 12.5l4.5 4.5L19 7.5" /> : <path d="M7 7l10 10M17 7L7 17" />}
+                          </svg>
+                        </i>
+                        {ok ? t("audit.success") : t("audit.failure")}
                       </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
       </section>
     </div>

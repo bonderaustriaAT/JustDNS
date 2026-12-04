@@ -146,9 +146,9 @@ function PolicyToggleRow({
   const state = listStateOf(delta, object.id);
   const inheritedOn = inherited.has(object.id);
   return (
-    <div className={styles.policyList}>
+    <div className={styles.policyList} data-state={state}>
       <span className={styles.policyListName}>
-        {object.label}
+        <span className={styles.policyListTitle}>{object.label}</span>
         <span className={styles.policyInherited}>
           {inheritedOn ? t("clients.inheritedOn") : t("clients.inheritedOff")}
         </span>
@@ -160,6 +160,7 @@ function PolicyToggleRow({
             type="button"
             className={styles.listSegment}
             data-active={state === s || undefined}
+            data-state={s}
             aria-pressed={state === s}
             onClick={() => onChange(withListState(delta, object.id, s))}
           >

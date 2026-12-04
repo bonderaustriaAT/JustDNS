@@ -226,8 +226,10 @@ mod tests {
 
     #[test]
     fn a_rule_with_umlauts_matches_its_punycode_query() {
-        let set = DomainSet::from_rules("bücher.example
-");
+        let set = DomainSet::from_rules(
+            "bücher.example
+",
+        );
         assert!(set.blocks("xn--bcher-kva.example"));
         assert!(set.blocks("shop.xn--bcher-kva.example"));
     }
