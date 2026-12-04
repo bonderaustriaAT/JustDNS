@@ -1,110 +1,187 @@
-/* A centered confirmation modal over a dimmed backdrop. Used for destructive
-   actions like deleting a rewrite. */
+/* Horizont confirm step: blurred scrim, glass panel, spring entrance.
+   Phone: bottom sheet with full-width buttons. */
 
 .overlay {
+  --scrim: rgba(4, 14, 12, 0.5);
   position: fixed;
   inset: 0;
   z-index: 1000;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-4);
-  background: color-mix(in srgb, #000 55%, transparent);
-  backdrop-filter: blur(3px);
-  animation: overlayIn 0.12s ease;
+  padding: 24px 20px;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: scrimIn 0.25s ease both;
 }
 
 .dialog {
-  inline-size: min(100%, 420px);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-5);
-  box-shadow: 0 16px 48px color-mix(in srgb, #000 45%, transparent);
+  position: relative;
+  inline-size: min(100%, 440px);
+  max-block-size: calc(100dvh - 48px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  animation: dialogIn 0.14s ease;
+  gap: 10px;
+  padding: 26px;
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-strong);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  backdrop-filter: blur(26px) saturate(1.35);
+  animation: pop 0.38s var(--spring) both;
+}
+
+.mark {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  margin-block-end: 6px;
+  border-radius: 50%;
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.mark svg {
+  inline-size: 22px;
+  block-size: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .title {
-  font-size: var(--step-1);
-  color: var(--text);
+  font: 600 1.467rem/1.15 var(--font-display);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
 .body {
-  font-size: var(--step--1);
   color: var(--text-muted);
   line-height: 1.5;
+  text-wrap: pretty;
 }
 
 .actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
-  margin-block-start: var(--space-2);
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-block-start: 14px;
+}
+
+.cancel,
+.confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  font: 600 1rem var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.18s var(--ease), background 0.2s, border-color 0.2s;
 }
 
 .cancel {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text-muted);
+  color: var(--text);
   background: transparent;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
 }
 
 .cancel:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--text-muted);
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
 }
 
+/* Filled: the final, deliberate step. */
 .confirm {
-  font: inherit;
-  font-size: var(--step--1);
-  font-weight: 600;
   color: #fff;
-  background: var(--danger);
-  border: 1px solid var(--danger);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
+  background: var(--danger-fill);
+  border: 1px solid var(--danger-fill);
 }
 
 .confirm:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 85%, #000);
+  background: color-mix(in srgb, var(--danger-fill) 86%, var(--text));
+}
+
+.cancel:active:not(:disabled),
+.confirm:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .cancel:disabled,
 .confirm:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: progress;
+}
+
+.confirm:disabled:not([aria-busy="true"]) {
+  cursor: not-allowed;
 }
 
 .cancel:focus-visible,
 .confirm:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
-@keyframes overlayIn {
+@keyframes scrimIn {
   from {
     opacity: 0;
   }
 }
 
-@keyframes dialogIn {
+@keyframes pop {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(10px) scale(0.94);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .overlay,
+@keyframes sheetUp {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (max-width: 600px) {
+  .overlay {
+    align-items: flex-end;
+    padding: 24px 0 0;
+  }
+
   .dialog {
-    animation: none;
+    inline-size: 100%;
+    max-block-size: 92dvh;
+    padding: 30px 20px calc(22px + env(safe-area-inset-bottom));
+    border-radius: 26px 26px 0 0;
+    border-block-end: 0;
+    animation: sheetUp 0.5s var(--ease) both;
+  }
+
+  .dialog::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 9px;
+    inset-inline-start: 50%;
+    translate: -50% 0;
+    inline-size: 40px;
+    block-size: 4px;
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+
+  .cancel,
+  .confirm {
+    flex: 1 1 0;
+    block-size: 48px;
   }
 }

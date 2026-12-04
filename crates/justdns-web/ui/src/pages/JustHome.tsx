@@ -66,6 +66,13 @@ export async function entriesFromSuggestions(
   );
 }
 
+/** Translated sentence with its numbers set in bold (placeholders §0§, §1§). */
+function rich(text: string, values: ReactNode[]): ReactNode[] {
+  return text.split(/§(\d)§/).map((part, i) =>
+    i % 2 === 1 ? <b key={i}>{values[Number(part)]}</b> : part,
+  );
+}
+
 export function JustHome() {
   const { t } = useI18n();
   const { isAdmin, isPrimary } = useAuth();
@@ -121,7 +128,14 @@ export function JustHome() {
             {t("home.title")}
             <InfoHint label={t("home.title")} text={t("home.hint")} />
           </h1>
-          <p className={styles.lead}>{t("home.lead")}</p>
+          <p className={styles.lead}>
+            {portals.length > 0
+              ? rich(t(portals.length === 1 ? "home.sentenceOne" : "home.sentence", { n: "§0§", login: "§1§" }), [
+                  portals.length,
+                  portals.filter((portal) => portal.access === "login").length,
+                ])
+              : t("home.lead")}
+          </p>
         </div>
         {canCreate && !firstRun ? (
           <button type="button" className={styles.primaryButton} onClick={() => setCreating(true)}>
@@ -431,41 +445,6 @@ function PortalCard({
             <CopyButton value={portalUrl(portal.host)} label={t("home.copy")} />
           </span>
         </div>
-        {canWrite ? (
-          <>
-            <Link
-              to={editTo}
-              className={styles.ghostButton}
-              data-compact
-              aria-label={`${t("home.settings")}: ${portal.name}`}
-              title={t("home.settingsHint")}
-            >
-              {UI.settings}
-              <span>{t("home.settings")}</span>
-            </Link>
-            <a
-              href={designerUrl(portal.id)}
-              className={styles.ghostButton}
-              data-compact
-              aria-label={`${t("home.edit")}: ${portal.name}`}
-              title={t("home.designHint")}
-            >
-              {UI.edit}
-              <span>{t("home.edit")}</span>
-            </a>
-          </>
-        ) : (
-          <Link
-            to={editTo}
-            className={styles.ghostButton}
-            data-compact
-            aria-label={`${t("home.view")}: ${portal.name}`}
-            title={t("home.view")}
-          >
-            {UI.external}
-            <span>{t("home.view")}</span>
-          </Link>
-        )}
       </div>
       <div className={styles.tagLine}>
         {portal.access === "public" ? (
@@ -510,6 +489,43 @@ function PortalCard({
           )}
           <StatusSummary portal={portal} status={status} />
         </div>
+      </div>
+      <div className={styles.cardActions}>
+        {canWrite ? (
+          <>
+            <Link
+              to={editTo}
+              className={styles.ghostButton}
+              data-compact
+              aria-label={`${t("home.settings")}: ${portal.name}`}
+              title={t("home.settingsHint")}
+            >
+              {UI.settings}
+              <span>{t("home.settings")}</span>
+            </Link>
+            <a
+              href={designerUrl(portal.id)}
+              className={styles.ghostButton}
+              data-compact
+              aria-label={`${t("home.edit")}: ${portal.name}`}
+              title={t("home.designHint")}
+            >
+              {UI.edit}
+              <span>{t("home.edit")}</span>
+            </a>
+          </>
+        ) : (
+          <Link
+            to={editTo}
+            className={styles.ghostButton}
+            data-compact
+            aria-label={`${t("home.view")}: ${portal.name}`}
+            title={t("home.view")}
+          >
+            {UI.external}
+            <span>{t("home.view")}</span>
+          </Link>
+        )}
       </div>
     </article>
   );

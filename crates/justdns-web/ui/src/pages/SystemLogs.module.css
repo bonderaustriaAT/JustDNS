@@ -1,136 +1,143 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5, 2rem);
+  gap: 28px;
 }
 
+/* Page head */
 .head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  margin-block-end: -4px;
 }
 
 .title {
-  font-size: var(--step-2);
-  letter-spacing: -0.02em;
+  font: 600 2.667rem/1.05 var(--font-display);
+  letter-spacing: -0.03em;
 }
 
 .intro {
-  max-inline-size: var(--measure);
+  margin-block-start: 8px;
+  max-inline-size: 38em;
   color: var(--text-muted);
-  font-size: var(--step--1);
+  font: 400 1.2rem/1.4 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
 }
 
 .sectionTitle {
-  font-size: var(--step-0);
+  font: 600 1.133rem var(--font-display);
   letter-spacing: -0.01em;
-  margin-block-end: var(--space-3);
+  margin-block-end: 12px;
 }
 
 .note {
+  padding: 22px;
   color: var(--text-muted);
-  font-size: var(--step-1);
-  padding-block: var(--space-4);
-  max-inline-size: var(--measure);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
 }
 
-/* Runtime-status tiles: a responsive grid of small labelled cards. */
+/* Status: one card, cells divided by hairlines */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
 }
 
 .tile {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  gap: 4px;
   min-inline-size: 0;
+  padding: 18px 22px 20px;
+  box-shadow: -1px -1px 0 var(--line);
 }
 
-/* A tile reporting a problem (a failed feed refresh) carries a red edge. */
 .tile[data-tone="danger"] {
-  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  background: var(--danger-soft);
 }
 
 .tileLabel {
-  font-size: var(--step--1);
-  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-faint);
 }
 
 .tileValue {
-  font-family: var(--font-mono);
-  font-size: var(--step-1);
-  line-height: 1.15;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 600 1.467rem/1.2 var(--font-display);
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .tileSub {
-  font-size: var(--step--2, 0.78rem);
   color: var(--text-muted);
+  font-size: 0.867rem;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
 }
 
-/* Listener row inside the Services tile: a dot, a name and its state. */
+.tile[data-tone="danger"] .tileSub {
+  color: var(--danger);
+}
+
 .listeners {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  margin-block-start: 2px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 16px;
+  margin-block-start: 4px;
 }
 
 .listener {
   display: inline-flex;
-  align-items: baseline;
-  gap: 0.4rem;
-  font-size: var(--step--1);
+  align-items: center;
+  gap: 8px;
+  font-size: 0.933rem;
 }
 
 .listenerDot {
-  inline-size: 0.55rem;
-  block-size: 0.55rem;
-  border-radius: 999px;
-  background: var(--text-muted);
-  align-self: center;
   flex: none;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  border: 2px dashed var(--text-faint);
 }
 
 .listener[data-up] .listenerDot {
-  background: var(--signal);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 22%, transparent);
+  border: 0;
+  background: var(--s-ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--s-ok) 22%, transparent);
 }
 
 .listenerLabel {
-  font-family: var(--font-mono);
+  font-weight: 600;
 }
 
 .listenerState {
-  color: var(--text-muted);
-  font-size: var(--step--2, 0.78rem);
+  color: var(--text-faint);
+  font-size: 0.8rem;
 }
 
 .listener[data-up] .listenerState {
-  color: var(--signal-strong);
+  color: var(--text-muted);
 }
 
-/* Verbosity control: raise what the engine emits, not just what is shown. A
-   calm bordered strip so it reads as a setting, distinct from the log toolbar. */
+/* Verbosity row */
 .verbosity {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  gap: 12px 20px;
+  padding: 16px 22px;
   background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
 
 .verbosityText {
@@ -138,33 +145,32 @@
   flex-direction: column;
   gap: 2px;
   min-inline-size: 0;
+  flex: 1 1 20rem;
 }
 
 .verbosityLabel {
-  font-size: var(--step-0);
+  font-weight: 600;
 }
 
 .verbosityHint {
-  font-size: var(--step--1);
+  max-inline-size: 44em;
   color: var(--text-muted);
-  max-inline-size: var(--measure);
+  font-size: 0.933rem;
 }
 
 .verbosityError {
-  font-size: var(--step--1);
   color: var(--danger);
+  font-size: 0.867rem;
 }
 
-/* A small spinner that rides inside the active verbosity segment and the log
-   "applying" chip while the engine takes the new level. */
 .segSpinner {
   display: inline-block;
-  inline-size: 0.72em;
-  block-size: 0.72em;
+  inline-size: 0.8em;
+  block-size: 0.8em;
   margin-inline-end: 0.45em;
   vertical-align: -0.1em;
-  border: 2px solid color-mix(in srgb, var(--signal) 30%, transparent);
-  border-block-start-color: var(--signal);
+  border: 2px solid currentColor;
+  border-right-color: transparent;
   border-radius: 50%;
   animation: segspin 0.7s linear infinite;
 }
@@ -175,35 +181,36 @@
   }
 }
 
-/* Title + "applying" chip on the diagnostic log header. */
+/* Log head */
 .logTitleWrap {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 10px;
+}
+
+.logTitleWrap .sectionTitle {
+  margin: 0;
 }
 
 .logBusyChip {
   display: inline-flex;
   align-items: center;
-  font-size: var(--step--1);
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font: 600 0.8rem var(--font-body);
   color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--signal) 30%, transparent);
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
+  background: var(--signal-soft);
 }
 
-/* A thin indeterminate sweep across the top of the log while the level applies.
-   Honours reduced-motion by falling back to a static tinted bar. */
 .logBusyBar {
   block-size: 2px;
-  margin-block-end: var(--space-2);
-  background: transparent;
+  margin-block: -2px 8px;
+  border-radius: 1px;
   overflow: hidden;
 }
 
 .logBusyBar[data-on] {
-  background: color-mix(in srgb, var(--signal) 18%, transparent);
+  background: var(--signal-soft);
 }
 
 .logBusyBar[data-on]::after {
@@ -225,139 +232,211 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .segSpinner {
-    animation-duration: 1.6s;
-  }
   .logBusyBar[data-on]::after {
-    animation: none;
     inline-size: 100%;
   }
 }
 
-/* Log toolbar: level segments, search and the download button. */
 .logHead {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  margin-block-end: var(--space-3);
+  gap: 12px 16px;
+  margin-block-end: 14px;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 10px;
 }
 
+/* Segment switch */
 .segmented {
   display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  max-inline-size: 100%;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
 }
 
 .segment {
-  font: inherit;
-  font-size: var(--step--1);
-  padding: 0.35rem 0.75rem;
-  background: var(--surface);
-  border: none;
-  border-inline-start: 1px solid var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--text-muted);
+  font: 550 0.933rem var(--font-body);
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 0.2s, color 0.2s;
 }
 
-.segment:first-child {
-  border-inline-start: none;
+.segment:hover {
+  color: var(--text);
 }
 
 .segment[data-active] {
-  background: color-mix(in srgb, var(--signal) 14%, transparent);
   color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="dark"] .segment[data-active] {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .segment[data-active] {
+    background: rgba(255, 255, 255, 0.11);
+  }
 }
 
 .segment:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
+/* Fields */
 .category {
+  block-size: 44px;
+  padding: 0 40px 0 18px;
   font: inherit;
-  font-size: var(--step--1);
-  padding: 0.35rem 0.5rem;
-  background: var(--surface);
+  font-size: 0.933rem;
   color: var(--text);
+  background: var(--field)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808f8a' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E")
+    no-repeat right 14px center / 16px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
+  appearance: none;
   cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.category:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+.category option {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.searchField {
+  position: relative;
+  display: block;
+  flex: 1 1 220px;
+  max-inline-size: 320px;
+}
+
+.searchField svg {
+  position: absolute;
+  inset-inline-start: 16px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  inline-size: 18px;
+  block-size: 18px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  pointer-events: none;
 }
 
 .search {
+  inline-size: 100%;
+  block-size: 44px;
+  padding: 0 18px 0 44px;
   font: inherit;
-  font-size: var(--step--1);
-  padding: 0.35rem 0.6rem;
-  min-inline-size: 12rem;
-  background: var(--surface);
   color: var(--text);
+  background: var(--field);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
+.search::placeholder {
+  color: var(--text-faint);
+}
+
+.category:hover,
+.search:hover {
+  border-color: var(--text-faint);
+}
+
+.category:focus-visible,
 .search:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
 }
 
 .download {
-  font: inherit;
-  font-size: var(--step--1);
-  padding: 0.35rem 0.75rem;
-  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  block-size: 44px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font: 600 0.933rem var(--font-body);
+  white-space: nowrap;
   color: var(--text);
+  background: transparent;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: transform 0.18s var(--ease), background 0.2s, border-color 0.2s;
+}
+
+.download svg {
+  inline-size: 18px;
+  block-size: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .download:hover:not(:disabled) {
-  background: var(--surface-sunken);
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
+.download:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .download:disabled {
-  opacity: 0.5;
-  cursor: default;
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .download:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
-/* The error banner: a solid red strip, shown while any error is visible. */
+/* Error summary */
 .alert {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  margin-block-end: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  gap: 12px;
+  margin-block-end: 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--danger-soft);
 }
 
 .alertIcon {
-  inline-size: 1.4rem;
-  block-size: 1.4rem;
   flex: none;
+  inline-size: 20px;
+  block-size: 20px;
   color: var(--danger);
-  margin-block-start: 1px;
 }
 
 .alertText {
@@ -367,154 +446,239 @@
 }
 
 .alertTitle {
-  color: var(--text);
-  font-size: var(--step-0);
+  font-weight: 600;
 }
 
 .alertHint {
   color: var(--text-muted);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
 }
 
-/* The log stream. Monospace, newest first, one grid shared by header and rows. */
+/* Empty */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 48px 28px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.emptyArt {
+  inline-size: 120px;
+  block-size: 60px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.emptyText {
+  color: var(--text-muted);
+}
+
+/* Stream */
 .list {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
 .columns,
 .row {
   display: grid;
-  grid-template-columns: 8.5rem 5.5rem minmax(7rem, 12rem) minmax(0, 1fr);
-  column-gap: var(--space-3);
+  grid-template-columns: 132px 92px minmax(0, 220px) minmax(0, 1fr);
+  gap: 14px;
   align-items: baseline;
-  padding: var(--space-2) var(--space-3);
+  padding: 0 20px;
 }
 
 .columns {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  background: var(--surface-sunken);
-  border-block-end: 1px solid var(--line-strong);
+  align-items: center;
+  block-size: 40px;
+  border-block-end: 1px solid var(--line);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-faint);
 }
 
 .row {
+  padding-block: 9px;
   border-block-start: 1px solid var(--line);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
+  transition: background 0.15s;
 }
 
-.row:first-of-type {
-  border-block-start: none;
+.columns + .row {
+  border-block-start: 0;
 }
 
-/* An error row carries a red edge and faint wash so it catches the eye while
-   scrolling; a warning gets a softer amber edge. */
+.row:hover {
+  background: var(--signal-soft);
+}
+
 .row[data-level="error"] {
-  box-shadow: inset 2px 0 0 var(--danger);
-  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  background: color-mix(in srgb, var(--danger-soft) 70%, transparent);
 }
 
 .row[data-level="warn"] {
-  box-shadow: inset 2px 0 0 var(--warn);
+  background: color-mix(in srgb, var(--warn-soft) 55%, transparent);
 }
 
 .time {
-  font-family: var(--font-mono);
-  color: var(--text-muted);
+  color: var(--text-faint);
+  font-size: 0.867rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .levelCell {
-  min-inline-size: 0;
+  display: flex;
 }
 
+/* Level mark: dot + word */
 .badge {
-  display: inline-block;
-  font-size: 0.72rem;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.867rem;
+  color: var(--text-muted);
   white-space: nowrap;
-  color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 15%, transparent);
+}
+
+.badge::before {
+  content: "";
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
 }
 
 .badge[data-level="error"] {
-  --tone: #fff;
-  background: var(--danger);
+  color: var(--text);
   font-weight: 600;
 }
+
+.badge[data-level="error"]::before {
+  background: var(--s-block);
+}
+
 .badge[data-level="warn"] {
-  --tone: var(--warn);
+  color: var(--text);
 }
-.badge[data-level="info"] {
-  --tone: var(--rewrite);
+
+.badge[data-level="warn"]::before {
+  background: var(--s-cache);
 }
-.badge[data-level="debug"],
-.badge[data-level="trace"] {
-  --tone: var(--text-muted);
-  background: var(--surface-sunken);
+
+.badge[data-level="info"]::before {
+  background: var(--s-ok);
+}
+
+.badge[data-level="debug"]::before,
+.badge[data-level="trace"]::before {
+  background: transparent;
+  border: 1.5px solid var(--text-faint);
 }
 
 .source {
-  font-family: var(--font-mono);
-  color: var(--text-muted);
+  font: 400 0.8rem var(--font-mono);
+  color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .message {
-  font-family: var(--font-mono);
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
 .fields {
+  font: 400 0.8rem var(--font-mono);
   color: var(--text-muted);
 }
 
-@media (max-width: 720px) {
-  .logHead {
-    align-items: flex-start;
-    flex-direction: column;
+@media (max-width: 1080px) {
+  .tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  .title {
+    font-size: 2.133rem;
   }
 
-  .search {
-    flex: 1 1 auto;
-    min-inline-size: 0;
+  .intro {
+    font-size: 1.067rem;
   }
 
-  /* Collapse the four-column grid to time+level on one line, source and
-     message wrapping beneath, so a narrow screen stays readable. */
+  .tiles {
+    grid-template-columns: 1fr;
+  }
+
+  .tile {
+    padding: 16px;
+  }
+
+  .verbosity {
+    padding: 16px;
+  }
+
+  .toolbar {
+    inline-size: 100%;
+  }
+
+  .searchField {
+    max-inline-size: none;
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .downloadLabel {
+    display: none;
+  }
+
+  .toolbar .download {
+    inline-size: 44px;
+    padding: 0;
+  }
+
   .columns {
     display: none;
   }
 
   .row {
-    grid-template-columns: auto 1fr;
-    grid-template-areas:
-      "time level"
-      "source source"
-      "message message";
-    row-gap: 2px;
-  }
-
-  .time {
-    grid-area: time;
-  }
-
-  .levelCell {
-    grid-area: level;
-    justify-self: end;
-  }
-
-  .source {
-    grid-area: source;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 12px 16px;
   }
 
   .message {
-    grid-area: message;
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .levelCell {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .time {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .source {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 }

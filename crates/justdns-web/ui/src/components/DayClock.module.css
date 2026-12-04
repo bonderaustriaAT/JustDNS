@@ -1,0 +1,382 @@
+.dial {
+  position: relative;
+  aspect-ratio: 1;
+  cursor: crosshair;
+  touch-action: pan-y;
+  border-radius: 50%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  margin: 0;
+}
+
+.dial:focus-visible {
+  outline: 2px solid var(--signal-strong);
+  outline-offset: 4px;
+}
+
+.dial:focus-visible .rim {
+  stroke: var(--signal-strong);
+  stroke-width: 2.5;
+}
+
+.dial svg {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.glow {
+  position: absolute;
+  inset: -6%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--glow) 0, transparent 100%);
+  pointer-events: none;
+}
+
+.rim {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.rim.hit {
+  animation: rimhit 1.1s var(--ease);
+}
+
+@keyframes rimhit {
+  0% {
+    stroke: color-mix(in srgb, var(--s-block) 55%, var(--line-strong));
+    stroke-width: 2.5;
+  }
+  100% {
+    stroke: var(--line-strong);
+    stroke-width: 1;
+  }
+}
+
+.ray {
+  opacity: var(--o, 1);
+  transition: opacity 0.18s var(--ease);
+}
+
+:root[data-theme="light"] .ray {
+  opacity: 1;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .ray {
+    opacity: 1;
+  }
+}
+
+.bt {
+  fill: var(--s-ok);
+}
+
+.bb {
+  fill: var(--s-block);
+}
+
+.part .bt {
+  fill: var(--s-ok);
+  fill-opacity: 0.45;
+  stroke: var(--s-ok);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+
+.selecting .ray:not(.in) .bt {
+  fill-opacity: 0.28;
+  stroke: var(--s-ok);
+  stroke-width: 1;
+}
+
+.selecting .ray:not(.in) .bb {
+  fill-opacity: 0.28;
+  stroke: var(--s-block);
+  stroke-width: 1;
+}
+
+.selecting .part:not(.in) .bt {
+  fill-opacity: 0.2;
+}
+
+.nil {
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.5;
+}
+
+.grow {
+  animation: bgrow 0.7s var(--ease) both;
+  animation-delay: var(--d);
+  transform-origin: 260px 260px;
+}
+
+@keyframes bgrow {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+.wedge {
+  fill: color-mix(in srgb, var(--signal-strong) 11%, transparent);
+}
+
+.arc {
+  fill: none;
+  stroke: var(--signal-strong);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.dial[data-pinned] .arc {
+  stroke-width: 4.5;
+}
+
+.dial[data-holding] .arc {
+  stroke-dasharray: 2 7;
+}
+
+.hr {
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+
+.hl {
+  fill: var(--text-faint);
+  font: 500 14px var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.hand {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.handDot {
+  fill: var(--text);
+  stroke: var(--bg1);
+  stroke-width: 2;
+}
+
+.selecting .hand,
+.selecting .handDot {
+  opacity: 0.35;
+}
+
+.fxOut {
+  fill: var(--s-ok);
+  animation: fxmove 1.1s var(--ease) forwards;
+}
+
+.fxIn {
+  fill: var(--s-block);
+  animation: fxin 0.42s cubic-bezier(0.5, 0, 0.9, 0.5) forwards;
+}
+
+.fxImp {
+  fill: none;
+  stroke: var(--s-block);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: imp 0.5s var(--ease) forwards;
+}
+
+@keyframes fxmove {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx), var(--ty));
+  }
+}
+
+@keyframes fxin {
+  0% {
+    opacity: 0;
+  }
+  30%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx), var(--ty));
+  }
+}
+
+@keyframes imp {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+    transform: scale(3);
+  }
+}
+
+/* Center: now and period layered, soft swap */
+.center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: 1fr / 1fr;
+  pointer-events: none;
+}
+
+.now,
+.per {
+  grid-area: 1 / 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 3px;
+  transition:
+    opacity 0.22s var(--ease),
+    transform 0.28s var(--ease);
+}
+
+.per {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.center[data-period] .per {
+  opacity: 1;
+  transform: none;
+}
+
+.center[data-period] .now {
+  opacity: 0;
+  transform: scale(0.96);
+  visibility: hidden;
+  transition:
+    opacity 0.22s var(--ease),
+    transform 0.28s var(--ease),
+    visibility 0s 0.22s;
+}
+
+.perRange {
+  font: 600 1.067rem var(--font-display);
+  color: var(--signal-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.perN {
+  font: 500 3.733rem/1.05 var(--font-display);
+  letter-spacing: -0.035em;
+  min-inline-size: 4ch;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.perL {
+  color: var(--text-muted);
+  font-size: 0.933rem;
+  max-inline-size: 13em;
+  margin-block-end: 6px;
+}
+
+.perGrid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 8px;
+  align-items: baseline;
+  justify-content: center;
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.perGrid > b {
+  justify-self: end;
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.perGrid > span {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.perGrid i {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 50%;
+  background: var(--s-block);
+  flex: none;
+}
+
+.center[data-nil] .perGrid {
+  visibility: hidden;
+}
+
+.sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 1180px) {
+  .perN {
+    font-size: 2.8rem;
+  }
+}
+
+@media (max-width: 860px) {
+  .hl {
+    font-size: 20px;
+  }
+  .perRange {
+    font-size: 0.867rem;
+  }
+  .perN {
+    font-size: 2.133rem;
+  }
+  .perL {
+    font-size: 0.8rem;
+    margin-block-end: 1px;
+  }
+  .perGrid {
+    font-size: 0.8rem;
+    line-height: 1.35;
+    gap: 1px 6px;
+  }
+  .perGrid i {
+    inline-size: 7px;
+    block-size: 7px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grow,
+  .now,
+  .per {
+    animation: none;
+    transition: none;
+  }
+  .fxOut,
+  .fxIn,
+  .fxImp {
+    display: none;
+  }
+}

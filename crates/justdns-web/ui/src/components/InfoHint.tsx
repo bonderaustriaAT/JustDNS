@@ -32,7 +32,10 @@ export function InfoHint({ label, text }: InfoHintProps) {
         onBlur={() => setOpen(false)}
         onClick={() => setOpen((value) => !value)}
       >
-        i
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 11v5M12 7.9v.01" strokeWidth="2" />
+        </svg>
       </button>
       {open ? (
         <span role="tooltip" id={id} className={styles.bubble}>

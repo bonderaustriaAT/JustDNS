@@ -559,8 +559,12 @@ pub fn to_html(report: &Report, instance_name: &str, tz: Tz, lang: RenderLang) -
         ReportPeriod::Weekly => l.weekly,
     };
     let window = format!(
-        "{} – {}",
+        "{} {} {}",
         fmt_ts(report.from_ms, tz),
+        match lang {
+            RenderLang::De => "bis",
+            RenderLang::En => "to",
+        },
         fmt_ts(report.to_ms, tz)
     );
 

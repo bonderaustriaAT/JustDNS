@@ -1,11 +1,18 @@
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type FormEvent,
   type ReactNode,
+  type SelectHTMLAttributes,
 } from "react";
+import { createPortal } from "react-dom";
 import { NavLink } from "react-router-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -19,6 +26,7 @@ import {
   type BackupProtocol,
   type BackupSyncInput,
   type CertListItem,
+  type ForwardTarget,
   type ModulesSettings,
   type TlsSettings,
   type TlsStatus,
@@ -29,6 +37,7 @@ import { ICONS } from "../lib/icons";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
+import { useAuth } from "../state/auth";
 import {
   useSettings,
   type BlockPageSettings,
@@ -36,6 +45,7 @@ import {
   type CustomTransport,
   type CustomUpstream,
   type NotificationSettings,
+  type Settings as SettingsState,
   type SpeedProfile,
   type UpstreamMode,
   type WebhookFormat,
@@ -72,6 +82,312 @@ const COMMON_TIMEZONES = [
   "Australia/Sydney",
 ];
 
+/* ---------- Draft layer ----------
+   Store-backed edits collect here first; "Speichern" hands them to the store,
+   which keeps its partial PUT of only changed keys. */
+
+type SettingsKey = keyof SettingsState;
+type Draft = Partial<SettingsState>;
+
+interface DraftValue {
+  settings: SettingsState;
+  update: <K extends SettingsKey>(key: K, value: SettingsState[K]) => void;
+  /** Store keys with unsaved edits. */
+  pending: ReadonlySet<SettingsKey>;
+}
+
+const DraftContext = createContext<DraftValue | null>(null);
+
+function useDraftSettings(): DraftValue {
+  const ctx = useContext(DraftContext);
+  if (!ctx) throw new Error("useDraftSettings outside Settings");
+  return ctx;
+}
+
+/** Leaf-level difference count; plain objects compared per field. */
+function diffCount(a: unknown, b: unknown): number {
+  if (
+    a !== null &&
+    b !== null &&
+    typeof a === "object" &&
+    typeof b === "object" &&
+    !Array.isArray(a) &&
+    !Array.isArray(b)
+  ) {
+    const ra = a as Record<string, unknown>;
+    const rb = b as Record<string, unknown>;
+    let n = 0;
+    for (const key of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
+      n += diffCount(ra[key], rb[key]);
+    }
+    return n;
+  }
+  return JSON.stringify(a) === JSON.stringify(b) ? 0 : 1;
+}
+
+/** Unsaved draft kept across in-app navigation, restored on return. Bound to
+ *  the user who made it; `origin` holds each section as it was when editing began. */
+let parked: { user: string | null; draft: Draft; origin: Draft } = { user: null, draft: {}, origin: {} };
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Only fields edited since `origin`, laid over the current server value. */
+function mergeEdited(current: unknown, origin: unknown, edited: unknown): unknown {
+  if (!isPlainObject(current) || !isPlainObject(origin) || !isPlainObject(edited)) return edited;
+  const out: Record<string, unknown> = { ...current };
+  for (const [field, value] of Object.entries(edited)) {
+    if (JSON.stringify(value) !== JSON.stringify(origin[field])) out[field] = value;
+  }
+  return out;
+}
+
+/* ---------- Icons ---------- */
+
+function Svg({ children, size = 16 }: { children: ReactNode; size?: number }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={styles.ic}
+    >
+      {children}
+    </svg>
+  );
+}
+const IconCheck = () => (
+  <Svg>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </Svg>
+);
+const IconX = () => (
+  <Svg>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </Svg>
+);
+const IconPlus = () => (
+  <Svg>
+    <path d="M12 5v14M5 12h14" />
+  </Svg>
+);
+const IconAlert = () => (
+  <Svg>
+    <path d="M12 3.5l9.5 16.5h-19z" />
+    <path d="M12 10v4.5M12 17.5v.01" />
+  </Svg>
+);
+const IconTrash = () => (
+  <Svg>
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+  </Svg>
+);
+const IconSearch = () => (
+  <Svg size={18}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M16.5 16.5L21 21" />
+  </Svg>
+);
+const IconCopy = () => (
+  <Svg>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V5a1 1 0 0 1 1-1h10" />
+  </Svg>
+);
+const IconLock = () => (
+  <Svg size={15}>
+    <rect x="4" y="10" width="16" height="11" rx="2" />
+    <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+  </Svg>
+);
+
+/* ---------- Building blocks ---------- */
+
+function Category({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.category} aria-labelledby={`${id}-title`}>
+      <header className={styles.paneHead}>
+        <h2 id={`${id}-title`} className={styles.paneTitle}>
+          {title}
+        </h2>
+        <p className={styles.paneLede}>{description}</p>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Group({
+  title,
+  description,
+  instant = false,
+  hint,
+  children,
+}: {
+  title?: string;
+  description?: string;
+  /** Longer explanation behind the info marker next to the title. */
+  hint?: string;
+  /** Section writes through its own endpoint, not the save bar. */
+  instant?: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  return (
+    <div className={styles.grp} role={title ? "group" : undefined} aria-labelledby={title ? id : undefined}>
+      {title || instant ? (
+        <div className={styles.grpHead}>
+          {title ? (
+            <h3 id={id} className={styles.grpTitle}>
+              {title}
+              {hint ? <InfoHint label={title} text={hint} /> : null}
+            </h3>
+          ) : null}
+          {instant ? <span className={styles.instant}>{t("settings.hz.instant")}</span> : null}
+        </div>
+      ) : null}
+      {description ? <p className={styles.grpDesc}>{description}</p> : null}
+      {children}
+    </div>
+  );
+}
+
+function Card({ children }: { children: ReactNode }) {
+  return <div className={styles.card}>{children}</div>;
+}
+
+/** One option line: title, explanation, control. `wide` stacks a field below. */
+function Row({
+  label,
+  description,
+  details,
+  control,
+  disabled = false,
+  wide = false,
+}: {
+  label: string;
+  description?: string;
+  details?: string;
+  control: ReactNode;
+  disabled?: boolean;
+  wide?: boolean;
+}) {
+  const hint = details && details !== description ? details : undefined;
+  return (
+    <div className={styles.opt} data-disabled={disabled || undefined} data-wide={wide || undefined}>
+      <div className={styles.optText}>
+        <span className={styles.optLabel}>
+          {label}
+          {hint ? <InfoHint label={label} text={hint} /> : null}
+        </span>
+        {description ? <span className={styles.optDesc}>{description}</span> : null}
+      </div>
+      <div className={styles.optCtl}>{control}</div>
+    </div>
+  );
+}
+
+/** A note line inside a card, or standalone. */
+function Note({
+  tone = "info",
+  children,
+}: {
+  tone?: "info" | "warn" | "error";
+  children: ReactNode;
+}) {
+  return (
+    <div className={styles.note} data-tone={tone} role={tone === "error" ? "alert" : undefined}>
+      {tone !== "info" ? <IconAlert /> : null}
+      <div>{children}</div>
+    </div>
+  );
+}
+
+interface ChoiceOption<T extends string> {
+  value: T;
+  title: string;
+  desc?: string;
+}
+
+/** Either-or choice as selectable cards (native radios underneath). */
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: ChoiceOption<T>[];
+  onChange: (next: T) => void;
+}) {
+  const name = useId();
+  return (
+    <div
+      className={styles.choice}
+      role="radiogroup"
+      aria-label={label}
+      data-cols={options.length}
+    >
+      {options.map((option) => (
+        <label key={option.value} className={styles.choiceItem}>
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={value === option.value}
+            onChange={() => onChange(option.value)}
+          />
+          <b>{option.title}</b>
+          {option.desc ? <span>{option.desc}</span> : null}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** Inline result next to an action button. */
+function Status({ tone, children }: { tone: "ok" | "error"; children: ReactNode }) {
+  return (
+    <span className={styles.status} data-tone={tone} role={tone === "error" ? "alert" : "status"}>
+      {tone === "ok" ? <IconCheck /> : <IconX />}
+      {children}
+    </span>
+  );
+}
+
+function Select({
+  children,
+  ...rest
+}: SelectHTMLAttributes<HTMLSelectElement> & { children: ReactNode }) {
+  return (
+    <span className={styles.selectWrap}>
+      <select className={styles.select} {...rest}>
+        {children}
+      </select>
+    </span>
+  );
+}
+
+/* ---------- Cache ---------- */
+
 /** The "clear DNS cache" action: a one-shot button that drops every cached
  *  answer, with a short confirmation once it is done. */
 function ClearCacheButton() {
@@ -91,44 +407,23 @@ function ClearCacheButton() {
 
   return (
     <div className={styles.action}>
+      {state === "done" ? <Status tone="ok">{t("settings.clearCacheDone")}</Status> : null}
+      {state === "error" ? <Status tone="error">{t("settings.clearCacheError")}</Status> : null}
       <button
         type="button"
-        className={styles.actionButton}
+        className={styles.btnGhost}
+        data-size="sm"
+        data-busy={state === "busy" || undefined}
         onClick={clear}
         disabled={state === "busy"}
       >
         {state === "busy" ? t("settings.clearCacheBusy") : t("settings.clearCacheButton")}
       </button>
-      {state === "done" ? (
-        <span className={styles.actionDone}>{t("settings.clearCacheDone")}</span>
-      ) : null}
-      {state === "error" ? (
-        <span className={styles.actionError}>{t("settings.clearCacheError")}</span>
-      ) : null}
     </div>
   );
 }
 
-/** A small outline padlock, matching the inline-SVG icon style used across the
- *  shell. Inherits its colour from the parent via `currentColor`. */
-function LockIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="15"
-      height="15"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="4" y="10" width="16" height="11" rx="2" />
-      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-    </svg>
-  );
-}
+/* ---------- Backup ---------- */
 
 /** Export the whole configuration to a file, and restore one. Export encrypts
  *  the backup with a password the operator types twice and downloads it; restore
@@ -146,6 +441,7 @@ function BackupSection() {
   // The base64 backup file awaiting the confirm step (with whether it is
   // encrypted), or null when none is pending.
   const [pending, setPending] = useState<{ file: string; encrypted: boolean } | null>(null);
+  const mismatchId = useId();
 
   const mismatch = exportPw !== "" && exportPw2 !== "" && exportPw !== exportPw2;
   const canExport = exportPw !== "" && exportPw === exportPw2 && exportState !== "busy";
@@ -203,44 +499,54 @@ function BackupSection() {
   return (
     <>
       <Row
+        wide
         label={t("settings.backupExportLabel")}
         description={t("settings.backupExportDesc")}
         details={t("settings.backupExportDetails")}
         control={
-          <div className={styles.pwField}>
-            <span className={styles.pwLabel}>
-              <LockIcon />
+          <div className={styles.stack}>
+            <span className={styles.fieldLabel}>
+              <IconLock />
               {t("settings.backupExportPassword")}
             </span>
-            <input
-              type="password"
-              className={styles.customInput}
-              value={exportPw}
-              autoComplete="new-password"
-              placeholder={t("settings.backupExportPasswordPlaceholder")}
-              aria-label={t("settings.backupExportPassword")}
-              onChange={(event) => setExportPw(event.target.value)}
-            />
-            <input
-              type="password"
-              className={styles.customInput}
-              value={exportPw2}
-              autoComplete="new-password"
-              placeholder={t("settings.backupExportPasswordConfirmPlaceholder")}
-              aria-label={t("settings.backupExportPasswordConfirm")}
-              onChange={(event) => setExportPw2(event.target.value)}
-            />
+            <div className={styles.pair}>
+              <input
+                type="password"
+                className={styles.input}
+                value={exportPw}
+                autoComplete="new-password"
+                placeholder={t("settings.backupExportPasswordPlaceholder")}
+                aria-label={t("settings.backupExportPassword")}
+                onChange={(event) => setExportPw(event.target.value)}
+              />
+              <input
+                type="password"
+                className={styles.input}
+                value={exportPw2}
+                autoComplete="new-password"
+                placeholder={t("settings.backupExportPasswordConfirmPlaceholder")}
+                aria-label={t("settings.backupExportPasswordConfirm")}
+                aria-invalid={mismatch || undefined}
+                aria-describedby={mismatchId}
+                onChange={(event) => setExportPw2(event.target.value)}
+              />
+            </div>
             {mismatch ? (
-              <span className={styles.actionError}>
+              <span id={mismatchId} className={styles.fieldError}>
+                <IconX />
                 {t("settings.backupExportPasswordMismatch")}
               </span>
             ) : (
-              <span className={styles.pwHint}>{t("settings.backupExportPasswordHint")}</span>
+              <span id={mismatchId} className={styles.fieldHint}>
+                {t("settings.backupExportPasswordHint")}
+              </span>
             )}
-            <div className={styles.action}>
+            <div className={styles.actionStart}>
               <button
                 type="button"
-                className={styles.actionButton}
+                className={styles.btn}
+                data-size="sm"
+                data-busy={exportState === "busy" || undefined}
                 onClick={download}
                 disabled={!canExport}
               >
@@ -249,7 +555,7 @@ function BackupSection() {
                   : t("settings.backupExportButton")}
               </button>
               {exportState === "error" ? (
-                <span className={styles.actionError}>{t("settings.backupExportError")}</span>
+                <Status tone="error">{t("settings.backupExportError")}</Status>
               ) : null}
             </div>
           </div>
@@ -267,10 +573,20 @@ function BackupSection() {
               accept=".jdbak,application/json,.json,application/octet-stream"
               className={styles.fileInput}
               onChange={onFile}
+              tabIndex={-1}
+              aria-hidden="true"
             />
+            {importState === "done" ? (
+              <Status tone="ok">{t("settings.backupImportDone")}</Status>
+            ) : null}
+            {importState === "error" ? (
+              <Status tone="error">{importError ?? t("settings.backupImportError")}</Status>
+            ) : null}
             <button
               type="button"
-              className={styles.actionButton}
+              className={styles.btnGhost}
+              data-size="sm"
+              data-busy={importState === "busy" || undefined}
               onClick={() => fileRef.current?.click()}
               disabled={importState === "busy"}
             >
@@ -278,14 +594,6 @@ function BackupSection() {
                 ? t("settings.backupImportBusy")
                 : t("settings.backupImportButton")}
             </button>
-            {importState === "done" ? (
-              <span className={styles.actionDone}>{t("settings.backupImportDone")}</span>
-            ) : null}
-            {importState === "error" ? (
-              <span className={styles.actionError}>
-                {importError ?? t("settings.backupImportError")}
-              </span>
-            ) : null}
           </div>
         }
       />
@@ -298,7 +606,7 @@ function BackupSection() {
               <div className={styles.encField}>
                 <input
                   type="password"
-                  className={styles.customInput}
+                  className={styles.input}
                   value={restorePw}
                   autoComplete="off"
                   placeholder={t("settings.backupRestorePasswordPlaceholder")}
@@ -325,8 +633,8 @@ function BackupSection() {
 /** The network protocols the scheduled backup can speak, in segment order. */
 const BACKUP_PROTOCOLS: BackupProtocol[] = ["smb", "nfs"];
 
-/** The scheduled off-box backup card (status first): a metrics row up top, then
- *  the run/test actions, with target and access tucked behind an expander. It
+/** The scheduled off-box backup card (status first): facts up top, then the
+ *  run/test actions, with target and access tucked behind an expander. It
  *  reads and writes its own `/api/backup/sync` endpoint rather than the shared
  *  settings store, since the two secrets are write-only and never round-trip. */
 function AutoBackupSection() {
@@ -366,6 +674,7 @@ function AutoBackupSection() {
   // True once an editable field changed since the last save, so blur and the
   // action buttons only write (and audit) when something actually moved.
   const dirty = useRef(false);
+  const configId = useId();
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -508,13 +817,14 @@ function AutoBackupSection() {
     onChange: (v: string) => void,
     opts: { placeholderKey?: MessageKey; secret?: boolean; stored?: boolean; hintKey?: MessageKey } = {},
   ) => (
-    <label className={styles.abField}>
-      <span className={styles.abFieldLabel}>{t(labelKey)}</span>
+    <label className={styles.field}>
+      <span className={styles.fieldLabel}>{t(labelKey)}</span>
       <input
         type={opts.secret ? "password" : "text"}
-        className={styles.customInput}
+        className={styles.input}
         value={value}
         autoComplete={opts.secret ? "new-password" : "off"}
+        spellCheck={false}
         placeholder={
           opts.secret && opts.stored
             ? t("settings.autoBackupSecretStored")
@@ -522,26 +832,25 @@ function AutoBackupSection() {
               ? t(opts.placeholderKey)
               : ""
         }
-        aria-label={t(labelKey)}
         onChange={(event) => {
           dirty.current = true;
           onChange(event.target.value);
         }}
         onBlur={flush}
       />
-      {opts.hintKey ? <span className={styles.pwHint}>{t(opts.hintKey)}</span> : null}
+      {opts.hintKey ? <span className={styles.fieldHint}>{t(opts.hintKey)}</span> : null}
     </label>
   );
 
   const numberInput = (labelKey: MessageKey, value: number, onChange: (v: number) => void) => (
-    <label className={styles.abField}>
-      <span className={styles.abFieldLabel}>{t(labelKey)}</span>
+    <label className={styles.field}>
+      <span className={styles.fieldLabel}>{t(labelKey)}</span>
       <input
         type="number"
         min={1}
-        className={styles.customInput}
+        className={styles.input}
+        data-num
         value={value}
-        aria-label={t(labelKey)}
         onChange={(event) => {
           dirty.current = true;
           onChange(Math.max(1, Math.floor(Number(event.target.value) || 1)));
@@ -552,108 +861,94 @@ function AutoBackupSection() {
   );
 
   return (
-    <div className={styles.autoBackup}>
-      <div className={styles.abHead}>
-        <span className={styles.labelLine}>
-          <span className={styles.label}>{t("settings.autoBackupLabel")}</span>
-          <InfoHint label={t("settings.autoBackupLabel")} text={t("settings.autoBackupDesc")} />
-        </span>
-        <Toggle
-          label={t("settings.autoBackupLabel")}
-          checked={form.enabled}
-          disabled={!loaded}
-          onChange={(next) => patchNow({ enabled: next })}
-        />
-      </div>
+    <Card>
+      <Row
+        label={t("settings.autoBackupLabel")}
+        description={t("settings.autoBackupDesc")}
+        control={
+          <Toggle
+            label={t("settings.autoBackupLabel")}
+            checked={form.enabled}
+            disabled={!loaded}
+            onChange={(next) => patchNow({ enabled: next })}
+          />
+        }
+      />
 
-      <div className={styles.abMetrics}>
-        <div className={styles.abTile}>
-          <span className={styles.abTileLabel}>{t("settings.autoBackupMetricLast")}</span>
-          <span className={styles.abTileValue} data-tone={lastTone}>
-            {lastText}
-          </span>
+      <dl className={styles.facts}>
+        <div>
+          <dt>{t("settings.autoBackupMetricLast")}</dt>
+          <dd data-tone={lastTone}>{lastText}</dd>
         </div>
-        <div className={styles.abTile}>
-          <span className={styles.abTileLabel}>{t("settings.autoBackupMetricInterval")}</span>
-          <span className={styles.abTileValue}>
-            {t("settings.autoBackupEveryHours", { h: form.intervalHours })}
-          </span>
+        <div>
+          <dt>{t("settings.autoBackupMetricInterval")}</dt>
+          <dd>{t("settings.autoBackupEveryHours", { h: form.intervalHours })}</dd>
         </div>
-        <div className={styles.abTile}>
-          <span className={styles.abTileLabel}>{t("settings.autoBackupMetricKeep")}</span>
-          <span className={styles.abTileValue}>
+        <div>
+          <dt>{t("settings.autoBackupMetricKeep")}</dt>
+          <dd>
             {form.keep} {t("settings.autoBackupKeepUnit")}
-          </span>
+          </dd>
         </div>
-      </div>
+      </dl>
 
       {meta.lastError ? (
-        <p className={styles.actionError}>
-          {t("settings.autoBackupLastError", { error: meta.lastError })}
-        </p>
+        <Note tone="error">{t("settings.autoBackupLastError", { error: meta.lastError })}</Note>
       ) : null}
-      {needsBackupPassword ? (
-        <p className={styles.abWarn}>{t("settings.autoBackupNeedsPassword")}</p>
-      ) : null}
+      {needsBackupPassword ? <Note tone="warn">{t("settings.autoBackupNeedsPassword")}</Note> : null}
 
-      <div className={styles.abActions}>
+      <div className={styles.cardActions}>
         <button
           type="button"
-          className={styles.actionButton}
+          className={styles.btnGhost}
+          data-size="sm"
+          data-busy={runState === "busy" || undefined}
           onClick={run}
           disabled={runState === "busy" || !canRun}
         >
           {runState === "busy" ? t("settings.autoBackupRunBusy") : t("settings.autoBackupRun")}
         </button>
-        {runState === "ok" ? (
-          <span className={styles.actionDone}>{t("settings.autoBackupRunOk")}</span>
-        ) : null}
-        {runState === "error" ? (
-          <span className={styles.actionError}>
-            {runError || t("settings.autoBackupRunError")}
-          </span>
-        ) : null}
         <button
           type="button"
-          className={styles.actionButton}
+          className={styles.btnGhost}
+          data-size="sm"
+          data-busy={testState === "busy" || undefined}
           onClick={test}
           disabled={testState === "busy" || !canRun}
         >
           {testState === "busy" ? t("settings.autoBackupTestBusy") : t("settings.autoBackupTest")}
         </button>
-        {testState === "ok" ? (
-          <span className={styles.actionDone}>{t("settings.autoBackupTestOk")}</span>
-        ) : null}
-        {testState === "error" ? (
-          <span className={styles.actionError}>
-            {testError || t("settings.autoBackupTestError")}
-          </span>
-        ) : null}
         <button
           type="button"
-          className={styles.abEditToggle}
+          className={styles.linkButton}
           onClick={() => setEditing((open) => !open)}
           aria-expanded={editing}
+          aria-controls={configId}
         >
           {editing ? t("settings.autoBackupEditClose") : t("settings.autoBackupEdit")}
         </button>
+        <div className={styles.cardActionsStatus}>
+          {runState === "ok" ? <Status tone="ok">{t("settings.autoBackupRunOk")}</Status> : null}
+          {runState === "error" ? (
+            <Status tone="error">{runError || t("settings.autoBackupRunError")}</Status>
+          ) : null}
+          {testState === "ok" ? <Status tone="ok">{t("settings.autoBackupTestOk")}</Status> : null}
+          {testState === "error" ? (
+            <Status tone="error">{testError || t("settings.autoBackupTestError")}</Status>
+          ) : null}
+        </div>
       </div>
 
       {editing ? (
-        <div className={styles.abConfig}>
-          <div className={styles.abField}>
-            <span className={styles.abFieldLabel}>{t("settings.autoBackupProtocol")}</span>
-            <div
-              className={styles.profileSwitch}
-              role="group"
-              aria-label={t("settings.autoBackupProtocol")}
-            >
+        <div id={configId} className={styles.config}>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>{t("settings.autoBackupProtocol")}</span>
+            <div className={styles.seg} role="group" aria-label={t("settings.autoBackupProtocol")}>
               {BACKUP_PROTOCOLS.filter((proto) => proto !== "nfs" || nfsAvailable).map((proto) => (
                 <button
                   key={proto}
                   type="button"
-                  className={styles.profileButton}
-                  data-active={form.protocol === proto || undefined}
+                  className={styles.segBtn}
                   aria-pressed={form.protocol === proto}
                   onClick={() => patchNow({ protocol: proto })}
                 >
@@ -663,14 +958,18 @@ function AutoBackupSection() {
             </div>
           </div>
           {!nfsAvailable ? (
-            <p className={styles.abWarn}>
-              {t(form.protocol === "nfs" ? "settings.autoBackupNfsUnavailableSet" : "settings.autoBackupNfsUnavailable")}
-            </p>
+            <Note tone="warn">
+              {t(
+                form.protocol === "nfs"
+                  ? "settings.autoBackupNfsUnavailableSet"
+                  : "settings.autoBackupNfsUnavailable",
+              )}
+            </Note>
           ) : form.protocol === "nfs" ? (
-            <p className={styles.abWarn}>{t("settings.autoBackupNfsHint")}</p>
+            <Note tone="warn">{t("settings.autoBackupNfsHint")}</Note>
           ) : null}
 
-          <div className={styles.abGrid}>
+          <div className={styles.fieldGrid}>
             {textInput("settings.autoBackupHost", form.host, (v) => setForm({ ...form, host: v }), {
               placeholderKey: "settings.autoBackupHostPlaceholder",
             })}
@@ -716,31 +1015,29 @@ function AutoBackupSection() {
             {numberInput("settings.autoBackupKeep", form.keep, (v) => setForm({ ...form, keep: v }))}
           </div>
 
-          <div className={styles.abActions}>
+          <div className={styles.actionStart}>
             <button
               type="button"
-              className={styles.actionButton}
+              className={styles.btn}
+              data-size="sm"
+              data-busy={saveState === "busy" || undefined}
               onClick={save}
               disabled={saveState === "busy" || !loaded}
             >
-              {saveState === "busy"
-                ? t("settings.autoBackupSaveBusy")
-                : t("settings.autoBackupSave")}
+              {saveState === "busy" ? t("settings.autoBackupSaveBusy") : t("settings.autoBackupSave")}
             </button>
-            {saveState === "ok" ? (
-              <span className={styles.actionDone}>{t("settings.autoBackupSaveOk")}</span>
-            ) : null}
+            {saveState === "ok" ? <Status tone="ok">{t("settings.autoBackupSaveOk")}</Status> : null}
             {saveState === "error" ? (
-              <span className={styles.actionError}>
-                {saveError || t("settings.autoBackupSaveError")}
-              </span>
+              <Status tone="error">{saveError || t("settings.autoBackupSaveError")}</Status>
             ) : null}
           </div>
         </div>
       ) : null}
-    </div>
+    </Card>
   );
 }
+
+/* ---------- Categories ---------- */
 
 type SettingsGroup = "allgemein" | "module" | "dns";
 
@@ -757,69 +1054,14 @@ interface CategoryMeta {
 /** The rail groups, in display order. */
 const SETTINGS_GROUPS: SettingsGroup[] = ["allgemein", "module", "dns"];
 
-function Category({
-  id,
-  title,
-  description,
-  children,
-}: {
-  id: string;
-  title: string;
-  description: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className={styles.category} aria-labelledby={`${id}-title`}>
-      <div className={styles.categoryHead}>
-        <h2 id={`${id}-title`} className={styles.categoryTitle}>
-          {title}
-        </h2>
-        <p className={styles.categoryDescription}>{description}</p>
-      </div>
-      <div className={styles.rows}>{children}</div>
-    </section>
-  );
-}
-
-function Row({
-  label,
-  description,
-  details,
-  control,
-  disabled = false,
-}: {
-  label: string;
-  description?: string;
-  details?: string;
-  control: ReactNode;
-  disabled?: boolean;
-}) {
-  // One line per setting: the name and its control. The explanation moves behind
-  // the ⓘ so the list stays scannable. Both the short description and the longer
-  // details feed the hint; the fuller text wins, and a short description that
-  // adds something is kept as a lead-in.
-  const hint =
-    details && description && !details.includes(description)
-      ? `${description}\n\n${details}`
-      : (details ?? description);
-  return (
-    <div className={styles.row} data-disabled={disabled || undefined}>
-      <span className={styles.labelLine}>
-        <span className={styles.label}>{label}</span>
-        {hint ? <InfoHint label={label} text={hint} /> : null}
-      </span>
-      <div className={styles.control}>{control}</div>
-    </div>
-  );
-}
+/* ---------- Upstream ---------- */
 
 /** The upstream selection modes, in the order the dropdown lists them. Each maps
  *  to a `settings.mode.<mode>` label key. */
 const UPSTREAM_MODES: UpstreamMode[] = ["racing", "fallback", "balanced", "rules"];
 
-/** The speed profiles, in the order the switch lists them: most private first,
- *  fastest last. Each maps to `settings.profile.<profile>` label and
- *  `settings.profile.<profile>Desc` description keys. */
+/** The speed profiles, most private first, fastest last. Each maps to
+ *  `settings.profile.<profile>` label and `settings.profile.<profile>Desc` keys. */
 const PROFILES: SpeedProfile[] = ["privacy", "balanced", "speed"];
 
 /** The resolvers each profile uses. Mirrors `profile_resolvers` in the Rust
@@ -842,7 +1084,7 @@ const PROFILE_RESOLVERS: Record<SpeedProfile, { ip: string; host: string }[]> = 
 /** The transports a custom resolver can use, in dropdown order. */
 const TRANSPORTS: CustomTransport[] = ["plain", "dot", "doh"];
 
-/** A permissive check that a string looks like an IPv4 or IPv6 literal — enough
+/** A permissive check that a string looks like an IPv4 or IPv6 literal, enough
  *  to flag an obviously wrong entry in the UI; the server validates for real. */
 function looksLikeIp(value: string): boolean {
   const v = value.trim();
@@ -852,148 +1094,403 @@ function looksLikeIp(value: string): boolean {
   return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
 }
 
-/** A custom resolver is usable once its address parses and — for the encrypted
- *  transports — it carries a certificate name. */
+/** A custom resolver is usable once its address parses and, for the encrypted
+ *  transports, it carries a certificate name. */
 function customUpstreamValid(entry: CustomUpstream): boolean {
   if (!looksLikeIp(entry.address)) return false;
   if (entry.transport !== "plain" && !(entry.serverName ?? "").trim()) return false;
   return true;
 }
 
+type ProbeResult =
+  | { kind: "busy" }
+  | { kind: "ok"; ms: number }
+  | { kind: "bad"; message: string };
+
+/** Probe one resolver from this node via the forwarding test endpoint. */
+async function probeUpstream(target: ForwardTarget, limited: string, failed: string): Promise<ProbeResult> {
+  try {
+    const report = await api.testForwardRule(
+      {
+        name: "Upstream",
+        enabled: true,
+        kind: "domain",
+        zone: "example.com",
+        network: "",
+        targets: [target],
+        devices: [],
+        groups: [],
+        filter: false,
+        dnssec: false,
+        namesInLog: false,
+        note: "",
+      },
+      "example.com",
+    );
+    const check = report.targets[0];
+    if (check?.ok) return { kind: "ok", ms: check.latencyMs ?? 0 };
+    return { kind: "bad", message: check?.error ?? failed };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 429) return { kind: "bad", message: limited };
+    return { kind: "bad", message: error instanceof ApiError ? error.message : failed };
+  }
+}
+
+function targetAddress(entry: CustomUpstream): string {
+  const addr = entry.address.trim();
+  if (entry.port === null) return addr;
+  return addr.includes(":") ? `[${addr}]:${entry.port}` : `${addr}:${entry.port}`;
+}
+
+/** Test button plus its result, per upstream row. */
+function useProbes() {
+  const { t } = useI18n();
+  const [results, setResults] = useState<Record<string, ProbeResult>>({});
+  const run = useCallback(
+    async (key: string, target: ForwardTarget) => {
+      setResults((prev) => ({ ...prev, [key]: { kind: "busy" } }));
+      const result = await probeUpstream(
+        target,
+        t("settings.hz.testLimited"),
+        t("settings.hz.testFail"),
+      );
+      setResults((prev) => ({ ...prev, [key]: result }));
+    },
+    [t],
+  );
+  return { results, run };
+}
+
+function ProbeResultView({ result }: { result: ProbeResult | undefined }) {
+  const { t } = useI18n();
+  if (!result || result.kind === "busy") return <span className={styles.res} aria-live="polite" />;
+  return (
+    <span className={styles.res} data-tone={result.kind} aria-live="polite" title={result.kind === "bad" ? result.message : undefined}>
+      {result.kind === "ok" ? <IconCheck /> : <IconX />}
+      {result.kind === "ok" ? t("settings.hz.testOk", { ms: result.ms }) : t("settings.hz.testFail")}
+    </span>
+  );
+}
+
+function ProbeButton({ result, onClick }: { result: ProbeResult | undefined; onClick: () => void }) {
+  const { t } = useI18n();
+  const busy = result?.kind === "busy";
+  return (
+    <button
+      type="button"
+      className={styles.btnGhost}
+      data-size="sm"
+      data-busy={busy || undefined}
+      disabled={busy}
+      onClick={onClick}
+    >
+      {busy ? t("settings.hz.testBusy") : result ? t("settings.hz.testAgain") : t("settings.hz.test")}
+    </button>
+  );
+}
+
+function TransportTag({ transport }: { transport: CustomTransport }) {
+  const { t } = useI18n();
+  const label =
+    transport === "dot"
+      ? t("settings.dot")
+      : transport === "doh"
+        ? t("settings.hz.tagDoh")
+        : t("settings.plaintext");
+  return (
+    <span className={styles.tag} data-warn={transport === "plain" || undefined}>
+      {label}
+    </span>
+  );
+}
+
+/** The active profile's resolvers as read-only rows with a reachability test. */
+function ProfileResolvers() {
+  const { settings } = useDraftSettings();
+  const { results, run } = useProbes();
+  const transport: CustomTransport = settings.encryptUpstream ? "dot" : "plain";
+  return (
+    <Card>
+      {PROFILE_RESOLVERS[settings.speedProfile].map((resolver) => {
+        const key = `${resolver.ip}|${transport}`;
+        return (
+          <div key={resolver.ip} className={styles.up}>
+            <div className={styles.upMain}>
+              <span className={styles.upName}>
+                {resolver.host}
+                <TransportTag transport={transport} />
+              </span>
+              <span className={styles.upAddr}>{resolver.ip}</span>
+            </div>
+            <ProbeResultView result={results[key]} />
+            <ProbeButton
+              result={results[key]}
+              onClick={() =>
+                run(key, {
+                  protocol: transport,
+                  address: resolver.ip,
+                  serverName: transport === "plain" ? undefined : resolver.host,
+                })
+              }
+            />
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
 /** Editor for the user's own resolver list, shown when "use my own resolvers"
- *  is on. Each row is an address, a transport, and — for DoT/DoH — a certificate
- *  name; invalid rows are flagged here and skipped by the server. */
+ *  is on. Rows show name, transport and address with a test; an edit opens the
+ *  fields in place. The add line validates before it appends. */
 function CustomUpstreamsEditor() {
   const { t } = useI18n();
-  const { settings, update } = useSettings();
+  const { settings, update } = useDraftSettings();
   const entries = settings.customUpstreams;
+  const { results, run } = useProbes();
+  const [editing, setEditing] = useState<number | null>(null);
+
+  const [addr, setAddr] = useState("");
+  const [transport, setTransport] = useState<CustomTransport>("plain");
+  const [serverName, setServerName] = useState("");
+  const [addError, setAddError] = useState<"ip" | "name" | null>(null);
+  const addrRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const errId = useId();
 
   const setEntry = (index: number, patch: Partial<CustomUpstream>) =>
     update(
       "customUpstreams",
       entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)),
     );
-  const addEntry = () =>
-    update("customUpstreams", [
-      ...entries,
-      { address: "", port: null, transport: "plain", serverName: null },
-    ]);
-  const removeEntry = (index: number) =>
+  const removeEntry = (index: number) => {
+    setEditing(null);
     update(
       "customUpstreams",
       entries.filter((_, i) => i !== index),
     );
+  };
+
+  function add(event: FormEvent) {
+    event.preventDefault();
+    if (!looksLikeIp(addr)) {
+      setAddError("ip");
+      addrRef.current?.focus();
+      return;
+    }
+    if (transport !== "plain" && !serverName.trim()) {
+      setAddError("name");
+      nameRef.current?.focus();
+      return;
+    }
+    update("customUpstreams", [
+      ...entries,
+      {
+        address: addr.trim(),
+        port: null,
+        transport,
+        serverName: transport === "plain" ? null : serverName.trim(),
+      },
+    ]);
+    setAddr("");
+    setServerName("");
+    setAddError(null);
+  }
 
   const anyValid = entries.some(customUpstreamValid);
+  const needsName = transport !== "plain";
 
   return (
-    <div className={styles.custom}>
-      {entries.length === 0 ? (
-        <p className={styles.customEmpty}>{t("settings.customEmpty")}</p>
-      ) : (
-        <ul className={styles.customList}>
-          {entries.map((entry, index) => {
-            const needsName = entry.transport !== "plain";
+    <>
+      <Card>
+        {entries.length === 0 ? (
+          <div className={styles.empty}>
+            <span className={styles.emptyIcon} aria-hidden="true">
+              {ICONS.forwarding}
+            </span>
+            <p>{t("settings.customEmpty")}</p>
+          </div>
+        ) : (
+          entries.map((entry, index) => {
             const invalid = !customUpstreamValid(entry);
+            const key = `${entry.address}|${entry.transport}|${entry.serverName ?? ""}|${entry.port ?? ""}`;
+            const open = editing === index;
             return (
-              <li key={index} className={styles.customRow} data-invalid={invalid || undefined}>
-                <input
-                  className={styles.customInput}
-                  value={entry.address}
-                  onChange={(e) => setEntry(index, { address: e.target.value })}
-                  placeholder={t("settings.customAddrPlaceholder")}
-                  aria-label={t("settings.customAddrLabel")}
-                  inputMode="numeric"
-                />
-                <select
-                  className={styles.select}
-                  value={entry.transport}
-                  aria-label={t("settings.customTransportLabel")}
-                  onChange={(e) =>
-                    setEntry(index, { transport: e.target.value as CustomTransport })
-                  }
-                >
-                  {TRANSPORTS.map((transport) => (
-                    <option key={transport} value={transport}>
-                      {t(`settings.transport.${transport}` as MessageKey)}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className={styles.customInput}
-                  value={entry.serverName ?? ""}
-                  onChange={(e) => setEntry(index, { serverName: e.target.value || null })}
-                  placeholder={t("settings.customNamePlaceholder")}
-                  aria-label={t("settings.customNameLabel")}
-                  disabled={!needsName}
-                  data-hidden={!needsName || undefined}
-                />
-                <button
-                  type="button"
-                  className={styles.customRemove}
-                  onClick={() => removeEntry(index)}
-                  aria-label={t("settings.customRemove")}
-                  title={t("settings.customRemove")}
-                >
-                  ✕
-                </button>
-              </li>
+              <div key={index} className={styles.upBlock} data-invalid={invalid || undefined}>
+                <div className={styles.up}>
+                  <div className={styles.upMain}>
+                    <span className={styles.upName}>
+                      {(entry.serverName ?? "").trim() || (
+                        <span className={styles.mono}>{entry.address || t("settings.customAddrLabel")}</span>
+                      )}
+                      <TransportTag transport={entry.transport} />
+                    </span>
+                    {invalid ? (
+                      <span className={styles.upAddr}>
+                        <span className={styles.invalid}>
+                          <IconAlert />
+                          {t("settings.hz.invalidRow")}
+                        </span>
+                      </span>
+                    ) : (entry.serverName ?? "").trim() || entry.port !== null ? (
+                      <span className={styles.upAddr}>{targetAddress(entry)}</span>
+                    ) : null}
+                  </div>
+                  <ProbeResultView result={results[key]} />
+                  <div className={styles.upActions}>
+                    {!invalid ? (
+                      <ProbeButton
+                        result={results[key]}
+                        onClick={() =>
+                          run(key, {
+                            protocol: entry.transport,
+                            address: targetAddress(entry),
+                            serverName:
+                              entry.transport === "plain" ? undefined : (entry.serverName ?? undefined),
+                          })
+                        }
+                      />
+                    ) : null}
+                    <button
+                      type="button"
+                      className={styles.btnGhost}
+                      data-size="sm"
+                      aria-expanded={open}
+                      onClick={() => setEditing(open ? null : index)}
+                    >
+                      {open ? t("settings.hz.editDone") : t("settings.hz.edit")}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      onClick={() => removeEntry(index)}
+                      aria-label={t("settings.customRemove")}
+                      title={t("settings.customRemove")}
+                    >
+                      <IconTrash />
+                    </button>
+                  </div>
+                </div>
+                {open ? (
+                  <div className={styles.upEdit}>
+                    <label className={styles.field}>
+                      <span className={styles.fieldLabel}>{t("settings.customAddrLabel")}</span>
+                      <input
+                        className={styles.input}
+                        data-mono
+                        value={entry.address}
+                        onChange={(e) => setEntry(index, { address: e.target.value })}
+                        placeholder={t("settings.customAddrPlaceholder")}
+                        aria-invalid={!looksLikeIp(entry.address) || undefined}
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className={styles.field}>
+                      <span className={styles.fieldLabel}>{t("settings.customTransportLabel")}</span>
+                      <Select
+                        value={entry.transport}
+                        onChange={(e) =>
+                          setEntry(index, { transport: e.target.value as CustomTransport })
+                        }
+                      >
+                        {TRANSPORTS.map((tr) => (
+                          <option key={tr} value={tr}>
+                            {t(`settings.transport.${tr}` as MessageKey)}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    {entry.transport !== "plain" ? (
+                      <label className={styles.field}>
+                        <span className={styles.fieldLabel}>{t("settings.customNameLabel")}</span>
+                        <input
+                          className={styles.input}
+                          data-mono
+                          value={entry.serverName ?? ""}
+                          onChange={(e) => setEntry(index, { serverName: e.target.value || null })}
+                          placeholder={t("settings.customNamePlaceholder")}
+                          aria-invalid={!(entry.serverName ?? "").trim() || undefined}
+                          spellCheck={false}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             );
-          })}
-        </ul>
-      )}
-      <button type="button" className={styles.actionButton} onClick={addEntry}>
-        {t("settings.customAdd")}
-      </button>
-      {entries.length > 0 && !anyValid ? (
-        <p className={styles.customWarn}>{t("settings.customNoneValid")}</p>
-      ) : null}
-    </div>
-  );
-}
+          })
+        )}
 
-/** The block-response control: a segmented switch between answering a blocked
- *  name with the null IP (0.0.0.0 / ::) and with NXDOMAIN. */
-const BLOCK_RESPONSES: BlockResponse[] = ["null-ip", "nx-domain"];
-
-function BlockResponseControl() {
-  const { t } = useI18n();
-  const { settings, update } = useSettings();
-  const current = settings.blockResponse;
-
-  return (
-    <div className={styles.profile}>
-      <span className={styles.labelLine}>
-        <span className={styles.label}>{t("settings.blockResponseLabel")}</span>
-        <InfoHint
-          label={t("settings.blockResponseLabel")}
-          text={t("settings.blockResponseDetails")}
-        />
-      </span>
-      <div
-        className={styles.profileSwitch}
-        role="group"
-        aria-label={t("settings.blockResponseLabel")}
-      >
-        {BLOCK_RESPONSES.map((opt) => (
-          <button
-            key={opt}
-            type="button"
-            className={styles.profileButton}
-            data-active={current === opt || undefined}
-            aria-pressed={current === opt}
-            onClick={() => update("blockResponse", opt)}
+        <form className={styles.addup} onSubmit={add} noValidate aria-label={t("settings.hz.addAria")}>
+          <input
+            ref={addrRef}
+            className={styles.input}
+            data-mono
+            value={addr}
+            placeholder={t("settings.customAddrPlaceholder")}
+            aria-label={t("settings.customAddrLabel")}
+            aria-invalid={addError === "ip" || undefined}
+            aria-describedby={addError ? errId : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => {
+              setAddr(e.target.value);
+              if (addError === "ip") setAddError(null);
+            }}
+          />
+          <Select
+            value={transport}
+            aria-label={t("settings.customTransportLabel")}
+            onChange={(e) => {
+              setTransport(e.target.value as CustomTransport);
+              if (addError === "name") setAddError(null);
+            }}
           >
-            {t(`settings.blockResponse.${opt}` as MessageKey)}
+            {TRANSPORTS.map((tr) => (
+              <option key={tr} value={tr}>
+                {t(`settings.transport.${tr}` as MessageKey)}
+              </option>
+            ))}
+          </Select>
+          {needsName ? (
+            <input
+              ref={nameRef}
+              className={styles.input}
+              data-mono
+              value={serverName}
+              placeholder={t("settings.customNamePlaceholder")}
+              aria-label={t("settings.customNameLabel")}
+              aria-invalid={addError === "name" || undefined}
+              aria-describedby={addError ? errId : undefined}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => {
+                setServerName(e.target.value);
+                if (addError === "name") setAddError(null);
+              }}
+            />
+          ) : null}
+          <button type="submit" className={styles.btnGhost} data-size="sm">
+            <IconPlus />
+            {t("settings.hz.add")}
           </button>
-        ))}
-      </div>
-      <p className={styles.profileDesc}>
-        {t(`settings.blockResponse.${current}Desc` as MessageKey)}
-      </p>
-    </div>
+          {addError ? (
+            <p id={errId} className={styles.fieldError} role="alert">
+              <IconX />
+              {addError === "ip" ? t("settings.hz.addErrIp") : t("settings.hz.addErrName")}
+            </p>
+          ) : null}
+        </form>
+      </Card>
+      {entries.length > 0 && !anyValid ? <Note tone="warn">{t("settings.customNoneValid")}</Note> : null}
+    </>
   );
 }
+
+/* ---------- Certificates, TLS ---------- */
+
+/** The block-response choices: null IP (0.0.0.0 / ::) or NXDOMAIN. */
+const BLOCK_RESPONSES: BlockResponse[] = ["null-ip", "nx-domain"];
 
 /** Load the certificate catalogue once, for the DoT/DoH and block-page
  *  selectors. Returns `null` while loading, `[]` when the store is unavailable
@@ -1028,19 +1525,14 @@ function CertSelect({
 }) {
   const { t } = useI18n();
   return (
-    <select
-      className={styles.select}
-      aria-label={ariaLabel}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
+    <Select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{t("settings.encDns.certDefaultOption")}</option>
       {certs.map((cert) => (
         <option key={cert.id} value={cert.id}>
           {cert.expired ? `${cert.name} (${t("certs.badgeExpired")})` : cert.name}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -1051,7 +1543,8 @@ function CopyButton({ value }: { value: string }) {
   return (
     <button
       type="button"
-      className={styles.copyButton}
+      className={styles.btnGhost}
+      data-size="sm"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
@@ -1063,15 +1556,16 @@ function CopyButton({ value }: { value: string }) {
         }
       }}
     >
+      {copied ? <IconCheck /> : <IconCopy />}
       {copied ? t("settings.encDns.copied") : t("settings.encDns.copy")}
     </button>
   );
 }
 
 /** The encrypted client-DNS section: DoT/DoH toggles, the hostname and
- *  certificate source, the CA download or certificate upload, the fingerprint,
- *  and copy-ready endpoint addresses. Backed by the `/api/tls` endpoints rather
- *  than the shared settings store, so it fetches and saves its own state. */
+ *  certificate source, and copy-ready endpoint addresses. Backed by the
+ *  `/api/tls` endpoints rather than the shared settings store, so it fetches
+ *  and saves its own state. */
 function EncryptedDnsSection() {
   const { t } = useI18n();
   const [status, setStatus] = useState<TlsStatus | null>(null);
@@ -1082,6 +1576,7 @@ function EncryptedDnsSection() {
   // field is highlighted and focused, and the switch stays off until one is set.
   const [needsHostname, setNeedsHostname] = useState(false);
   const hostnameRef = useRef<HTMLInputElement>(null);
+  const hostErrId = useId();
 
   useEffect(() => {
     let cancelled = false;
@@ -1098,8 +1593,7 @@ function EncryptedDnsSection() {
     return () => {
       cancelled = true;
     };
-    // Loaded once on mount; `t` is stable enough that re-fetching on a locale
-    // change is not worth the extra request.
+    // Loaded once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1124,8 +1618,7 @@ function EncryptedDnsSection() {
   }
 
   // Enabling DoT/DoH needs a hostname: without one we refuse the switch, ask for
-  // a hostname and focus the field, so the endpoint never comes up without a
-  // name in its certificate. Turning off is always allowed.
+  // a hostname and focus the field. Turning off is always allowed.
   function toggleFeature(field: "dotEnabled" | "dohEnabled", on: boolean) {
     if (!status) return;
     if (!on) {
@@ -1147,10 +1640,10 @@ function EncryptedDnsSection() {
   }
 
   if (!status) {
-    return error ? <p className={styles.encUnavailable}>{error}</p> : null;
+    return error ? <Note tone="error">{error}</Note> : null;
   }
   if (!status.available) {
-    return <p className={styles.encUnavailable}>{t("settings.encDns.unavailable")}</p>;
+    return <Note tone="warn">{t("settings.encDns.unavailable")}</Note>;
   }
 
   const hostname = status.hostname.trim();
@@ -1160,22 +1653,24 @@ function EncryptedDnsSection() {
 
   return (
     <>
-      {/* Hostname first: the certificate and the endpoint addresses both build
-          on it, so nothing below works until it is set. */}
-      <Row
-        label={t("settings.encDns.hostnameLabel")}
-        description={t("settings.encDns.hostnameDesc")}
-        details={t("settings.encDns.hostnameDetails")}
-        control={
-          <div className={styles.hostnameControl}>
+      <Card>
+        {/* Hostname first: certificate and endpoint addresses build on it. */}
+        <Row
+          label={t("settings.encDns.hostnameLabel")}
+          description={t("settings.encDns.hostnameDesc")}
+          details={t("settings.encDns.hostnameDetails")}
+          control={
             <input
               ref={hostnameRef}
-              className={styles.select}
+              className={styles.input}
+              data-mono
               type="text"
               value={hostnameDraft}
               placeholder={t("settings.encDns.hostnamePlaceholder")}
               aria-label={t("settings.encDns.hostnameLabel")}
-              data-required={needsHostname || undefined}
+              aria-invalid={needsHostname || undefined}
+              aria-describedby={needsHostname ? hostErrId : undefined}
+              spellCheck={false}
               onChange={(e) => {
                 setHostnameDraft(e.target.value);
                 if (e.target.value.trim()) setNeedsHostname(false);
@@ -1194,109 +1689,108 @@ function EncryptedDnsSection() {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}
             />
+          }
+        />
+        {needsHostname ? (
+          <div id={hostErrId}>
+            <Note tone="error">{t("settings.encDns.hostnameRequired")}</Note>
           </div>
-        }
-      />
-
-      {needsHostname ? (
-        <p className={styles.encRequired}>{t("settings.encDns.hostnameRequired")}</p>
-      ) : null}
-
-      {/* The two endpoint switches. Turning one on without a hostname is refused
-          by toggleFeature, which asks for one instead of enabling. */}
-      <Row
-        label={t("settings.encDns.dotLabel")}
-        description={t("settings.encDns.dotDesc")}
-        details={t("settings.encDns.dotDetails")}
-        control={
-          <Toggle
-            label={t("settings.encDns.dotLabel")}
-            checked={status.dotEnabled}
-            onChange={(v) => toggleFeature("dotEnabled", v)}
-          />
-        }
-      />
-      <Row
-        label={t("settings.encDns.dohLabel")}
-        description={t("settings.encDns.dohDesc")}
-        details={t("settings.encDns.dohDetails")}
-        control={
-          <Toggle
-            label={t("settings.encDns.dohLabel")}
-            checked={status.dohEnabled}
-            onChange={(v) => toggleFeature("dohEnabled", v)}
-          />
-        }
-      />
-
-      {/* Certificate selection and endpoint addresses only make sense once an
-          endpoint is actually running — hidden until then to keep the page
-          focused. The certificates themselves are managed on the Certificates
-          page; here each endpoint just picks one. */}
-      {featureActive ? (
-        <>
-      <Row
-        label={t("settings.encDns.dotCertLabel")}
-        description={t("settings.encDns.certSelectDetails")}
-        control={
-          certs ? (
-            <CertSelect
-              value={status.dotCertId}
-              certs={certs}
-              ariaLabel={t("settings.encDns.dotCertLabel")}
-              onChange={(id) => patch({ dotCertId: id })}
+        ) : null}
+        <Row
+          label={t("settings.encDns.dotLabel")}
+          description={t("settings.encDns.dotDesc")}
+          details={t("settings.encDns.dotDetails")}
+          control={
+            <Toggle
+              label={t("settings.encDns.dotLabel")}
+              checked={status.dotEnabled}
+              onChange={(v) => toggleFeature("dotEnabled", v)}
             />
-          ) : null
-        }
-      />
-      <Row
-        label={t("settings.encDns.dohCertLabel")}
-        control={
-          certs ? (
-            <CertSelect
-              value={status.dohCertId}
-              certs={certs}
-              ariaLabel={t("settings.encDns.dohCertLabel")}
-              onChange={(id) => patch({ dohCertId: id })}
+          }
+        />
+        <Row
+          label={t("settings.encDns.dohLabel")}
+          description={t("settings.encDns.dohDesc")}
+          details={t("settings.encDns.dohDetails")}
+          control={
+            <Toggle
+              label={t("settings.encDns.dohLabel")}
+              checked={status.dohEnabled}
+              onChange={(v) => toggleFeature("dohEnabled", v)}
             />
-          ) : null
-        }
-      />
-      <p className={styles.encHint}>
-        <NavLink to="/zertifikate" className={styles.inlineLink}>
-          {t("settings.encDns.certManageLink")}
-        </NavLink>
-      </p>
+          }
+        />
+        {/* Certificate choice only once an endpoint runs; managed on the
+            Certificates page. */}
+        {featureActive ? (
+          <>
+            <Row
+              label={t("settings.encDns.dotCertLabel")}
+              description={t("settings.encDns.certSelectDetails")}
+              control={
+                certs ? (
+                  <CertSelect
+                    value={status.dotCertId}
+                    certs={certs}
+                    ariaLabel={t("settings.encDns.dotCertLabel")}
+                    onChange={(id) => patch({ dotCertId: id })}
+                  />
+                ) : null
+              }
+            />
+            <Row
+              label={t("settings.encDns.dohCertLabel")}
+              control={
+                certs ? (
+                  <CertSelect
+                    value={status.dohCertId}
+                    certs={certs}
+                    ariaLabel={t("settings.encDns.dohCertLabel")}
+                    onChange={(id) => patch({ dohCertId: id })}
+                  />
+                ) : null
+              }
+            />
+            <Note>
+              <NavLink to="/zertifikate" className={styles.inlineLink}>
+                {t("settings.encDns.certManageLink")}
+              </NavLink>
+            </Note>
+          </>
+        ) : null}
+        {error ? <Note tone="error">{error}</Note> : null}
+      </Card>
 
-      {hostname ? (
-        <div className={styles.encEndpoints}>
-          <span className={styles.resolversTitle}>{t("settings.encDns.endpointsTitle")}</span>
-          <div className={styles.encEndpointRow}>
-            <span className={styles.encEndpointLabel}>{t("settings.encDns.dotEndpointLabel")}</span>
-            <code className={styles.encCode}>{dotEndpoint}</code>
-            <CopyButton value={dotEndpoint} />
-          </div>
-          <div className={styles.encEndpointRow}>
-            <span className={styles.encEndpointLabel}>{t("settings.encDns.dohEndpointLabel")}</span>
-            <code className={styles.encCode}>{dohEndpoint}</code>
-            <CopyButton value={dohEndpoint} />
-          </div>
-          <div className={styles.encEndpointRow}>
-            <span className={styles.encEndpointLabel}>{t("settings.encDns.iosProfileLabel")}</span>
-            <a className={styles.inlineLink} href="/api/tls/profile/ios">
-              {t("settings.encDns.iosProfileDownload")}
-            </a>
-          </div>
-          <p className={styles.encEndpointHint}>{t("settings.encDns.iosProfileHint")}</p>
+      {featureActive && hostname ? (
+        <div className={styles.subGrp}>
+          <h4 className={styles.subTitle}>{t("settings.encDns.endpointsTitle")}</h4>
+          <Card>
+            <div className={styles.ep}>
+              <span className={styles.epLabel}>{t("settings.encDns.dotEndpointLabel")}</span>
+              <code className={styles.epCode}>{dotEndpoint}</code>
+              <CopyButton value={dotEndpoint} />
+            </div>
+            <div className={styles.ep}>
+              <span className={styles.epLabel}>{t("settings.encDns.dohEndpointLabel")}</span>
+              <code className={styles.epCode}>{dohEndpoint}</code>
+              <CopyButton value={dohEndpoint} />
+            </div>
+            <div className={styles.ep}>
+              <span className={styles.epLabel}>{t("settings.encDns.iosProfileLabel")}</span>
+              <span className={styles.epCode} />
+              <a className={styles.btnGhost} data-size="sm" href="/api/tls/profile/ios">
+                {t("settings.encDns.iosProfileDownload")}
+              </a>
+            </div>
+            <Note>{t("settings.encDns.iosProfileHint")}</Note>
+          </Card>
         </div>
       ) : null}
-        </>
-      ) : null}
-
-      {error ? <p className={styles.actionError}>{error}</p> : null}
     </>
   );
 }
+
+/* ---------- Block page ---------- */
 
 /** The host a landing URL points at, for the setup hints. Empty when the URL is
  *  blank or unparseable. Accepts a URL with or without a scheme. */
@@ -1310,14 +1804,12 @@ function landingHostOf(url: string): string {
   }
 }
 
-/** The custom block-page section. A single mode switch drives everything:
- *  "hosted" redirects blocked domains to the operator's own hostname (a valid
- *  certificate, no warning), "local" serves the built-in page on this box. The
- *  server IP (where blocked names point) is the one field both modes need. This
- *  section reads and writes through the shared `useSettings` store. */
+/** The custom block-page section. A single mode choice drives everything:
+ *  "hosted" redirects blocked domains to the operator's own hostname, "proxy"
+ *  goes through a reverse proxy, "local" serves the built-in page on this box. */
 function BlockPageSection() {
   const { t } = useI18n();
-  const { settings, update } = useSettings();
+  const { settings, update } = useDraftSettings();
   const certs = useCertList();
   const bp = settings.blockPage;
 
@@ -1325,9 +1817,8 @@ function BlockPageSection() {
   // list means the certificate store could not be prepared.
   const storeUnavailable = certs !== null && certs.length === 0;
 
-  // The mode is derived from the saved settings: the reverse-proxy flag wins,
-  // then a landing URL means hosted, otherwise local. A draft keeps the typed
-  // URL while the user is in local mode, so switching back restores it.
+  // Mode derived from the settings: proxy flag wins, then a landing URL means
+  // hosted, otherwise local. The typed URL survives a switch to local.
   type BpMode = "hosted" | "proxy" | "local";
   const [mode, setMode] = useState<BpMode>(
     bp.behindReverseProxy ? "proxy" : (bp.redirectUrl ?? "") !== "" ? "hosted" : "local",
@@ -1339,8 +1830,6 @@ function BlockPageSection() {
   }
   function chooseMode(next: BpMode) {
     setMode(next);
-    // Both hosted and proxy use a landing URL; only proxy trusts the forwarded
-    // host and lets the proxy terminate TLS. Local serves the page in place.
     update("blockPage", {
       ...bp,
       redirectUrl: next === "local" ? "" : draftUrl,
@@ -1356,237 +1845,211 @@ function BlockPageSection() {
   const ipMissing = bp.serverIpv4.trim() === "";
   const ipTarget = bp.serverIpv4.trim() || t("settings.blockPage.yourNodeIp");
 
-  const ipv4Row = (
+  const urlRow = (descKey: MessageKey, detailsKey: MessageKey) => (
     <Row
-      label={t("settings.blockPage.ipv4Label")}
-      description={t("settings.blockPage.ipv4Desc")}
-      details={t("settings.blockPage.ipv4Details")}
+      label={t("settings.blockPage.urlLabel")}
+      description={t(descKey)}
+      details={t(detailsKey)}
       control={
         <input
-          className={styles.select}
+          className={styles.input}
+          data-mono
           type="text"
-          inputMode="numeric"
-          aria-label={t("settings.blockPage.ipv4Label")}
-          value={bp.serverIpv4}
-          placeholder="192.168.20.2"
+          inputMode="url"
+          aria-label={t("settings.blockPage.urlLabel")}
+          value={draftUrl}
+          placeholder="https://justdns.justfuture.at/blockpage"
           spellCheck={false}
-          onChange={(e) => set("serverIpv4", e.target.value.trim())}
+          onChange={(e) => changeUrl(e.target.value.trim())}
         />
       }
     />
   );
-  const ipv6Row = (
+  const certRow = (detailsKey: MessageKey) => (
     <Row
-      label={t("settings.blockPage.ipv6Label")}
-      description={t("settings.blockPage.ipv6Desc")}
-      details={t("settings.blockPage.ipv6Details")}
+      label={t("settings.blockPage.certLabel")}
+      description={t("settings.blockPage.certDesc")}
+      details={t(detailsKey)}
       control={
-        <input
-          className={styles.select}
-          type="text"
-          aria-label={t("settings.blockPage.ipv6Label")}
-          value={bp.serverIpv6}
-          placeholder="fd00::2"
-          spellCheck={false}
-          onChange={(e) => set("serverIpv6", e.target.value.trim())}
-        />
-      }
-    />
-  );
-  const titleRow = (
-    <Row
-      label={t("settings.blockPage.titleLabel")}
-      description={t("settings.blockPage.titleDesc")}
-      control={
-        <input
-          className={styles.select}
-          type="text"
-          aria-label={t("settings.blockPage.titleLabel")}
-          value={bp.title}
-          onChange={(e) => set("title", e.target.value)}
-        />
-      }
-    />
-  );
-  const messageRow = (
-    <Row
-      label={t("settings.blockPage.messageLabel")}
-      description={t("settings.blockPage.messageDesc")}
-      control={
-        <textarea
-          className={styles.blockPageText}
-          aria-label={t("settings.blockPage.messageLabel")}
-          value={bp.message}
-          rows={3}
-          onChange={(e) => set("message", e.target.value)}
-        />
+        certs ? (
+          <CertSelect
+            value={bp.certId ?? ""}
+            certs={certs}
+            ariaLabel={t("settings.blockPage.certLabel")}
+            onChange={(id) => set("certId", id === "" ? null : id)}
+          />
+        ) : null
       }
     />
   );
 
   return (
     <>
-      <Row
-        label={t("settings.blockPage.enabledLabel")}
-        description={t("settings.blockPage.enabledDesc")}
-        details={t("settings.blockPage.enabledDetails")}
-        control={
-          <Toggle
+      <Group>
+        <Card>
+          <Row
             label={t("settings.blockPage.enabledLabel")}
-            checked={bp.enabled}
-            onChange={(v) => set("enabled", v)}
+            description={t("settings.blockPage.enabledDesc")}
+            details={t("settings.blockPage.enabledDetails")}
+            control={
+              <Toggle
+                label={t("settings.blockPage.enabledLabel")}
+                checked={bp.enabled}
+                onChange={(v) => set("enabled", v)}
+              />
+            }
           />
-        }
-      />
+        </Card>
+      </Group>
 
       {bp.enabled ? (
         storeUnavailable ? (
-          <p className={styles.encUnavailable}>{t("settings.blockPage.unavailable")}</p>
+          <Note tone="warn">{t("settings.blockPage.unavailable")}</Note>
         ) : (
           <>
-            <Row
-              label={t("settings.blockPage.modeLabel")}
-              description={t("settings.blockPage.modeDesc")}
-              control={
-                <select
-                  className={styles.select}
-                  aria-label={t("settings.blockPage.modeLabel")}
-                  value={mode}
-                  onChange={(e) => chooseMode(e.target.value as BpMode)}
-                >
-                  <option value="proxy">{t("settings.blockPage.modeProxy")}</option>
-                  <option value="hosted">{t("settings.blockPage.modeHosted")}</option>
-                  <option value="local">{t("settings.blockPage.modeLocal")}</option>
-                </select>
-              }
-            />
+            <Group title={t("settings.blockPage.modeLabel")} description={t("settings.blockPage.modeDesc")}>
+              <Choice<BpMode>
+                label={t("settings.blockPage.modeLabel")}
+                value={mode}
+                onChange={chooseMode}
+                options={[
+                  { value: "proxy", title: t("settings.blockPage.modeProxy") },
+                  { value: "hosted", title: t("settings.blockPage.modeHosted") },
+                  { value: "local", title: t("settings.blockPage.modeLocal") },
+                ]}
+              />
+            </Group>
 
-            {mode === "hosted" ? (
-              <>
+            <Group title={t("settings.hz.grp.address")}>
+              <Card>
+                {mode === "hosted"
+                  ? urlRow("settings.blockPage.urlDesc", "settings.blockPage.urlDetails")
+                  : mode === "proxy"
+                    ? urlRow("settings.blockPage.proxyUrlDesc", "settings.blockPage.proxyUrlDetails")
+                    : null}
                 <Row
-                  label={t("settings.blockPage.urlLabel")}
-                  description={t("settings.blockPage.urlDesc")}
-                  details={t("settings.blockPage.urlDetails")}
+                  label={t("settings.blockPage.ipv4Label")}
+                  description={t("settings.blockPage.ipv4Desc")}
+                  details={t("settings.blockPage.ipv4Details")}
                   control={
                     <input
-                      className={styles.select}
+                      className={styles.input}
+                      data-mono
                       type="text"
-                      inputMode="url"
-                      aria-label={t("settings.blockPage.urlLabel")}
-                      value={draftUrl}
-                      placeholder="https://justdns.justfuture.at/blockpage"
+                      inputMode="numeric"
+                      aria-label={t("settings.blockPage.ipv4Label")}
+                      aria-invalid={ipMissing || undefined}
+                      value={bp.serverIpv4}
+                      placeholder="192.168.20.2"
                       spellCheck={false}
-                      onChange={(e) => changeUrl(e.target.value.trim())}
+                      onChange={(e) => set("serverIpv4", e.target.value.trim())}
                     />
                   }
                 />
-                {ipv4Row}
+                {ipMissing ? <Note tone="error">{t("settings.blockPage.ipRequired")}</Note> : null}
                 <Row
-                  label={t("settings.blockPage.certLabel")}
-                  description={t("settings.blockPage.certDesc")}
-                  details={t("settings.blockPage.certHostedDetails")}
-                  control={
-                    certs ? (
-                      <CertSelect
-                        value={bp.certId ?? ""}
-                        certs={certs}
-                        ariaLabel={t("settings.blockPage.certLabel")}
-                        onChange={(id) => set("certId", id === "" ? null : id)}
-                      />
-                    ) : null
-                  }
-                />
-                {host !== "" && (
-                  <div className={styles.encHint}>
-                    <p>
-                      1. {t("settings.blockPage.hostedRewriteHint")}{" "}
-                      <code>
-                        {host} → {ipTarget}
-                      </code>
-                    </p>
-                    <p>
-                      2. {t("settings.blockPage.hostedCertHint")} <code>{host}</code>
-                    </p>
-                  </div>
-                )}
-                {titleRow}
-                {messageRow}
-                <p className={styles.encHint}>{t("settings.blockPage.hostedHttpsNote")}</p>
-              </>
-            ) : mode === "proxy" ? (
-              <>
-                <Row
-                  label={t("settings.blockPage.urlLabel")}
-                  description={t("settings.blockPage.proxyUrlDesc")}
-                  details={t("settings.blockPage.proxyUrlDetails")}
+                  label={t("settings.blockPage.ipv6Label")}
+                  description={t("settings.blockPage.ipv6Desc")}
+                  details={t("settings.blockPage.ipv6Details")}
                   control={
                     <input
-                      className={styles.select}
+                      className={styles.input}
+                      data-mono
                       type="text"
-                      inputMode="url"
-                      aria-label={t("settings.blockPage.urlLabel")}
-                      value={draftUrl}
-                      placeholder="https://justdns.justfuture.at/blockpage"
+                      aria-label={t("settings.blockPage.ipv6Label")}
+                      value={bp.serverIpv6}
+                      placeholder="fd00::2"
                       spellCheck={false}
-                      onChange={(e) => changeUrl(e.target.value.trim())}
+                      onChange={(e) => set("serverIpv6", e.target.value.trim())}
                     />
                   }
                 />
-                {ipv4Row}
-                <p className={styles.encHint}>{t("settings.blockPage.proxyNodeNote")}</p>
-                {host !== "" && (
-                  <div className={styles.encHint}>
-                    <p>{t("settings.blockPage.proxyNpmIntro")}</p>
-                    <ul>
+                {mode === "hosted"
+                  ? certRow("settings.blockPage.certHostedDetails")
+                  : mode === "local"
+                    ? certRow("settings.blockPage.certLocalDetails")
+                    : null}
+                {mode === "proxy" ? <Note>{t("settings.blockPage.proxyNodeNote")}</Note> : null}
+                <Note>
+                  {t(mode === "proxy" ? "settings.blockPage.proxyPortsHint" : "settings.blockPage.portsHint")}
+                </Note>
+              </Card>
+            </Group>
+
+            {host !== "" && mode !== "local" ? (
+              <Group title={t("settings.hz.grp.setup")}>
+                <div className={styles.steps}>
+                  {mode === "hosted" ? (
+                    <ol>
                       <li>
-                        {t("settings.blockPage.proxyNpmDomain")} <code>{host}</code>
-                      </li>
-                      <li>
-                        {t("settings.blockPage.proxyNpmForward")}{" "}
+                        {t("settings.blockPage.hostedRewriteHint")}{" "}
                         <code>
-                          http://{ipTarget}:80
+                          {host} → {ipTarget}
                         </code>
                       </li>
-                      <li>{t("settings.blockPage.proxyNpmHeader")}</li>
-                      <li>{t("settings.blockPage.proxyNpmSsl")}</li>
-                    </ul>
-                  </div>
-                )}
-                {titleRow}
-                {messageRow}
-                <p className={styles.encHint}>{t("settings.blockPage.proxyHttpsNote")}</p>
-              </>
-            ) : (
-              <>
-                {ipv4Row}
+                      <li>
+                        {t("settings.blockPage.hostedCertHint")} <code>{host}</code>
+                      </li>
+                    </ol>
+                  ) : (
+                    <>
+                      <p>{t("settings.blockPage.proxyNpmIntro")}</p>
+                      <ul>
+                        <li>
+                          {t("settings.blockPage.proxyNpmDomain")} <code>{host}</code>
+                        </li>
+                        <li>
+                          {t("settings.blockPage.proxyNpmForward")} <code>http://{ipTarget}:80</code>
+                        </li>
+                        <li>{t("settings.blockPage.proxyNpmHeader")}</li>
+                        <li>{t("settings.blockPage.proxyNpmSsl")}</li>
+                      </ul>
+                    </>
+                  )}
+                </div>
+              </Group>
+            ) : null}
+
+            <Group title={t("settings.hz.grp.pageText")}>
+              <Card>
                 <Row
-                  label={t("settings.blockPage.certLabel")}
-                  description={t("settings.blockPage.certDesc")}
-                  details={t("settings.blockPage.certLocalDetails")}
+                  label={t("settings.blockPage.titleLabel")}
+                  description={t("settings.blockPage.titleDesc")}
                   control={
-                    certs ? (
-                      <CertSelect
-                        value={bp.certId ?? ""}
-                        certs={certs}
-                        ariaLabel={t("settings.blockPage.certLabel")}
-                        onChange={(id) => set("certId", id === "" ? null : id)}
-                      />
-                    ) : null
+                    <input
+                      className={styles.input}
+                      type="text"
+                      aria-label={t("settings.blockPage.titleLabel")}
+                      value={bp.title}
+                      onChange={(e) => set("title", e.target.value)}
+                    />
                   }
                 />
-                {titleRow}
-                {messageRow}
-                <p className={styles.encHint}>{t("settings.blockPage.localHttpsNote")}</p>
-              </>
-            )}
-
-            {ipv6Row}
-            {ipMissing && (
-              <p className={styles.encUnavailable}>{t("settings.blockPage.ipRequired")}</p>
-            )}
-            <p className={styles.encHint}>
-              {t(mode === "proxy" ? "settings.blockPage.proxyPortsHint" : "settings.blockPage.portsHint")}
-            </p>
+                <Row
+                  wide
+                  label={t("settings.blockPage.messageLabel")}
+                  description={t("settings.blockPage.messageDesc")}
+                  control={
+                    <textarea
+                      className={styles.textarea}
+                      aria-label={t("settings.blockPage.messageLabel")}
+                      value={bp.message}
+                      rows={3}
+                      onChange={(e) => set("message", e.target.value)}
+                    />
+                  }
+                />
+                <Note>
+                  {t(
+                    mode === "hosted"
+                      ? "settings.blockPage.hostedHttpsNote"
+                      : mode === "proxy"
+                        ? "settings.blockPage.proxyHttpsNote"
+                        : "settings.blockPage.localHttpsNote",
+                  )}
+                </Note>
+              </Card>
+            </Group>
           </>
         )
       ) : null}
@@ -1594,14 +2057,15 @@ function BlockPageSection() {
   );
 }
 
+/* ---------- Notifications ---------- */
+
 /** The webhook shapes offered in the format dropdown, in listed order. Each maps
- *  to a `settings.notifications.format.<format>` label key. `generic` sends a
- *  plain `{title, message}` JSON body that ntfy and most receivers accept. */
+ *  to a `settings.notifications.format.<format>` label key. */
 const WEBHOOK_FORMATS: WebhookFormat[] = ["generic", "ntfy", "slack", "discord", "telegram"];
 
 function NotificationsSection() {
   const { t } = useI18n();
-  const { settings, update } = useSettings();
+  const { settings, update, pending } = useDraftSettings();
   const n = settings.notifications;
   const [testState, setTestState] = useState<"idle" | "busy" | "done" | "error">("idle");
   const [testError, setTestError] = useState<string | null>(null);
@@ -1610,9 +2074,7 @@ function NotificationsSection() {
     update("notifications", { ...n, [key]: value });
   }
 
-  // The test uses the saved config, so the debounced save must have landed
-  // first; the hint under the button spells that out. A webhook error (bad URL,
-  // non-2xx from the receiver) comes back as the ApiError detail.
+  // The test sends through the saved config; unsaved edits must be saved first.
   async function sendTest() {
     setTestState("busy");
     setTestError(null);
@@ -1627,250 +2089,266 @@ function NotificationsSection() {
   }
 
   const isTelegram = n.webhookFormat === "telegram";
+  const unsaved = pending.has("notifications");
 
   return (
     <>
-      <Row
-        label={t("settings.notifications.enabledLabel")}
-        description={t("settings.notifications.enabledDesc")}
-        details={t("settings.notifications.enabledDetails")}
-        control={
-          <Toggle
+      <Group title={t("settings.hz.grp.channel")}>
+        <Card>
+          <Row
             label={t("settings.notifications.enabledLabel")}
-            checked={n.enabled}
-            onChange={(v) => set("enabled", v)}
+            description={t("settings.notifications.enabledDesc")}
+            details={t("settings.notifications.enabledDetails")}
+            control={
+              <Toggle
+                label={t("settings.notifications.enabledLabel")}
+                checked={n.enabled}
+                onChange={(v) => set("enabled", v)}
+              />
+            }
           />
-        }
-      />
+          {n.enabled ? (
+            <>
+              <Row
+                label={t("settings.notifications.formatLabel")}
+                description={t("settings.notifications.formatDesc")}
+                details={t("settings.notifications.formatDetails")}
+                control={
+                  <Select
+                    aria-label={t("settings.notifications.formatLabel")}
+                    value={n.webhookFormat}
+                    onChange={(e) => set("webhookFormat", e.target.value as WebhookFormat)}
+                  >
+                    {WEBHOOK_FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {t(`settings.notifications.format.${f}` as MessageKey)}
+                      </option>
+                    ))}
+                  </Select>
+                }
+              />
+              <Row
+                label={isTelegram ? t("settings.notifications.tokenLabel") : t("settings.notifications.urlLabel")}
+                description={
+                  isTelegram ? t("settings.notifications.tokenDesc") : t("settings.notifications.urlDesc")
+                }
+                details={
+                  isTelegram
+                    ? t("settings.notifications.tokenDetails")
+                    : t("settings.notifications.urlDetails")
+                }
+                control={
+                  <input
+                    className={styles.input}
+                    data-mono
+                    // Webhook URLs often carry a secret token: masked like a password.
+                    type="password"
+                    autoComplete="off"
+                    aria-label={
+                      isTelegram
+                        ? t("settings.notifications.tokenLabel")
+                        : t("settings.notifications.urlLabel")
+                    }
+                    value={n.webhookUrl}
+                    placeholder={isTelegram ? "123456:ABC-DEF..." : "https://ntfy.sh/mein-alarm"}
+                    spellCheck={false}
+                    onChange={(e) => set("webhookUrl", e.target.value.trim())}
+                  />
+                }
+              />
+              {isTelegram ? (
+                <Row
+                  label={t("settings.notifications.chatIdLabel")}
+                  description={t("settings.notifications.chatIdDesc")}
+                  control={
+                    <input
+                      className={styles.input}
+                      data-mono
+                      type="text"
+                      aria-label={t("settings.notifications.chatIdLabel")}
+                      value={n.telegramChatId}
+                      placeholder="-1001234567890"
+                      spellCheck={false}
+                      onChange={(e) => set("telegramChatId", e.target.value.trim())}
+                    />
+                  }
+                />
+              ) : null}
+            </>
+          ) : null}
+        </Card>
+      </Group>
 
       {n.enabled ? (
         <>
-          <Row
-            label={t("settings.notifications.formatLabel")}
-            description={t("settings.notifications.formatDesc")}
-            details={t("settings.notifications.formatDetails")}
-            control={
-              <select
-                className={styles.select}
-                aria-label={t("settings.notifications.formatLabel")}
-                value={n.webhookFormat}
-                onChange={(e) => set("webhookFormat", e.target.value as WebhookFormat)}
-              >
-                {WEBHOOK_FORMATS.map((f) => (
-                  <option key={f} value={f}>
-                    {t(`settings.notifications.format.${f}` as MessageKey)}
-                  </option>
-                ))}
-              </select>
-            }
-          />
-
-          <Row
-            label={
-              isTelegram
-                ? t("settings.notifications.tokenLabel")
-                : t("settings.notifications.urlLabel")
-            }
-            description={
-              isTelegram
-                ? t("settings.notifications.tokenDesc")
-                : t("settings.notifications.urlDesc")
-            }
-            details={
-              isTelegram
-                ? t("settings.notifications.tokenDetails")
-                : t("settings.notifications.urlDetails")
-            }
-            control={
-              <input
-                className={styles.select}
-                // A webhook URL often carries a secret token; mask it like a
-                // password so it is not shoulder-surfed. The value still round-
-                // trips to the server unchanged.
-                type="password"
-                autoComplete="off"
-                aria-label={
-                  isTelegram
-                    ? t("settings.notifications.tokenLabel")
-                    : t("settings.notifications.urlLabel")
-                }
-                value={n.webhookUrl}
-                placeholder={isTelegram ? "123456:ABC-DEF..." : "https://ntfy.sh/mein-alarm"}
-                spellCheck={false}
-                onChange={(e) => set("webhookUrl", e.target.value.trim())}
-              />
-            }
-          />
-
-          {isTelegram ? (
-            <Row
-              label={t("settings.notifications.chatIdLabel")}
-              description={t("settings.notifications.chatIdDesc")}
-              control={
-                <input
-                  className={styles.select}
-                  type="text"
-                  aria-label={t("settings.notifications.chatIdLabel")}
-                  value={n.telegramChatId}
-                  placeholder="-1001234567890"
-                  spellCheck={false}
-                  onChange={(e) => set("telegramChatId", e.target.value.trim())}
-                />
-              }
-            />
-          ) : null}
-
-          <Row
-            label={t("settings.notifications.onNodeDownLabel")}
-            description={t("settings.notifications.onNodeDownDesc")}
-            control={
-              <Toggle
+          <Group title={t("settings.hz.grp.events")}>
+            <Card>
+              <Row
                 label={t("settings.notifications.onNodeDownLabel")}
-                checked={n.onNodeDown}
-                onChange={(v) => set("onNodeDown", v)}
+                description={t("settings.notifications.onNodeDownDesc")}
+                control={
+                  <Toggle
+                    label={t("settings.notifications.onNodeDownLabel")}
+                    checked={n.onNodeDown}
+                    onChange={(v) => set("onNodeDown", v)}
+                  />
+                }
               />
-            }
-          />
-          <Row
-            label={t("settings.notifications.onUpdateLabel")}
-            description={t("settings.notifications.onUpdateDesc")}
-            control={
-              <Toggle
+              <Row
                 label={t("settings.notifications.onUpdateLabel")}
-                checked={n.onUpdate}
-                onChange={(v) => set("onUpdate", v)}
+                description={t("settings.notifications.onUpdateDesc")}
+                control={
+                  <Toggle
+                    label={t("settings.notifications.onUpdateLabel")}
+                    checked={n.onUpdate}
+                    onChange={(v) => set("onUpdate", v)}
+                  />
+                }
               />
-            }
-          />
-          <Row
-            label={t("settings.notifications.onCertExpiryLabel")}
-            description={t("settings.notifications.onCertExpiryDesc")}
-            control={
-              <Toggle
+              <Row
                 label={t("settings.notifications.onCertExpiryLabel")}
-                checked={n.onCertExpiry}
-                onChange={(v) => set("onCertExpiry", v)}
+                description={t("settings.notifications.onCertExpiryDesc")}
+                control={
+                  <Toggle
+                    label={t("settings.notifications.onCertExpiryLabel")}
+                    checked={n.onCertExpiry}
+                    onChange={(v) => set("onCertExpiry", v)}
+                  />
+                }
               />
-            }
-          />
-          {n.onCertExpiry ? (
-            <Row
-              label={t("settings.notifications.certDaysLabel")}
-              description={t("settings.notifications.certDaysDesc")}
-              control={
-                <input
-                  className={styles.select}
-                  type="number"
-                  min={1}
-                  max={90}
-                  aria-label={t("settings.notifications.certDaysLabel")}
-                  value={n.certExpiryDays}
-                  onChange={(e) =>
-                    set("certExpiryDays", Math.max(1, Math.min(90, Number(e.target.value) || 1)))
+              {n.onCertExpiry ? (
+                <Row
+                  label={t("settings.notifications.certDaysLabel")}
+                  description={t("settings.notifications.certDaysDesc")}
+                  control={
+                    <input
+                      className={styles.input}
+                      data-num
+                      type="number"
+                      min={1}
+                      max={90}
+                      aria-label={t("settings.notifications.certDaysLabel")}
+                      value={n.certExpiryDays}
+                      onChange={(e) =>
+                        set("certExpiryDays", Math.max(1, Math.min(90, Number(e.target.value) || 1)))
+                      }
+                    />
                   }
                 />
-              }
-            />
-          ) : null}
-
-          <Row
-            label={t("settings.notifications.onSpikeLabel")}
-            description={t("settings.notifications.onSpikeDesc")}
-            details={t("settings.notifications.onSpikeDetails")}
-            control={
-              <Toggle
+              ) : null}
+              <Row
                 label={t("settings.notifications.onSpikeLabel")}
-                checked={n.onDeviceSpike}
-                onChange={(v) => set("onDeviceSpike", v)}
-              />
-            }
-          />
-          {n.onDeviceSpike ? (
-            <>
-              <Row
-                label={t("settings.notifications.spikeThresholdLabel")}
-                description={t("settings.notifications.spikeThresholdDesc")}
+                description={t("settings.notifications.onSpikeDesc")}
+                details={t("settings.notifications.onSpikeDetails")}
                 control={
-                  <input
-                    className={styles.select}
-                    type="number"
-                    min={1}
-                    aria-label={t("settings.notifications.spikeThresholdLabel")}
-                    value={n.spikeBlockedThreshold}
-                    onChange={(e) =>
-                      set("spikeBlockedThreshold", Math.max(1, Number(e.target.value) || 1))
-                    }
+                  <Toggle
+                    label={t("settings.notifications.onSpikeLabel")}
+                    checked={n.onDeviceSpike}
+                    onChange={(v) => set("onDeviceSpike", v)}
                   />
                 }
               />
-              <Row
-                label={t("settings.notifications.spikeWindowLabel")}
-                description={t("settings.notifications.spikeWindowDesc")}
-                control={
-                  <input
-                    className={styles.select}
-                    type="number"
-                    min={1}
-                    max={1440}
-                    aria-label={t("settings.notifications.spikeWindowLabel")}
-                    value={n.spikeWindowMins}
-                    onChange={(e) =>
-                      set("spikeWindowMins", Math.max(1, Math.min(1440, Number(e.target.value) || 1)))
+              {n.onDeviceSpike ? (
+                <>
+                  <Row
+                    label={t("settings.notifications.spikeThresholdLabel")}
+                    description={t("settings.notifications.spikeThresholdDesc")}
+                    control={
+                      <input
+                        className={styles.input}
+                        data-num
+                        type="number"
+                        min={1}
+                        aria-label={t("settings.notifications.spikeThresholdLabel")}
+                        value={n.spikeBlockedThreshold}
+                        onChange={(e) =>
+                          set("spikeBlockedThreshold", Math.max(1, Number(e.target.value) || 1))
+                        }
+                      />
                     }
                   />
-                }
-              />
-            </>
-          ) : null}
-
-          <Row
-            label={t("settings.notifications.onWatchedGeoLabel")}
-            description={t("settings.notifications.onWatchedGeoDesc")}
-            details={t("settings.notifications.onWatchedGeoDetails")}
-            control={
-              <Toggle
+                  <Row
+                    label={t("settings.notifications.spikeWindowLabel")}
+                    description={t("settings.notifications.spikeWindowDesc")}
+                    control={
+                      <input
+                        className={styles.input}
+                        data-num
+                        type="number"
+                        min={1}
+                        max={1440}
+                        aria-label={t("settings.notifications.spikeWindowLabel")}
+                        value={n.spikeWindowMins}
+                        onChange={(e) =>
+                          set("spikeWindowMins", Math.max(1, Math.min(1440, Number(e.target.value) || 1)))
+                        }
+                      />
+                    }
+                  />
+                </>
+              ) : null}
+              <Row
                 label={t("settings.notifications.onWatchedGeoLabel")}
-                checked={n.onWatchedGeo ?? false}
-                onChange={(v) => set("onWatchedGeo", v)}
+                description={t("settings.notifications.onWatchedGeoDesc")}
+                details={t("settings.notifications.onWatchedGeoDetails")}
+                control={
+                  <Toggle
+                    label={t("settings.notifications.onWatchedGeoLabel")}
+                    checked={n.onWatchedGeo ?? false}
+                    onChange={(v) => set("onWatchedGeo", v)}
+                  />
+                }
               />
-            }
-          />
+            </Card>
+          </Group>
 
-          <div className={styles.action}>
-            <button
-              type="button"
-              className={styles.actionButton}
-              onClick={sendTest}
-              disabled={testState === "busy" || n.webhookUrl.trim() === ""}
-            >
-              {testState === "busy"
-                ? t("settings.notifications.testBusy")
-                : t("settings.notifications.testButton")}
-            </button>
-            {testState === "done" ? (
-              <span className={styles.actionDone}>{t("settings.notifications.testDone")}</span>
-            ) : null}
-            {testState === "error" ? (
-              <span className={styles.actionError}>
-                {t("settings.notifications.testError")}
-                {testError ? `: ${testError}` : ""}
-              </span>
-            ) : null}
-          </div>
-          <p className={styles.encHint}>{t("settings.notifications.testHint")}</p>
+          <Group title={t("settings.hz.grp.test")}>
+            <Card>
+              <Row
+                label={t("settings.notifications.testButton")}
+                description={unsaved ? t("settings.hz.notifySaveFirst") : t("settings.notifications.testHint")}
+                control={
+                  <div className={styles.action}>
+                    {testState === "done" ? (
+                      <Status tone="ok">{t("settings.notifications.testDone")}</Status>
+                    ) : null}
+                    {testState === "error" ? (
+                      <Status tone="error">
+                        {t("settings.notifications.testError")}
+                        {testError ? `: ${testError}` : ""}
+                      </Status>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={styles.btnGhost}
+                      data-size="sm"
+                      data-busy={testState === "busy" || undefined}
+                      onClick={sendTest}
+                      disabled={testState === "busy" || unsaved || n.webhookUrl.trim() === ""}
+                    >
+                      {testState === "busy"
+                        ? t("settings.notifications.testBusy")
+                        : t("settings.notifications.testButton")}
+                    </button>
+                  </div>
+                }
+              />
+            </Card>
+          </Group>
         </>
       ) : null}
     </>
   );
 }
 
-/** The Prometheus metrics token. The `/metrics` scrape endpoint is off until a
- *  bearer token is set here; the admin generates one (or types their own), copies
- *  it into their Prometheus scrape config, and can clear it to turn the endpoint
- *  off again. The token is a write-only secret stored in the encrypted config. */
+/* ---------- Metrics ---------- */
+
+/** The Prometheus metrics token. `/metrics` stays off until a bearer token is
+ *  set; generate or type one, copy it into the scrape config, clear to turn the
+ *  endpoint off. Write-only secret in the encrypted config. */
 function MetricsSection() {
   const { t } = useI18n();
-  const { settings, update } = useSettings();
+  const { settings, update } = useDraftSettings();
   const token = settings.metricsToken;
   const enabled = token.trim() !== "";
   const [copied, setCopied] = useState(false);
@@ -1889,26 +2367,26 @@ function MetricsSection() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // A browser that refuses clipboard access leaves the token on screen to
-      // copy by hand; nothing else to do.
+      // Clipboard refused: the token stays on screen to copy by hand.
     }
   }
 
   return (
     <Row
+      wide
       label={t("settings.metrics.label")}
       description={t("settings.metrics.desc")}
       details={t("settings.metrics.details")}
       control={
-        <div className={styles.pwField}>
-          <span className={styles.pwLabel}>
-            <LockIcon />
+        <div className={styles.stack}>
+          <span className={styles.fieldLabel} data-on={enabled || undefined}>
+            <IconLock />
             {enabled ? t("settings.metrics.on") : t("settings.metrics.off")}
           </span>
           <input
             type="text"
-            className={styles.customInput}
-            style={{ fontFamily: "var(--font-mono, monospace)" }}
+            className={styles.input}
+            data-mono
             value={token}
             spellCheck={false}
             autoComplete="off"
@@ -1916,34 +2394,82 @@ function MetricsSection() {
             aria-label={t("settings.metrics.label")}
             onChange={(event) => update("metricsToken", event.target.value.trim())}
           />
-          <div className={styles.action}>
-            <button type="button" className={styles.actionButton} onClick={generate}>
+          <div className={styles.actionStart}>
+            <button type="button" className={styles.btnGhost} data-size="sm" onClick={generate}>
               {t("settings.metrics.generate")}
             </button>
             {enabled ? (
-              <button type="button" className={styles.actionButton} onClick={copy}>
+              <button type="button" className={styles.btnGhost} data-size="sm" onClick={copy}>
+                {copied ? <IconCheck /> : <IconCopy />}
                 {copied ? t("settings.metrics.copied") : t("settings.metrics.copy")}
               </button>
             ) : null}
             {enabled ? (
               <button
                 type="button"
-                className={styles.actionButton}
+                className={styles.btnDanger}
+                data-size="sm"
                 onClick={() => update("metricsToken", "")}
               >
                 {t("settings.metrics.clear")}
               </button>
             ) : null}
           </div>
-          <span className={styles.pwHint}>{t("settings.metrics.pathHint")}</span>
+          <span className={styles.fieldHint}>{t("settings.metrics.pathHint")}</span>
         </div>
       }
     />
   );
 }
 
-/** The Conditional Forwarding module tile: switch, one-liner, active-rule
- *  count and a link to its page. */
+/* ---------- Modules ---------- */
+
+/** One module line: icon, name, what it does, state, link, switch. */
+function ModuleRow({
+  icon,
+  name,
+  desc,
+  on,
+  chip,
+  to,
+  onToggle,
+}: {
+  icon: ReactNode;
+  name: string;
+  desc: string;
+  on: boolean;
+  chip?: string | null;
+  to: string;
+  onToggle: (next: boolean) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.mod} data-on={on || undefined}>
+      <span className={styles.modIcon} aria-hidden="true">
+        {icon}
+      </span>
+      <div className={styles.modText}>
+        <span className={styles.optLabel}>{name}</span>
+        <span className={styles.optDesc}>{desc}</span>
+        <span className={styles.modFoot}>
+          <span className={styles.modState}>
+            <i aria-hidden="true" />
+            {on ? t("settings.module.stateOn") : t("settings.module.stateOff")}
+          </span>
+          {on && chip ? <span className={styles.tag}>{chip}</span> : null}
+          {on ? (
+            <NavLink to={to} className={styles.inlineLink}>
+              {t("settings.module.open")}
+            </NavLink>
+          ) : null}
+        </span>
+      </div>
+      <Toggle label={name} checked={on} onChange={onToggle} />
+    </div>
+  );
+}
+
+/** The Conditional Forwarding module: switch, active-rule count, link. */
 function ForwardingModuleTile({
   modules,
   onChange,
@@ -1966,44 +2492,25 @@ function ForwardingModuleTile({
   }, [on]);
 
   return (
-    <div className={styles.moduleTile} data-on={on}>
-      <div className={styles.moduleTileHead}>
-        <div className={styles.moduleIdent}>
-          <span className={styles.moduleIcon} aria-hidden="true">
-            {ICONS.forwarding}
-          </span>
-          <span className={styles.moduleName}>{t("settings.module.forwarding.name")}</span>
-        </div>
-        <Toggle
-          label={t("settings.module.forwarding.name")}
-          checked={on}
-          onChange={(v) => onChange({ ...modules, conditionalForwarding: { enabled: v } })}
-        />
-      </div>
-      <p className={styles.moduleDesc}>{t("settings.module.forwarding.desc")}</p>
-      <div className={styles.moduleFoot}>
-        <span className={styles.moduleStatus}>
-          <span className={styles.moduleDot} data-on={on} />
-          {on ? t("settings.module.stateOn") : t("settings.module.stateOff")}
-          {on && active !== null ? (
-            <span className={styles.moduleChip}>
-              {active === 1
-                ? t("settings.module.forwarding.rulesOne")
-                : t("settings.module.forwarding.rules", { n: active })}
-            </span>
-          ) : null}
-        </span>
-        {on ? (
-          <NavLink to="/conditional-forwarding" className={styles.moduleLink}>
-            {t("settings.module.open")}
-          </NavLink>
-        ) : null}
-      </div>
-    </div>
+    <ModuleRow
+      icon={ICONS.forwarding}
+      name={t("settings.module.forwarding.name")}
+      desc={t("settings.module.forwarding.desc")}
+      on={on}
+      to="/conditional-forwarding"
+      chip={
+        active === null
+          ? null
+          : active === 1
+            ? t("settings.module.forwarding.rulesOne")
+            : t("settings.module.forwarding.rules", { n: active })
+      }
+      onToggle={(v) => onChange({ ...modules, conditionalForwarding: { enabled: v } })}
+    />
   );
 }
 
-/** The JustHome module tile: switch, portal count, link. */
+/** The JustHome module: switch, portal count, link. */
 function JustHomeModuleTile({
   modules,
   onChange,
@@ -2029,141 +2536,278 @@ function JustHomeModuleTile({
   if (!available) return null;
 
   return (
-    <div className={styles.moduleTile} data-on={on}>
-      <div className={styles.moduleTileHead}>
-        <div className={styles.moduleIdent}>
-          <span className={styles.moduleIcon} aria-hidden="true">
-            {ICONS.justhome}
-          </span>
-          <span className={styles.moduleName}>{t("settings.module.home.name")}</span>
-        </div>
-        <Toggle
-          label={t("settings.module.home.name")}
-          checked={on}
-          onChange={(v) => onChange({ ...modules, justHome: { enabled: v } })}
-        />
-      </div>
-      <p className={styles.moduleDesc}>{t("settings.module.home.desc")}</p>
-      <div className={styles.moduleFoot}>
-        <span className={styles.moduleStatus}>
-          <span className={styles.moduleDot} data-on={on} />
-          {on ? t("settings.module.stateOn") : t("settings.module.stateOff")}
-          {on && portals !== null ? (
-            <span className={styles.moduleChip}>
-              {portals === 1
-                ? t("settings.module.home.portalsOne")
-                : t("settings.module.home.portals", { n: portals })}
-            </span>
-          ) : null}
-        </span>
-        {on ? (
-          <NavLink to="/justhome" className={styles.moduleLink}>
-            {t("settings.module.open")}
-          </NavLink>
-        ) : null}
-      </div>
-    </div>
+    <ModuleRow
+      icon={ICONS.justhome}
+      name={t("settings.module.home.name")}
+      desc={t("settings.module.home.desc")}
+      on={on}
+      to="/justhome"
+      chip={
+        portals === null
+          ? null
+          : portals === 1
+            ? t("settings.module.home.portalsOne")
+            : t("settings.module.home.portals", { n: portals })
+      }
+      onToggle={(v) => onChange({ ...modules, justHome: { enabled: v } })}
+    />
   );
 }
 
+function ModulesSection() {
+  const { t } = useI18n();
+  const { settings, update } = useDraftSettings();
+  const modules: ModulesSettings = settings.modules ?? DEFAULT_MODULES;
+  return (
+    <Group title={t("settings.hz.grp.modules")}>
+      <Card>
+        <ModuleRow
+          icon={ICONS.privacy}
+          name={t("settings.module.privacy.name")}
+          desc={t("settings.module.privacy.desc")}
+          on={modules.privacy.enabled}
+          to="/privatsphaere"
+          onToggle={(v) => update("modules", { ...modules, privacy: { ...modules.privacy, enabled: v } })}
+        />
+        <ForwardingModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+        <JustHomeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+      </Card>
+    </Group>
+  );
+}
+
+/* ---------- Save bar and toasts ---------- */
+
+interface Toast {
+  id: number;
+  text: string;
+}
+
+function SaveBar({
+  count,
+  onDiscard,
+  onSave,
+}: {
+  count: number;
+  onDiscard: () => void;
+  onSave: () => void;
+}) {
+  const { t } = useI18n();
+  return createPortal(
+    <div className={styles.savebar} role="region" aria-label={t("settings.hz.unsavedAria")}>
+      <span className={styles.savebarText} aria-live="polite">
+        <i aria-hidden="true" />
+        {count === 1 ? t("settings.hz.unsavedOne") : t("settings.hz.unsavedMany", { n: count })}
+      </span>
+      <button type="button" className={styles.btnGhost} data-size="sm" onClick={onDiscard}>
+        {t("settings.hz.discard")}
+      </button>
+      <button type="button" className={styles.btn} data-size="sm" onClick={onSave}>
+        {t("settings.hz.save")}
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
+function Toasts({ toasts, onClose }: { toasts: Toast[]; onClose: (id: number) => void }) {
+  const { t } = useI18n();
+  return createPortal(
+    <div className={styles.toasts} role="status" aria-live="polite">
+      {toasts.map((toast) => (
+        <div key={toast.id} className={styles.toast}>
+          <IconCheck />
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            className={styles.toastClose}
+            aria-label={t("settings.hz.closeToast")}
+            onClick={() => onClose(toast.id)}
+          >
+            <IconX />
+          </button>
+        </div>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+/* ---------- Page ---------- */
+
 export function Settings() {
   const { t } = useI18n();
-  const { settings, update } = useSettings();
+  const store = useSettings();
+  const storeUpdate = store.update;
   const [selected, setSelected] = useState("schutz");
   const [query, setQuery] = useState("");
+  const [nodes, setNodes] = useState<number | null>(null);
+  const { username } = useAuth();
+  const [draft, setDraft] = useState<Draft>(() => (parked.user === username ? parked.draft : {}));
+  const originRef = useRef<Draft>(parked.user === username ? parked.origin : {});
+  // Remount key: local section state resets after a discard.
+  const [epoch, setEpoch] = useState(0);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const navRef = useRef<HTMLElement>(null);
+
+  const baseRef = useRef(store.settings);
+  baseRef.current = store.settings;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  // Cluster size for the lede; admin-only endpoint, others get the plain line.
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .haStatus(controller.signal)
+      .then((status) =>
+        setNodes(status.enabled && status.peers.length > 0 ? status.peers.length + 1 : null),
+      )
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  // Keep unsaved edits across in-app navigation.
+  useEffect(
+    () => () => {
+      parked = { user: username, draft: draftRef.current, origin: originRef.current };
+    },
+    [username],
+  );
+
+  const update = useCallback<DraftValue["update"]>(
+    (key, value) => {
+      if (key === "expertMode") {
+        storeUpdate(key, value);
+        return;
+      }
+      if (!(key in originRef.current)) {
+        (originRef.current as Record<string, unknown>)[key] = baseRef.current[key];
+      }
+      setDraft((prev) => {
+        const next = { ...prev };
+        if (diffCount(value, baseRef.current[key]) === 0) delete next[key];
+        else (next as Record<string, unknown>)[key] = value;
+        return next;
+      });
+    },
+    [storeUpdate],
+  );
+
+  const settings = useMemo(() => ({ ...store.settings, ...draft }), [store.settings, draft]);
+
+  const pendingKeys = useMemo(() => {
+    const keys = new Set<SettingsKey>();
+    for (const key of Object.keys(draft) as SettingsKey[]) {
+      if (diffCount(draft[key], store.settings[key]) > 0) keys.add(key);
+    }
+    return keys;
+  }, [draft, store.settings]);
+
+  const changeCount = useMemo(() => {
+    let n = 0;
+    for (const key of pendingKeys) n += diffCount(draft[key], store.settings[key]);
+    return n;
+  }, [pendingKeys, draft, store.settings]);
+
+  const pushToast = useCallback((text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev.slice(-2), { id, text }]);
+    window.setTimeout(() => setToasts((prev) => prev.filter((toast) => toast.id !== id)), 3600);
+  }, []);
+
+  const save = useCallback(() => {
+    for (const key of pendingKeys) {
+      const value = mergeEdited(baseRef.current[key], originRef.current[key], draftRef.current[key]);
+      storeUpdate(key, value as never);
+    }
+    setDraft({});
+    originRef.current = {};
+    parked = { user: null, draft: {}, origin: {} };
+    pushToast(nodes ? t("settings.hz.savedCluster", { n: nodes }) : t("settings.hz.saved"));
+  }, [pendingKeys, storeUpdate, pushToast, nodes, t]);
+
+  const discard = useCallback(() => {
+    setDraft({});
+    originRef.current = {};
+    parked = { user: null, draft: {}, origin: {} };
+    setEpoch((e) => e + 1);
+    pushToast(t("settings.hz.discarded"));
+  }, [pushToast, t]);
+
+  // Ctrl/Cmd+S saves; closing the tab with edits asks first.
+  useEffect(() => {
+    if (changeCount === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        save();
+      }
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [changeCount, save]);
+
+  const draftValue = useMemo<DraftValue>(
+    () => ({ settings, update, pending: pendingKeys }),
+    [settings, update, pendingKeys],
+  );
 
   const categories = useMemo<CategoryMeta[]>(() => {
-    // "Upstream" now hosts the speed profile — the headline user-facing choice —
-    // so it stays visible even outside expert mode; the rest stay technical.
     const base: CategoryMeta[] = [
-      {
-        id: "schutz",
-        titleKey: "settings.cat.schutz",
-        group: "allgemein",
-        keywordKey: "settings.cat.schutz.kw",
-      },
+      { id: "schutz", titleKey: "settings.cat.schutz", group: "allgemein", keywordKey: "settings.cat.schutz.kw" },
       {
         id: "blockseite",
         titleKey: "settings.cat.blockseite",
         group: "allgemein",
         keywordKey: "settings.cat.blockseite.kw",
       },
-      // Backup & restore stays visible even outside expert mode: making a
-      // safety copy is a headline user-facing action, not a technical knob.
+      // Backup and alerts stay visible outside expert mode: headline actions.
       {
         id: "sicherung",
         titleKey: "settings.cat.sicherung",
         group: "allgemein",
         keywordKey: "settings.cat.sicherung.kw",
       },
-      // Alerts are an operator-facing headline too: a node going down or a
-      // certificate expiring is exactly what someone wants pushed to them, so
-      // it stays out from behind expert mode.
       {
         id: "benachrichtigungen",
         titleKey: "settings.cat.benachrichtigungen",
         group: "allgemein",
         keywordKey: "settings.cat.benachrichtigungen.kw",
       },
-      // Modules: opt-in feature sets that stay dormant until switched on, so a
-      // node that never enables one carries no added load. Their own group, so
-      // they read as a distinct area, not another protection toggle.
-      {
-        id: "module",
-        titleKey: "settings.cat.module",
-        group: "module",
-        keywordKey: "settings.cat.module.kw",
-      },
-      // Upstream hosts the speed profile — the headline resolver choice — so it
-      // stays visible even outside expert mode, as the first DNS category.
-      {
-        id: "upstream",
-        titleKey: "settings.cat.upstream",
-        group: "dns",
-        keywordKey: "settings.cat.upstream.kw",
-      },
+      { id: "module", titleKey: "settings.cat.module", group: "module", keywordKey: "settings.cat.module.kw" },
+      // Upstream hosts the speed profile, so it stays outside expert mode.
+      { id: "upstream", titleKey: "settings.cat.upstream", group: "dns", keywordKey: "settings.cat.upstream.kw" },
     ];
     if (settings.expertMode) {
       base.push(
-        // Encryption (both directions: client DoT/DoH and upstream) is a
-        // technical area, so it lives behind expert mode.
         {
           id: "verschluesselung",
           titleKey: "settings.cat.verschluesselung",
           group: "dns",
           keywordKey: "settings.cat.verschluesselung.kw",
         },
-        {
-          id: "netzwerk",
-          titleKey: "settings.cat.netzwerk",
-          group: "dns",
-          keywordKey: "settings.cat.netzwerk.kw",
-        },
-        {
-          id: "cache",
-          titleKey: "settings.cat.cache",
-          group: "dns",
-          keywordKey: "settings.cat.cache.kw",
-        },
-        {
-          id: "protokoll",
-          titleKey: "settings.cat.protokoll",
-          group: "dns",
-          keywordKey: "settings.cat.protokoll.kw",
-        },
+        { id: "netzwerk", titleKey: "settings.cat.netzwerk", group: "dns", keywordKey: "settings.cat.netzwerk.kw" },
+        { id: "cache", titleKey: "settings.cat.cache", group: "dns", keywordKey: "settings.cat.cache.kw" },
+        { id: "protokoll", titleKey: "settings.cat.protokoll", group: "dns", keywordKey: "settings.cat.protokoll.kw" },
       );
     }
     return base;
   }, [settings.expertMode]);
 
-  // Fall back to the first category when the selected one is hidden (e.g. the
-  // expert mode that revealed it was switched off). The search only filters the
-  // rail; the open panel stays put so typing never rips the content away.
+  // Hidden category (expert mode off): fall back to the first one. The search
+  // only filters the rail, the open pane stays put.
   const active = categories.some((c) => c.id === selected) ? selected : categories[0].id;
 
-  // Categories the search field keeps visible: every term must appear in the
-  // category's title or its keyword list, so "ipv6" finds Network even though
-  // the word is not in the title. An empty query shows all.
+  // Every term must appear in a category's title or keyword list.
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = categories.filter((category) => {
     if (terms.length === 0) return true;
@@ -2171,520 +2815,496 @@ export function Settings() {
     return terms.every((term) => haystack.includes(term));
   });
 
+  // Phone: keep the active segment in view inside the horizontal strip.
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    const button = nav.querySelector<HTMLElement>("[aria-current]");
+    if (!button) return;
+    const left = button.offsetLeft - (nav.clientWidth - button.offsetWidth) / 2;
+    nav.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+  }, [active]);
+
+  const s = settings;
+
   return (
-    <div className={styles.page}>
-      <h1 className={styles.title}>{t("settings.title")}</h1>
+    <DraftContext.Provider value={draftValue}>
+      <div className={styles.page} data-dirty={changeCount > 0 || undefined}>
+        <header className={styles.head}>
+          <h1 className={styles.title}>{t("settings.title")}</h1>
+          <p className={styles.lede}>
+            {nodes
+              ? t("settings.hz.ledeCluster", { n: nodes })
+                  .split(String(nodes))
+                  .flatMap((part, i) => (i === 0 ? [part] : [<b key={i}>{nodes}</b>, part]))
+              : t("settings.hz.ledeSingle")}
+          </p>
+        </header>
 
-      <div className={styles.layout}>
-        <div className={styles.rail}>
-          <div className={styles.search}>
-            <svg
-              className={styles.searchIcon}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path d="M16.5 16.5L21 21" />
-            </svg>
-            <input
-              type="search"
-              className={styles.searchInput}
-              value={query}
-              placeholder={t("settings.search.placeholder")}
-              aria-label={t("settings.search.aria")}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query ? (
-              <button
-                type="button"
-                className={styles.searchClear}
-                aria-label={t("settings.search.clear")}
-                onClick={() => setQuery("")}
-              >
-                ×
-              </button>
-            ) : null}
-          </div>
-
-          <nav className={styles.railNav} aria-label={t("settings.categoriesAria")}>
-            {SETTINGS_GROUPS.map((group) => {
-              const inGroup = matches.filter((category) => category.group === group);
-              if (inGroup.length === 0) return null;
-              const groupLabelId = `settings-group-${group}`;
-              return (
-                <div
-                  key={group}
-                  className={styles.railGroup}
-                  role="group"
-                  aria-labelledby={groupLabelId}
+        <div className={styles.layout}>
+          <aside className={styles.rail}>
+            <div className={styles.search}>
+              <span className={styles.searchIcon}>
+                <IconSearch />
+              </span>
+              <input
+                type="search"
+                className={styles.searchInput}
+                value={query}
+                placeholder={t("settings.search.placeholder")}
+                aria-label={t("settings.search.aria")}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  className={styles.searchClear}
+                  aria-label={t("settings.search.clear")}
+                  onClick={() => setQuery("")}
                 >
-                  <div id={groupLabelId} className={styles.railGroupLabel}>
-                    {t(`settings.group.${group}` as MessageKey)}
+                  <IconX />
+                </button>
+              ) : null}
+            </div>
+
+            <nav ref={navRef} className={styles.subnav} aria-label={t("settings.categoriesAria")}>
+              {SETTINGS_GROUPS.map((group) => {
+                const inGroup = matches.filter((category) => category.group === group);
+                if (inGroup.length === 0) return null;
+                const groupLabelId = `settings-group-${group}`;
+                return (
+                  <div key={group} className={styles.subnavGroup} role="group" aria-labelledby={groupLabelId}>
+                    <span id={groupLabelId} className={styles.subnavLabel}>
+                      {t(`settings.group.${group}` as MessageKey)}
+                    </span>
+                    {inGroup.map((category) => {
+                      const dirtyHere =
+                        (category.id === "schutz" &&
+                          ["instanceName", "timezone", "blockAdsTrackers", "blockMalware", "safeSearch", "uncloakCname", "blockResponse"].some((k) =>
+                            pendingKeys.has(k as SettingsKey),
+                          )) ||
+                        (category.id === "blockseite" && pendingKeys.has("blockPage")) ||
+                        (category.id === "benachrichtigungen" && pendingKeys.has("notifications")) ||
+                        (category.id === "module" && pendingKeys.has("modules")) ||
+                        (category.id === "upstream" &&
+                          ["customUpstreamsEnabled", "customUpstreams", "speedProfile", "upstreamMode"].some((k) =>
+                            pendingKeys.has(k as SettingsKey),
+                          )) ||
+                        (category.id === "verschluesselung" && pendingKeys.has("encryptUpstream")) ||
+                        (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken"))) ||
+                        (category.id === "protokoll" &&
+                          ["queryLog", "logRetentionDays", "activeWindowSecs"].some((k) => pendingKeys.has(k as SettingsKey)));
+                      return (
+                        <button
+                          key={category.id}
+                          type="button"
+                          className={styles.subnavItem}
+                          aria-current={active === category.id || undefined}
+                          onClick={() => {
+                            setSelected(category.id);
+                            setQuery("");
+                          }}
+                        >
+                          {t(category.titleKey)}
+                          {dirtyHere ? <i className={styles.dirtyDot} aria-hidden="true" /> : null}
+                        </button>
+                      );
+                    })}
                   </div>
-                  {inGroup.map((category) => (
-                    <button
-                      key={category.id}
-                      type="button"
-                      className={active === category.id ? styles.railActive : styles.railLink}
-                      aria-current={active === category.id || undefined}
-                      onClick={() => {
-                        setSelected(category.id);
-                        setQuery("");
-                      }}
-                    >
-                      {t(category.titleKey)}
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-            {terms.length > 0 && matches.length === 0 ? (
-              <p className={styles.railEmpty}>{t("settings.search.empty", { q: query.trim() })}</p>
-            ) : null}
-          </nav>
+                );
+              })}
+              {terms.length > 0 && matches.length === 0 ? (
+                <p className={styles.subnavEmpty}>{t("settings.search.empty", { q: query.trim() })}</p>
+              ) : null}
+            </nav>
 
-          <div className={styles.expertFoot}>
-            <span className={styles.labelLine}>
-              <span className={styles.label}>{t("settings.expertMode")}</span>
-              <InfoHint label={t("settings.expertMode")} text={t("settings.expertModeDesc")} />
-            </span>
-            <Toggle
-              label={t("settings.expertMode")}
-              checked={settings.expertMode}
-              onChange={(v) => update("expertMode", v)}
-            />
-          </div>
-        </div>
+            <div className={styles.expert}>
+              <span className={styles.optLabel}>
+                {t("settings.expertMode")}
+                <InfoHint label={t("settings.expertMode")} text={t("settings.expertModeDesc")} />
+              </span>
+              <Toggle
+                label={t("settings.expertMode")}
+                checked={s.expertMode}
+                onChange={(v) => update("expertMode", v)}
+              />
+            </div>
+          </aside>
 
-        <WriteGuard>
-        <div className={styles.sections}>
-          {active === "module" && (
-            <Category
-              id="module"
-              title={t("settings.cat.module")}
-              description={t("settings.moduleDesc")}
-            >
-              <div className={styles.moduleGrid}>
-                {(() => {
-                  const modules: ModulesSettings = settings.modules ?? DEFAULT_MODULES;
-                  const privacyOn = modules.privacy.enabled;
-                  return (
-                    <>
-                    <div className={styles.moduleTile} data-on={privacyOn}>
-                      <div className={styles.moduleTileHead}>
-                        <div className={styles.moduleIdent}>
-                          <span className={styles.moduleIcon} aria-hidden="true">
-                            <svg
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
+          <WriteGuard>
+            <div className={styles.pane} key={`${active}-${epoch}`}>
+              {active === "module" && (
+                <Category id="module" title={t("settings.cat.module")} description={t("settings.moduleDesc")}>
+                  <ModulesSection />
+                </Category>
+              )}
+
+              {active === "schutz" && (
+                <Category id="schutz" title={t("settings.cat.schutz")} description={t("settings.schutzDesc")}>
+                  <Group title={t("settings.hz.grp.instance")}>
+                    <Card>
+                      <Row
+                        label={t("settings.instanceNameLabel")}
+                        description={t("settings.instanceNameDesc")}
+                        details={t("settings.instanceNameDetails")}
+                        control={
+                          <input
+                            className={styles.input}
+                            type="text"
+                            aria-label={t("settings.instanceNameLabel")}
+                            value={s.instanceName}
+                            placeholder="JustDNS"
+                            onChange={(e) => update("instanceName", e.target.value)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.timezoneLabel")}
+                        description={t("settings.timezoneDesc")}
+                        details={t("settings.timezoneDetails")}
+                        control={
+                          <>
+                            <input
+                              className={styles.input}
+                              data-mono
+                              type="text"
+                              list="justdns-timezones"
+                              aria-label={t("settings.timezoneLabel")}
+                              value={s.timezone}
+                              placeholder="UTC"
+                              autoComplete="off"
+                              spellCheck={false}
+                              onChange={(e) => update("timezone", e.target.value.trim() || "UTC")}
+                            />
+                            <datalist id="justdns-timezones">
+                              {COMMON_TIMEZONES.map((zone) => (
+                                <option key={zone} value={zone} />
+                              ))}
+                            </datalist>
+                          </>
+                        }
+                      />
+                    </Card>
+                  </Group>
+
+                  <Group title={t("settings.hz.grp.filters")}>
+                    <Card>
+                      <Row
+                        label={t("settings.adsLabel")}
+                        description={t("settings.adsDesc")}
+                        details={t("settings.adsDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.adsLabel")}
+                            checked={s.blockAdsTrackers}
+                            onChange={(v) => update("blockAdsTrackers", v)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.malwareLabel")}
+                        description={t("settings.malwareDesc")}
+                        details={t("settings.malwareDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.malwareLabel")}
+                            checked={s.blockMalware}
+                            onChange={(v) => update("blockMalware", v)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.safeSearchLabel")}
+                        description={t("settings.safeSearchDesc")}
+                        details={t("settings.safeSearchDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.safeSearchLabel")}
+                            checked={s.safeSearch}
+                            onChange={(v) => update("safeSearch", v)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.uncloakLabel")}
+                        description={t("settings.uncloakDesc")}
+                        details={t("settings.uncloakDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.uncloakLabel")}
+                            checked={s.uncloakCname}
+                            onChange={(v) => update("uncloakCname", v)}
+                          />
+                        }
+                      />
+                    </Card>
+                  </Group>
+
+                  <Group title={t("settings.blockResponseLabel")} hint={t("settings.blockResponseDetails")}>
+                    <Choice<BlockResponse>
+                      label={t("settings.blockResponseLabel")}
+                      value={s.blockResponse}
+                      onChange={(v) => update("blockResponse", v)}
+                      options={BLOCK_RESPONSES.map((opt) => ({
+                        value: opt,
+                        title: t(`settings.blockResponse.${opt}` as MessageKey),
+                        desc: t(`settings.blockResponse.${opt}Desc` as MessageKey),
+                      }))}
+                    />
+                  </Group>
+                </Category>
+              )}
+
+              {active === "blockseite" && (
+                <Category
+                  id="blockseite"
+                  title={t("settings.cat.blockseite")}
+                  description={t("settings.blockPage.desc")}
+                >
+                  <BlockPageSection />
+                </Category>
+              )}
+
+              {active === "benachrichtigungen" && (
+                <Category
+                  id="benachrichtigungen"
+                  title={t("settings.cat.benachrichtigungen")}
+                  description={t("settings.notifications.desc")}
+                >
+                  <NotificationsSection />
+                </Category>
+              )}
+
+              {active === "upstream" && (
+                <Category id="upstream" title={t("settings.cat.upstream")} description={t("settings.upstreamDesc")}>
+                  <Group
+                    title={t("settings.hz.grp.source")}
+                    description={t("settings.hz.grp.sourceDesc")}
+                    hint={t("settings.customDetails")}
+                  >
+                    <Choice<"profile" | "custom">
+                      label={t("settings.hz.grp.source")}
+                      value={s.customUpstreamsEnabled ? "custom" : "profile"}
+                      onChange={(v) => update("customUpstreamsEnabled", v === "custom")}
+                      options={[
+                        {
+                          value: "profile",
+                          title: t("settings.hz.source.profile"),
+                          desc: t("settings.hz.source.profileDesc"),
+                        },
+                        { value: "custom", title: t("settings.customLabel"), desc: t("settings.customDesc") },
+                      ]}
+                    />
+                  </Group>
+
+                  {!s.customUpstreamsEnabled ? (
+                    <Group title={t("settings.profileLabel")} hint={t("settings.profileDetails")}>
+                      <Choice<SpeedProfile>
+                        label={t("settings.profileLabel")}
+                        value={s.speedProfile}
+                        onChange={(v) => update("speedProfile", v)}
+                        options={PROFILES.map((profile) => ({
+                          value: profile,
+                          title: t(`settings.profile.${profile}` as MessageKey),
+                          desc: t(`settings.profile.${profile}Desc` as MessageKey),
+                        }))}
+                      />
+                    </Group>
+                  ) : null}
+
+                  <Group
+                    title={t("settings.hz.grp.servers")}
+                    description={
+                      s.customUpstreamsEnabled
+                        ? t("settings.hz.grp.serversCustomDesc")
+                        : t("settings.hz.grp.serversProfileDesc")
+                    }
+                  >
+                    {s.customUpstreamsEnabled ? <CustomUpstreamsEditor /> : <ProfileResolvers />}
+                  </Group>
+
+                  {s.expertMode ? (
+                    <Group title={t("settings.hz.grp.advanced")}>
+                      <Card>
+                        <Row
+                          label={t("settings.modeLabel")}
+                          description={t("settings.modeDesc")}
+                          details={t("settings.modeDetails")}
+                          control={
+                            <Select
+                              aria-label={t("settings.modeLabel")}
+                              value={s.upstreamMode}
+                              onChange={(e) => update("upstreamMode", e.target.value as UpstreamMode)}
                             >
-                              <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
-                              <path d="M9 12l2 2 4-4" />
-                            </svg>
-                          </span>
-                          <span className={styles.moduleName}>
-                            {t("settings.module.privacy.name")}
-                          </span>
-                        </div>
-                        <Toggle
-                          label={t("settings.module.privacy.name")}
-                          checked={privacyOn}
-                          onChange={(v) =>
-                            update("modules", {
-                              ...modules,
-                              privacy: { ...modules.privacy, enabled: v },
-                            })
+                              {UPSTREAM_MODES.map((mode) => (
+                                <option key={mode} value={mode}>
+                                  {t(`settings.mode.${mode}` as MessageKey)}
+                                </option>
+                              ))}
+                            </Select>
                           }
                         />
-                      </div>
-                      <p className={styles.moduleDesc}>{t("settings.module.privacy.desc")}</p>
-                      <div className={styles.moduleFoot}>
-                        <span className={styles.moduleStatus}>
-                          <span className={styles.moduleDot} data-on={privacyOn} />
-                          {privacyOn
-                            ? t("settings.module.stateOn")
-                            : t("settings.module.stateOff")}
-                        </span>
-                        {privacyOn ? (
-                          <NavLink to="/privatsphaere" className={styles.moduleLink}>
-                            {t("settings.module.open")}
-                          </NavLink>
-                        ) : null}
-                      </div>
-                    </div>
-                    <ForwardingModuleTile
-                      modules={modules}
-                      onChange={(next) => update("modules", next)}
-                    />
-                    <JustHomeModuleTile
-                      modules={modules}
-                      onChange={(next) => update("modules", next)}
-                    />
-                    </>
-                  );
-                })()}
-              </div>
-            </Category>
-          )}
-          {active === "schutz" && (
-            <Category
-              id="schutz"
-              title={t("settings.cat.schutz")}
-              description={t("settings.schutzDesc")}
-            >
-              <Row
-                label={t("settings.instanceNameLabel")}
-                description={t("settings.instanceNameDesc")}
-                details={t("settings.instanceNameDetails")}
-                control={
-                  <input
-                    className={styles.select}
-                    type="text"
-                    aria-label={t("settings.instanceNameLabel")}
-                    value={settings.instanceName}
-                    placeholder="JustDNS"
-                    onChange={(e) => update("instanceName", e.target.value)}
-                  />
-                }
-              />
-              <Row
-                label={t("settings.timezoneLabel")}
-                description={t("settings.timezoneDesc")}
-                details={t("settings.timezoneDetails")}
-                control={
-                  <>
-                    <input
-                      className={styles.select}
-                      type="text"
-                      list="justdns-timezones"
-                      aria-label={t("settings.timezoneLabel")}
-                      value={settings.timezone}
-                      placeholder="UTC"
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={(e) => update("timezone", e.target.value.trim() || "UTC")}
-                    />
-                    <datalist id="justdns-timezones">
-                      {COMMON_TIMEZONES.map((zone) => (
-                        <option key={zone} value={zone} />
-                      ))}
-                    </datalist>
-                  </>
-                }
-              />
-              <Row
-                label={t("settings.adsLabel")}
-                description={t("settings.adsDesc")}
-                details={t("settings.adsDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.adsLabel")}
-                    checked={settings.blockAdsTrackers}
-                    onChange={(v) => update("blockAdsTrackers", v)}
-                  />
-                }
-              />
-              <Row
-                label={t("settings.malwareLabel")}
-                description={t("settings.malwareDesc")}
-                details={t("settings.malwareDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.malwareLabel")}
-                    checked={settings.blockMalware}
-                    onChange={(v) => update("blockMalware", v)}
-                  />
-                }
-              />
-              <Row
-                label={t("settings.safeSearchLabel")}
-                description={t("settings.safeSearchDesc")}
-                details={t("settings.safeSearchDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.safeSearchLabel")}
-                    checked={settings.safeSearch}
-                    onChange={(v) => update("safeSearch", v)}
-                  />
-                }
-              />
-              <Row
-                label={t("settings.uncloakLabel")}
-                description={t("settings.uncloakDesc")}
-                details={t("settings.uncloakDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.uncloakLabel")}
-                    checked={settings.uncloakCname}
-                    onChange={(v) => update("uncloakCname", v)}
-                  />
-                }
-              />
-              <BlockResponseControl />
-            </Category>
-          )}
+                      </Card>
+                    </Group>
+                  ) : null}
+                </Category>
+              )}
 
-          {active === "blockseite" && (
-            <Category
-              id="blockseite"
-              title={t("settings.cat.blockseite")}
-              description={t("settings.blockPage.desc")}
-            >
-              <BlockPageSection />
-            </Category>
-          )}
-
-          {active === "benachrichtigungen" && (
-            <Category
-              id="benachrichtigungen"
-              title={t("settings.cat.benachrichtigungen")}
-              description={t("settings.notifications.desc")}
-            >
-              <NotificationsSection />
-            </Category>
-          )}
-
-          {active === "upstream" && (
-            <Category
-              id="upstream"
-              title={t("settings.cat.upstream")}
-              description={t("settings.upstreamDesc")}
-            >
-              <Row
-                label={t("settings.customLabel")}
-                description={t("settings.customDesc")}
-                details={t("settings.customDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.customLabel")}
-                    checked={settings.customUpstreamsEnabled}
-                    onChange={(v) => update("customUpstreamsEnabled", v)}
-                  />
-                }
-              />
-
-              {settings.customUpstreamsEnabled ? (
-                <CustomUpstreamsEditor />
-              ) : (
-                <div className={styles.profile}>
-                <span className={styles.labelLine}>
-                  <span className={styles.label}>{t("settings.profileLabel")}</span>
-                  <InfoHint label={t("settings.profileLabel")} text={t("settings.profileDetails")} />
-                </span>
-                <div
-                  className={styles.profileSwitch}
-                  role="group"
-                  aria-label={t("settings.profileLabel")}
+              {active === "verschluesselung" && (
+                <Category
+                  id="verschluesselung"
+                  title={t("settings.cat.verschluesselung")}
+                  description={t("settings.enc.desc")}
                 >
-                  {PROFILES.map((profile) => (
-                    <button
-                      key={profile}
-                      type="button"
-                      className={styles.profileButton}
-                      data-active={settings.speedProfile === profile || undefined}
-                      aria-pressed={settings.speedProfile === profile}
-                      onClick={() => update("speedProfile", profile)}
-                    >
-                      {t(`settings.profile.${profile}` as MessageKey)}
-                    </button>
-                  ))}
-                </div>
-                <p className={styles.profileDesc}>
-                  {t(`settings.profile.${settings.speedProfile}Desc` as MessageKey)}
-                </p>
-
-                <span className={styles.resolversTitle}>{t("settings.resolversTitle")}</span>
-                <ul className={styles.resolvers}>
-                  {PROFILE_RESOLVERS[settings.speedProfile].map((resolver) => (
-                    <li key={resolver.ip} className={styles.resolver}>
-                      <span className={styles.resolverIp}>{resolver.ip}</span>
-                      <span className={styles.resolverHost}>{resolver.host}</span>
-                      <span
-                        className={styles.resolverTag}
-                        data-warn={!settings.encryptUpstream || undefined}
-                      >
-                        {settings.encryptUpstream ? t("settings.dot") : t("settings.plaintext")}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                </div>
+                  {/* Incoming: devices reach JustDNS over DoT/DoH. */}
+                  <Group title={t("settings.enc.clientGroup")} description={t("settings.encDns.desc")} instant>
+                    <EncryptedDnsSection />
+                  </Group>
+                  {/* Outgoing: JustDNS encrypts its queries upstream. */}
+                  <Group title={t("settings.enc.upstreamGroup")} description={t("settings.encryptionDesc")}>
+                    <Card>
+                      <Row
+                        label={t("settings.encryptLabel")}
+                        description={t("settings.encryptDesc")}
+                        details={t("settings.encryptDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.encryptLabel")}
+                            checked={s.encryptUpstream}
+                            onChange={(v) => update("encryptUpstream", v)}
+                          />
+                        }
+                      />
+                    </Card>
+                  </Group>
+                </Category>
               )}
 
-              {settings.expertMode && (
-                <Row
-                  label={t("settings.modeLabel")}
-                  description={t("settings.modeDesc")}
-                  details={t("settings.modeDetails")}
-                  control={
-                    <select
-                      className={styles.select}
-                      aria-label={t("settings.modeLabel")}
-                      value={settings.upstreamMode}
-                      onChange={(e) => update("upstreamMode", e.target.value as UpstreamMode)}
-                    >
-                      {UPSTREAM_MODES.map((mode) => (
-                        <option key={mode} value={mode}>
-                          {t(`settings.mode.${mode}` as MessageKey)}
-                        </option>
-                      ))}
-                    </select>
-                  }
-                />
+              {active === "netzwerk" && (
+                <Category id="netzwerk" title={t("settings.cat.netzwerk")} description={t("settings.networkDesc")}>
+                  <Group title={t("settings.hz.grp.protocols")}>
+                    <Card>
+                      <Row
+                        label={t("settings.ipv6Label")}
+                        description={t("settings.ipv6Desc")}
+                        details={t("settings.ipv6Details")}
+                        control={
+                          <Toggle label={t("settings.ipv6Label")} checked={s.ipv6} onChange={(v) => update("ipv6", v)} />
+                        }
+                      />
+                    </Card>
+                  </Group>
+                  <Group title={t("settings.hz.grp.metrics")}>
+                    <Card>
+                      <MetricsSection />
+                    </Card>
+                  </Group>
+                </Category>
               )}
-            </Category>
-          )}
 
-          {active === "verschluesselung" && (
-            <Category
-              id="verschluesselung"
-              title={t("settings.cat.verschluesselung")}
-              description={t("settings.enc.desc")}
-            >
-              {/* Incoming: your own devices reach JustDNS over DoT/DoH. */}
-              <h3 className={styles.encGroupTitle}>{t("settings.enc.clientGroup")}</h3>
-              <p className={styles.encGroupDesc}>{t("settings.encDns.desc")}</p>
-              <EncryptedDnsSection />
+              {active === "cache" && (
+                <Category id="cache" title={t("settings.cat.cache")} description={t("settings.cacheDesc")}>
+                  <Group title={t("settings.hz.grp.maintenance")}>
+                    <Card>
+                      <Row
+                        label={t("settings.clearCacheLabel")}
+                        description={t("settings.clearCacheDesc")}
+                        details={t("settings.clearCacheDetails")}
+                        control={<ClearCacheButton />}
+                      />
+                    </Card>
+                  </Group>
+                </Category>
+              )}
 
-              {/* Outgoing: JustDNS encrypts its queries to the upstream resolvers. */}
-              <h3 className={styles.encGroupTitle}>{t("settings.enc.upstreamGroup")}</h3>
-              <p className={styles.encGroupDesc}>{t("settings.encryptionDesc")}</p>
-              <Row
-                label={t("settings.encryptLabel")}
-                description={t("settings.encryptDesc")}
-                details={t("settings.encryptDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.encryptLabel")}
-                    checked={settings.encryptUpstream}
-                    onChange={(v) => update("encryptUpstream", v)}
-                  />
-                }
-              />
-            </Category>
-          )}
+              {active === "sicherung" && (
+                <Category id="sicherung" title={t("settings.cat.sicherung")} description={t("settings.backupDesc")}>
+                  <Group title={t("settings.hz.grp.manual")}>
+                    <Card>
+                      <BackupSection />
+                    </Card>
+                  </Group>
+                  <Group title={t("settings.autoBackupLabel")} instant>
+                    <AutoBackupSection />
+                  </Group>
+                </Category>
+              )}
 
-          {active === "netzwerk" && (
-            <Category
-              id="netzwerk"
-              title={t("settings.cat.netzwerk")}
-              description={t("settings.networkDesc")}
-            >
-              <Row
-                label={t("settings.ipv6Label")}
-                description={t("settings.ipv6Desc")}
-                details={t("settings.ipv6Details")}
-                control={
-                  <Toggle
-                    label={t("settings.ipv6Label")}
-                    checked={settings.ipv6}
-                    onChange={(v) => update("ipv6", v)}
-                  />
-                }
-              />
-              <MetricsSection />
-            </Category>
-          )}
-
-          {active === "cache" && (
-            <Category
-              id="cache"
-              title={t("settings.cat.cache")}
-              description={t("settings.cacheDesc")}
-            >
-              <Row
-                label={t("settings.clearCacheLabel")}
-                description={t("settings.clearCacheDesc")}
-                details={t("settings.clearCacheDetails")}
-                control={<ClearCacheButton />}
-              />
-            </Category>
-          )}
-
-          {active === "sicherung" && (
-            <Category
-              id="sicherung"
-              title={t("settings.cat.sicherung")}
-              description={t("settings.backupDesc")}
-            >
-              <BackupSection />
-              <AutoBackupSection />
-            </Category>
-          )}
-
-          {active === "protokoll" && (
-            <Category
-              id="protokoll"
-              title={t("settings.cat.protokoll")}
-              description={t("settings.logDesc")}
-            >
-              <Row
-                label={t("settings.queryLogLabel")}
-                description={t("settings.queryLogDesc")}
-                details={t("settings.queryLogDetails")}
-                control={
-                  <Toggle
-                    label={t("settings.queryLogLabel")}
-                    checked={settings.queryLog}
-                    onChange={(v) => update("queryLog", v)}
-                  />
-                }
-              />
-              <Row
-                label={t("settings.retentionLabel")}
-                description={t("settings.retentionDesc")}
-                details={t("settings.retentionDetails")}
-                disabled={!settings.queryLog}
-                control={
-                  <label className={styles.number}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={settings.logRetentionDays}
-                      disabled={!settings.queryLog}
-                      onChange={(e) => update("logRetentionDays", Number(e.target.value))}
-                      aria-label={t("settings.retentionAria")}
-                    />
-                    <span>{t("settings.retentionUnit")}</span>
-                  </label>
-                }
-              />
-              <Row
-                label={t("settings.activeWindowLabel")}
-                description={t("settings.activeWindowDesc")}
-                details={t("settings.activeWindowDetails")}
-                control={
-                  <label className={styles.number}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={1440}
-                      value={Math.max(1, Math.round(settings.activeWindowSecs / 60))}
-                      onChange={(e) =>
-                        update("activeWindowSecs", Math.max(1, Number(e.target.value)) * 60)
-                      }
-                      aria-label={t("settings.activeWindowAria")}
-                    />
-                    <span>{t("settings.activeWindowUnit")}</span>
-                  </label>
-                }
-              />
-            </Category>
-          )}
+              {active === "protokoll" && (
+                <Category id="protokoll" title={t("settings.cat.protokoll")} description={t("settings.logDesc")}>
+                  <Group title={t("settings.hz.grp.storage")}>
+                    <Card>
+                      <Row
+                        label={t("settings.queryLogLabel")}
+                        description={t("settings.queryLogDesc")}
+                        details={t("settings.queryLogDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.queryLogLabel")}
+                            checked={s.queryLog}
+                            onChange={(v) => update("queryLog", v)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.retentionLabel")}
+                        description={t("settings.retentionDesc")}
+                        details={t("settings.retentionDetails")}
+                        disabled={!s.queryLog}
+                        control={
+                          <label className={styles.number}>
+                            <input
+                              className={styles.input}
+                              data-num
+                              type="number"
+                              min={1}
+                              max={365}
+                              value={s.logRetentionDays}
+                              disabled={!s.queryLog}
+                              onChange={(e) => update("logRetentionDays", Number(e.target.value))}
+                              aria-label={t("settings.retentionAria")}
+                            />
+                            <span>{t("settings.retentionUnit")}</span>
+                          </label>
+                        }
+                      />
+                      <Row
+                        label={t("settings.activeWindowLabel")}
+                        description={t("settings.activeWindowDesc")}
+                        details={t("settings.activeWindowDetails")}
+                        control={
+                          <label className={styles.number}>
+                            <input
+                              className={styles.input}
+                              data-num
+                              type="number"
+                              min={1}
+                              max={1440}
+                              value={Math.max(1, Math.round(s.activeWindowSecs / 60))}
+                              onChange={(e) =>
+                                update("activeWindowSecs", Math.max(1, Number(e.target.value)) * 60)
+                              }
+                              aria-label={t("settings.activeWindowAria")}
+                            />
+                            <span>{t("settings.activeWindowUnit")}</span>
+                          </label>
+                        }
+                      />
+                    </Card>
+                  </Group>
+                </Category>
+              )}
+            </div>
+          </WriteGuard>
         </div>
-        </WriteGuard>
+
+        {changeCount > 0 ? <SaveBar count={changeCount} onDiscard={discard} onSave={save} /> : null}
+        {toasts.length > 0 ? (
+          <Toasts toasts={toasts} onClose={(id) => setToasts((prev) => prev.filter((x) => x.id !== id))} />
+        ) : null}
       </div>
-    </div>
+    </DraftContext.Provider>
   );
 }

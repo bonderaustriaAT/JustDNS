@@ -62,7 +62,9 @@ export default defineConfig({
     // Forward API calls to a locally running justdns binary during development;
     // in production the Rust crate serves the UI and API on the same origin.
     proxy: {
-      "/api": "http://127.0.0.1:8080",
+      "/api":
+        (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+          ?.JUSTDNS_DEV_API ?? "http://127.0.0.1:8080",
     },
   },
   build: {

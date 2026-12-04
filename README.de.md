@@ -31,15 +31,15 @@ Maschine: keine Konten, keine Cloud.
 > Versionen noch ändern; der [Änderungsverlauf](CHANGELOG.de.md) listet jede Änderung.
 
 <p align="center">
-  <img src="docs/assets/dashboard.gif" alt="Das JustDNS-Dashboard: hochtickende Live-Zähler, ein Anfrageraten-Diagramm und 24-Stunden-Statistik" width="820">
+  <img src="docs/assets/dashboard.jpg" alt="Die JustDNS-Übersicht: eine 24-Stunden-Tagesuhr aus erlaubten und geblockten Anfragen, die aktivsten Geräte und die am häufigsten geblockten Domains" width="820">
 </p>
 
 <p align="center">
-  <img src="docs/assets/privacy-dashboard.png" alt="Das Privacy-Dashboard: welche Firmen jedes Gerät kontaktiert, der geblockte Anteil und eine Aufschlüsselung pro Gerät" width="820">
+  <img src="docs/assets/privacy-dashboard.jpg" alt="Das Privacy-Dashboard: welche Firmen jedes Gerät kontaktiert, der geblockte Anteil und eine Aufschlüsselung pro Gerät" width="820">
 </p>
 
 <p align="center">
-  <img src="docs/assets/world-map.png" alt="Eine Offline-Weltkarte, die jedes Land danach einfärbt, wie viele Antworten dorthin auflösten, samt der Netze (ASN) dahinter" width="820">
+  <img src="docs/assets/world-map.jpg" alt="Eine Offline-Weltkarte, die jedes Land danach einfärbt, wie viele Antworten dorthin auflösten, samt der Netze (ASN) dahinter" width="820">
 </p>
 
 ## Highlights

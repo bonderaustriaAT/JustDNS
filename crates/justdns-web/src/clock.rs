@@ -1,0 +1,728 @@
+// SPDX-FileCopyrightText: 2026 JustDNS contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Read-only dashboard aggregates over the durable query log: the 24 h clock,
+//! a free time range and the per-node cluster view.
+
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::Json;
+use justdns_auth::Role;
+use justdns_clients::ClientResolver;
+use justdns_store::{OriginScope, SlotCount, Store, WindowTotals};
+use serde::{Deserialize, Serialize};
+
+use crate::{AppState, Identity};
+
+const MINUTE_MS: i64 = 60_000;
+const QUARTER_MS: i64 = 15 * MINUTE_MS;
+const HOUR_MS: i64 = 60 * MINUTE_MS;
+const DAY_MS: i64 = 24 * HOUR_MS;
+const CLOCK_SLOTS: usize = 96;
+const RESULT_TTL: Duration = Duration::from_secs(30);
+/// Per-origin first/last row times, refreshed at most this often.
+const EDGES_TTL: Duration = Duration::from_secs(600);
+/// Max entries per result cache, oldest evicted first.
+const RESULT_CACHE_MAX: usize = 32;
+/// Longest accepted node id.
+const NODE_ID_MAX: usize = 128;
+const TOP_N: usize = 5;
+
+/// Small TTL map, bounded, evicts expired then oldest entries.
+struct TtlCache<K, V> {
+    ttl: Duration,
+    max: usize,
+    inner: Mutex<TtlInner<K, V>>,
+}
+
+struct TtlInner<K, V> {
+    seq: u64,
+    map: HashMap<K, (Instant, u64, V)>,
+}
+
+impl<K: Clone + Eq + Hash, V: Clone> TtlCache<K, V> {
+    fn new(ttl: Duration, max: usize) -> Self {
+        Self {
+            ttl,
+            max: max.max(1),
+            inner: Mutex::new(TtlInner {
+                seq: 0,
+                map: HashMap::new(),
+            }),
+        }
+    }
+
+    fn get(&self, key: &K) -> Option<V> {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner
+            .map
+            .get(key)
+            .filter(|(at, _, _)| at.elapsed() < self.ttl)
+            .map(|(_, _, value)| value.clone())
+    }
+
+    fn put(&self, key: K, value: V) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let ttl = self.ttl;
+        inner.map.retain(|_, (at, _, _)| at.elapsed() < ttl);
+        while inner.map.len() >= self.max && !inner.map.contains_key(&key) {
+            let Some(oldest) = inner
+                .map
+                .iter()
+                .min_by_key(|(_, (_, seq, _))| *seq)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            inner.map.remove(&oldest);
+        }
+        inner.seq += 1;
+        let seq = inner.seq;
+        inner.map.insert(key, (Instant::now(), seq, value));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map
+            .len()
+    }
+}
+
+/// Oldest and newest row per origin (`''` = this node).
+#[derive(Default)]
+struct Edges(HashMap<String, (i64, i64)>);
+
+impl Edges {
+    fn first(&self, scope: &OriginScope) -> Option<i64> {
+        match scope {
+            OriginScope::All => self.0.values().map(|(first, _)| *first).min(),
+            OriginScope::Local => self.0.get("").map(|(first, _)| *first),
+            OriginScope::Node(id) => self.0.get(id).map(|(first, _)| *first),
+        }
+    }
+
+    fn last(&self, origin: &str) -> Option<i64> {
+        self.0.get(origin).map(|(_, last)| *last)
+    }
+
+    fn knows(&self, origin: &str) -> bool {
+        self.0.contains_key(origin)
+    }
+}
+
+type RangeKey = (OriginScope, i64, i64);
+
+/// Short-lived caches for the dashboard aggregates.
+#[derive(Clone)]
+pub(crate) struct ClockCache(Arc<Caches>);
+
+struct Caches {
+    clock: TtlCache<OriginScope, ClockResponse>,
+    range: TtlCache<RangeKey, RangeResponse>,
+    cluster: TtlCache<(i64, i64), ClusterResponse>,
+    edges: TtlCache<(), Arc<Edges>>,
+}
+
+impl Default for ClockCache {
+    fn default() -> Self {
+        Self(Arc::new(Caches {
+            clock: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
+            range: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
+            cluster: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
+            edges: TtlCache::new(EDGES_TTL, 1),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NodeParams {
+    node: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RangeParams {
+    from: Option<i64>,
+    to: Option<i64>,
+    node: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClockResponse {
+    node_scope: String,
+    /// Start of the oldest slot.
+    from_ms: i64,
+    /// End of the newest slot (exclusive).
+    to_ms: i64,
+    slot_minutes: i64,
+    /// Oldest row in the log for this scope, `null` when empty.
+    first_data_ms: Option<i64>,
+    generated_ms: i64,
+    slots: Vec<SlotCount>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TopClient {
+    client: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    count: u64,
+    blocked: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TopName {
+    name: String,
+    count: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RangeResponse {
+    node_scope: String,
+    /// Effective window after clamping, `[fromMs, toMs)`.
+    from_ms: i64,
+    to_ms: i64,
+    total: u64,
+    blocked: u64,
+    cached: u64,
+    upstream: u64,
+    median_ms: Option<f64>,
+    active_clients: u64,
+    top_clients: Vec<TopClient>,
+    top_blocked: Vec<TopName>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NodeHour {
+    hour_ms: i64,
+    total: u64,
+    blocked: u64,
+    cached: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClusterNode {
+    node_id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    /// `primary` or `follower`; absent when no primary is designated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<&'static str>,
+    is_self: bool,
+    /// Last successful sync with this peer (peers only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_sync_ms: Option<u64>,
+    total: u64,
+    blocked: u64,
+    cached: u64,
+    upstream: u64,
+    median_ms: Option<f64>,
+    active_clients: u64,
+    share: f64,
+    last_row_ms: Option<i64>,
+    hourly: Vec<NodeHour>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClusterResponse {
+    ha_enabled: bool,
+    from_ms: i64,
+    to_ms: i64,
+    generated_ms: i64,
+    total: u64,
+    nodes: Vec<ClusterNode>,
+}
+
+fn wall_ms() -> i64 {
+    i64::try_from(crate::now_ms()).unwrap_or(i64::MAX)
+}
+
+/// `all` (default), `local`, or a node id; this node's own id means `local`.
+fn parse_scope(raw: Option<&str>, own_id: &str) -> OriginScope {
+    match raw.map(str::trim).unwrap_or("") {
+        "" | "all" => OriginScope::All,
+        "local" => OriginScope::Local,
+        id if id == own_id => OriginScope::Local,
+        id => OriginScope::Node(id.to_owned()),
+    }
+}
+
+/// Parsed scope; a node id must be a known peer or a logged origin, else 400.
+async fn resolve_scope(state: &AppState, raw: Option<&str>) -> Result<OriginScope, StatusCode> {
+    let scope = parse_scope(raw, &state.ha.node_id());
+    let OriginScope::Node(id) = &scope else {
+        return Ok(scope);
+    };
+    if id.len() > NODE_ID_MAX {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let is_peer = state
+        .ha
+        .status()
+        .peers
+        .iter()
+        .any(|peer| peer.peer_node_id.as_deref() == Some(id.as_str()));
+    if is_peer || edges(state).await?.knows(id) {
+        Ok(scope)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+/// Per-origin first/last rows, cached for [`EDGES_TTL`] (empty log not cached).
+async fn edges(state: &AppState) -> Result<Arc<Edges>, StatusCode> {
+    let cache = &state.clock_cache.0.edges;
+    if let Some(edges) = cache.get(&()) {
+        return Ok(edges);
+    }
+    let rows = blocking(&state.store, |store| store.origin_edges()).await?;
+    let edges = Arc::new(Edges(
+        rows.into_iter()
+            .map(|row| (row.origin, (row.first_ms, row.last_ms)))
+            .collect(),
+    ));
+    if !edges.0.is_empty() {
+        cache.put((), edges.clone());
+    }
+    Ok(edges)
+}
+
+fn scope_label(scope: &OriginScope) -> String {
+    match scope {
+        OriginScope::All => "all".to_owned(),
+        OriginScope::Local => "local".to_owned(),
+        OriginScope::Node(id) => id.clone(),
+    }
+}
+
+/// Window `[from, to)` of at most 24 h; defaults to the last 24 h.
+/// `to` in `[0, now + 24 h]`, `from` in `[max(0, to - 24 h), to]`.
+fn clamp_window(from: Option<i64>, to: Option<i64>, now: i64) -> (i64, i64) {
+    let ceiling = now.saturating_add(DAY_MS).max(0);
+    let to = to.unwrap_or(now).clamp(0, ceiling);
+    let floor = to.saturating_sub(DAY_MS).max(0);
+    let from = from.unwrap_or(floor).clamp(floor, to);
+    (from, to)
+}
+
+fn floor_to(ms: i64, unit: i64) -> i64 {
+    ms - ms.rem_euclid(unit)
+}
+
+/// Hour grid covering all of `[from, to)`: start and slot count (24, or 25
+/// when a full day is not hour aligned).
+fn hour_grid(from: i64, to: i64) -> (i64, usize) {
+    let to = to.max(from);
+    let round_up = if to.rem_euclid(HOUR_MS) == 0 {
+        0
+    } else {
+        HOUR_MS
+    };
+    let end = floor_to(to, HOUR_MS).saturating_add(round_up);
+    let start = floor_to(from, HOUR_MS).min(end.saturating_sub(24 * HOUR_MS));
+    let slots = usize::try_from(end.saturating_sub(start) / HOUR_MS).unwrap_or(24);
+    (start, slots)
+}
+
+/// Cache key for a window: scope plus both ends rounded down to the minute.
+fn window_key(from: i64, to: i64) -> (i64, i64) {
+    (floor_to(from, MINUTE_MS), floor_to(to, MINUTE_MS))
+}
+
+fn internal<E: std::fmt::Display>(error: E) -> StatusCode {
+    tracing::warn!(%error, "dashboard aggregate failed");
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+/// Blocking store read off the async executor.
+async fn blocking<T, F>(store: &Store, read: F) -> Result<T, StatusCode>
+where
+    T: Send + 'static,
+    F: FnOnce(&Store) -> Result<T, justdns_store::StoreError> + Send + 'static,
+{
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || read(&store))
+        .await
+        .map_err(internal)?
+        .map_err(internal)
+}
+
+/// `GET /api/stats/clock`: 96 quarter-hour slots of the last 24 h.
+/// `node=all` includes synced peer rows; unknown node ids answer 400.
+pub(crate) async fn stats_clock(
+    State(state): State<AppState>,
+    Query(params): Query<NodeParams>,
+) -> Result<Json<ClockResponse>, StatusCode> {
+    let scope = resolve_scope(&state, params.node.as_deref()).await?;
+    if let Some(cached) = state.clock_cache.0.clock.get(&scope) {
+        return Ok(Json(cached));
+    }
+    let now = wall_ms();
+    let to = floor_to(now, QUARTER_MS) + QUARTER_MS;
+    let from = to - QUARTER_MS * CLOCK_SLOTS as i64;
+    let read_scope = scope.clone();
+    let slots = blocking(&state.store, move |store| {
+        store.slot_counts(from, to, QUARTER_MS, &read_scope)
+    })
+    .await?;
+    let first_data_ms = edges(&state).await?.first(&scope);
+    let response = ClockResponse {
+        node_scope: scope_label(&scope),
+        from_ms: from,
+        to_ms: to,
+        slot_minutes: QUARTER_MS / MINUTE_MS,
+        first_data_ms,
+        generated_ms: now,
+        slots,
+    };
+    state.clock_cache.0.clock.put(scope, response.clone());
+    Ok(Json(response))
+}
+
+/// `GET /api/stats/range`: totals and top lists over `[from, to)`, at most 24 h.
+/// `node=all` includes synced peer rows; `upstream` excludes local and rewrite
+/// answers. Cached 30 s per scope and minute.
+pub(crate) async fn stats_range(
+    State(state): State<AppState>,
+    Query(params): Query<RangeParams>,
+) -> Result<Json<RangeResponse>, StatusCode> {
+    let scope = resolve_scope(&state, params.node.as_deref()).await?;
+    let (from, to) = clamp_window(params.from, params.to, wall_ms());
+    let (key_from, key_to) = window_key(from, to);
+    let key = (scope.clone(), key_from, key_to);
+    if let Some(cached) = state.clock_cache.0.range.get(&key) {
+        return Ok(Json(cached));
+    }
+    let read_scope = scope.clone();
+    let summary = blocking(&state.store, move |store| {
+        store.window_summary(from, to, &read_scope, TOP_N)
+    })
+    .await?;
+    let resolver = ClientResolver::new(state.clients.view());
+    let top_clients = summary
+        .top_clients
+        .into_iter()
+        .map(|tally| TopClient {
+            name: tally
+                .client
+                .parse()
+                .ok()
+                .and_then(|ip| resolver.name_for(ip).map(str::to_owned)),
+            client: tally.client,
+            count: tally.count,
+            blocked: tally.blocked,
+        })
+        .collect();
+    let totals = summary.totals;
+    let response = RangeResponse {
+        node_scope: scope_label(&scope),
+        from_ms: from,
+        to_ms: to,
+        total: totals.total,
+        blocked: totals.blocked,
+        cached: totals.cached,
+        upstream: totals.upstream,
+        median_ms: totals.median_ms,
+        active_clients: totals.active_clients,
+        top_clients,
+        top_blocked: summary
+            .top_blocked
+            .into_iter()
+            .map(|(name, count)| TopName { name, count })
+            .collect(),
+    };
+    state.clock_cache.0.range.put(key, response.clone());
+    Ok(Json(response))
+}
+
+/// Short display label for a peer url: host and port without scheme.
+fn url_label(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.trim_end_matches('/').to_owned()
+}
+
+/// A node entry before the log figures are filled in.
+struct NodeMeta {
+    node_id: String,
+    origin: String,
+    name: String,
+    url: Option<String>,
+    version: Option<String>,
+    is_self: bool,
+    last_sync_ms: Option<u64>,
+}
+
+/// Below Admin: no peer url, version or sync time.
+fn redact_for(mut response: ClusterResponse, role: Role) -> ClusterResponse {
+    if !role.at_least(Role::Admin) {
+        for node in response.nodes.iter_mut().filter(|node| !node.is_self) {
+            node.url = None;
+            node.version = None;
+            node.last_sync_ms = None;
+        }
+    }
+    response
+}
+
+/// `GET /api/cluster/stats`: per-node figures over `[from, to)`, at most 24 h,
+/// with hourly buckets covering the whole window. `upstream` excludes local and
+/// rewrite answers. Cached 30 s per minute; peer details for admins only.
+pub(crate) async fn cluster_stats(
+    State(state): State<AppState>,
+    identity: Identity,
+    Query(params): Query<RangeParams>,
+) -> Result<Json<ClusterResponse>, StatusCode> {
+    let now = wall_ms();
+    let (from, to) = clamp_window(params.from, params.to, now);
+    let key = window_key(from, to);
+    if let Some(cached) = state.clock_cache.0.cluster.get(&key) {
+        return Ok(Json(redact_for(cached, identity.role)));
+    }
+    let status = state.ha.status();
+    let ha_enabled = status.enabled;
+    let own_id = status.node_id.clone();
+
+    let mut metas = vec![NodeMeta {
+        node_id: own_id.clone(),
+        origin: String::new(),
+        name: state.config.get().instance_name,
+        url: status.self_url.clone(),
+        version: Some(status.version.clone()),
+        is_self: true,
+        last_sync_ms: None,
+    }];
+    if ha_enabled {
+        for peer in &status.peers {
+            let Some(id) = peer.peer_node_id.clone() else {
+                continue;
+            };
+            if id == own_id || metas.iter().any(|m| m.node_id == id) {
+                continue;
+            }
+            metas.push(NodeMeta {
+                origin: id.clone(),
+                node_id: id,
+                name: url_label(&peer.url),
+                url: Some(peer.url.clone()),
+                version: peer.peer_version.clone(),
+                is_self: false,
+                last_sync_ms: peer.last_sync_ms,
+            });
+        }
+    }
+
+    let (grid_start, grid_slots) = hour_grid(from, to);
+    let (summaries, mut hourly) = blocking(&state.store, move |store| {
+        let summaries = store.origin_summaries(from, to)?;
+        let hourly = store.slot_counts_by_origin(grid_start, HOUR_MS, grid_slots, from, to)?;
+        Ok((summaries, hourly))
+    })
+    .await?;
+
+    // Origins seen in the window that are no longer in the peer list.
+    if ha_enabled {
+        for summary in &summaries {
+            if summary.origin.is_empty() || metas.iter().any(|m| m.origin == summary.origin) {
+                continue;
+            }
+            metas.push(NodeMeta {
+                node_id: summary.origin.clone(),
+                origin: summary.origin.clone(),
+                name: summary.origin.clone(),
+                url: None,
+                version: None,
+                is_self: false,
+                last_sync_ms: None,
+            });
+        }
+    }
+
+    let by_origin: HashMap<&str, &justdns_store::OriginSummary> =
+        summaries.iter().map(|s| (s.origin.as_str(), s)).collect();
+    // Newest row for nodes silent in the window, from the cached edges.
+    let any_silent = metas
+        .iter()
+        .any(|m| !by_origin.contains_key(m.origin.as_str()));
+    let silent_edges = if any_silent {
+        Some(edges(&state).await?)
+    } else {
+        None
+    };
+
+    let primary_id = state.config.primary_node_id().trim().to_owned();
+    let empty_hours: Vec<SlotCount> = (0..grid_slots)
+        .map(|i| SlotCount {
+            slot_ms: grid_start + i as i64 * HOUR_MS,
+            ..SlotCount::default()
+        })
+        .collect();
+
+    let mut nodes: Vec<ClusterNode> = metas
+        .into_iter()
+        .map(|meta| {
+            let summary = by_origin.get(meta.origin.as_str());
+            let totals = summary.map(|s| s.totals.clone()).unwrap_or_default();
+            let last_row_ms = summary.and_then(|s| s.last_row_ms).or_else(|| {
+                silent_edges
+                    .as_ref()
+                    .and_then(|edges| edges.last(&meta.origin))
+            });
+            let role = (ha_enabled && !primary_id.is_empty()).then(|| {
+                if meta.node_id == primary_id {
+                    "primary"
+                } else {
+                    "follower"
+                }
+            });
+            let hours = hourly
+                .remove(&meta.origin)
+                .unwrap_or_else(|| empty_hours.clone());
+            node_entry(meta, totals, role, last_row_ms, hours)
+        })
+        .collect();
+
+    let total: u64 = nodes.iter().map(|n| n.total).sum();
+    if total > 0 {
+        for node in &mut nodes {
+            node.share = node.total as f64 / total as f64;
+        }
+    }
+    let response = ClusterResponse {
+        ha_enabled,
+        from_ms: from,
+        to_ms: to,
+        generated_ms: now,
+        total,
+        nodes,
+    };
+    state.clock_cache.0.cluster.put(key, response.clone());
+    Ok(Json(redact_for(response, identity.role)))
+}
+
+fn node_entry(
+    meta: NodeMeta,
+    totals: WindowTotals,
+    role: Option<&'static str>,
+    last_row_ms: Option<i64>,
+    hours: Vec<SlotCount>,
+) -> ClusterNode {
+    ClusterNode {
+        node_id: meta.node_id,
+        name: meta.name,
+        url: meta.url,
+        version: meta.version,
+        role,
+        is_self: meta.is_self,
+        last_sync_ms: meta.last_sync_ms,
+        total: totals.total,
+        blocked: totals.blocked,
+        cached: totals.cached,
+        upstream: totals.upstream,
+        median_ms: totals.median_ms,
+        active_clients: totals.active_clients,
+        share: 0.0,
+        last_row_ms,
+        hourly: hours
+            .into_iter()
+            .map(|slot| NodeHour {
+                hour_ms: slot.slot_ms,
+                total: slot.total,
+                blocked: slot.blocked,
+                cached: slot.cached,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_and_window_parsing() {
+        assert_eq!(parse_scope(None, "me"), OriginScope::All);
+        assert_eq!(parse_scope(Some("all"), "me"), OriginScope::All);
+        assert_eq!(parse_scope(Some("local"), "me"), OriginScope::Local);
+        assert_eq!(parse_scope(Some("me"), "me"), OriginScope::Local);
+        assert_eq!(
+            parse_scope(Some(" peer "), "me"),
+            OriginScope::Node("peer".into())
+        );
+
+        let now = 10 * DAY_MS;
+        assert_eq!(clamp_window(None, None, now), (9 * DAY_MS, now));
+        assert_eq!(clamp_window(Some(0), Some(now), now), (9 * DAY_MS, now));
+        assert_eq!(clamp_window(Some(100), Some(200), now), (100, 200));
+        // Inverted window collapses to empty at `to`.
+        assert_eq!(clamp_window(Some(500), Some(200), now), (200, 200));
+        assert!(matches!(
+            parse_scope(Some(&"x".repeat(200)), "me"),
+            OriginScope::Node(_)
+        ));
+        assert_eq!(url_label("http://192.168.20.6:8080/"), "192.168.20.6:8080");
+    }
+
+    #[test]
+    fn clamp_window_survives_extreme_params() {
+        let now = 10 * DAY_MS;
+        for from in [None, Some(i64::MIN), Some(-1), Some(0), Some(i64::MAX)] {
+            for to in [None, Some(i64::MIN), Some(-1), Some(0), Some(i64::MAX)] {
+                for now in [0, now, i64::MAX] {
+                    let (f, t) = clamp_window(from, to, now);
+                    assert!(0 <= f && f <= t, "{from:?} {to:?} {now}");
+                    assert!(t - f <= DAY_MS);
+                    assert!(t <= now.saturating_add(DAY_MS));
+                    let (start, slots) = hour_grid(f, t);
+                    assert!(slots == 24 || slots == 25);
+                    assert!(start <= f);
+                    let _ = window_key(f, t);
+                }
+            }
+        }
+        assert_eq!(
+            clamp_window(Some(i64::MIN), Some(i64::MAX), now),
+            (now, now + DAY_MS)
+        );
+        assert_eq!(clamp_window(Some(i64::MAX), Some(i64::MIN), now), (0, 0));
+    }
+
+    #[test]
+    fn hour_grid_covers_the_whole_window() {
+        let base = 1_000 * HOUR_MS;
+        assert_eq!(hour_grid(base, base + DAY_MS), (base, 24));
+        assert_eq!(hour_grid(base + 5, base + 5 + DAY_MS), (base, 25));
+        assert_eq!(hour_grid(base + 5, base + 10), (base - 23 * HOUR_MS, 24));
+    }
+
+    #[test]
+    fn ttl_cache_evicts_oldest_not_all() {
+        let cache: TtlCache<u32, u32> = TtlCache::new(Duration::from_secs(60), 3);
+        for i in 0..10 {
+            cache.put(i, i);
+        }
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.get(&9), Some(9));
+        assert_eq!(cache.get(&8), Some(8));
+        assert_eq!(cache.get(&0), None);
+        cache.put(9, 90);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.get(&9), Some(90));
+    }
+}

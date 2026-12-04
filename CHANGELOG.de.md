@@ -4,6 +4,26 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc1] - 2026-12-04 (Beta)
+
+- Neu: komplett neues Dashboard **Horizont**. Neue Schriften (lokal mitgeliefert, keine Google Fonts mehr), helles
+  und dunkles Design mit Umschalter oben, Navigation als Leiste mit sechs Bereichen, Unterseiten als Reiter,
+  "Alle Bereiche" mit `Strg K`. Am Handy schwebende Tab-Leiste unten.
+- Übersicht: **Tagesuhr** der letzten 24 Stunden. Strahlen je Stunde oder Viertelstunde, innen geblockt, außen
+  durchgelassen. Überfahren zeigt einen Zeitraum in der Uhrmitte (Anfragen, geblockt, Cache, Median), Klicken hält ihn
+  fest, Ziehen wählt mehrere. Aktivste Geräte und meistgeblockte Domains folgen dem Zeitraum. Tastatur und Touch.
+- Übersicht: im Cluster zeigt die Uhr standardmäßig alle Nodes, umschaltbar auf einzelne Nodes.
+- Übersicht: "Gerade eben", "Zuletzt geblockt" mit Freigeben, Schutz, Cluster und Resolver auf einen Blick.
+- Hochverfügbarkeit: neue Ansicht **Last je Node**. Je Node beantwortet, geblockt, Cache, Upstream, Median, Geräte,
+  Anteil und Verlauf über 24 Stunden, Zeitraum 1, 6 oder 24 Stunden.
+- Protokoll: jede Zeile erklärt ihre Entscheidung, Weg der Anfrage als Stationen, Detail rechts oder als Sheet am
+  Handy, Filter in einem Panel, `?q=` in der Adresse füllt die Suche vor.
+- Listen, Geräte, Schutz, Einstellungen und Systemseiten im neuen Stil, alle Funktionen bleiben.
+- Einstellungen: Speichern-Leiste mit Verwerfen, Upstream-Test je Server.
+- Neue Schnittstellen: `/api/stats/clock`, `/api/stats/range`, `/api/cluster/stats` (nur lesend, aus dem
+  Protokoll).
+- Sicherheit: Content-Security-Policy erlaubt keine Google-Fonts-Hosts mehr.
+
 ## [0.55.0] - 2026-12-04
 
 Alles aus den Betas 0.54.0-rc1 bis 0.55.0-rc6 in einer stabilen Version.

@@ -1,20 +1,24 @@
+/* Horizont switch: 46x28 pill, white knob on a spring. */
 .toggle {
-  --w: 44px;
-  --h: 26px;
   position: relative;
-  inline-size: var(--w);
-  block-size: var(--h);
-  padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--surface-sunken);
-  transition: background 140ms ease, border-color 140ms ease;
   flex: none;
+  inline-size: 46px;
+  block-size: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--toggle-off);
+  cursor: pointer;
+  transition: background 0.25s ease;
 }
 
 .toggle[data-on="true"] {
   background: var(--signal);
-  border-color: var(--signal);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
 .toggle:disabled {
@@ -24,17 +28,16 @@
 
 .knob {
   position: absolute;
-  inset-block-start: 50%;
+  inset-block-start: 3px;
   inset-inline-start: 3px;
-  inline-size: 18px;
-  block-size: 18px;
+  inline-size: 22px;
+  block-size: 22px;
   border-radius: 50%;
   background: #fff;
-  translate: 0 -50%;
-  transition: inset-inline-start 160ms ease;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.32s var(--spring);
 }
 
 .toggle[data-on="true"] .knob {
-  inset-inline-start: calc(var(--w) - 18px - 3px);
+  transform: translateX(18px);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Toggle } from "../components/Toggle";
 import { ApiError, api, type Service } from "../lib/api";
@@ -11,31 +11,14 @@ import styles from "./BlockedServices.module.css";
 /** The catalogue categories in the order the filter shows them. */
 const CATEGORY_ORDER = ["social", "video", "messaging", "gaming", "music"] as const;
 
-/** Each service's signature colour, so its tile reads as a logo at a glance
- *  without pulling in a brand-icon dependency or trademarked artwork. `fg` is set
- *  only where a light tile needs dark lettering. */
-const BRAND: Record<string, { bg: string; fg?: string }> = {
-  facebook: { bg: "#1877F2" },
-  instagram: { bg: "#E4405F" },
-  tiktok: { bg: "#FE2C55" },
-  x: { bg: "#ffffff", fg: "#0f1419" },
-  snapchat: { bg: "#FFFC00", fg: "#0b0b0b" },
-  reddit: { bg: "#FF4500" },
-  pinterest: { bg: "#E60023" },
-  youtube: { bg: "#FF0000" },
-  netflix: { bg: "#E50914" },
-  twitch: { bg: "#9146FF" },
-  disneyplus: { bg: "#113CCF" },
-  whatsapp: { bg: "#25D366" },
-  telegram: { bg: "#26A5E4" },
-  discord: { bg: "#5865F2" },
-  steam: { bg: "#1B6AA5" },
-  epicgames: { bg: "#2a2a2a", fg: "#ffffff" },
-  spotify: { bg: "#1DB954" },
-};
+/** Fill `{name}` slots of a template with bold values. */
+function rich(template: string, vars: Record<string, ReactNode>): ReactNode[] {
+  return template
+    .split(/\{(\w+)\}/g)
+    .map((part, i) => (i % 2 === 1 ? <b key={i}>{vars[part] ?? part}</b> : part));
+}
 
-/** The glyph for a service's tile: its first letter. Paired with the brand
- *  colour it reads as a logo without an icon dependency. */
+/** The glyph for a service without a bundled logo: its first letter. */
 function initial(name: string): string {
   for (const ch of name) {
     if (/\p{L}|\p{N}/u.test(ch)) return ch.toUpperCase();
@@ -43,9 +26,8 @@ function initial(name: string): string {
   return "·";
 }
 
-/** One service card: a monochrome initial tile, the name, its category and the
- *  global on/off switch. The active card carries the same green accent spine as
- *  an active block-list card, so "on" reads at a glance across the grid. */
+/** One service tile: monochrome logo, name, category and the global switch. A
+ *  blocked service gets a red mark on its logo and a red state line. */
 function ServiceCard({
   service,
   pending,
@@ -59,40 +41,38 @@ function ServiceCard({
 }) {
   const { t } = useI18n();
   const logo = SERVICE_LOGOS[service.id];
-  const brand = BRAND[service.id] ?? { bg: "var(--signal)" };
   return (
-    <article className={styles.card} data-active={service.globalOn || undefined}>
-      <div className={styles.cardTop}>
+    <article
+      className={styles.card}
+      data-active={service.globalOn || undefined}
+      data-pending={pending || undefined}
+    >
+      <span className={styles.glyph} aria-hidden="true">
         {logo ? (
-          <span className={styles.glyph} data-logo="" aria-hidden="true">
-            <svg className={styles.logo} viewBox="0 0 24 24" aria-hidden="true">
-              <path d={logo.path} fill="currentColor" />
-            </svg>
-          </span>
+          <svg className={styles.logo} viewBox="0 0 24 24" aria-hidden="true">
+            <path d={logo.path} fill="currentColor" />
+          </svg>
         ) : (
-          <span
-            className={styles.glyph}
-            style={{ background: brand.bg, color: brand.fg ?? "#ffffff" }}
-            aria-hidden="true"
-          >
-            {initial(service.name)}
-          </span>
+          initial(service.name)
         )}
+        <span className={styles.glyphBlock} />
+      </span>
+      <div className={styles.cardText}>
         <h3 className={styles.cardTitle} title={service.name}>
           {service.name}
         </h3>
-      </div>
-      <div className={styles.cardBottom}>
-        <span className={styles.categoryTag}>
-          {t(`serviceCategory.${service.category}` as MessageKey)}
+        <span className={styles.cardState}>
+          {service.globalOn
+            ? t("blockedServices.stateBlocked")
+            : t(`serviceCategory.${service.category}` as MessageKey)}
         </span>
-        <Toggle
-          label={t("blockedServices.toggleAria", { name: service.name })}
-          checked={service.globalOn}
-          disabled={pending || !canEdit}
-          onChange={onToggle}
-        />
       </div>
+      <Toggle
+        label={t("blockedServices.toggleAria", { name: service.name })}
+        checked={service.globalOn}
+        disabled={pending || !canEdit}
+        onChange={onToggle}
+      />
     </article>
   );
 }
@@ -127,7 +107,11 @@ export function BlockedServices() {
     try {
       setServices(await api.setService(service.id, !service.globalOn));
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 403 ? t("common.readOnly") : t("common.saveFailed"));
+      setError(
+        err instanceof ApiError && err.status === 403
+          ? t("common.readOnly")
+          : t("common.saveFailed"),
+      );
     } finally {
       setPending((prev) => {
         const next = new Set(prev);
@@ -145,7 +129,11 @@ export function BlockedServices() {
       return acc;
     }, {});
     return [
-      { key: "all", label: t("blockedServices.filterAll"), count: services.length },
+      {
+        key: "all",
+        label: t("blockedServices.filterAll"),
+        count: services.length,
+      },
       ...CATEGORY_ORDER.filter((category) => counts[category]).map((category) => ({
         key: category,
         label: t(`serviceCategory.${category}` as MessageKey),
@@ -157,8 +145,14 @@ export function BlockedServices() {
   if (!services) {
     return (
       <div className={styles.page}>
-        <h1 className={styles.title}>{t("blockedServices.title")}</h1>
-        <p className={styles.lead}>{error ?? t("common.loading")}</p>
+        <header className={styles.head}>
+          <div className={styles.headText}>
+            <h1 className={styles.title}>{t("blockedServices.title")}</h1>
+            <p className={styles.say} role={error ? "alert" : undefined}>
+              {error ?? t("common.loading")}
+            </p>
+          </div>
+        </header>
       </div>
     );
   }
@@ -170,18 +164,24 @@ export function BlockedServices() {
       (needle === "" || service.name.toLowerCase().includes(needle)),
   );
   const onCount = services.filter((service) => service.globalOn).length;
+  const canEdit = isAdmin && isPrimary;
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
+      <header className={styles.head}>
+        <div className={styles.headText}>
           <h1 className={styles.title}>{t("blockedServices.title")}</h1>
-          <p className={styles.lead}>{t("blockedServices.lead")}</p>
+          <p className={styles.say}>
+            {onCount === 0
+              ? t("blockedServices.sayNone", { total: services.length })
+              : rich(t("blockedServices.summary"), {
+                  n: onCount,
+                  total: services.length,
+                })}
+          </p>
+          <p className={styles.lead}>{t("blockedServices.hint")}</p>
         </div>
-        <p className={styles.summary}>
-          {t("blockedServices.summary", { n: onCount, total: services.length })}
-        </p>
-      </div>
+      </header>
 
       {error ? (
         <p className={styles.banner} role="alert">
@@ -206,18 +206,59 @@ export function BlockedServices() {
             </button>
           ))}
         </div>
-        <input
-          type="search"
-          className={styles.search}
-          placeholder={t("blockedServices.search")}
-          aria-label={t("blockedServices.searchAria")}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
+        <label className={styles.searchField}>
+          <svg
+            className={styles.searchIcon}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="M16.5 16.5L21 21" />
+          </svg>
+          <input
+            type="search"
+            className={styles.search}
+            placeholder={t("blockedServices.search")}
+            aria-label={t("blockedServices.searchAria")}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </label>
       </div>
 
       {visible.length === 0 ? (
-        <p className={styles.empty}>{t("blockedServices.empty")}</p>
+        <div className={styles.empty}>
+          <svg
+            className={styles.emptyArt}
+            viewBox="0 0 64 64"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <rect x="8" y="8" width="20" height="20" rx="6" />
+            <rect x="36" y="8" width="20" height="20" rx="6" strokeDasharray="3 4" />
+            <rect x="8" y="36" width="20" height="20" rx="6" strokeDasharray="3 4" />
+            <circle cx="45" cy="45" r="8" />
+            <path d="M51 51l6 6" />
+          </svg>
+          <p className={styles.emptyTitle}>{t("blockedServices.empty")}</p>
+          <button
+            type="button"
+            className={styles.ghost}
+            onClick={() => {
+              setSearch("");
+              setFilter("all");
+            }}
+          >
+            {t("blockedServices.reset")}
+          </button>
+        </div>
       ) : (
         <div className={styles.cards}>
           {visible.map((service) => (
@@ -225,7 +266,7 @@ export function BlockedServices() {
               key={service.id}
               service={service}
               pending={pending.has(service.id)}
-              canEdit={isAdmin && isPrimary}
+              canEdit={canEdit}
               onToggle={() => toggle(service)}
             />
           ))}

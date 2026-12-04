@@ -34,6 +34,66 @@ export interface ClientCount {
 
 /** Last-24h figures for the overview's statistics. The live query rate is
  *  derived on the client from successive `stats` polls, not part of this. */
+/** One slot of the day clock. */
+export interface ClockSlot {
+  slotMs: number;
+  total: number;
+  blocked: number;
+  cached: number;
+}
+
+export interface ClockStats {
+  nodeScope: string;
+  fromMs: number;
+  toMs: number;
+  slotMinutes: number;
+  firstDataMs: number | null;
+  generatedMs: number;
+  slots: ClockSlot[];
+}
+
+export interface RangeStats {
+  nodeScope: string;
+  fromMs: number;
+  toMs: number;
+  total: number;
+  blocked: number;
+  cached: number;
+  upstream: number;
+  medianMs: number | null;
+  activeClients: number;
+  topClients: { client: string; name?: string; count: number; blocked: number }[];
+  topBlocked: { name: string; count: number }[];
+}
+
+export interface ClusterNodeStats {
+  nodeId: string;
+  name: string;
+  url?: string;
+  version?: string;
+  role?: "primary" | "follower";
+  isSelf: boolean;
+  lastSyncMs?: number;
+  total: number;
+  blocked: number;
+  cached: number;
+  upstream: number;
+  medianMs: number | null;
+  activeClients: number;
+  share: number;
+  lastRowMs: number | null;
+  hourly: { hourMs: number; total: number; blocked: number; cached: number }[];
+}
+
+export interface ClusterStats {
+  haEnabled: boolean;
+  fromMs: number;
+  toMs: number;
+  generatedMs: number;
+  total: number;
+  nodes: ClusterNodeStats[];
+}
+
 export interface DayStats {
   total: number;
   blocked: number;
@@ -1786,6 +1846,23 @@ export const api = {
     }),
   stats: (signal?: AbortSignal) => getJson<Stats>("/api/stats", signal),
   statsDay: (signal?: AbortSignal) => getJson<DayStats>("/api/stats/day", signal),
+  /** 96 quarter-hour slots of the last 24 h. `node`: all, local or a node id. */
+  statsClock: (node = "all", signal?: AbortSignal) =>
+    getJson<ClockStats>(`/api/stats/clock?node=${encodeURIComponent(node)}`, signal),
+  /** Totals and top lists over `[from, to)`, at most 24 h. */
+  statsRange: (from: number, to: number, node = "all", signal?: AbortSignal) =>
+    getJson<RangeStats>(
+      `/api/stats/range?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
+      signal,
+    ),
+  /** Per-node figures of the cluster over `[from, to)`, default last 24 h. */
+  clusterStats: (from?: number, to?: number, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (from != null) params.set("from", String(from));
+    if (to != null) params.set("to", String(to));
+    const qs = params.toString();
+    return getJson<ClusterStats>(`/api/cluster/stats${qs ? `?${qs}` : ""}`, signal);
+  },
   activity: (signal?: AbortSignal) => getJson<ActivityBucket[]>("/api/activity", signal),
   /** The domains a single client looked up most over the last 24 hours, most
    *  lookups first. A never-seen client yields an empty list. */

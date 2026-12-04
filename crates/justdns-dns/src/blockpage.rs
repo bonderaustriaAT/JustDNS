@@ -829,7 +829,11 @@ letter-spacing:.14em}}\
 <body><main><span class=\"dot\"></span><h1>{title}</h1><p>{message}</p>{host_block}\
 {request_block}\
 <p class=\"brand\">{brand} <b>JustDNS</b></p></main>{script}</body></html>",
-        lang_attr = if std::ptr::eq(labels, &EN) { "en" } else { "de" },
+        lang_attr = if std::ptr::eq(labels, &EN) {
+            "en"
+        } else {
+            "de"
+        },
         title = title,
         message = message,
         host_block = host_block,
@@ -1072,7 +1076,10 @@ mod tests {
         let page = render_page("ads.example.com", "Gesperrt", "Blockiert.", labels);
         assert!(page.contains("Ask to unblock this page"));
         assert!(page.contains("<html lang=\"en\">"));
-        assert!(page.contains("<h1>Gesperrt</h1>"), "the operator text is shared");
+        assert!(
+            page.contains("<h1>Gesperrt</h1>"),
+            "the operator text is shared"
+        );
 
         // A language the page does not carry, with no English fallback in the
         // list, keeps the German default.

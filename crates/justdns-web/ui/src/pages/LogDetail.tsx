@@ -1,292 +1,419 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { api, type ClassifyResult, type QueryTrace } from "../lib/api";
+import { api, type ClassifyResult, type QueryTrace, type TraceStep } from "../lib/api";
 import { blockListLabel } from "../lib/dns";
+import { countryName, describeGeo } from "../lib/geo";
 import { useI18n } from "../lib/i18n";
+import type { MessageKey } from "../lib/messages";
 import { OUTCOME_KEY, STAGE_KEY, STAGE_LINK } from "../lib/trace";
 import type { LogRow } from "../lib/useLogs";
-import { ClientName } from "./ClientName";
 import { useAuth } from "../state/auth";
+import { ClientName } from "./ClientName";
+import { DecisionMark, Icon } from "./Logs";
 import styles from "./Logs.module.css";
 
-/** The glyph that leads a trace step, by outcome: a block hit, a warning, a
- *  passed gate, or a neutral note. */
-const OUTCOME_MARK: Record<QueryTrace["steps"][number]["outcome"], string> = {
-  hit: "✕",
-  warn: "!",
-  pass: "✓",
-  info: "·",
+type Station = {
+  key: string;
+  label: string;
+  value: ReactNode;
+  state: "pass" | "stop" | "warn" | "info" | "end";
+  link?: { to: string; label: string };
 };
 
-/** The decision trace for one entry: the ordered stages the resolver ran, read
- *  from the durable log on demand. The decisive stage (a block hit or a warn)
- *  and the neutral notes (source, answer) show at once; the gates that merely
- *  passed fold behind a toggle, so a plain answer stays quiet. */
-function TraceView({ row }: { row: LogRow }) {
-  const { t } = useI18n();
+/** The trace for one entry, read from the durable log on demand.
+ *  undefined while loading, null when none is stored. */
+function useTrace(row: LogRow) {
   const [trace, setTrace] = useState<QueryTrace | null | undefined>(undefined);
-  const [showPassed, setShowPassed] = useState(false);
-
   useEffect(() => {
     const controller = new AbortController();
     api
       .queryTrace(
-        {
-          at_ms: row.at_ms,
-          client: row.client,
-          name: row.rawName,
-          record_type: row.recordTypeNum,
-        },
+        { at_ms: row.at_ms, client: row.client, name: row.rawName, record_type: row.recordTypeNum },
         controller.signal,
       )
       .then((result) => setTrace(result))
       .catch(() => setTrace(null));
     return () => controller.abort();
   }, [row.at_ms, row.client, row.rawName, row.recordTypeNum]);
-
-  if (trace === undefined) {
-    return <p className={styles.reasonLoading}>{t("trace.loading")}</p>;
-  }
-  if (trace === null || trace.steps.length === 0) {
-    // Traces stay on the node that answered; a row merged in from a peer has none here.
-    return (
-      <p className={styles.reasonLoading}>
-        {row.origin
-          ? t("trace.remote", { node: row.origin.slice(0, 8) })
-          : t("trace.none")}
-      </p>
-    );
-  }
-
-  const passed = trace.steps.filter((step) => step.outcome === "pass");
-  const visible = showPassed
-    ? trace.steps
-    : trace.steps.filter((step) => step.outcome !== "pass");
-
-  return (
-    <div className={styles.trace}>
-      <h3 className={styles.traceTitle}>{t("trace.title")}</h3>
-      {trace.paused ? (
-        <p className={styles.tracePause} role="status">
-          {t("trace.paused")}
-        </p>
-      ) : null}
-      <ol className={styles.traceSteps}>
-        {visible.map((step, index) => {
-          const decisive = step.outcome === "hit" || step.outcome === "warn";
-          const link = decisive ? STAGE_LINK[step.stage] : undefined;
-          return (
-            <li key={index} className={styles.traceStep} data-outcome={step.outcome}>
-              <span className={styles.traceMark} aria-hidden="true">
-                {OUTCOME_MARK[step.outcome]}
-              </span>
-              <span className={styles.traceStage}>{t(STAGE_KEY[step.stage])}</span>
-              {step.detail ? <span className={styles.traceDetail}>{step.detail}</span> : null}
-              {link ? (
-                <Link className={styles.traceLink} to={link.to}>
-                  {t(link.label)}
-                </Link>
-              ) : (
-                <span className={styles.traceOutcome}>{t(OUTCOME_KEY[step.outcome])}</span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-      {passed.length > 0 ? (
-        <button
-          type="button"
-          className={styles.traceToggle}
-          onClick={() => setShowPassed((value) => !value)}
-        >
-          {showPassed ? t("trace.hidePassed") : t("trace.showPassed")}
-        </button>
-      ) : null}
-      {row.origin ? (
-        <p className={styles.traceNode}>
-          {t("trace.node")}: {row.origin.slice(0, 8)}
-        </p>
-      ) : null}
-    </div>
-  );
+  return trace;
 }
 
-type ActionState = "idle" | "pending" | "done" | "error";
-
-/** Put the exact queried domain on the allow list (for a blocked entry) or the
- *  user's own block list (for one that got through). The whole point is the
- *  one-click fix straight from the log, on the exact name that was asked. */
-function ListAction({ name, blocked }: { name: string; blocked: boolean }) {
-  const { t } = useI18n();
-  const [state, setState] = useState<ActionState>("idle");
-
-  async function act() {
-    setState("pending");
-    try {
-      if (blocked) await api.addAllow(name);
-      else await api.addBlock(name);
-      setState("done");
-    } catch {
-      setState("error");
-    }
-  }
-
-  const doneText = blocked ? t("logDetail.allowDone") : t("logDetail.blockDone");
-
-  return (
-    <div className={styles.actions}>
-      <p className={styles.actionNote}>
-        {blocked ? t("logDetail.blockedActionNote") : t("logDetail.allowActionNote")}
-      </p>
-      {state === "done" ? (
-        <span className={styles.actionDone} role="status">
-          {doneText}
-        </span>
-      ) : (
-        <div className={styles.actionRow}>
-          <button
-            type="button"
-            className={styles.actionButton}
-            data-variant={blocked ? "allow" : "block"}
-            disabled={state === "pending"}
-            onClick={act}
-          >
-            {state === "pending"
-              ? t("logDetail.saving")
-              : blocked
-                ? t("logDetail.setAllow")
-                : t("logDetail.addBlock")}
-          </button>
-          {state === "error" ? (
-            <span className={styles.actionError} role="alert">
-              {t("logDetail.saveError")}
-            </span>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** One labelled field in the detail grid. */
-function Field({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className={styles.field}>
-      <dt className={styles.fieldLabel}>{label}</dt>
-      <dd className={styles.fieldValue}>
-        {value}
-        {hint ? <span className={styles.fieldHint}>{hint}</span> : null}
-      </dd>
-    </div>
-  );
-}
-
-/** Ask the server which list blocked `name` and why. Kept separate so the
- *  request only fires when a blocked row is actually opened. */
-function BlockReason({ name }: { name: string }) {
-  const { t, lang } = useI18n();
+/** Which list blocked the name and by which rule. Only fetched for blocks. */
+function useClassify(name: string, enabled: boolean) {
   const [result, setResult] = useState<ClassifyResult | null | undefined>(undefined);
-
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     api
       .classify(name, controller.signal)
       .then((r) => setResult(r))
       .catch(() => setResult(null));
     return () => controller.abort();
-  }, [name]);
+  }, [name, enabled]);
+  return result;
+}
 
-  if (result === undefined) {
-    return <p className={styles.reasonLoading}>{t("logDetail.reasonLoading")}</p>;
+function phishingKind(row: LogRow, t: (key: MessageKey) => string): string {
+  if (!row.phishing) return "";
+  const kind =
+    row.phishing.kind === "lookalike"
+      ? t("phishing.kindLookalike")
+      : row.phishing.kind === "punycode"
+        ? t("phishing.kindPunycode")
+        : t("phishing.kindNrd");
+  return row.phishing.brand ? `${kind} · ${row.phishing.brand}` : kind;
+}
+
+/** The one sentence that explains the decision. */
+function useWhy(row: LogRow, listName: string | null | undefined): string {
+  const { t } = useI18n();
+  if (row.isBlocked) {
+    if (row.phishing || row.reason === "phishing")
+      return t("logs.hz.whyPhishing", { kind: phishingKind(row, t) || t("phishing.title") });
+    if (row.reason === "threat_ip") return t("logs.hz.whyThreatIp");
+    if (listName === undefined) return t("logs.hz.whyBlockedLoading");
+    if (listName === null) return t("logs.hz.whyBlockedNoList");
+    return t("logs.hz.whyList", { list: listName });
   }
-  if (result === null) {
-    // Logged as blocked, but on no current list (e.g. the list changed since).
-    return <p className={styles.reasonLoading}>{t("logDetail.notOnList")}</p>;
-  }
+  if (row.phishing) return t("logs.hz.whyWarned", { kind: phishingKind(row, t) });
+  if (row.source === "cache") return t("logs.hz.whyCache");
+  if (row.source === "rewrite")
+    return row.addresses.length > 0
+      ? t("logs.hz.whyRewrite", { to: row.addresses.join(", ") })
+      : t("logs.hz.whyRewritePlain");
+  if (row.source === "local") return t("logs.hz.whyLocal");
+  if (row.responseCode === 2) return t("logs.hz.whyServfail");
+  const via = row.forwardedVia ?? row.resolver;
+  if (row.responseCode === 3)
+    return via ? t("logs.hz.whyNxVia", { via }) : t("logs.hz.whyNx");
+  if (row.forwardedVia)
+    return t("logs.hz.whyForward", { name: row.forwardedVia, ms: row.durationMs });
+  return row.resolver
+    ? t("logs.hz.whyUpstream", { via: row.resolver, ms: row.durationMs })
+    : t("logs.hz.whyUpstreamPlain", { ms: row.durationMs });
+}
+
+/** The decisive link labels carry a trailing arrow in the catalogue; the
+ *  chevron icon replaces it here. */
+function linkLabel(text: string): string {
+  return text.replace(/\s*→\s*$/, "");
+}
+
+function stepState(step: TraceStep, row: LogRow, last: boolean): Station["state"] {
+  if (step.outcome === "hit") return "stop";
+  if (step.outcome === "warn") return "warn";
+  if (last) return row.isBlocked ? "stop" : "end";
+  return step.outcome === "pass" ? "pass" : "info";
+}
+
+/** Copy to clipboard, with a short "copied" confirmation. */
+function CopyButton({ text }: { text: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(id);
+  }, [copied]);
   return (
-    <dl className={styles.reasonGrid}>
-      <Field label={t("logDetail.list")} value={result.name ?? blockListLabel(result.list, lang)} />
-      <Field label={t("logDetail.rule")} value={result.rule} hint={t("logDetail.ruleHint")} />
-    </dl>
+    <button
+      type="button"
+      className={styles.btnGhost}
+      data-size="sm"
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => setCopied(true))
+          .catch(() => {
+            /* clipboard blocked: nothing to confirm */
+          });
+      }}
+    >
+      <Icon name={copied ? "check" : "copy"} />
+      <span aria-live="polite">{copied ? t("logs.hz.copied") : t("logs.hz.copy")}</span>
+    </button>
   );
 }
 
-/** The expanded detail for one log entry: the full record, with the block
- *  status — the thing worth seeing at a glance — called out at the top. */
-export function LogDetail({ row }: { row: LogRow }) {
-  const { t } = useI18n();
+type ActionState = "idle" | "pending" | "done" | "error";
+
+/** The detail for one log entry: decision, one-sentence reason, the route as
+ *  stations, the fixes, then the full record. */
+export function LogDetail({
+  row,
+  nodeLabel,
+  showNode,
+  onClose,
+}: {
+  row: LogRow;
+  nodeLabel: string;
+  showNode: boolean;
+  onClose: () => void;
+}) {
+  const { t, lang } = useI18n();
   const { canEdit } = useAuth();
+  const trace = useTrace(row);
+  const classify = useClassify(row.name, row.isBlocked);
+  const listName =
+    classify === undefined ? undefined : classify === null ? null : (classify.name ?? blockListLabel(classify.list, lang));
+  const why = useWhy(row, row.isBlocked ? listName : null);
+  const [action, setAction] = useState<ActionState>("idle");
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  // Drawer and sheet layouts take focus; the side column leaves it on the row.
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 1179px)").matches) closeRef.current?.focus();
+  }, []);
+
+  async function act() {
+    setAction("pending");
+    try {
+      if (row.isBlocked) await api.addAllow(row.name);
+      else await api.addBlock(row.name);
+      setAction("done");
+    } catch {
+      setAction("error");
+    }
+  }
+
+  const deviceText = row.deviceName ?? row.ptrName;
+  const stations: Station[] = [
+    {
+      key: "in",
+      label: t("logs.hz.stIn"),
+      value: nodeLabel ? `${t("logs.nodeBadge")} ${nodeLabel}` : t("logs.thisNode"),
+      state: "pass",
+    },
+    {
+      key: "dev",
+      label: t("logs.hz.stDevice"),
+      value: deviceText ? `${deviceText} (${row.client})` : row.client,
+      state: "pass",
+    },
+  ];
+  if (trace && trace.steps.length > 0) {
+    trace.steps.forEach((step, index) => {
+      const last = index === trace.steps.length - 1;
+      const decisive = step.outcome === "hit" || step.outcome === "warn";
+      const link = decisive ? STAGE_LINK[step.stage] : undefined;
+      stations.push({
+        key: `s${index}`,
+        label: t(STAGE_KEY[step.stage]),
+        value: step.detail ?? t(OUTCOME_KEY[step.outcome]),
+        state: stepState(step, row, last),
+        link: link ? { to: link.to, label: linkLabel(t(link.label)) } : undefined,
+      });
+    });
+  }
+  const hasAnswer = trace?.steps.some((step) => step.stage === "answer");
+  if (trace !== undefined && !hasAnswer) {
+    stations.push({
+      key: "answer",
+      label: t("trace.stage.answer"),
+      value: row.addresses.length > 0 ? `${row.rcode}, ${row.addresses.join(", ")}` : row.rcode,
+      state: row.isBlocked ? "stop" : "end",
+    });
+  }
+
   return (
-    <div className={styles.detail}>
-      <div
-        className={styles.verdict}
-        data-blocked={row.isBlocked || undefined}
-        role="status"
+    <div className={styles.detailBody}>
+      <button
+        ref={closeRef}
+        type="button"
+        className={styles.detailClose}
+        aria-label={t("logs.hz.close")}
+        onClick={onClose}
       >
-        <span className={styles.verdictMark} aria-hidden="true">
-          {row.isBlocked ? "✕" : "✓"}
-        </span>
-        <span className={styles.verdictText}>
-          {row.isBlocked ? t("logDetail.blocked") : t("logDetail.notBlocked")}
-        </span>
-      </div>
+        <Icon name="x" />
+      </button>
+      <DecisionMark row={row} large />
+      <h2 className={styles.detailDomain}>{row.name}</h2>
+      <p className={styles.why}>{why}</p>
 
-      {row.isBlocked ? <BlockReason name={row.name} /> : null}
+      {trace?.paused ? (
+        <p className={styles.note} data-tone="warn" role="status">
+          {t("logs.hz.tracePaused")}
+        </p>
+      ) : null}
 
-      <dl className={styles.detailGrid}>
-        <Field label={t("logDetail.domain")} value={row.name} />
-        <div className={styles.field}>
-          <dt className={styles.fieldLabel}>{t("logDetail.client")}</dt>
-          <dd className={styles.fieldValue}>
-            <span className={styles.client}>
-              <span className={styles.clientIp}>{row.client}</span>
-              <ClientName row={row} />
+      <ol className={styles.stations} aria-label={t("logs.hz.routeLabel")}>
+        {stations.map((station, index) => (
+          <li
+            key={station.key}
+            className={styles.station}
+            data-state={station.state}
+            style={{ "--i": index } as CSSProperties}
+          >
+            <span className={styles.stationKey}>{station.label}</span>
+            <span className={styles.stationValue}>
+              {station.value}
+              {station.link ? (
+                <Link className={styles.stationLink} to={station.link.to}>
+                  {station.link.label}
+                  <Icon name="chev" />
+                </Link>
+              ) : null}
             </span>
-          </dd>
-        </div>
-        <Field label={t("logDetail.type")} value={row.type} hint={row.typeDesc} />
-        <Field label={t("logDetail.response")} value={row.rcode} hint={row.rcodeDesc} />
-        <Field
-          label={t("logDetail.source")}
-          value={
-            row.forwardedVia
-              ? `${row.sourceText} · ${t("logs.forwardedVia", { name: row.forwardedVia })}`
-              : row.sourceText
-          }
-        />
-        {row.phishing
-          ? (() => {
-              const kindLabel =
-                row.phishing.kind === "lookalike"
-                  ? t("phishing.kindLookalike")
-                  : row.phishing.kind === "punycode"
-                    ? t("phishing.kindPunycode")
-                    : t("phishing.kindNrd");
-              const verdict = row.phishing.blocked
-                ? t("phishing.badgeBlock")
-                : t("phishing.badgeWarn");
-              const kind = row.phishing.brand ? `${kindLabel} · ${row.phishing.brand}` : kindLabel;
-              return (
-                <Field
-                  label={t("phishing.colVerdict")}
-                  value={`${kind} — ${verdict}`}
-                  hint={t("phishing.title")}
-                />
-              );
-            })()
-          : null}
-        <Field label={t("logDetail.answers")} value={String(row.answers)} />
-        {row.addresses.length > 0 ? (
-          <Field label={t("logDetail.resolvedTo")} value={row.addresses.join(", ")} />
+          </li>
+        ))}
+        {trace === undefined ? (
+          <li className={styles.station} data-state="loading" aria-label={t("trace.loading")}>
+            <span className={styles.skelLine} />
+            <span className={styles.skelLine} />
+          </li>
         ) : null}
-        <Field label={t("logDetail.duration")} value={`${row.durationMs} ms`} />
-        <Field label={t("logDetail.time")} value={row.fullTime} />
+      </ol>
+      {trace !== undefined && (trace === null || trace.steps.length === 0) ? (
+        <p className={styles.traceNote}>
+          {row.origin ? t("trace.remote", { node: nodeLabel || row.origin.slice(0, 8) }) : t("trace.none")}
+        </p>
+      ) : null}
+
+      {action === "done" ? (
+        <p className={styles.note} role="status">
+          <Icon name={row.isBlocked ? "check" : "block"} />
+          {row.isBlocked ? t("logs.hz.allowDone") : t("logs.hz.denyDone")}
+        </p>
+      ) : null}
+
+      <div className={styles.detailActions}>
+        {canEdit && action !== "done" ? (
+          row.isBlocked ? (
+            <button
+              type="button"
+              className={styles.btnPrimary}
+              data-size="sm"
+              data-busy={action === "pending" || undefined}
+              disabled={action === "pending"}
+              title={t("logs.hz.allowHint")}
+              onClick={act}
+            >
+              {action !== "pending" && <Icon name="check" />}
+              {action === "pending" ? t("logs.hz.saving") : t("logs.hz.allow")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.btnDanger}
+              data-size="sm"
+              data-busy={action === "pending" || undefined}
+              disabled={action === "pending"}
+              title={t("logs.hz.denyHint")}
+              onClick={act}
+            >
+              {action !== "pending" && <Icon name="block" />}
+              {action === "pending" ? t("logs.hz.saving") : t("logs.hz.deny")}
+            </button>
+          )
+        ) : null}
+        <CopyButton text={row.name} />
+      </div>
+      {action === "error" ? (
+        <p className={styles.fieldError} role="alert">
+          {t("logDetail.saveError")}
+        </p>
+      ) : null}
+
+      <dl className={styles.meta}>
+        <dt>{t("logDetail.time")}</dt>
+        <dd className={styles.num}>{row.fullTime}</dd>
+
+        <dt>{t("logs.hz.colDevice")}</dt>
+        <dd>
+          <span className={styles.metaClient}>
+            <ClientName row={row} />
+            <span className={styles.mono}>{row.client}</span>
+          </span>
+        </dd>
+
+        <dt>{t("logs.hz.recordType")}</dt>
+        <dd>
+          {row.type}
+          {row.typeDesc ? <span className={styles.metaHint}>{row.typeDesc}</span> : null}
+        </dd>
+
+        <dt>{t("logDetail.response")}</dt>
+        <dd>
+          {row.rcode}
+          {row.rcodeDesc ? <span className={styles.metaHint}>{row.rcodeDesc}</span> : null}
+        </dd>
+
+        <dt>{t("logDetail.source")}</dt>
+        <dd>
+          {row.sourceText}
+          {row.forwardedVia ? `, ${t("logs.forwardedVia", { name: row.forwardedVia })}` : ""}
+          {row.resolver ? `, ${row.resolver}` : ""}
+        </dd>
+
+        {row.isBlocked && classify ? (
+          <>
+            <dt>{t("logDetail.list")}</dt>
+            <dd>{listName}</dd>
+            <dt>{t("logDetail.rule")}</dt>
+            <dd>
+              <span className={styles.mono}>{classify.rule}</span>
+              <span className={styles.metaHint}>{t("logDetail.ruleHint")}</span>
+            </dd>
+          </>
+        ) : null}
+
+        {row.phishing ? (
+          <>
+            <dt>{t("phishing.colVerdict")}</dt>
+            <dd>
+              {phishingKind(row, t)},{" "}
+              {row.phishing.blocked ? t("phishing.badgeBlock") : t("phishing.badgeWarn")}
+            </dd>
+          </>
+        ) : null}
+
+        <dt>{t("logDetail.answers")}</dt>
+        <dd className={styles.num}>{row.answers}</dd>
+
+        {row.addresses.length > 0 ? (
+          <>
+            <dt>{t("logDetail.resolvedTo")}</dt>
+            <dd className={styles.mono}>{row.addresses.join(", ")}</dd>
+          </>
+        ) : null}
+
+        {row.networks && row.networks.length > 0 ? (
+          <>
+            <dt>{t("logs.hz.networks")}</dt>
+            <dd>
+              {row.watched ? (
+                <span className={styles.tag} data-tone="warn" title={t("logs.watchedHint")}>
+                  {t("logs.watchedBadge")}
+                </span>
+              ) : null}
+              {row.networks.map((net, i) => (
+                <span
+                  key={i}
+                  className={styles.metaNet}
+                  title={
+                    net.asn != null
+                      ? `${countryName(net.country, lang)} · AS${net.asn}${net.org ? ` ${net.org}` : ""}`
+                      : countryName(net.country, lang)
+                  }
+                >
+                  {describeGeo(net, lang)}
+                </span>
+              ))}
+            </dd>
+          </>
+        ) : null}
+
+        <dt>{t("logDetail.duration")}</dt>
+        <dd className={styles.num}>{row.durationMs} ms</dd>
+
+        {showNode || row.origin ? (
+          <>
+            <dt>{t("trace.node")}</dt>
+            <dd>{nodeLabel || row.origin?.slice(0, 8)}</dd>
+          </>
+        ) : null}
       </dl>
-
-      <TraceView row={row} />
-
-      {canEdit ? <ListAction name={row.name} blocked={row.isBlocked} /> : null}
     </div>
   );
 }

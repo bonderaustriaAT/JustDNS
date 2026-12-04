@@ -1085,6 +1085,374 @@ impl DuckReader {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
+
+    /// Gapless slot grid over `[start_ms, end_ms)`, oldest first. Slot `i` starts
+    /// at `start_ms + i * slot_ms`; empty slots read as zero.
+    pub fn slot_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        slot_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<SlotCount>, StoreError> {
+        let slots = slot_total(start_ms, end_ms, slot_ms);
+        let mut by_key =
+            self.slot_tallies(start_ms, slot_ms, slots, start_ms, end_ms, scope, false)?;
+        Ok(by_key
+            .remove("")
+            .unwrap_or_else(|| empty_grid(start_ms, slot_ms, slots)))
+    }
+
+    /// Like [`Self::slot_counts`], split per origin (all origins). The grid
+    /// starts at `grid_start_ms` with `slots` slots; only rows in
+    /// `[from_ms, to_ms)` are counted. Origins without rows are absent.
+    pub fn slot_counts_by_origin(
+        &self,
+        grid_start_ms: i64,
+        slot_ms: i64,
+        slots: usize,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<HashMap<String, Vec<SlotCount>>, StoreError> {
+        self.slot_tallies(
+            grid_start_ms,
+            slot_ms,
+            slots.min(MAX_SLOTS),
+            from_ms,
+            to_ms,
+            &OriginScope::All,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn slot_tallies(
+        &self,
+        grid_start_ms: i64,
+        slot_ms: i64,
+        slots: usize,
+        from_ms: i64,
+        to_ms: i64,
+        scope: &OriginScope,
+        per_origin: bool,
+    ) -> Result<HashMap<String, Vec<SlotCount>>, StoreError> {
+        let mut out: HashMap<String, Vec<SlotCount>> = HashMap::new();
+        if slots == 0 || slot_ms <= 0 {
+            return Ok(out);
+        }
+        let grid_end = grid_start_ms.saturating_add(slot_ms.saturating_mul(slots as i64));
+        let lo = from_ms.max(grid_start_ms);
+        let hi = to_ms.min(grid_end);
+        if !per_origin {
+            out.insert(String::new(), empty_grid(grid_start_ms, slot_ms, slots));
+        }
+        if hi <= lo {
+            return Ok(out);
+        }
+        let key = if per_origin { "origin" } else { "''" };
+        // Offset relative to the grid start; at_ms >= grid start, so % is never negative.
+        let sql = format!(
+            "SELECT {key} AS k, \
+                    (at_ms - {grid_start_ms}) - ((at_ms - {grid_start_ms}) % {slot_ms}) AS off, \
+                    COUNT(*), \
+                    COUNT(*) FILTER (WHERE source = 'blocked'), \
+                    COUNT(*) FILTER (WHERE source = 'cache') \
+             FROM queries WHERE at_ms >= ? AND at_ms < ?{} \
+             GROUP BY k, off",
+            scope.clause()
+        );
+        let binds = window_binds(lo, hi, scope);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(binds.iter()), |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                row.get::<_, i64>(1)?,
+                count(row, 2)?,
+                count(row, 3)?,
+                count(row, 4)?,
+            ))
+        })?;
+        for row in rows {
+            let (k, off, total, blocked, cached) = row?;
+            let Ok(index) = usize::try_from(off / slot_ms) else {
+                continue;
+            };
+            let grid = out
+                .entry(k)
+                .or_insert_with(|| empty_grid(grid_start_ms, slot_ms, slots));
+            if let Some(slot) = grid.get_mut(index) {
+                slot.total += total;
+                slot.blocked += blocked;
+                slot.cached += cached;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Totals, median handling time, distinct clients and the top `top_n`
+    /// clients and blocked names over `[start_ms, end_ms)` for `scope`.
+    pub fn window_summary(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+        top_n: usize,
+    ) -> Result<WindowSummary, StoreError> {
+        let mut summary = WindowSummary::default();
+        if end_ms <= start_ms {
+            return Ok(summary);
+        }
+        let origin = scope.clause();
+        let binds = window_binds(start_ms, end_ms, scope);
+        summary.totals = self.conn.query_row(
+            &format!(
+                "SELECT {WINDOW_TOTALS_SELECT} FROM queries \
+                 WHERE at_ms >= ? AND at_ms < ?{origin}"
+            ),
+            params_from_iter(binds.iter()),
+            |row| window_totals(row, 0),
+        )?;
+        if summary.totals.total == 0 {
+            return Ok(summary);
+        }
+
+        let limit = i64::try_from(top_n).unwrap_or(i64::MAX);
+        let mut binds = window_binds(start_ms, end_ms, scope);
+        binds.push(Box::new(limit));
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT client, COUNT(*) c, COUNT(*) FILTER (WHERE source = 'blocked') \
+             FROM queries WHERE at_ms >= ? AND at_ms < ?{origin} \
+             GROUP BY client ORDER BY c DESC, client LIMIT ?"
+        ))?;
+        summary.top_clients = stmt
+            .query_map(params_from_iter(binds.iter()), |row| {
+                Ok(ClientTally {
+                    client: row.get(0)?,
+                    count: count(row, 1)?,
+                    blocked: count(row, 2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT name, COUNT(*) c FROM queries \
+             WHERE at_ms >= ? AND at_ms < ?{origin} AND source = 'blocked' \
+             GROUP BY name ORDER BY c DESC, name LIMIT ?"
+        ))?;
+        summary.top_blocked = stmt
+            .query_map(params_from_iter(binds.iter()), |row| {
+                Ok((row.get::<_, String>(0)?, count(row, 1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(summary)
+    }
+
+    /// Per-origin totals over `[start_ms, end_ms)`, ordered by origin (`''` =
+    /// this node first). Origins without rows in the window are absent.
+    pub fn origin_summaries(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<Vec<OriginSummary>, StoreError> {
+        if end_ms <= start_ms {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {WINDOW_TOTALS_SELECT}, origin, MAX(at_ms) FROM queries \
+             WHERE at_ms >= ? AND at_ms < ? GROUP BY origin ORDER BY origin"
+        ))?;
+        let rows = stmt
+            .query_map(params![start_ms, end_ms], |row| {
+                Ok(OriginSummary {
+                    totals: window_totals(row, 0)?,
+                    origin: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    last_row_ms: row.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Oldest and newest `at_ms` per origin over the whole log, ordered by
+    /// origin (`''` = this node first). One grouped scan.
+    pub fn origin_edges(&self) -> Result<Vec<OriginEdge>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT origin, MIN(at_ms), MAX(at_ms) FROM queries              GROUP BY origin ORDER BY origin",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(OriginEdge {
+                    origin: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    first_ms: row.get(1)?,
+                    last_ms: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Oldest `at_ms` in the log for `scope`, `None` when it has no rows.
+    pub fn first_row_ms(&self, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        self.edge_row_ms("MIN", scope)
+    }
+
+    /// Newest `at_ms` in the log for `scope`, `None` when it has no rows.
+    pub fn last_row_ms(&self, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        self.edge_row_ms("MAX", scope)
+    }
+
+    fn edge_row_ms(&self, func: &str, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        let binds: Vec<Box<dyn ToSql>> = scope
+            .bind()
+            .map(|id| Box::new(id) as Box<dyn ToSql>)
+            .into_iter()
+            .collect();
+        let value = self.conn.query_row(
+            &format!(
+                "SELECT {func}(at_ms) FROM queries WHERE TRUE{}",
+                scope.clause()
+            ),
+            params_from_iter(binds.iter()),
+            |row| row.get::<_, Option<i64>>(0),
+        )?;
+        Ok(value)
+    }
+}
+
+/// Upper bound on slots per grid, so a bad request cannot allocate without limit.
+const MAX_SLOTS: usize = 10_000;
+
+/// Shared totals columns, read by [`window_totals`] (6 columns).
+const WINDOW_TOTALS_SELECT: &str = "COUNT(*), \
+    COUNT(*) FILTER (WHERE source = 'blocked'), \
+    COUNT(*) FILTER (WHERE source = 'cache'), \
+    COUNT(*) FILTER (WHERE source = 'upstream'), \
+    CAST(quantile_cont(duration_ms, 0.5) AS DOUBLE), \
+    COUNT(DISTINCT client)";
+
+fn window_totals(row: &duckdb::Row<'_>, at: usize) -> duckdb::Result<WindowTotals> {
+    Ok(WindowTotals {
+        total: count(row, at)?,
+        blocked: count(row, at + 1)?,
+        cached: count(row, at + 2)?,
+        upstream: count(row, at + 3)?,
+        median_ms: row.get::<_, Option<f64>>(at + 4)?,
+        active_clients: count(row, at + 5)?,
+    })
+}
+
+/// Binds for `at_ms >= ? AND at_ms < ?` plus the scope's origin, in that order.
+fn window_binds(start_ms: i64, end_ms: i64, scope: &OriginScope) -> Vec<Box<dyn ToSql>> {
+    let mut binds: Vec<Box<dyn ToSql>> = vec![Box::new(start_ms), Box::new(end_ms)];
+    if let Some(id) = scope.bind() {
+        binds.push(Box::new(id));
+    }
+    binds
+}
+
+/// Slots needed to cover `[start_ms, end_ms)`, capped at [`MAX_SLOTS`].
+fn slot_total(start_ms: i64, end_ms: i64, slot_ms: i64) -> usize {
+    if slot_ms <= 0 || end_ms <= start_ms {
+        return 0;
+    }
+    let span = end_ms.saturating_sub(start_ms);
+    let slots = span / slot_ms + i64::from(span % slot_ms != 0);
+    usize::try_from(slots).unwrap_or(MAX_SLOTS).min(MAX_SLOTS)
+}
+
+fn empty_grid(start_ms: i64, slot_ms: i64, slots: usize) -> Vec<SlotCount> {
+    (0..slots)
+        .map(|i| SlotCount {
+            slot_ms: start_ms + slot_ms * i as i64,
+            ..SlotCount::default()
+        })
+        .collect()
+}
+
+/// Which nodes' rows an aggregate counts.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum OriginScope {
+    /// Every origin (whole cluster).
+    All,
+    /// Only this node's own rows (`origin = ''`).
+    Local,
+    /// Only the rows synced from this peer node id.
+    Node(String),
+}
+
+impl OriginScope {
+    /// SQL fragment appended to a `WHERE`; binds via [`Self::bind`].
+    fn clause(&self) -> &'static str {
+        match self {
+            Self::All => "",
+            Self::Local => " AND origin = ''",
+            Self::Node(_) => " AND origin = ?",
+        }
+    }
+
+    fn bind(&self) -> Option<String> {
+        match self {
+            Self::Node(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// One slot of a time grid: its start and the counts inside it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotCount {
+    pub slot_ms: i64,
+    pub total: u64,
+    pub blocked: u64,
+    pub cached: u64,
+}
+
+/// Headline counts over a window. `median_ms` is `None` without rows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WindowTotals {
+    pub total: u64,
+    pub blocked: u64,
+    pub cached: u64,
+    pub upstream: u64,
+    pub median_ms: Option<f64>,
+    pub active_clients: u64,
+}
+
+/// One busiest-client entry: raw address, lookups and how many were blocked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientTally {
+    pub client: String,
+    pub count: u64,
+    pub blocked: u64,
+}
+
+/// Result of [`DuckReader::window_summary`].
+#[derive(Debug, Clone, Default)]
+pub struct WindowSummary {
+    pub totals: WindowTotals,
+    pub top_clients: Vec<ClientTally>,
+    /// Most-blocked names: `(name, count)`.
+    pub top_blocked: Vec<(String, u64)>,
+}
+
+/// One node's totals from [`DuckReader::origin_summaries`].
+#[derive(Debug, Clone)]
+pub struct OriginSummary {
+    /// `''` for this node, else the peer node id.
+    pub origin: String,
+    pub totals: WindowTotals,
+    /// Newest row of this origin inside the window.
+    pub last_row_ms: Option<i64>,
+}
+
+/// One origin's oldest and newest row, from [`DuckReader::origin_edges`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginEdge {
+    /// `''` for this node, else the peer node id.
+    pub origin: String,
+    pub first_ms: i64,
+    pub last_ms: i64,
 }
 
 /// A scheduled report's aggregate over one time window: the counts that make up
@@ -2233,5 +2601,232 @@ mod tests {
         let reopened = DuckStore::open(&temp.path).unwrap();
         assert_eq!(reopened.stats().unwrap().total, 1);
         assert_eq!(reopened.recent(10).unwrap().len(), 1);
+    }
+
+    fn row(at_ms: i64, client: u8, name: &str, source: QuerySource, ms: u32) -> QueryEvent {
+        let mut e = event(at_ms, source, 0);
+        e.client = IpAddr::V4(Ipv4Addr::new(10, 0, 0, client));
+        e.name = name.to_owned();
+        e.duration_ms = ms;
+        e
+    }
+
+    /// Local rows plus two peers, spread over a few 100 ms slots.
+    fn mixed_store() -> DuckStore {
+        let store = DuckStore::open_in_memory().unwrap();
+        store
+            .insert_batch(&[
+                row(50, 1, "early.example.", QuerySource::Upstream, 1), // before window
+                row(1_000, 1, "a.example.", QuerySource::Upstream, 10),
+                row(1_050, 1, "ads.example.", QuerySource::Blocked, 0),
+                row(1_099, 2, "b.example.", QuerySource::Cache, 2),
+                row(1_300, 2, "ads.example.", QuerySource::Blocked, 0),
+                row(1_500, 1, "end.example.", QuerySource::Upstream, 50), // at end, excluded
+            ])
+            .unwrap();
+        store
+            .insert_remote(
+                "peer-a",
+                &[
+                    row(1_100, 3, "c.example.", QuerySource::Cache, 4),
+                    row(1_150, 3, "track.example.", QuerySource::Blocked, 0),
+                ],
+            )
+            .unwrap();
+        store
+            .insert_remote(
+                "peer-b",
+                &[row(1_200, 4, "d.example.", QuerySource::Rewrite, 6)],
+            )
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn slot_counts_fill_gaps_and_respect_bounds() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let grid = reader
+            .slot_counts(1_000, 1_500, 100, &OriginScope::All)
+            .unwrap();
+        let starts: Vec<i64> = grid.iter().map(|s| s.slot_ms).collect();
+        assert_eq!(starts, vec![1_000, 1_100, 1_200, 1_300, 1_400]);
+        assert_eq!(
+            grid[0],
+            SlotCount {
+                slot_ms: 1_000,
+                total: 3,
+                blocked: 1,
+                cached: 1
+            }
+        );
+        assert_eq!((grid[1].total, grid[1].blocked, grid[1].cached), (2, 1, 1));
+        assert_eq!(grid[2].total, 1);
+        assert_eq!((grid[3].total, grid[3].blocked), (1, 1));
+        // Empty slot and the excluded end row.
+        assert_eq!(grid[4].total, 0);
+
+        let local = reader
+            .slot_counts(1_000, 1_500, 100, &OriginScope::Local)
+            .unwrap();
+        assert_eq!(local.iter().map(|s| s.total).sum::<u64>(), 4);
+        assert_eq!(local[1].total, 0);
+
+        let peer = reader
+            .slot_counts(1_000, 1_500, 100, &OriginScope::Node("peer-a".into()))
+            .unwrap();
+        assert_eq!(peer.iter().map(|s| s.total).sum::<u64>(), 2);
+        assert_eq!(peer[1].blocked, 1);
+
+        // Partial last slot still gets its own entry.
+        assert_eq!(
+            reader
+                .slot_counts(1_000, 1_250, 100, &OriginScope::All)
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn slot_counts_on_an_empty_log_are_all_zero() {
+        let store = DuckStore::open_in_memory().unwrap();
+        let reader = store.reader().unwrap();
+        let grid = reader
+            .slot_counts(0, 96 * 900_000, 900_000, &OriginScope::All)
+            .unwrap();
+        assert_eq!(grid.len(), 96);
+        assert!(grid.iter().all(|s| s.total == 0));
+        assert_eq!(grid[95].slot_ms, 95 * 900_000);
+        assert!(
+            reader
+                .slot_counts(10, 10, 5, &OriginScope::All)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            reader
+                .slot_counts(0, 10, 0, &OriginScope::All)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn slot_counts_by_origin_split_per_node() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        // Grid from 900, counting only [1_000, 1_500).
+        let by = reader
+            .slot_counts_by_origin(900, 200, 3, 1_000, 1_500)
+            .unwrap();
+        assert_eq!(by.len(), 3);
+        let local = &by[""];
+        assert_eq!(local.len(), 3);
+        assert_eq!(local[0].slot_ms, 900);
+        // 1_000, 1_050, 1_099 in [900, 1_100); 50 is outside the window.
+        assert_eq!(
+            (local[0].total, local[0].blocked, local[0].cached),
+            (3, 1, 1)
+        );
+        assert_eq!(local[1].total, 0);
+        assert_eq!(local[2].total, 1);
+        assert_eq!(by["peer-a"][1].total, 2);
+        assert_eq!(by["peer-b"][1].total, 1);
+        assert!(!by.contains_key("peer-c"));
+    }
+
+    #[test]
+    fn window_summary_counts_median_and_top_lists() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let all = reader
+            .window_summary(1_000, 1_500, &OriginScope::All, 5)
+            .unwrap();
+        assert_eq!(all.totals.total, 7);
+        assert_eq!(all.totals.blocked, 3);
+        assert_eq!(all.totals.cached, 2);
+        assert_eq!(all.totals.upstream, 1);
+        assert_eq!(all.totals.active_clients, 4);
+        // Durations 10,0,2,0,4,0,6: median 2.
+        assert_eq!(all.totals.median_ms, Some(2.0));
+        assert_eq!(all.top_blocked[0], ("ads.example.".to_owned(), 2));
+        assert_eq!(all.top_blocked.len(), 2);
+        let first = &all.top_clients[0];
+        assert_eq!(first.count, 2);
+        assert!(
+            all.top_clients
+                .iter()
+                .any(|c| c.client == "10.0.0.3" && c.blocked == 1)
+        );
+
+        let local = reader
+            .window_summary(1_000, 1_500, &OriginScope::Local, 1)
+            .unwrap();
+        assert_eq!(local.totals.total, 4);
+        assert_eq!(local.totals.active_clients, 2);
+        // Durations 10,0,2,0: median 1.
+        assert_eq!(local.totals.median_ms, Some(1.0));
+        assert_eq!(local.top_clients.len(), 1);
+        assert_eq!(local.top_clients[0].client, "10.0.0.1");
+        assert_eq!(local.top_clients[0].blocked, 1);
+
+        let peer = reader
+            .window_summary(1_000, 1_500, &OriginScope::Node("peer-b".into()), 5)
+            .unwrap();
+        assert_eq!(peer.totals.total, 1);
+        assert_eq!(peer.totals.median_ms, Some(6.0));
+        assert!(peer.top_blocked.is_empty());
+
+        // End bound is exclusive, start inclusive.
+        let edge = reader
+            .window_summary(1_500, 1_501, &OriginScope::All, 5)
+            .unwrap();
+        assert_eq!(edge.totals.total, 1);
+        let empty = reader
+            .window_summary(1_501, 2_000, &OriginScope::All, 5)
+            .unwrap();
+        assert_eq!(empty.totals.total, 0);
+        assert_eq!(empty.totals.median_ms, None);
+        assert!(empty.top_clients.is_empty());
+    }
+
+    #[test]
+    fn origin_summaries_and_edges() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let nodes = reader.origin_summaries(1_000, 1_500).unwrap();
+        let origins: Vec<&str> = nodes.iter().map(|n| n.origin.as_str()).collect();
+        assert_eq!(origins, vec!["", "peer-a", "peer-b"]);
+        assert_eq!(nodes[0].totals.total, 4);
+        assert_eq!(nodes[0].last_row_ms, Some(1_300));
+        assert_eq!(nodes[1].totals.blocked, 1);
+        assert_eq!(nodes[1].totals.median_ms, Some(2.0));
+        assert_eq!(nodes[2].last_row_ms, Some(1_200));
+        assert!(reader.origin_summaries(2_000, 2_000).unwrap().is_empty());
+
+        assert_eq!(reader.first_row_ms(&OriginScope::All).unwrap(), Some(50));
+        assert_eq!(
+            reader.last_row_ms(&OriginScope::Local).unwrap(),
+            Some(1_500)
+        );
+        assert_eq!(
+            reader
+                .first_row_ms(&OriginScope::Node("peer-a".into()))
+                .unwrap(),
+            Some(1_100)
+        );
+        assert_eq!(
+            reader
+                .last_row_ms(&OriginScope::Node("nope".into()))
+                .unwrap(),
+            None
+        );
+        let edges = reader.origin_edges().unwrap();
+        let origins: Vec<&str> = edges.iter().map(|e| e.origin.as_str()).collect();
+        assert_eq!(origins, vec!["", "peer-a", "peer-b"]);
+        assert_eq!(edges[0].last_ms, 1_500);
+        assert_eq!(edges[1].first_ms, 1_100);
+        assert_eq!(edges.iter().map(|e| e.first_ms).min(), Some(50));
     }
 }

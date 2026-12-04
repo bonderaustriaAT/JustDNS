@@ -1,1247 +1,1525 @@
+/* Protokoll, Horizont */
+
 .page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  animation: rise 0.5s var(--ease) both;
 }
+
+.ic {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.933em;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Seitenkopf */
 
 .head {
+  padding-top: clamp(24px, 5vh, 48px);
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.headline {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 16px 24px;
 }
 
 .title {
-  font-size: var(--step-2);
-  letter-spacing: -0.02em;
+  font: 600 var(--step-4) / 1.05 var(--font-display);
+  letter-spacing: -0.03em;
+  margin: 0;
 }
 
-/* A quiet one-line clarification under the title: the log is this node's own. */
-.scopeNote {
+.say {
+  margin: 8px 0 0;
+  max-width: 34em;
   color: var(--text-muted);
-  font-size: var(--step--1);
-  margin-block-start: calc(-1 * var(--space-2));
+  font: 400 1.2rem / 1.4 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
 }
 
-/* Live switch: a labelled status that pulses only while running. */
-.live {
+.sayNum {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Werkzeugleiste */
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 26px;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 280px;
+  max-width: 440px;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.searchInput,
+.input {
+  width: 100%;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  padding: 0 18px;
+  font: inherit;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.searchInput {
+  padding-left: 46px;
+}
+
+.searchInput::placeholder,
+.input::placeholder {
+  color: var(--text-faint);
+}
+
+.searchInput:hover,
+.input:hover:not(:disabled) {
+  border-color: var(--text-faint);
+}
+
+.searchInput:focus-visible,
+.input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+select.input {
+  appearance: none;
+  padding-right: 40px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-faint) 50%),
+    linear-gradient(135deg, var(--text-faint) 50%, transparent 50%);
+  background-position:
+    calc(100% - 22px) 50%,
+    calc(100% - 17px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+select.input option,
+select.input optgroup {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Segmente */
+
+.seg {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.seg::-webkit-scrollbar {
+  display: none;
+}
+
+.seg button {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 550;
+  font-size: 0.933rem;
+  white-space: nowrap;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    box-shadow 0.2s;
+}
+
+.seg button:hover {
+  color: var(--text);
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--line);
+}
+
+.seg button:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.segCount {
+  color: var(--text-faint);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.segDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--s-ok);
+}
+
+.segDot[data-decision="block"] {
+  background: var(--s-block);
+}
+.segDot[data-decision="cache"] {
+  background: var(--s-cache);
+}
+.segDot[data-decision="rewrite"] {
+  background: var(--s-rw);
+}
+
+/* Filter-Knopf, Zuruecksetzen, Live */
+
+.filterButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.18s var(--ease);
+}
+
+.filterButton:hover,
+.filterButton[aria-expanded="true"] {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
+.filterButton:active {
+  transform: scale(0.96);
+}
+
+.filterButton .ic {
+  color: var(--text-muted);
+}
+
+.filterCount {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--signal);
+  color: var(--signal-ink);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.textButton {
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--signal-strong);
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+}
+
+.textButton:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.liveSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  min-height: 44px;
   cursor: pointer;
 }
 
 .liveLabel {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--step--1);
+  gap: 8px;
   color: var(--text-muted);
-}
-
-.liveLabel[data-on="true"] {
-  color: var(--signal-strong);
+  font-weight: 550;
 }
 
 .liveDot {
-  inline-size: 8px;
-  block-size: 8px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--line-strong);
+  background: var(--text-faint);
 }
 
-.liveLabel[data-on="true"] .liveDot {
-  background: var(--signal);
-  animation: pulse 1.6s ease-in-out infinite;
+.liveLabel[data-on] .liveDot {
+  background: var(--s-ok);
+  box-shadow: 0 0 0 0 var(--s-ok);
+  animation: pulse 2s var(--ease) infinite;
 }
 
 @keyframes pulse {
-  0%,
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--s-ok) 55%, transparent);
+  }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal) 45%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--signal) 0%, transparent);
+    box-shadow: 0 0 0 8px transparent;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .liveLabel[data-on="true"] .liveDot {
-    animation: none;
-  }
-}
+/* Filter-Panel */
 
-/* The command bar: a full-width search with a leading magnifier. */
-.search {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.searchIcon {
-  position: absolute;
-  inset-inline-start: var(--space-3);
-  inline-size: 1rem;
-  block-size: 1rem;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.searchInput {
-  inline-size: 100%;
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-  padding-inline-start: calc(var(--space-3) + 1.4rem);
-}
-
-.searchInput::placeholder {
-  color: var(--text-muted);
-  font-family: var(--font-body);
-}
-
-.searchInput:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-color: var(--signal);
-}
-
-/* The filter band: source toggles, the phishing control and the "more" disclosure
-   sit in one wrapping row, so the common filters are one click with no rail. */
-.filterBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-/* A source toggle, or the phishing control: a pill that fills in when active. */
-.pill,
-.pillSelect {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  padding: var(--space-1) var(--space-3);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.pill[data-on],
-.pillSelect[data-on] {
-  color: var(--text);
-  border-color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 12%, var(--surface-sunken));
-}
-
-.pill:hover,
-.pillSelect:hover {
-  border-color: var(--signal);
-}
-
-.pill:focus-visible,
-.pillSelect:focus-within {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.pillSelectLabel {
-  pointer-events: none;
-}
-
-.pillCaret {
-  color: var(--text-muted);
-  font-size: 0.95rem;
-  line-height: 1;
-  rotate: 90deg;
-  transition: rotate 120ms ease;
-}
-
-/* The caret turns to point down while the menu is open. */
-.pillCaret[data-open] {
-  rotate: 270deg;
-}
-
-/* The phishing filter: a pill trigger with a themed popover menu, so the choice
-   list matches the dark UI instead of the browser's native OS-styled select. */
-.phishingFilter {
-  position: relative;
-  display: inline-flex;
-}
-
-.phishingPopover {
-  position: absolute;
-  inset-block-start: calc(100% + var(--space-1));
-  inset-inline-start: 0;
-  z-index: 20;
-  margin: 0;
-  padding: var(--space-1);
-  list-style: none;
-  min-inline-size: max-content;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.panel {
+  margin-top: 14px;
+  padding: 20px 22px 22px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 10px 28px color-mix(in srgb, #000 45%, transparent);
-}
-
-.phishingItem {
-  margin: 0;
-}
-
-.phishingOption {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  inline-size: 100%;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  text-align: start;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.phishingOption:hover {
-  color: var(--text);
-  background: var(--surface-sunken);
-}
-
-.phishingOption:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -1px;
-}
-
-.phishingOption[data-selected] {
-  color: var(--text);
-  background: color-mix(in srgb, var(--signal) 12%, var(--surface-sunken));
-}
-
-.phishingOptionDot {
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--line-strong);
-  flex: none;
-}
-
-.phishingOptionDot[data-mode="off"] {
-  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
-}
-
-.phishingOptionDot[data-mode="any"] {
-  background: var(--text-muted);
-}
-
-.phishingOptionDot[data-mode="warn"] {
-  background: var(--amber);
-}
-
-.phishingOptionDot[data-mode="block"] {
-  background: var(--danger);
-}
-
-.phishingOptionLabel {
-  flex: 1 1 auto;
-}
-
-.phishingOptionCheck {
-  color: var(--signal);
-  font-size: 0.9rem;
-  line-height: 1;
-  flex: none;
-}
-
-/* The leading dot on a source pill (and on each stream row) carries the source
-   in colour; the dot on the phishing control reads as the alert hue. */
-.pillDot {
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--line-strong);
-  flex: none;
-}
-
-.pillDot[data-phishing] {
-  background: var(--danger);
-}
-
-/* The trigger dot takes the hue of the chosen mode; idle (no filter) keeps the
-   alert red so the control still reads as the phishing facet. */
-.pillDot[data-phishing][data-mode="any"] {
-  background: var(--text-muted);
-}
-
-.pillDot[data-phishing][data-mode="warn"] {
-  background: var(--amber);
-}
-
-.pillDot[data-phishing][data-mode="block"] {
-  background: var(--danger);
-}
-
-.dot[data-source="blocked"],
-.pillDot[data-source="blocked"] {
-  background: var(--danger);
-}
-
-.dot[data-source="cache"],
-.pillDot[data-source="cache"] {
-  background: var(--signal);
-}
-
-.dot[data-source="upstream"],
-.pillDot[data-source="upstream"] {
-  background: color-mix(in srgb, var(--text-muted) 70%, transparent);
-}
-
-.dot[data-source="local"],
-.pillDot[data-source="local"] {
-  background: var(--amber);
-}
-
-.dot[data-source="rewrite"],
-.pillDot[data-source="rewrite"] {
-  background: var(--rewrite);
-}
-
-/* The "more filters" disclosure: a quiet pill that counts the folded filters. */
-.moreButton {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  background: none;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  padding: var(--space-1) var(--space-3);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.moreButton:hover {
-  border-color: var(--signal);
-  color: var(--text);
-}
-
-.moreButton[data-on] {
-  color: var(--text);
-  border-color: var(--signal);
-}
-
-.moreButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.moreCount {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: 1.1rem;
-  block-size: 1.1rem;
-  padding-inline: 4px;
-  border-radius: 999px;
-  font-size: var(--step--1);
-  font-variant-numeric: tabular-nums;
-  color: var(--surface);
-  background: var(--signal);
-}
-
-.caret {
-  color: var(--text-muted);
-  font-size: 0.95rem;
-  line-height: 1;
-  transition: transform 0.15s ease;
-}
-
-.caret[data-open] {
-  transform: rotate(90deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .caret {
-    transition: none;
-  }
-}
-
-/* A plain text button, in signal colour so it reads as the one undo. */
-.reset {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--signal-strong);
-  background: none;
-  border: none;
-  padding: 0 var(--space-2);
-  cursor: pointer;
-}
-
-.reset:hover {
-  text-decoration: underline;
-}
-
-.reset:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-/* The folded-away filters: a panel of compact labelled controls that drops below
-   the band. A responsive grid so it reflows from one row to several. */
-.morePanel {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: var(--space-3) var(--space-4);
-  padding: var(--space-3);
-  background: var(--surface-sunken);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  animation: rise 0.4s var(--ease) both;
 }
 
-/* One control in the panel: a small label over its input. */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-inline-size: 0;
-}
-
-.fieldLabel {
-  font-size: var(--step--1);
+.panelNote {
+  margin: 0 0 16px;
   color: var(--text-muted);
-  padding: 0;
+  font-size: 0.933rem;
+  max-width: 62em;
 }
 
-/* The live-only geo filter spans the panel and holds its two inputs side by side,
-   with a hint underneath. It dims when a history facet makes it inapplicable. */
-.geoField {
+.panelGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px 18px;
+  align-items: start;
+}
+
+.panelGrid > :first-child {
   grid-column: 1 / -1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+}
+
+.field,
+.geoField {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.geoField {
   margin: 0;
   padding: 0;
-  border: none;
-  min-inline-size: 0;
-}
-
-.geoInputs {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.geoInputs .select {
-  inline-size: auto;
-  flex: 1 1 0;
-}
-
-.fieldHint {
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  line-height: 1.4;
+  border: 0;
+  grid-column: span 2;
 }
 
 .geoField:disabled {
-  opacity: 0.55;
-}
-
-.select {
-  inline-size: 100%;
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2);
-}
-
-.select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-color: var(--signal);
-}
-
-.select:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.count {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  font-variant-numeric: tabular-nums;
-}
-
-.note {
-  color: var(--text-muted);
-  font-size: var(--step-1);
-  padding-block: var(--space-4);
-}
-
-.endNote {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  text-align: center;
-  padding-block: var(--space-3);
-}
-
-.results {
-  min-inline-size: 0;
-}
-
-/* "Load older": a full-width, understated continuation control under the list. */
-.loadMore {
-  inline-size: 100%;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-3);
-  margin-block-start: var(--space-3);
-  cursor: pointer;
-}
-
-.loadMore:hover:not(:disabled) {
-  border-color: var(--signal);
-  color: var(--signal-strong);
-}
-
-.loadMore:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.loadMore:disabled {
   opacity: 0.6;
-  cursor: progress;
 }
 
-.list {
-  list-style: none;
-  margin: 0;
+.fieldLabel {
   padding: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-faint);
 }
 
-/* Each entry is a list item holding a clickable summary button and, when open,
-   its detail panel. */
-.item {
-  border-block-start: 1px solid var(--line);
+.fieldHint {
+  font-size: 0.8rem;
+  color: var(--text-faint);
 }
 
-.item:first-of-type {
-  border-block-start: none;
-}
-
-/* The stream row: a leading source dot, time, client, the prominent domain, then
-   the right-hand status cluster. A full-width button so the whole entry is
-   clickable and keyboard-reachable. */
-.row {
+.geoInputs {
   display: grid;
-  grid-template-columns: auto 4.75rem minmax(6rem, 18rem) minmax(0, 1fr) auto;
-  column-gap: var(--space-3);
-  align-items: center;
-  inline-size: 100%;
-  font: inherit;
-  text-align: start;
-  color: inherit;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding-block: var(--space-2);
-  padding-inline: var(--space-2);
-  border-radius: var(--radius-sm);
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
-.row:hover {
-  background: var(--surface-sunken);
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.row:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-/* The leading dot carries the source in colour, so a scan reads blocked (red),
-   cache (green), upstream (grey), local (amber) and rewrite (blue) at a glance. */
-.dot {
-  inline-size: 9px;
-  block-size: 9px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-/* A blocked entry carries a quiet red edge so it stands out while scrolling. */
-.item[data-blocked] .row {
-  box-shadow: inset 2px 0 0 var(--danger);
-}
-
-/* A watched-geo entry carries a quiet amber edge; a blocked row keeps red, with
-   the amber alongside it, so the two markers never fight for the same edge. */
-.item[data-watched] .row {
-  box-shadow: inset 2px 0 0 var(--amber);
-}
-
-.item[data-watched][data-blocked] .row {
-  box-shadow:
-    inset 2px 0 0 var(--danger),
-    inset 4px 0 0 var(--amber);
-}
-
-.time {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* In the history view the date sits just above the time, so a row that crosses
-   midnight is never ambiguous. */
-.date {
-  display: block;
-  font-size: 0.72rem;
-  color: var(--text-faint, var(--text-muted));
-  opacity: 0.8;
-}
-
-.client {
+.chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  min-inline-size: 0;
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.clientIp {
-  flex: none;
-}
-
-/* Client name after the IP: device name or PTR name. */
-.namePill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-inline-size: 0;
-  font-family: var(--font-body);
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 15%, transparent);
-}
-
-.namePillText {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ptrMark {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 0.6rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  padding: 0 3px;
-  border-radius: 4px;
-  color: var(--text-muted);
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong);
-}
-
-/* A conditionally forwarded answer. Gives way to the domain when tight. */
-.forwardPill {
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  max-inline-size: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 0.72rem;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.867rem;
   font-weight: 600;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  white-space: nowrap;
-  color: var(--violet);
-  background: color-mix(in srgb, var(--violet) 16%, transparent);
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s,
+    transform 0.18s var(--ease);
 }
 
-/* The domain cell: the prominent name (with any phishing pill inline) over the
-   quiet address and geo lines. min-inline-size keeps the ellipsis inside the
-   grid column. */
-.domainCell {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  gap: 1px;
-}
-
-.domainLine {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-inline-size: 0;
-}
-
-/* The domain leads the row: a touch larger and brighter than the metadata. */
-.domain {
-  font-family: var(--font-mono);
-  font-size: var(--step-0);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Phishing verdict chip on a flagged query: amber for a warn, red for a block.
-   Sits right after the domain so a suspicious name reads as suspicious at once.
-   Colour alone carries warn vs. block; the kind and brand are in the title and
-   the expanded detail. */
-.phishingPill {
-  flex: none;
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.phishingPill[data-mode="warn"] {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--amber) 16%, transparent);
-}
-
-.phishingPill[data-mode="block"] {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-}
-
-/* The reason tag on a blocked row, tinted by its category so the "why" reads at
-   a glance (a phishing/warn row already carries the phishing pill, so this one
-   only shows for block-list and threat-ip rows). */
-.reasonPill {
-  flex: none;
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.reasonPill[data-reason="blocklist"] {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-}
-
-.reasonPill[data-reason="threat_ip"] {
-  color: var(--rewrite);
-  background: color-mix(in srgb, var(--rewrite) 16%, transparent);
-}
-
-.reasonPill[data-reason="phishing"] {
-  color: var(--violet);
-  background: color-mix(in srgb, var(--violet) 16%, transparent);
-}
-
-.reasonPill[data-reason="warning"] {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--amber) 16%, transparent);
-}
-
-/* The addresses the query resolved to, a quiet line under the name. */
-.resolved {
-  font-family: var(--font-mono);
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.resolvedArrow {
-  color: var(--signal);
-}
-
-/* The country/network each answer resolved into — small pills under the name,
-   from the offline GeoIP database. Only shown when a database is loaded. */
-.networks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-block-start: 2px;
-}
-
-.network {
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding-inline: var(--space-1);
-  white-space: nowrap;
-  max-inline-size: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The "watched" badge sits ahead of the network chips in amber. */
-.watchedBadge {
-  font-size: var(--step--2);
-  font-weight: 600;
-  color: var(--warn);
-  background: color-mix(in srgb, var(--amber) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
-  border-radius: var(--radius-sm);
-  padding-inline: var(--space-1);
-  white-space: nowrap;
-}
-
-.meta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.type {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  letter-spacing: 0.02em;
-}
-
-/* Which cluster node answered the query, shown once a high-availability set has
-   more than one node: the serving server's hostname. A quiet mono chip with a
-   faint outline, so provenance is legible without competing with the status
-   chips. */
-.node {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  color: var(--text-muted);
-  background: color-mix(in srgb, var(--signal) 8%, var(--surface-sunken));
-  border: 1px solid color-mix(in srgb, var(--signal) 22%, var(--line));
-}
-
-/* This node's own rows: dimmed a touch so peers stand out at a glance. */
-.node[data-self] {
-  color: color-mix(in srgb, var(--text-muted) 75%, transparent);
-  background: var(--surface-sunken);
-  border-color: var(--line);
-}
-
-.rcode {
-  font-size: 0.72rem;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-}
-
-/* NXDOMAIN and the like are normal outcomes, so they read as neutral info; only
-   a genuine failure (SERVFAIL) gets the alarming red. */
-.rcode[data-tone="neutral"] {
-  color: var(--text-muted);
-  background: var(--surface-sunken);
-}
-
-.rcode[data-tone="danger"] {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 15%, transparent);
-}
-
-.duration {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  min-inline-size: 3.5rem;
-  text-align: end;
-}
-
-.chevron {
-  display: inline-block;
-  color: var(--text-muted);
-  font-size: 0.95rem;
-  line-height: 1;
-  transition: transform 0.15s ease;
-}
-
-.chevron[data-open] {
-  transform: rotate(90deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chevron {
-    transition: none;
-  }
-}
-
-/* The expanded detail panel for one entry. */
-.detail {
-  margin-block: var(--space-2) var(--space-3);
-  padding: var(--space-3);
-  background: var(--surface-sunken);
-  border-radius: var(--radius-sm);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-/* Blocked-or-not, stated plainly at the top — the thing worth seeing. */
-.verdict {
-  display: inline-flex;
-  align-self: start;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-radius: 999px;
-  font-size: var(--step--1);
-  font-weight: 600;
-  color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 14%, transparent);
-}
-
-.verdict[data-blocked] {
-  color: #fff;
-  background: var(--danger);
-}
-
-.verdictMark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 1.1rem;
-  block-size: 1.1rem;
-  border-radius: 50%;
-  background: color-mix(in srgb, currentColor 22%, transparent);
-  font-size: 0.7rem;
-}
-
-/* The block reason: which list and which rule matched. */
-.reasonGrid,
-.detailGrid {
-  display: grid;
-  gap: var(--space-2) var(--space-4);
-  margin: 0;
-}
-
-.detailGrid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.reasonGrid {
-  grid-template-columns: max-content minmax(0, 1fr);
-  padding: var(--space-2) var(--space-3);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-radius: var(--radius-sm);
-}
-
-.reasonGrid .field {
-  display: contents;
-}
-
-.fieldValue {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text);
-  overflow-wrap: anywhere;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.detail .fieldHint {
-  font-family: var(--font-body);
-  color: var(--text-muted);
-}
-
-.reasonLoading {
-  margin: 0;
-  font-size: var(--step--1);
-  color: var(--text-muted);
-}
-
-/* The decision trace: the ordered pipeline stages for one entry. */
-.trace {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-block-start: var(--space-3);
-  border-block-start: 1px solid var(--line);
-}
-
-.traceTitle {
-  margin: 0;
-  font-size: var(--step--1);
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.tracePause {
-  margin: 0;
-  font-size: var(--step--1);
-  color: var(--warn);
-  background: color-mix(in srgb, var(--amber) 14%, transparent);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-}
-
-.traceSteps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.traceStep {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  font-size: var(--step--1);
+.chip:hover {
+  border-color: var(--text-faint);
   color: var(--text);
 }
 
-.traceMark {
-  flex: none;
-  inline-size: 1.1rem;
-  text-align: center;
-  font-weight: 700;
-  color: var(--text-muted);
+.chip:active {
+  transform: scale(0.95);
 }
 
-.traceStep[data-outcome="hit"] .traceMark {
-  color: var(--danger);
+.chip[aria-pressed="true"] {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+  color: var(--text);
 }
 
-.traceStep[data-outcome="warn"] .traceMark {
-  color: var(--warn);
+/* Phishing-Auswahl */
+
+.phishingFilter {
+  position: relative;
 }
 
-.traceStep[data-outcome="pass"] .traceMark {
-  color: var(--signal);
-}
-
-.traceStage {
-  font-weight: 600;
-}
-
-.traceStep[data-outcome="hit"] .traceStage {
-  color: var(--danger);
-}
-
-.traceDetail {
-  font-family: var(--font-mono);
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-
-.traceOutcome {
-  margin-inline-start: auto;
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  text-transform: lowercase;
-}
-
-/* The deep-link that sits where a decisive stage's outcome would, pointing to
-   the page that governs the rule (the lists, the phishing page). */
-.traceLink {
-  margin-inline-start: auto;
-  font-size: var(--step--2);
-  font-weight: 600;
-  color: var(--signal-strong);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.traceLink:hover {
-  text-decoration: underline;
-}
-
-.traceToggle {
-  align-self: start;
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--signal-strong);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-}
-
-.traceToggle:hover {
-  text-decoration: underline;
-}
-
-.traceNode {
-  margin: 0;
-  font-size: var(--step--2);
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
-
-/* The one-click list fix, offered right in the entry's detail panel. */
-.actions {
+.selectPill {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-block-start: var(--space-3);
-  border-block-start: 1px solid var(--line);
-}
-
-.actionNote {
-  margin: 0;
-  font-size: var(--step--1);
-  color: var(--text-muted);
-}
-
-.actionRow {
-  display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.2s;
 }
 
-.actionButton {
-  align-self: start;
-  font: inherit;
-  font-size: var(--step--1);
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  color: var(--surface);
-  border: 1px solid transparent;
+.selectPill:hover {
+  border-color: var(--text-faint);
 }
 
-.actionButton[data-variant="allow"] {
-  background: var(--signal);
+.selectPill[data-on] {
   border-color: var(--signal-strong);
 }
 
-.actionButton[data-variant="allow"]:hover:not(:disabled) {
-  background: var(--signal-strong);
+.selectPillLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.actionButton[data-variant="block"] {
-  background: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 70%, black);
+.selectCaret {
+  width: 16px;
+  height: 16px;
+  color: var(--text-faint);
+  rotate: 90deg;
+  transition: rotate 0.2s var(--ease);
 }
 
-.actionButton[data-variant="block"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 85%, black);
+.selectPill[aria-expanded="true"] .selectCaret {
+  rotate: -90deg;
 }
 
-.actionButton:disabled {
-  opacity: 0.6;
-  cursor: progress;
+.phishDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--line-strong);
 }
 
-.actionDone {
-  font-size: var(--step--1);
+.phishDot[data-mode="any"] {
+  background: var(--text-muted);
+}
+.phishDot[data-mode="warn"] {
+  background: var(--warn);
+}
+.phishDot[data-mode="block"] {
+  background: var(--s-block);
+}
+
+.popover {
+  position: absolute;
+  z-index: 25;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-strong);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  backdrop-filter: blur(26px) saturate(1.35);
+  animation: rise 0.25s var(--ease) both;
+}
+
+.popoverOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.popoverOption:hover,
+.popoverOption:focus-visible {
+  outline: 2px solid transparent;
+  background: var(--signal-soft);
+}
+
+.popoverLabel {
+  flex: 1;
+}
+
+.popoverCheck {
+  width: 16px;
+  height: 16px;
   color: var(--signal-strong);
-  font-weight: 500;
 }
 
-.actionError {
-  font-size: var(--step--1);
+/* Tabelle */
+
+.logwrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 22px;
+  margin-top: 20px;
+  align-items: start;
+}
+
+.results {
+  min-width: 0;
+}
+
+.caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  margin: 0 0 10px 4px;
+  font-size: 0.867rem;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.captionWarn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.card {
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.card[data-busy] .rows {
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+
+.thead,
+.row {
+  display: grid;
+  grid-template-columns: 84px minmax(110px, 0.8fr) minmax(0, 1.5fr) 56px 118px 64px;
+  gap: 14px;
+  align-items: center;
+  padding: 0 20px;
+}
+
+.thead[data-nodes],
+.row[data-nodes] {
+  grid-template-columns: 84px minmax(100px, 0.7fr) minmax(0, 1.5fr) 52px 112px 96px 60px;
+}
+
+.thead {
+  height: 40px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--line);
+}
+
+.alignEnd {
+  text-align: right;
+}
+
+.row {
+  width: 100%;
+  min-height: 46px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.933rem;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.rows .row:first-child {
+  border-top: 0;
+}
+
+.row:hover,
+.row[aria-expanded="true"] {
+  background: var(--signal-soft);
+}
+
+.row[aria-expanded="true"] .domain {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.row:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: inset 0 0 0 2px var(--signal-strong);
+}
+
+.cTime,
+.cType,
+.cMs {
+  color: var(--text-faint);
+  font-size: 0.867rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cDate {
+  display: block;
+  font-size: 0.733rem;
+  line-height: 1.1;
+}
+
+.cTimeDev {
+  display: none;
+}
+
+.cMs {
+  text-align: right;
+}
+
+.cDev,
+.cNode {
+  min-width: 0;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cNode {
+  font-size: 0.867rem;
+}
+
+.cNode[data-self] {
+  color: var(--text-faint);
+}
+
+.cDom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.domain {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  letter-spacing: -0.01em;
+}
+
+.domain[data-struck] {
+  color: var(--text-muted);
+}
+
+.row[data-new] {
+  animation: rowIn 0.5s var(--ease);
+}
+
+.row[data-new][data-decision="block"] {
+  animation:
+    rowIn 0.5s var(--ease),
+    flashBlock 1.2s ease;
+}
+
+.row[data-new] .domain[data-struck]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 55%;
+  height: 1.5px;
+  background: var(--s-block);
+  transform-origin: left;
+  animation: strike 1.6s var(--ease) 0.2s both;
+}
+
+@keyframes rowIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+    background: var(--signal-soft);
+  }
+}
+
+@keyframes flashBlock {
+  0%,
+  30% {
+    background: var(--danger-soft);
+  }
+}
+
+@keyframes strike {
+  0% {
+    transform: scaleX(0);
+    opacity: 1;
+  }
+  45% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+
+/* Entscheidungs-Marke */
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 0.933rem;
+  white-space: nowrap;
+}
+
+.markDot {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex: none;
+  font-style: normal;
+}
+
+.markDot .ic {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+
+.mark[data-decision="ok"] .markDot {
+  background: color-mix(in srgb, var(--s-ok) 20%, transparent);
+  color: var(--s-ok);
+}
+.mark[data-decision="cache"] .markDot {
+  background: color-mix(in srgb, var(--s-cache) 22%, transparent);
+  color: var(--s-cache);
+}
+.mark[data-decision="rewrite"] .markDot {
+  background: color-mix(in srgb, var(--s-rw) 22%, transparent);
+  color: var(--s-rw);
+}
+.mark[data-decision="block"] {
+  color: var(--text);
+}
+.mark[data-decision="block"] .markDot {
+  background: var(--s-block);
+  color: #fff;
+}
+
+.mark[data-large] {
+  font-size: 1rem;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.mark[data-large] .markDot {
+  width: 24px;
+  height: 24px;
+}
+
+.mark[data-large] .markDot .ic {
+  width: 14px;
+  height: 14px;
+}
+
+/* Tags */
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 0.733rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tag[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.tag[data-tone="danger"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
-/* On a phone the row folds: the domain leads its own line, with time, client and
-   the status cluster on a quiet second line. */
-@media (max-width: 600px) {
-  .detailGrid {
+/* Laden, leer, mehr */
+
+.skel {
+  height: 46px;
+  display: grid;
+  grid-template-columns: 6em 1fr 2fr 6em;
+  gap: 14px;
+  align-items: center;
+  padding: 0 20px;
+  border-top: 1px solid var(--line);
+}
+
+.thead + .skel {
+  border-top: 0;
+}
+
+.skel i,
+.skelLine {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--line) 20%, var(--line-strong) 40%, var(--line) 60%) 0 0 / 300% 100%;
+  animation: shim 1.3s linear infinite;
+}
+
+@keyframes shim {
+  to {
+    background-position: -150% 0;
+  }
+}
+
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 56px 28px;
+  text-align: center;
+}
+
+.emptyArt {
+  width: 120px;
+  height: 60px;
+  margin-bottom: 8px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  color: var(--text-faint);
+}
+
+.empty[data-tone="error"] .emptyArt {
+  color: var(--danger);
+}
+
+.emptyTitle {
+  margin: 0;
+  font: 600 1.467rem / 1.2 var(--font-display);
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.emptyText {
+  margin: 0;
+  max-width: 34em;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.empty .btnGhost {
+  margin-top: 12px;
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.endNote {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 0.867rem;
+}
+
+/* Knoepfe */
+
+.btnPrimary,
+.btnGhost,
+.btnGhostSm,
+.btnDanger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    transform 0.18s var(--ease),
+    background 0.2s,
+    border-color 0.2s;
+}
+
+.btnPrimary:active,
+.btnGhost:active,
+.btnGhostSm:active,
+.btnDanger:active {
+  transform: scale(0.96);
+}
+
+.btnPrimary {
+  background: var(--signal);
+  color: var(--signal-ink);
+}
+
+.btnPrimary:hover {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.btnGhost,
+.btnGhostSm {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.btnGhost:hover,
+.btnGhostSm:hover {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.btnDanger {
+  background: transparent;
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+.btnDanger:hover {
+  background: var(--danger-soft);
+}
+
+.btnGhostSm,
+.btnPrimary[data-size="sm"],
+.btnGhost[data-size="sm"],
+.btnDanger[data-size="sm"] {
+  height: 38px;
+  padding: 0 15px;
+  font-size: 0.933rem;
+}
+
+.btnPrimary[data-busy]::before,
+.btnDanger[data-busy]::before,
+.btnGhostSm[data-busy]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+
+.card.btnPrimary[data-busy]::before,
+.btnDanger[data-busy]::before,
+.btnGhostSm[data-busy]::before {
+  content: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.btnPrimary:disabled,
+.btnDanger:disabled,
+.btnGhostSm:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+/* Detail */
+
+.scrim {
+  display: none;
+}
+
+.detail {
+  position: sticky;
+  top: 96px;
+  min-height: 340px;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+
+.detailBody > * {
+  animation: rise 0.4s var(--ease) both;
+}
+
+.detailHint {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  min-height: 290px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.detailHint svg {
+  width: 44px;
+  height: 44px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  color: var(--text-faint);
+}
+
+.detailHint p {
+  margin: 0;
+  max-width: 24em;
+  text-wrap: pretty;
+}
+
+.detailClose {
+  display: none;
+}
+
+.detailDomain {
+  margin: 12px 0 0;
+  font: 400 1.133rem / 1.3 var(--font-mono);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.why {
+  margin: 8px 0 0;
+  font: 500 1.133rem / 1.35 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+}
+
+/* Weg als Stationen */
+
+.stations {
+  position: relative;
+  margin: 18px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.station {
+  position: relative;
+  display: grid;
+  grid-template-columns: 8.2em minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0 6px 24px;
+  font-size: 0.933rem;
+  animation: rise 0.4s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 45ms + 80ms);
+}
+
+.station::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 4px;
+  top: 12px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--s-ok);
+}
+
+.station::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 22px;
+  bottom: -12px;
+  width: 1.5px;
+  background: var(--line-strong);
+}
+
+.station:last-child::after {
+  display: none;
+}
+
+.station[data-state="stop"]::before {
+  background: var(--s-block);
+  border-color: var(--s-block);
+}
+
+.station[data-state="warn"]::before {
+  background: var(--warn);
+  border-color: var(--warn);
+}
+
+.station[data-state="info"]::before {
+  border-color: var(--text-faint);
+}
+
+.station[data-state="end"]::before {
+  background: var(--s-ok);
+}
+
+.station[data-state="loading"]::before {
+  border-color: var(--line-strong);
+}
+
+.stationKey {
+  color: var(--text-faint);
+}
+
+.stationValue {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.station[data-state="stop"] .stationValue,
+.station[data-state="warn"] .stationValue {
+  font-weight: 600;
+}
+
+.stationLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  color: var(--signal-strong);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stationLink .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.station[data-state="loading"] .skelLine:first-child {
+  width: 70%;
+}
+
+.traceNote {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
+.note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--signal-soft);
+  color: var(--text);
+  font-size: 0.933rem;
+}
+
+.note .ic {
+  color: var(--signal-strong);
+}
+
+.note[data-tone="warn"] {
+  background: var(--warn-soft);
+}
+
+.detailActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.fieldError {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 0.867rem;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 0.867rem;
+  color: var(--text-muted);
+}
+
+.meta dt {
+  color: var(--text-faint);
+}
+
+.meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.metaHint {
+  display: block;
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+
+.metaClient {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.metaNet {
+  display: inline-block;
+  margin: 0 6px 2px 0;
+}
+
+.meta .tag {
+  margin-right: 6px;
+}
+
+/* ClientName */
+
+.namePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.namePillText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ptrMark {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  color: var(--text-faint);
+  font-size: 0.667rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* Mittelbreit: Detail als Schublade rechts */
+
+@media (max-width: 1179px) {
+  .logwrap {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .row {
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "dot domain domain meta"
-      "dot time   client client";
-    column-gap: var(--space-2);
-    row-gap: 2px;
-    padding-block: var(--space-3);
+  .detail {
+    position: fixed;
+    z-index: 50;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: min(420px, calc(100vw - 24px));
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-shadow: var(--shadow-strong);
+    animation: drawer 0.45s var(--ease) both;
   }
 
-  .dot {
-    grid-area: dot;
-    align-self: start;
-    margin-block-start: 0.4rem;
+  .detail:not([data-open]) {
+    display: none;
   }
 
-  .domainCell {
-    grid-area: domain;
+  /* Fixed tint over the page, same in both themes. */
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(4, 14, 12, 0.45);
+    animation: fade 0.3s ease both;
   }
 
-  /* Time and client drop to a quiet strip beneath the domain. */
-  .time {
-    grid-area: time;
+  .detailClose {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface-sunken);
+    color: var(--text-muted);
   }
 
-  .client {
-    grid-area: client;
-    justify-self: start;
-    max-inline-size: 100%;
-    flex-wrap: wrap;
-    row-gap: 2px;
+  .detailClose:hover {
+    color: var(--text);
   }
 
-  .namePill {
-    max-inline-size: 100%;
+  .detailClose:focus-visible {
+    outline: 2px solid transparent;
+    box-shadow: var(--focus-ring);
   }
 
-  /* Pills drop under a long domain instead of squeezing it. */
-  .domainLine {
-    flex-wrap: wrap;
-    row-gap: 2px;
+  @keyframes drawer {
+    from {
+      transform: translateX(24px);
+      opacity: 0;
+    }
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* Handy: Zeilenkarten, Detail als Bottom-Sheet */
+
+@media (max-width: 859px) {
+  .title {
+    font-size: 2.133rem;
+  }
+
+  .say {
+    font-size: 1.067rem;
+  }
+
+  .tools {
+    margin-top: 18px;
+  }
+
+  .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .seg {
+    order: 2;
+    flex: 1 1 100%;
+  }
+
+  .filterButton {
+    order: 3;
+  }
+
+  .liveSwitch {
+    order: 4;
+  }
+
+  .textButton {
+    order: 5;
+    padding-left: 4px;
+  }
+
+  .geoField {
+    grid-column: auto;
+  }
+
+  .panel {
+    padding: 18px 16px;
+  }
+
+  .thead {
+    display: none;
+  }
+
+  .row,
+  .row[data-nodes] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 12px;
+    min-height: 60px;
+    padding: 10px 16px;
+  }
+
+  .cDom {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .cDecision {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+
+  .cTime {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cDate {
+    display: inline;
+    margin-right: 6px;
+  }
+
+  .cTimeDev {
+    display: inline;
+  }
+
+  .cDev,
+  .cType,
+  .cNode,
+  .cMs {
+    display: none;
   }
 
   .domain {
-    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
-  .forwardPill {
-    max-inline-size: 100%;
+  .skel {
+    grid-template-columns: 1fr 5em;
   }
 
-  .meta {
-    grid-area: meta;
-    align-self: center;
-    max-inline-size: 9rem;
+  .skel i:nth-child(n + 3) {
+    display: none;
+  }
+
+  .detail {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 84vh;
+    padding: 30px 20px calc(24px + env(safe-area-inset-bottom));
+    border-radius: 26px 26px 0 0;
+    border-bottom: 0;
+    animation: sheet 0.5s var(--ease) both;
+  }
+
+  .detail::before {
+    content: "";
+    position: absolute;
+    top: 9px;
+    left: 50%;
+    translate: -50% 0;
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+
+  .station {
+    grid-template-columns: 7.4em minmax(0, 1fr);
+  }
+
+  @keyframes sheet {
+    from {
+      transform: translateY(100%);
+    }
   }
 }

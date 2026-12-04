@@ -105,6 +105,12 @@ export function ConfirmDialog({
         aria-labelledby={titleId}
         aria-describedby={bodyId}
       >
+        <span className={styles.mark} aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 4 21 19.5H3z" />
+            <path d="M12 10v4M12 16.8v.01" />
+          </svg>
+        </span>
         <h2 id={titleId} className={styles.title}>
           {title}
         </h2>
@@ -125,6 +131,7 @@ export function ConfirmDialog({
           <button
             type="button"
             className={styles.confirm}
+            aria-busy={busy || undefined}
             onClick={onConfirm}
             disabled={busy || confirmDisabled}
           >

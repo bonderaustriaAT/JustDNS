@@ -1,364 +1,478 @@
 /* SPDX-FileCopyrightText: 2026 JustDNS contributors
    SPDX-License-Identifier: AGPL-3.0-or-later
 
-   Shared styling for the account, users and audit-log pages and the MFA
-   enrolment flow — all small, form- and table-heavy admin surfaces. */
+   Account, Users, Audit and the MFA enrolment flow (Horizont). */
 
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: 24px;
 }
 
-.header {
+/* Page head */
+.head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-/* Page heading next to a primary action (e.g. the users page's add button). */
-.topRow {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
   flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-block-end: 6px;
+}
+
+.headText {
+  min-inline-size: 0;
+  flex: 1 1 28rem;
 }
 
 .title {
-  font-size: var(--step-3);
+  font: 600 2.667rem/1.05 var(--font-display);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
 }
 
 .lead {
+  margin-block-start: 8px;
+  max-inline-size: 34em;
   color: var(--text-muted);
-  font-size: var(--step--1);
-  max-inline-size: var(--measure);
-  margin-block-start: 2px;
+  font: 400 1.2rem/1.4 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
 }
 
+.headActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Cards */
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-inline-size: 640px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
 }
 
-/* Table-heavy admin pages (users, audit) use the full content width so rows can
-   breathe across many columns instead of cramping into the narrow form column. */
+.cardPad {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+  overflow: visible;
+}
+
+/* legacy name, kept for callers */
 .cardWide {
   composes: card;
-  max-inline-size: none;
 }
 
 .sectionTitle {
-  font-size: var(--step-1);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
   flex-wrap: wrap;
+  gap: 10px;
+  font: 600 1.133rem var(--font-display);
+  letter-spacing: -0.01em;
 }
 
+/* Forms */
 .form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 18px;
 }
 
-/* A single-column form kept to a comfortable reading width — password fields
-   stack rather than spreading across the card. */
 .formNarrow {
-  composes: form;
-  max-inline-size: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-inline-size: 26rem;
 }
 
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: 18px 28px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 8px;
   min-inline-size: 0;
 }
 
-/* Only when fields sit side by side (a .row) do they share the width; stacked in
-   a column form they keep their natural height — otherwise the flex-basis is read
-   vertically and each field grows tall with an empty gap below it. */
 .row .field {
-  flex: 1 1 180px;
+  flex: 1 1 200px;
 }
 
 .label {
-  font-size: var(--step--1);
-  font-weight: 500;
+  font-size: 0.867rem;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .input,
 .select {
+  inline-size: 100%;
+  block-size: 44px;
+  padding: 0 18px;
   font: inherit;
   color: var(--text);
   background: var(--field);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-  inline-size: 100%;
+  border-radius: var(--radius-pill);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.select {
+  padding-inline-end: 40px;
+  appearance: none;
+  cursor: pointer;
+  background: var(--field)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808f8a' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E")
+    no-repeat right 14px center / 16px;
+}
+
+.select option {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.input::placeholder {
+  color: var(--text-faint);
+}
+
+.input:hover:not(:disabled),
+.select:hover:not(:disabled) {
+  border-color: var(--text-faint);
 }
 
 .input:focus-visible,
 .select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-color: transparent;
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
 }
 
-.checkField {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--step--1);
+.input:disabled,
+.select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
-/* Two-factor cell: a quiet status badge stacked above the "required" control, so
-   the read-only status and the thing you can toggle never read as one lump. */
-.mfaCell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-inline-size: 7rem;
+.hint {
+  font-size: 0.867rem;
+  color: var(--text-muted);
+  text-wrap: pretty;
 }
 
-/* The little dot inside the "active" badge. */
-.badgeDot {
-  inline-size: 7px;
-  block-size: 7px;
-  border-radius: 50%;
-  background: var(--signal);
-  flex: none;
-}
-
-/* A proper on/off switch built on a real checkbox, so "required" looks like a
-   control, not a bare tick. The input stays focusable but visually hidden. */
+/* Checkbox switch in the add-user dialog */
 .toggleField {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--step--1);
-  color: var(--text);
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  font-weight: 600;
   cursor: pointer;
 }
 
 .toggleInput {
   position: absolute;
+  opacity: 0;
   inline-size: 1px;
   block-size: 1px;
-  opacity: 0;
-  margin: 0;
+  pointer-events: none;
 }
 
 .toggleTrack {
   position: relative;
-  inline-size: 34px;
-  block-size: 18px;
   flex: none;
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
+  inline-size: 46px;
+  block-size: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  transition: background 0.25s;
 }
 
 .toggleKnob {
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-start: 2px;
-  inline-size: 12px;
-  block-size: 12px;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  inline-size: 22px;
+  block-size: 22px;
   border-radius: 50%;
-  background: var(--text-muted);
-  transition:
-    transform 0.15s ease,
-    background-color 0.15s ease;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.32s var(--spring);
 }
 
 .toggleInput:checked + .toggleTrack {
-  background: color-mix(in srgb, var(--signal) 22%, transparent);
-  border-color: var(--signal);
+  background: var(--signal);
 }
 
 .toggleInput:checked + .toggleTrack .toggleKnob {
-  transform: translateX(16px);
-  background: var(--signal);
+  transform: translateX(18px);
 }
 
 .toggleInput:focus-visible + .toggleTrack {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .toggleTrack,
-  .toggleKnob {
-    transition: none;
-  }
-}
-
-.hint {
-  font-size: var(--step--2);
-  color: var(--text-muted);
-}
-
-.actions {
+/* Buttons */
+.actions,
+.dialogActions {
   display: flex;
-  gap: var(--space-2);
   flex-wrap: wrap;
   align-items: center;
+  gap: 10px;
 }
 
-.button {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+.dialogActions {
+  justify-content: flex-end;
+  margin-block-start: 6px;
+}
+
+.button,
+.buttonPrimary,
+.buttonDanger,
+.buttonSm,
+.buttonDangerSm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  block-size: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  font: 600 1rem var(--font-body);
+  white-space: nowrap;
   cursor: pointer;
+  transition: transform 0.18s var(--ease), background 0.2s, border-color 0.2s, color 0.2s;
 }
 
-.button:hover:not(:disabled) {
-  border-color: var(--text-muted);
+.button,
+.buttonSm {
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line-strong);
 }
 
-.buttonPrimary {
-  composes: button;
-  color: #fff;
-  background: var(--signal-strong);
+.button:hover:not(:disabled),
+.buttonSm:hover:not(:disabled) {
+  background: var(--signal-soft);
   border-color: var(--signal-strong);
 }
 
-.buttonPrimary:hover:not(:disabled) {
+.buttonPrimary {
+  color: var(--signal-ink);
   background: var(--signal);
-  border-color: var(--signal);
+  border: 1px solid transparent;
 }
 
-.buttonDanger {
-  composes: button;
+.buttonPrimary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.buttonDanger,
+.buttonDangerSm {
   color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
 }
 
-.buttonDanger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: var(--danger);
+.buttonDanger:hover:not(:disabled),
+.buttonDangerSm:hover:not(:disabled) {
+  background: var(--danger-soft);
 }
 
-.button:disabled {
-  opacity: 0.55;
+.buttonSm,
+.buttonDangerSm {
+  block-size: 36px;
+  padding: 0 14px;
+  font-size: 0.933rem;
+}
+
+.button:active:not(:disabled),
+.buttonPrimary:active:not(:disabled),
+.buttonDanger:active:not(:disabled),
+.buttonSm:active:not(:disabled),
+.buttonDangerSm:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.button:disabled,
+.buttonPrimary:disabled,
+.buttonDanger:disabled,
+.buttonSm:disabled,
+.buttonDangerSm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.button[data-busy]::before {
+  content: "";
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.7s linear infinite;
+}
+
+.button[data-busy] {
+  opacity: 1;
   cursor: progress;
 }
 
-.button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.notice {
-  font-size: var(--step--1);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+.button:focus-visible,
+.buttonPrimary:focus-visible,
+.buttonDanger:focus-visible,
+.buttonSm:focus-visible,
+.buttonDangerSm:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.btnIcon {
+  inline-size: 18px;
+  block-size: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* Inline notices */
+.notice,
+.noticeOk,
+.noticeErr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 11px 16px;
+  border-radius: 14px;
+  font-size: 0.933rem;
+  color: var(--text);
+  animation: rise 0.4s var(--ease) both;
+}
+
+.noticeOk::before,
+.noticeErr::before {
+  content: "";
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
 }
 
 .noticeOk {
-  composes: notice;
-  color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--signal) 35%, transparent);
+  background: var(--signal-soft);
+}
+
+.noticeOk::before {
+  background: var(--s-ok);
 }
 
 .noticeErr {
-  composes: notice;
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft);
+}
+
+.noticeErr::before {
+  background: var(--s-block);
 }
 
 .readOnly {
-  composes: notice;
   color: var(--text-muted);
-  background: var(--field);
-  border: 1px solid var(--line-strong);
+  font-size: 0.933rem;
 }
 
-/* Status chips for the users table and account summary. */
-.badge {
+/* Chips */
+.badge,
+.badgeOn,
+.badgeReq,
+.enforcedBadge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: var(--step--2);
-  padding: 1px var(--space-2);
-  border-radius: 999px;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong);
+  font: 600 0.8rem/1.6 var(--font-body);
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .badgeOn {
-  composes: badge;
-  color: var(--signal);
-  border-color: color-mix(in srgb, var(--signal) 45%, transparent);
-  background: color-mix(in srgb, var(--signal) 10%, transparent);
-}
-
-.badgeReq {
-  composes: badge;
   color: var(--text);
-  border-color: var(--text-muted);
+  border-color: color-mix(in srgb, var(--s-ok) 45%, transparent);
+  background: var(--signal-soft);
 }
 
-/* The "Required" chip shown in each row while the global requirement is on, so
-   the column still reads at a glance even though the per-user toggle is moot. */
+.badgeReq,
 .enforcedBadge {
-  composes: badge;
-  color: var(--signal);
-  border-color: color-mix(in srgb, var(--signal) 45%, transparent);
-  background: color-mix(in srgb, var(--signal) 10%, transparent);
+  color: var(--signal-strong);
+  border-color: color-mix(in srgb, var(--signal-strong) 40%, transparent);
 }
 
-/* Global two-factor requirement band: sits above the account list and reads as
-   a mode that governs the whole table. Tints with the signal colour once on. */
+.badgeDot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--s-ok);
+}
+
+.you {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  font: 600 0.733rem/1.6 var(--font-body);
+  color: var(--text-muted);
+  vertical-align: 0.1em;
+}
+
+/* Global MFA row */
 .mfaBanner {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  gap: 16px;
+  padding: 18px 22px;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-sunken);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  transition: border-color 0.3s, background 0.3s;
 }
 
 .mfaBanner[data-on] {
-  border-color: color-mix(in srgb, var(--signal) 45%, var(--line));
-  background: color-mix(in srgb, var(--signal) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--signal-strong) 40%, var(--line));
+  background: linear-gradient(var(--signal-soft), var(--signal-soft)), var(--surface);
 }
 
 .mfaShield {
   flex: none;
   display: grid;
   place-items: center;
-  inline-size: 40px;
-  block-size: 40px;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 14px;
+  color: var(--text-faint);
+  background: var(--surface-sunken);
+  transition: color 0.3s, background 0.3s;
 }
 
 .mfaShield svg {
@@ -367,16 +481,16 @@
 }
 
 .mfaBanner[data-on] .mfaShield {
-  color: var(--signal);
-  border-color: color-mix(in srgb, var(--signal) 40%, var(--line));
+  color: var(--signal-strong);
+  background: var(--signal-soft);
 }
 
 .mfaBannerText {
+  flex: 1;
+  min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  flex: 1 1 auto;
-  min-inline-size: 0;
+  gap: 2px;
 }
 
 .mfaBannerTitle {
@@ -384,117 +498,576 @@
 }
 
 .mfaBannerDesc {
+  font-size: 0.933rem;
   color: var(--text-muted);
-  font-size: var(--step--1);
-  line-height: 1.5;
-  max-inline-size: var(--measure);
+  text-wrap: pretty;
 }
 
-/* Users table. */
-.tableWrap {
-  overflow-x: auto;
+/* User list: one grid, rows on subgrid so columns line up */
+.userTable {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) 190px max-content max-content max-content;
+  column-gap: 20px;
 }
 
-.table {
-  inline-size: 100%;
-  border-collapse: collapse;
-  font-size: var(--step--1);
+.userHead,
+.userList,
+.userRow {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
 }
 
-.th {
-  text-align: start;
+.userHead,
+.userRow {
+  padding: 0 22px;
+}
+
+.userHead {
+  block-size: 42px;
+  border-block-end: 1px solid var(--line);
+  font-size: 0.8rem;
   font-weight: 600;
-  color: var(--text-muted);
-  padding: var(--space-2) var(--space-3);
-  border-block-end: 1px solid var(--line-strong);
+  color: var(--text-faint);
+}
+
+.userList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.userRow {
+  min-block-size: 68px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--line);
+  transition: background 0.15s;
+}
+
+.userRow:first-child {
+  border-block-start: 0;
+}
+
+.userRow:hover {
+  background: var(--signal-soft);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.avatar,
+.avatarLg {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 50%;
+  color: var(--signal-strong);
+  background: var(--signal-soft);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--signal) 45%, transparent);
+  font: 650 1rem var(--font-display);
+}
+
+.whoName {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.td {
-  padding: var(--space-2) var(--space-3);
-  border-block-end: 1px solid var(--line);
-  vertical-align: middle;
+.whoName strong {
+  font-weight: 600;
+}
+
+.userRole .select {
+  block-size: 38px;
+  font-size: 0.933rem;
+}
+
+.userMfa,
+.userReq {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cellLabel {
+  display: none;
 }
 
 .rowActions {
   display: flex;
-  gap: var(--space-2);
   flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
-.you {
-  font-size: var(--step--2);
+/* Account identity */
+.identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px 22px;
+  padding: 22px 24px;
+}
+
+.avatarLg {
+  inline-size: 56px;
+  block-size: 56px;
+  font-size: 1.467rem;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--signal) 55%, transparent);
+}
+
+.identityText,
+.identityRole {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.identityText {
+  flex: 1;
+}
+
+.identityName {
+  font: 600 1.467rem var(--font-display);
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+/* Loading */
+.skeleton {
+  display: grid;
+  gap: 0;
+}
+
+.skeleton i {
+  display: block;
+  block-size: 56px;
+  border-block-start: 1px solid var(--line);
+  background:
+    linear-gradient(90deg, var(--line) 20%, var(--line-strong) 40%, var(--line) 60%) 22px 50% / calc(100% - 44px) 10px no-repeat;
+  background-size: 300% 10px;
+  animation: shim 1.3s linear infinite;
+}
+
+.skeleton i:first-child {
+  border-block-start: 0;
+}
+
+.card.skeleton {
+  padding: 0;
+}
+
+@keyframes shim {
+  to {
+    background-position: -150% 50%;
+  }
+}
+
+/* Audit list */
+.auditTable {
+  display: grid;
+  grid-template-columns: max-content minmax(90px, 0.7fr) minmax(0, 1.6fr) minmax(0, 1fr) max-content;
+  column-gap: 18px;
+}
+
+.auditTable > .skeleton,
+.auditTable > .empty {
+  grid-column: 1 / -1;
+}
+
+.auditHead,
+.auditList,
+.auditRow {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.auditHead,
+.auditRow {
+  padding: 0 22px;
+}
+
+.auditHead {
+  block-size: 42px;
+  border-block-end: 1px solid var(--line);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.auditList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.auditRow {
+  min-block-size: 50px;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--line);
+  font-size: 0.933rem;
+  transition: background 0.15s;
+}
+
+.auditRow:first-child {
+  border-block-start: 0;
+}
+
+.auditRow:hover {
+  background: var(--signal-soft);
+}
+
+.auditRow[data-outcome="fail"] {
+  background: color-mix(in srgb, var(--danger-soft) 55%, transparent);
+}
+
+.auditTime {
+  color: var(--text-faint);
+  font-size: 0.867rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.auditActor {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auditAction {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.auditDetail {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
+.auditTarget {
+  min-inline-size: 0;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auditOutcome {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Outcome mark */
+.mk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 0.867rem;
+  white-space: nowrap;
+}
+
+.mk i {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--s-block);
+}
+
+.mk[data-ok] {
   color: var(--text-muted);
 }
 
-/* MFA enrolment. */
+.mk[data-ok] i {
+  color: var(--s-ok);
+  background: color-mix(in srgb, var(--s-ok) 20%, transparent);
+}
+
+.mk svg {
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Empty state */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 56px 28px;
+  text-align: center;
+}
+
+.emptyArt {
+  inline-size: 120px;
+  block-size: 60px;
+  margin-block-end: 8px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.emptyTitle {
+  font: 600 1.467rem var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+.emptyText {
+  color: var(--text-muted);
+  max-inline-size: 34em;
+  text-wrap: pretty;
+}
+
+/* MFA enrolment */
 .enroll {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 14px;
+  counter-reset: enroll;
 }
 
 .step {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: 8px;
+  padding: 18px 18px 18px 58px;
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  counter-increment: enroll;
+}
+
+.enroll .step::before {
+  content: counter(enroll);
+  position: absolute;
+  inset-inline-start: 18px;
+  inset-block-start: 16px;
+  display: grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+  color: var(--signal-ink);
+  background: var(--signal);
+  font: 650 0.867rem var(--font-display);
+}
+
+.step .row,
+.step .field {
+  align-self: stretch;
 }
 
 .stepTitle {
-  font-weight: 600;
-  font-size: var(--step--1);
+  font: 600 1.067rem var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 .qr {
-  inline-size: 180px;
-  block-size: 180px;
+  inline-size: 184px;
+  block-size: 184px;
+  margin-block: 4px;
+  padding: 10px;
   background: #fff;
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
 }
 
 .qr svg {
+  display: block;
   inline-size: 100%;
   block-size: 100%;
-  display: block;
 }
 
 .secret {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--step--1);
-  word-break: break-all;
+  max-inline-size: 100%;
+  padding: 8px 14px;
+  font: 400 0.933rem var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--text);
   background: var(--field);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .codeGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1) var(--space-3);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--step--1);
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 6px 14px;
+  align-self: stretch;
+  padding: 12px 14px;
+  font: 400 0.933rem var(--font-mono);
+  font-variant-numeric: tabular-nums;
   background: var(--field);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-3);
+  border-radius: 12px;
+  user-select: all;
 }
 
-.auditDetail {
+.auditDetailInline {
   color: var(--text-muted);
-  font-size: var(--step--2);
 }
 
-.empty {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  padding: var(--space-4) 0;
+/* Narrow screens */
+@media (max-width: 1080px) {
+  .auditTable {
+    grid-template-columns: max-content minmax(80px, 0.7fr) minmax(0, 1.6fr) max-content;
+  }
+
+  .auditTarget,
+  .auditHead span:nth-child(4) {
+    display: none;
+  }
 }
 
-@media (max-width: 540px) {
-  .codeGrid {
-    grid-template-columns: 1fr;
+@media (max-width: 860px) {
+  .title {
+    font-size: 2.133rem;
+  }
+
+  .lead {
+    font-size: 1.067rem;
+  }
+
+  .userHead,
+  .auditHead {
+    display: none;
+  }
+
+  .userTable,
+  .auditTable {
+    display: block;
+  }
+
+  .userList,
+  .auditList {
+    display: block;
+  }
+
+  .userRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "who role"
+      "mfa req"
+      "act act";
+    gap: 12px 14px;
+    padding: 16px;
+  }
+
+  .who {
+    grid-area: who;
+  }
+
+  .userRole {
+    grid-area: role;
+    inline-size: 176px;
+  }
+
+  .userRole .select {
+    padding-inline: 14px 34px;
+    background-position: right 12px center;
+  }
+
+  .userMfa {
+    grid-area: mfa;
+  }
+
+  .userReq {
+    grid-area: req;
+  }
+
+  .rowActions {
+    grid-area: act;
+    justify-content: flex-start;
+  }
+
+  .cellLabel {
+    display: inline;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-faint);
+  }
+
+  .auditRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "action outcome"
+      "meta meta";
+    gap: 2px 12px;
+    padding: 12px 16px;
+  }
+
+  .auditAction {
+    grid-area: action;
+    font-weight: 600;
+  }
+
+  .auditOutcome {
+    grid-area: outcome;
+  }
+
+  .auditTime,
+  .auditActor {
+    grid-row: 2;
+    display: inline;
+  }
+
+  .auditTime {
+    grid-column: 1;
+  }
+
+  .auditActor {
+    grid-column: 2;
+    justify-self: end;
+    font-weight: 500;
+    color: var(--text-muted);
+    font-size: 0.867rem;
+  }
+
+  .mfaBanner {
+    padding: 16px;
+    align-items: flex-start;
+  }
+
+  .step {
+    padding: 16px 14px 16px 50px;
+  }
+
+  .enroll .step::before {
+    inset-inline-start: 14px;
+  }
+}
+
+@media (max-width: 440px) {
+  .headActions,
+  .headActions > button {
+    inline-size: 100%;
   }
 }

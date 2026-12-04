@@ -7,7 +7,9 @@ import { App } from "./App";
 import { AuthProvider } from "./state/auth";
 import { I18nProvider } from "./lib/i18n";
 import { startPeriodicAppUpdateCheck } from "./lib/swUpdate";
+import { applyTheme } from "./lib/theme";
 
+applyTheme();
 startPeriodicAppUpdateCheck();
 
 createRoot(document.getElementById("root")!).render(

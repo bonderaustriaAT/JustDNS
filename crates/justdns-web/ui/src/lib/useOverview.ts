@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 
-import { api, type ClientCount, type QueryRow, type ResolverStat } from "./api";
+import {
+  api,
+  type ClientCount,
+  type ClockStats,
+  type ClusterStats,
+  type QueryRow,
+  type QuerySource,
+  type DayStats,
+  type ResolverStat,
+} from "./api";
 import { displayName, recordTypeLabel, sourceLabel } from "./dns";
 import { useI18n, type Lang } from "./i18n";
 
-const HOUR_MS = 3_600_000;
-const ACTIVITY_HOURS = 24;
 const REFRESH_MS = 5_000;
-const RECENT_LIMIT = 8;
+const RECENT_LIMIT = 5;
+/** Rows fetched to find the latest block next to the recent stream. */
+const FEED_LIMIT = 40;
+/** Clock and cluster figures change slowly and are cached server side. */
+const SLOW_REFRESH_MS = 30_000;
 /** Weight of the newest sample in the live-rate EMA (the rest carries the
  *  previous value), so the figure steadies instead of jumping each poll. */
 const RATE_SMOOTHING = 0.5;
@@ -20,7 +31,11 @@ export interface RecentQuery {
   clientTitle?: string;
   type: string;
   source: string;
+  kind: QuerySource;
+  atMs: number;
   secondsAgo: number;
+  /** Raw name without the trailing dot, for actions like allowing it. */
+  domain: string;
 }
 
 export interface DayFigures {
@@ -38,7 +53,6 @@ export interface OverviewData {
   cacheRate: number;
   activeClients: number;
   /** Queries per hour over the last 24 hours, oldest first. */
-  activity: number[];
   recent: RecentQuery[];
   /** Smoothed query rate per second, or null until two samples are in. */
   liveRatePerSec: number | null;
@@ -46,6 +60,12 @@ export interface OverviewData {
   day: DayFigures;
   /** Busiest clients over the last 24h, most queries first. */
   topClients: ClientCount[];
+  /** Newest blocked query among the latest rows, if any. */
+  lastBlocked: RecentQuery | null;
+  /** Day clock slots for the chosen node scope, null until loaded. */
+  clock: ClockStats | null;
+  /** Per-node figures, null when unavailable. */
+  cluster: ClusterStats | null;
   /** Upstream resolvers that answered over the last 24h, busiest first, with
    *  their response-time figures. Empty on a cache-only instance. */
   resolvers: ResolverStat[];
@@ -57,32 +77,22 @@ export interface OverviewState {
   loading: boolean;
 }
 
-/** Spread the active-hour buckets across a dense, 24-slot series ending at the
- *  current hour, filling quiet hours with zero. Hours are floored on the epoch
- *  to match how the store groups them, sidestepping any timezone skew. */
-function denseActivity(buckets: { hour_ms: number; count: number }[]): number[] {
-  const currentHour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
-  const counts = new Map(buckets.map((b) => [b.hour_ms, b.count]));
-  const series: number[] = [];
-  for (let i = ACTIVITY_HOURS - 1; i >= 0; i -= 1) {
-    series.push(counts.get(currentHour - i * HOUR_MS) ?? 0);
-  }
-  return series;
-}
-
 function toRecent(rows: QueryRow[], lang: Lang): RecentQuery[] {
   const now = Date.now();
-  return rows.slice(0, RECENT_LIMIT).map((row) => ({
+  return rows.map((row) => ({
     name: displayName(row.name),
     client: row.device_name ?? row.client,
     clientTitle: row.device_name ? row.client : undefined,
     type: recordTypeLabel(row.record_type),
     source: sourceLabel(row.source, lang),
+    kind: row.source,
+    atMs: row.at_ms,
+    domain: displayName(row.name),
     secondsAgo: Math.max(0, Math.round((now - row.at_ms) / 1000)),
   }));
 }
 
-export function useOverview(): OverviewState {
+export function useOverview(node = "all"): OverviewState {
   const { lang, t } = useI18n();
   const [state, setState] = useState<OverviewState>({
     data: null,
@@ -95,6 +105,14 @@ export function useOverview(): OverviewState {
   // but reset when the effect re-runs (e.g. on a language switch).
   const sampleRef = useRef<{ total: number; at: number } | null>(null);
   const rateRef = useRef<number | null>(null);
+  const slowRef = useRef<{
+    at: number;
+    node: string;
+    clock: ClockStats | null;
+    cluster: ClusterStats | null;
+    statsDay: DayStats | null;
+    resolvers: ResolverStat[];
+  }>({ at: 0, node, clock: null, cluster: null, statsDay: null, resolvers: [] });
 
   useEffect(() => {
     let active = true;
@@ -104,14 +122,23 @@ export function useOverview(): OverviewState {
 
     async function load() {
       try {
-        const [stats, statsDay, activity, queries, resolvers] = await Promise.all([
+        const slow = slowRef.current;
+        const slowDue = slow.node !== node || Date.now() - slow.at > SLOW_REFRESH_MS;
+        const sameNode = slow.node === node;
+        // 24 h figures change slowly: refreshed with the clock, not every tick.
+        const [stats, queries, statsDay, resolvers, clock, cluster] = await Promise.all([
           api.stats(controller.signal),
-          api.statsDay(controller.signal),
-          api.activity(controller.signal),
-          api.queries(RECENT_LIMIT, "", controller.signal),
-          api.resolverStats(controller.signal),
+          api.queries(FEED_LIMIT, "", controller.signal),
+          slowDue || !slow.statsDay ? api.statsDay(controller.signal) : slow.statsDay,
+          slowDue ? api.resolverStats(controller.signal).catch(() => slow.resolvers) : slow.resolvers,
+          slowDue
+            ? api.statsClock(node, controller.signal).catch(() => (sameNode ? slow.clock : null))
+            : slow.clock,
+          slowDue ? api.clusterStats(undefined, undefined, controller.signal).catch(() => null) : slow.cluster,
         ]);
         if (!active) return;
+        if (slowDue) slowRef.current = { at: Date.now(), node, clock, cluster, statsDay, resolvers };
+        const feed = toRecent(queries, lang);
 
         // Derive the per-second rate from the delta since the last sample, then
         // smooth it so the gauge does not jump; null until a second sample is in.
@@ -135,8 +162,10 @@ export function useOverview(): OverviewState {
             blocked: stats.blocked,
             cacheRate: stats.total === 0 ? 0 : Math.round((stats.cache_hits / stats.total) * 100),
             activeClients: stats.active_clients,
-            activity: denseActivity(activity),
-            recent: toRecent(queries, lang),
+            recent: feed.slice(0, RECENT_LIMIT),
+            lastBlocked: feed.find((row) => row.kind === "blocked") ?? null,
+            clock,
+            cluster,
             liveRatePerSec,
             day: {
               total: statsDay.total,
@@ -176,7 +205,7 @@ export function useOverview(): OverviewState {
     };
     // `lang` is in the deps so the precomputed source/type labels on the recent
     // rows are rebuilt in the new language when the user switches.
-  }, [lang, t]);
+  }, [lang, t, node]);
 
   return state;
 }

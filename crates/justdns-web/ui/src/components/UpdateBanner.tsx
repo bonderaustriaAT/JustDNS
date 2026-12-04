@@ -51,6 +51,10 @@ export function UpdateBanner() {
 
   return (
     <div className={styles.banner} role="region" aria-label={t("update.cardTitle")}>
+      <svg className={styles.sig} viewBox="0 0 12 12" aria-hidden="true">
+        <circle cx="6" cy="6" r="5" />
+        <circle className={styles.core} cx="6" cy="6" r="2" />
+      </svg>
       <span className={styles.title}>{t("update.bannerTitle", { version })}</span>
       <div className={styles.actions}>
         <Link className={styles.view} to="/system" onClick={() => setVersion(null)}>
