@@ -451,6 +451,11 @@
 }
 
 .footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
   margin-top: var(--space-6);
   padding-top: var(--space-3);
   border-top: 1px solid var(--line);

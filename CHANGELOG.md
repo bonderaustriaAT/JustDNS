@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc7] - 2026-12-04 (Beta)
+
+- Community: Discord invite in the footer of every dashboard page and on the login and setup screen.
+- README: Discord badge and a Community section.
+
 ## [0.56.0-rc6] - 2026-12-04 (Beta)
 
 - High availability: page split into tabs Nodes, History & diagnostics, Tools, Cluster update. Glass look like the

@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { useJustHomeAvailable } from "../lib/home";
 import { ICONS } from "../lib/icons";
 import { LANGS, useI18n } from "../lib/i18n";
+import { DiscordLink } from "./DiscordLink";
 import type { MessageKey } from "../lib/messages";
 import { focusFirst, trapTab } from "../lib/focus";
 import { useTheme } from "../lib/theme";
@@ -566,7 +567,10 @@ export function Shell({ children }: { children: ReactNode }) {
       <main id="main" className={styles.main} key={active?.key}>
         {children}
         <footer className={styles.footer}>
-          JustDNS <span className={styles.version}>{__APP_VERSION__}</span>
+          <span>
+            JustDNS <span className={styles.version}>{__APP_VERSION__}</span>
+          </span>
+          <DiscordLink />
         </footer>
       </main>
 

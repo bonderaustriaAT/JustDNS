@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc7] - 2026-12-04 (Beta)
+
+- Community: Discord-Einladung in der Fußzeile jeder Dashboard-Seite und auf Anmelde- und Einrichtungsseite.
+- README: Discord-Badge und Abschnitt Community.
+
 ## [0.56.0-rc6] - 2026-12-04 (Beta)
 
 - Hochverfügbarkeit: Seite in Tabs Nodes, Verlauf & Diagnose, Werkzeuge, Cluster-Update. Glas-Look wie das übrige UI.

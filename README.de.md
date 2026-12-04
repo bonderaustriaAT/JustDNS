@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://demo.justdns.justfuture.at"><img src="https://img.shields.io/badge/Live_Demo-demo.justdns.justfuture.at-2ea043?style=for-the-badge" alt="Live-Demo von JustDNS"></a>
   <a href="https://www.justdns.justfuture.at"><img src="https://img.shields.io/badge/Website-www.justdns.justfuture.at-0e1a1a?style=for-the-badge&labelColor=3fd69a" alt="Website von JustDNS"></a>
+  <a href="https://discord.gg/QmACEGTCh2"><img src="https://img.shields.io/badge/Discord-Zur_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="JustDNS auf Discord"></a>
 </p>
 <p align="center"><em>Schau dir fast alles direkt im Browser an. Ohne Installation, ohne Einrichtung.</em></p>
 
@@ -325,6 +326,12 @@ Neu bei JustDNS? Starte mit der [Ersteinrichtung](docs/guides/setup.de.md), dann
   ([English](ROADMAP.md)).
 - Was in jeder Version neu ist: [CHANGELOG.de.md](CHANGELOG.de.md)
   ([English](CHANGELOG.md)).
+
+## Community
+
+Fragen, Ideen oder Lust zu sehen, was andere damit machen? Komm auf unseren
+[Discord](https://discord.gg/QmACEGTCh2). Der Link steht auch in der Fußzeile des
+Dashboards und auf der Anmeldeseite.
 
 ## Mitstreiter gesucht
 
