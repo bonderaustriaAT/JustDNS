@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://demo.justdns.justfuture.at"><img src="https://img.shields.io/badge/Live_Demo-demo.justdns.justfuture.at-2ea043?style=for-the-badge" alt="Live demo of JustDNS"></a>
   <a href="https://www.justdns.justfuture.at"><img src="https://img.shields.io/badge/Website-www.justdns.justfuture.at-0e1a1a?style=for-the-badge&labelColor=3fd69a" alt="JustDNS website"></a>
-  <a href="https://discord.gg/QmACEGTCh2"><img src="https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="JustDNS on Discord"></a>
+  <a href="https://discord.gg/nbGQkjyz8B"><img src="https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="JustDNS on Discord"></a>
 </p>
 <p align="center"><em>Look through almost everything right in your browser. No install, no setup.</em></p>
 
@@ -319,7 +319,7 @@ JustDNS? Start with [first-run setup](docs/guides/setup.md), then
 ## Community
 
 Questions, ideas or just want to see what others run? Join us on
-[Discord](https://discord.gg/QmACEGTCh2). The link is also in the footer of the
+[Discord](https://discord.gg/nbGQkjyz8B). The link is also in the footer of the
 dashboard and on the login page.
 
 ## Help wanted
