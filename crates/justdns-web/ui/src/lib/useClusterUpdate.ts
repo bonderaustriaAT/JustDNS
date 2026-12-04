@@ -87,9 +87,10 @@ export function useClusterUpdate(enabled = true): ClusterUpdate {
   const running = state?.phase === "running" || state?.phase === "updatingPrimary";
 
   // A run seen in this tab finished: load the new UI. An old "done" from the
-  // first fetch does not trigger it.
+  // first fetch does not trigger it. Idle after a seen run = primary restarted
+  // with fresh state.
   const sawRunning = useRef(false);
-  const finished = state?.phase === "done";
+  const finished = state?.phase === "done" || (sawRunning.current && state?.phase === "idle");
   useEffect(() => {
     if (running) sawRunning.current = true;
     if (!finished || !sawRunning.current) return;

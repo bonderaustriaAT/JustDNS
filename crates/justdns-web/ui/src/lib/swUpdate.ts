@@ -9,7 +9,7 @@ const CHECK_MS = 5 * 60 * 1000;
 /** Min gap between focus-triggered checks. */
 const FOCUS_GAP_MS = 30 * 1000;
 /** Max wait for the backend to answer again after an update. */
-const RETURN_WAIT_MS = 30 * 1000;
+const RETURN_WAIT_MS = 5 * 60 * 1000;
 const RESET_KEY = "justdns.resetFor";
 
 const ENTRY = /<script[^>]+type="module"[^>]+src="([^"]*\/assets\/[^"]+)"/;

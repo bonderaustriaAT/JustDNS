@@ -18,6 +18,7 @@ import {
   CLUSTER_PHASE_KEY,
   useClusterUpdate,
 } from "../lib/useClusterUpdate";
+import { ClusterUpdateFocus } from "../components/ClusterUpdateFocus";
 import { RestoreDownload } from "../components/RestoreDownload";
 import styles from "./HighAvailability.module.css";
 
@@ -687,6 +688,8 @@ function ClusterUpdatePanel() {
 
       {upToDate && <p className={styles.summarySub}>{t("update.upToDate")}</p>}
       {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
+
+      <ClusterUpdateFocus cluster={cu} />
 
       {state && state.phase !== "idle" && (
         <div className={styles.clusterUpdateState}>

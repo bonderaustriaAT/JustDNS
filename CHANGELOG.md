@@ -3,6 +3,17 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc3] - 2026-12-04 (Beta)
+
+- Updates: new full-screen view while an update runs. Ring with the five steps (backup, download, restart, check,
+  reload), step counter, time per step, total time and a typical duration for the current step. At the end a short
+  countdown, then the dashboard reloads onto the new version.
+- Updates: "Run in background" turns the view into a small pill with progress, a click opens it again. After
+  leaving the page or a reload the view picks up a running update.
+- Cluster update: same view with one ring segment per node, list of all nodes with their state, primary last.
+  Waits until the primary answers with the new version before reloading.
+- Updates: an old updater status from an earlier update is ignored, a rollback shows a clear message.
+
 ## [0.56.0-rc2] - 2026-12-04 (Beta)
 
 - Query log: in the detail of a blocked query, new "Allow for this device only". Adds the domain to that device's
