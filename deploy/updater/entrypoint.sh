@@ -30,11 +30,16 @@ mkdir -p "$UPDATE_DIR"
 
 now_ms() { echo "$(( $(date +%s) * 1000 ))"; }
 
-# Write status.json atomically: phase, message, target version.
+# Write status.json atomically: phase, message, target version, optional IP
+# change (previous, current) on macvlan/ipvlan.
 write_status() {
   tmp="$UPDATE_DIR/status.json.tmp"
+  extra=""
+  if [ -n "${4:-}" ] || [ -n "${5:-}" ]; then
+    extra=",\"ipBefore\":\"${4:-}\",\"ipAfter\":\"${5:-}\""
+  fi
   cat > "$tmp" <<EOF
-{"phase":"$1","message":"$2","targetVersion":"$3","updatedAtMs":$(now_ms)}
+{"phase":"$1","message":"$2","targetVersion":"$3","updatedAtMs":$(now_ms)$extra}
 EOF
   mv "$tmp" "$UPDATE_DIR/status.json"
 }
@@ -53,12 +58,66 @@ set_tag() {
   fi
 }
 
+# Marker: block page ports broke an update once, never add them again.
+NO_PORTS_MARKER="$UPDATE_DIR/no-blockpage-ports"
+
 compose() {
   if [ -f "$OVERRIDE_FILE" ]; then
     docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" --env-file "$ENV_FILE" "$@"
   else
     docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
   fi
+}
+
+# Container ID of the service (compose label first, then the container name).
+service_cid() {
+  cid=$(compose ps -q "$SERVICE" 2>/dev/null | head -n 1)
+  [ -n "$cid" ] || cid=$(docker inspect --format '{{.Id}}' "$SERVICE" 2>/dev/null || true)
+  echo "$cid"
+}
+
+# Driver per attached network, one "name driver" line each.
+net_drivers() {
+  [ -n "$1" ] || return 0
+  docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$1" 2>/dev/null |
+    while read -r net; do
+      [ -n "$net" ] || continue
+      drv=$(docker network inspect --format '{{.Driver}}' "$net" 2>/dev/null || echo unknown)
+      echo "$net $drv"
+    done
+}
+
+# 0 when the container sits only on macvlan/ipvlan/host networks (no port
+# publishing possible or needed). Unknown state counts as publishable.
+no_publish_net() {
+  drivers=$(net_drivers "$1")
+  [ -n "$drivers" ] || return 1
+  echo "$drivers" | while read -r _net drv; do
+    case "$drv" in
+      macvlan|ipvlan|host|null) ;;
+      *) echo publish ;;
+    esac
+  done | grep -q publish && return 1
+  return 0
+}
+
+# "net=ip" list of macvlan/ipvlan addresses, sorted, for the IP change check.
+lan_ips() {
+  [ -n "$1" ] || return 0
+  net_drivers "$1" | while read -r net drv; do
+    case "$drv" in
+      macvlan|ipvlan)
+        ip=$(docker inspect --format "{{with index .NetworkSettings.Networks \"$net\"}}{{.IPAddress}}{{end}}" "$1" 2>/dev/null || true)
+        [ -n "$ip" ] && echo "$net=$ip"
+        ;;
+    esac
+  done | sort | tr '
+' ' ' | sed 's/ $//' | tr -cd 'A-Za-z0-9_.:= -'
+}
+
+# Our own override, recognised by its marker line.
+own_override() {
+  [ -f "$OVERRIDE_FILE" ] && head -n 1 "$OVERRIDE_FILE" 2>/dev/null | grep -q '^# justdns-blockpage-ports:'
 }
 
 # Make sure the block page's web ports (80/443) are published, so a blocked
@@ -71,6 +130,15 @@ compose() {
 # all its other ports. Best-effort: any failure is ignored and the recreate runs.
 ensure_blockpage_ports() {
   [ -f "$COMPOSE_FILE" ] || return 0
+  # macvlan/ipvlan/host only: drop our override, leave everything else.
+  if no_publish_net "$1"; then
+    if own_override; then
+      rm -f "$OVERRIDE_FILE"
+    fi
+    return 0
+  fi
+  # Ports broke an earlier update here: stay without them.
+  [ -f "$NO_PORTS_MARKER" ] && return 0
   # Host networking: ports cannot be published; leave the compose untouched.
   if grep -Eq 'network_mode:[[:space:]]*"?host' "$COMPOSE_FILE" 2>/dev/null; then
     return 0
@@ -80,10 +148,9 @@ ensure_blockpage_ports() {
   if grep -Eq '(^|[^0-9])(80:80|443:443)([^0-9]|$)' "$COMPOSE_FILE" 2>/dev/null; then
     return 0
   fi
-  # Our override already in place? Nothing to do.
-  if [ -f "$OVERRIDE_FILE" ] && grep -q 'justdns-blockpage-ports' "$OVERRIDE_FILE" 2>/dev/null; then
-    return 0
-  fi
+  # Any override already in place (ours or the operator's)? Nothing to do.
+  [ -f "$OVERRIDE_FILE" ] && return 0
+  override_created=1
   cat > "$OVERRIDE_FILE" <<EOF
 # justdns-blockpage-ports: added automatically by justdns-updater so the custom
 # block page is reachable on ports 80/443 after an update, with nothing for you
@@ -138,13 +205,31 @@ process_request() {
     return 0
   fi
   set_tag "$version"
-  ensure_blockpage_ports || true
+  prev_cid=$(service_cid)
+  ips_before=$(lan_ips "$prev_cid")
+  override_created=0
+  ensure_blockpage_ports "$prev_cid" || true
   write_status recreating "recreating $SERVICE" "$version"
-  if compose up -d "$SERVICE" && wait_healthy; then
-    # Keep only the new version and its predecessor; drop anything older.
-    prune_old "$version" "$prev_tag"
-    write_status done "updated to $version" "$version"
-    return 0
+  up_ok=0
+  if compose up -d "$SERVICE"; then
+    up_ok=1
+    if wait_healthy; then
+      update_done "$version" "$prev_tag" "$ips_before"
+      return 0
+    fi
+  fi
+
+  # Recreate refused with the override from this run (port taken): once more
+  # without it, then never again.
+  if [ "$override_created" = 1 ]; then
+    rm -f "$OVERRIDE_FILE"
+    override_created=0
+    if [ "$up_ok" = 0 ] && compose up -d "$SERVICE" && wait_healthy; then
+      rm -f "$NO_PORTS_MARKER"
+      : > "$NO_PORTS_MARKER" 2>/dev/null || true
+      update_done "$version" "$prev_tag" "$ips_before"
+      return 0
+    fi
   fi
 
   # Recreate failed or the new container never got healthy: back to the old tag.
@@ -153,6 +238,18 @@ process_request() {
     write_status rolled_back "update to $version failed, rolled back to ${prev_env_tag:-$prev_tag}" "$version"
   else
     write_status failed "recreate failed" "$version"
+  fi
+}
+
+# Success: prune, report, flag a changed macvlan/ipvlan address.
+update_done() {
+  # Keep only the new version and its predecessor; drop anything older.
+  prune_old "$1" "$2"
+  ips_after=$(lan_ips "$(service_cid)")
+  if [ -n "$3" ] && [ -n "$ips_after" ] && [ "$3" != "$ips_after" ]; then
+    write_status done "updated to $1, address changed: $3 -> $ips_after" "$1" "$3" "$ips_after"
+  else
+    write_status done "updated to $1" "$1"
   fi
 }
 
@@ -207,8 +304,9 @@ wait_healthy() {
 # Features this updater understands, advertised in every heartbeat so the app can
 # tell an older sidecar apart from a current one. `rc` means valid_version accepts
 # a `-rcN` pre-release; without it the app knows not to queue a beta update this
-# sidecar would reject. Append new capability names here as they are added.
-FEATURES='["rc"]'
+# sidecar would reject. `netports`: no port override on macvlan/ipvlan/host,
+# retry without it. Append new capability names here as they are added.
+FEATURES='["rc","netports"]'
 
 # Host daemon reachable with an API this CLI speaks (>= 1.40, Docker 19.03).
 daemon_ok() {

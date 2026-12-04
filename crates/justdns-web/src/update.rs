@@ -218,6 +218,11 @@ pub struct UpdateProgress {
     pub target_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at_ms: Option<u64>,
+    /// macvlan/ipvlan addresses before the recreate, set only when they changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip_before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip_after: Option<String>,
 }
 
 /// What the web process writes for the sidecar to act on: pull `version` and

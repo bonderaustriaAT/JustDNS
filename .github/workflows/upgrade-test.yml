@@ -177,3 +177,48 @@ jobs:
         run: |
           scripts/upgrade-test.sh stop
           docker volume rm -f justdns-data justdns-keys || true
+
+  updater-net:
+    # One-click update through the published updater sidecar on networks where
+    # the block page port override must not apply (macvlan) or cannot (port 80
+    # taken on the host).
+    name: updater (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [macvlan, busy80]
+    concurrency:
+      group: updater-net-${{ inputs.to }}-${{ matrix.mode }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve tags
+        id: tags
+        env:
+          IN_FROM: ${{ inputs.from }}
+          IN_TO: ${{ inputs.to }}
+        run: |
+          to="$IN_TO"
+          from="$IN_FROM"
+          [ -n "$from" ] || from=$(bash scripts/upgrade-test.sh resolve-from "$to")
+          [ -n "$from" ] && [ "$from" != "$to" ] || { echo "bad from/to: $from $to"; exit 1; }
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+          echo "to=$to" >> "$GITHUB_OUTPUT"
+          echo "Updater $from -> $to (${{ matrix.mode }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update through the sidecar
+        env:
+          FROM: ${{ steps.tags.outputs.from }}
+          TO: ${{ steps.tags.outputs.to }}
+          MODE: ${{ matrix.mode }}
+        run: bash scripts/updater-net-test.sh "$MODE" "$IMAGE" "$FROM" "$TO"
+
+      - name: Cleanup
+        if: always()
+        run: bash scripts/updater-net-test.sh cleanup

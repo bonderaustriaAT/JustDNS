@@ -29,6 +29,15 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { RestoreDownload } from "./RestoreDownload";
 import styles from "./UpdateCard.module.css";
 
+/** "net=ip net2=ip2" from the updater as plain addresses. */
+const stripNet = (value: string) =>
+  value
+    .split(" ")
+    .map((part) => part.slice(part.indexOf("=") + 1))
+    .join(", ");
+
+/** How long a changed macvlan address stays flagged after an update. */
+const IP_NOTE_MS = 7 * 24 * 60 * 60 * 1000;
 /** How often to poll progress while an update runs. */
 const POLL_MS = 2_000;
 /** Max age of updater progress that counts as still running. */
@@ -477,6 +486,18 @@ export function UpdateCard() {
         {info.channel === "beta" ? (
           <p className={styles.channelWarn} role="note">
             {t("update.channelBetaWarn")}
+          </p>
+        ) : null}
+        {info.progress?.phase === "done" &&
+        info.progress.ipBefore &&
+        info.progress.ipAfter &&
+        info.progress.updatedAtMs !== undefined &&
+        Date.now() - info.progress.updatedAtMs < IP_NOTE_MS ? (
+          <p className={styles.channelBlock} role="note">
+            {t("update.ipChanged", {
+              before: stripNet(info.progress.ipBefore),
+              after: stripNet(info.progress.ipAfter),
+            })}
           </p>
         ) : null}
         {info.channel === "beta" && info.updaterPresent && !info.updaterRcCapable ? (
