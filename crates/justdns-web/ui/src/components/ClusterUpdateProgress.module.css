@@ -1,11 +1,11 @@
+/* Cluster-Update: Gesamtbalken, je Knoten ein Ring, Hinweis während der Ausrollung. */
+
 .wrap {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
+  display: grid;
+  gap: 16px;
+  padding: 18px;
   background: var(--surface-sunken);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .head {
@@ -13,41 +13,42 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
+  gap: 6px 14px;
 }
 
 .phase {
-  font-size: var(--step-0);
+  font: 600 1.067rem / 1.3 var(--font-display);
 }
 
 .count {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.867rem;
   font-variant-numeric: tabular-nums;
 }
 
-/* The aggregate bar: a filled track plus a big percentage. */
+/* Gesamtbalken */
 .barRow {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 14px;
 }
 
 .bar {
   flex: 1;
-  block-size: 0.6rem;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  block-size: 6px;
+  border-radius: 3px;
+  background: var(--line);
   overflow: hidden;
 }
 
 .bar > i {
   display: block;
   block-size: 100%;
-  border-radius: 999px;
-  background: var(--signal);
-  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+  inline-size: 100%;
+  border-radius: 3px;
+  background: var(--s-ok);
+  transform-origin: left center;
+  transition: transform 0.6s var(--ease);
 }
 
 .bar > i[data-done="true"] {
@@ -55,24 +56,23 @@
 }
 
 .pct {
-  font-size: var(--step-1);
-  font-weight: 600;
+  min-inline-size: 3.2rem;
+  font: 600 1.2rem var(--font-display);
   font-variant-numeric: tabular-nums;
-  min-inline-size: 3rem;
   text-align: end;
 }
 
 .message {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.867rem;
   line-height: 1.5;
 }
 
-/* One tile per node, each with its own ring. */
+/* Knoten */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -82,19 +82,19 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-3);
+  gap: 4px;
+  padding: 14px 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   text-align: center;
 }
 
 .ring {
   position: relative;
-  inline-size: 4rem;
-  block-size: 4rem;
-  margin-block-end: var(--space-1);
+  inline-size: 56px;
+  block-size: 56px;
+  margin-block-end: 4px;
 }
 
 .ring svg {
@@ -106,15 +106,15 @@
 .track {
   fill: none;
   stroke: var(--line-strong);
-  stroke-width: 6;
+  stroke-width: 5;
 }
 
 .value {
   fill: none;
-  stroke: var(--signal);
-  stroke-width: 6;
+  stroke: var(--s-ok);
+  stroke-width: 5;
   stroke-linecap: round;
-  transition: stroke-dashoffset 0.6s ease;
+  transition: stroke-dashoffset 0.6s var(--ease);
 }
 
 .ring[data-tone="wait"] .value {
@@ -126,22 +126,21 @@
 }
 
 .ring[data-tone="failed"] .value {
-  stroke: var(--danger);
+  stroke: var(--s-block);
 }
 
 .ringNum {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--step--1);
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .ringNum[data-tone="wait"] {
-  color: var(--text-muted);
+  color: var(--text-faint);
 }
 
 .ringNum[data-tone="failed"] {
@@ -150,81 +149,77 @@
 
 .tileLabel {
   inline-size: 100%;
-  font-size: var(--step--1);
-  font-weight: 600;
   overflow: hidden;
+  font-weight: 600;
+  font-size: 0.933rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tileRole {
-  font-size: 0.72rem;
-  color: var(--text-muted);
+  color: var(--text-faint);
+  font-size: 0.8rem;
 }
 
 .tilePhase {
-  margin-block-start: 2px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 2px var(--space-2);
-  border-radius: 999px;
+  margin-block-start: 4px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
   color: var(--text-muted);
-  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 
-.tilePhase[data-tone="active"] {
-  color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 16%, transparent);
-}
-
+.tilePhase[data-tone="active"],
 .tilePhase[data-tone="done"] {
+  border-color: color-mix(in srgb, var(--signal-strong) 40%, transparent);
+  background: var(--signal-soft);
   color: var(--signal-strong);
-  background: color-mix(in srgb, var(--signal) 16%, transparent);
 }
 
 .tilePhase[data-tone="failed"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-soft);
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 .tileError {
-  font-size: 0.72rem;
   color: var(--danger);
+  font-size: 0.75rem;
   line-height: 1.4;
 }
 
-/* The standing reminder while the rollout runs. */
+/* Hinweis während der Ausrollung */
 .warn {
   display: flex;
-  gap: var(--space-2);
+  gap: 10px;
   align-items: flex-start;
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--warn-soft);
   color: var(--text);
-  font-size: var(--step--1);
+  font-size: 0.867rem;
   line-height: 1.5;
 }
 
 .warnIcon {
+  position: relative;
   flex: none;
-  inline-size: 1rem;
-  block-size: 1rem;
-  margin-block-start: 2px;
+  inline-size: 18px;
+  block-size: 18px;
+  margin-block-start: 1px;
   border-radius: 50%;
   background: var(--warn);
-  position: relative;
 }
 
 .warnIcon::after {
   content: "!";
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.72rem;
+  display: grid;
+  place-items: center;
+  color: var(--surface);
+  font-size: 0.75rem;
   font-weight: 700;
-  color: var(--ink);
 }

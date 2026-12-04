@@ -1,9 +1,12 @@
-# JustDNS
+<p align="center"><img src="docs/assets/logo.svg" width="120" alt="JustDNS logo"></p>
+
+<h1 align="center">JustDNS</h1>
 
 **See which companies your devices phone home to, then block them. Self-hosted DNS, no cloud.**
 
 <p align="center">
   <a href="https://demo.justdns.justfuture.at"><img src="https://img.shields.io/badge/Live_Demo-demo.justdns.justfuture.at-2ea043?style=for-the-badge" alt="Live demo of JustDNS"></a>
+  <a href="https://www.justdns.justfuture.at"><img src="https://img.shields.io/badge/Website-www.justdns.justfuture.at-0e1a1a?style=for-the-badge&labelColor=3fd69a" alt="JustDNS website"></a>
 </p>
 <p align="center"><em>Look through almost everything right in your browser. No install, no setup.</em></p>
 
@@ -23,19 +26,19 @@ offline world map where answers resolve. Ads, trackers and malware are blocked,
 your chosen resolvers answer the rest over an encrypted connection, and nothing
 leaves your box: no accounts, no cloud.
 
-> Status: actively developed, pre-1.0. It runs and is useful today; settings and
-> details can still change between versions.
+> Status: actively developed. Settings and details can still change between
+> versions; the [changelog](CHANGELOG.md) lists every change.
 
 <p align="center">
-  <img src="docs/assets/dashboard.gif" alt="The JustDNS dashboard: live counters ticking up, a query-rate graph and 24-hour stats" width="820">
+  <img src="docs/assets/dashboard.jpg" alt="The JustDNS overview: a 24-hour day clock of allowed and blocked queries, the busiest devices and the most blocked domains" width="820">
 </p>
 
 <p align="center">
-  <img src="docs/assets/privacy-dashboard.png" alt="The privacy dashboard: which companies each device contacts, the blocked share, and a per-device breakdown" width="820">
+  <img src="docs/assets/privacy-dashboard.jpg" alt="The privacy dashboard: which companies each device contacts, the blocked share, and a per-device breakdown" width="820">
 </p>
 
 <p align="center">
-  <img src="docs/assets/world-map.png" alt="An offline world map shading each country by how many answers resolved into it, with the networks (ASNs) behind them" width="820">
+  <img src="docs/assets/world-map.jpg" alt="An offline world map shading each country by how many answers resolved into it, with the networks (ASNs) behind them" width="820">
 </p>
 
 ## Highlights
@@ -94,7 +97,7 @@ leaves your box: no accounts, no cloud.
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="The notifications settings section"><br>
-      <sub><b>Notifications</b> — webhook alerts for a node down, an update, an expiring certificate or a device spike.</sub>
+      <sub><b>Notifications</b>: webhook alerts for a node down, an update, an expiring certificate, a device spike or a watched country or network.</sub>
     </td>
   </tr>
 </table>
@@ -106,7 +109,7 @@ differs — honestly, parity included:
 
 | | **JustDNS** | Pi-hole | AdGuard Home |
 |---|---|---|---|
-| Core | Rust, single binary | C + PHP/web | Go |
+| Core | Rust, single binary | C (FTL) | Go |
 | Company-level privacy dashboard | ✅ with world map | — | — |
 | Native multi-node HA | ✅ mesh, up to 4 equal nodes | ⚠️ third-party (gravity-sync, keepalived) | — |
 | Rolling update, no DNS outage | ✅ | — | — |
@@ -114,7 +117,7 @@ differs — honestly, parity included:
 | DNSSEC validation | ✅ | ✅ | ✅ |
 | Response-IP blocklists (answer IPs, IPv4 + CIDR) | ✅ | — | — |
 | Per-device & per-group policies | ✅ | ⚠️ client groups | ✅ clients |
-| Users, roles & TOTP 2FA | ✅ | — single password | — single login |
+| Users, roles & TOTP 2FA | ✅ | ⚠️ single password + TOTP | — single login |
 | Secrets encrypted at rest | ✅ | — | — |
 | One-click in-app update | ✅ | ⚠️ CLI | ✅ |
 | German UI + full handbook | ✅ | ⚠️ partial | ⚠️ partial |
@@ -131,6 +134,14 @@ The recommended install is the two-container bundle in [`deploy/`](deploy): the
 updates from the dashboard. The main process never touches the Docker socket — only
 the sidecar does — so updating stays safe. Both images are pulled from the public
 GitHub Container Registry, so there is nothing to build.
+
+**Prerequisite:** Docker Engine with the Compose plugin. If it is not installed yet,
+follow the official guide for your system:
+[Debian](https://docs.docker.com/engine/install/debian/),
+[Ubuntu](https://docs.docker.com/engine/install/ubuntu/),
+[other Linux distributions](https://docs.docker.com/engine/install/).
+Afterwards see [post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/)
+(run Docker without `sudo`, start on boot). Check with `docker compose version`.
 
 From a checkout of this repository:
 
@@ -150,18 +161,23 @@ docker compose up -d
 ```
 
 Then open **http://<your-host>:8080** and the setup wizard takes it from there.
-Point a device's DNS (or your router's) at the host's IP to start using it.
+Point a device's DNS (or your router's) at the host's IP to start using it. Open the
+wizard directly from your local network: first-run setup is refused through a
+reverse proxy unless you set `JUSTDNS_TRUST_PROXY_SETUP=true`.
 
-State — the query log, your configuration, account, lists and caches — lives in the
-`justdns-data` volume; it survives restarts and updates. From here on, updating is one
-click on the dashboard's *System* page — see [Updating JustDNS](docs/guides/updates.md).
+State (the query log, your configuration, accounts, lists, devices, schedules and
+caches) lives in the `justdns-data` volume; the at-rest encryption key lives in its
+own `justdns-keys` volume. Both survive restarts and updates; back up the key volume
+separately. From here on, updating is one click on the dashboard's *System* page: the
+updater checks that the new version starts healthy and rolls back to the previous one
+if not. See [Updating JustDNS](docs/guides/updates.md).
 
 > **Single container (no in-app updates).** If you only want the resolver and will
 > update it yourself, run just the one image — but then the dashboard's one-click
 > update is unavailable, because it needs the sidecar:
 >
 > ```bash
-> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data ghcr.io/bonderaustriaat/justdns:latest
+> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
 > ```
 
 ### Docker Hub
@@ -172,7 +188,7 @@ from the same build (identical digest), so you can pull from whichever registry 
 prefer. Single container:
 
 ```bash
-docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data docker.io/bonderosa/justdns:latest
+docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
 ```
 
 To use Docker Hub with the two-container bundle, point the app image at it in your
@@ -190,6 +206,28 @@ ghcr.io stays the primary registry and the default. Docker Hub applies a pull ra
 limit to anonymous users (currently 100 pulls per 6 hours per IP address); that is
 ample for a normal install, and signing in with a free Docker ID raises it to 200.
 
+### Raspberry Pi
+
+JustDNS runs on the Raspberry Pi with a **64-bit operating system** (Raspberry Pi
+OS Lite (64-bit)). The images are published for `linux/amd64` and `linux/arm64`,
+Docker pulls the matching variant by itself, and the one-click update works as
+everywhere else. A 32-bit system is not supported.
+
+> **Beta channel only for now** (since v0.54.0-rc1). Until v0.54.0 ships as stable,
+> set `JUSTDNS_TAG=beta` and `JUSTDNS_UPDATER_TAG=v0.54.0-rc1` in `.env`; the guide
+> below shows every step.
+
+| Model | Verdict |
+|---|---|
+| Pi 5, Pi 500, CM5 | Recommended |
+| Pi 4, Pi 400, CM4 (2 GB and up) | Recommended |
+| Pi 4 (1 GB), Pi 3 B, Pi 3 B+ | Works, but tight; for small households |
+| Pi Zero 2 W | Not supported, too little RAM (512 MB) |
+| Pi 1, Zero, Zero W, Pi 2 B v1.1 | Not possible, no 64-bit |
+
+Step by step from a blank Pi to a running filter:
+[JustDNS on the Raspberry Pi](docs/guides/raspberry-pi.md).
+
 ## Configuration
 
 Everything is configurable from the web UI after setup. A few things are set at
@@ -201,7 +239,12 @@ startup through environment variables:
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address/port for the web UI and API |
 | `JUSTDNS_IPV6` | `false` | Answer AAAA (IPv6) queries |
 | `JUSTDNS_CACHE_CAPACITY` | `10000` | Max cached responses |
-| `JUSTDNS_UPSTREAMS` | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`) to use instead of the shipped ones — handy to point at a local resolver |
+| `JUSTDNS_UPSTREAMS` | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`) to use instead of the shipped ones, handy to point at a local resolver |
+| `JUSTDNS_DNSSEC` | `false` | Validate DNSSEC on upstream answers (the compose file sets `true`) |
+| `JUSTDNS_TRUST_PROXY_SETUP` | `false` | Allow the first-run setup through a reverse proxy |
+
+Every supported variable, with its default, is listed in
+[Running JustDNS in Docker](docs/docker.md#configuration).
 
 The DNS server binds a single address. The default `0.0.0.0:53` is the IPv4
 wildcard, so it already listens on every IPv4 interface at once and needs no
@@ -210,9 +253,11 @@ that interface's IPv4 address, for example `192.168.1.5:53`. Only one bind
 address is supported, so it is either the wildcard (all interfaces) or one
 specific address.
 
-Persistent state defaults under `/data` in the image (database, `config.json`,
-account and lists). The config file is the source of truth once set — the
-environment only seeds the first run.
+Persistent state lives under `/data` in the image (`JUSTDNS_DATA_DIR`): database,
+`config.json`, accounts, lists, devices, schedules, audit log, reports, certificates
+and HA state, plus a data format marker (`.justdns-format`). The master key lives
+under `/keys`. The config file is the source of truth once set: the environment only
+seeds the first run, and saving a setting changes only the fields that were sent.
 
 ## Building from source
 
@@ -231,8 +276,11 @@ the `Dockerfile`, which does both stages for you.
 ## How it works
 
 Each query runs through a single pipeline: a local **rewrite** wins first, then
-the **block** check (a blocked name is refused before any lookup), then the
-**cache**, and finally the **upstream** resolvers over your chosen transport.
+the **block** check (a name blocked by the policy or by phishing protection is
+refused before any lookup), then **Safe Search**, the **cache**, and finally the
+**upstream** resolvers over your chosen transport. Resolved answers are checked once
+more: a CNAME pointing at a blocked tracker and an answer address on a response-IP
+list are blocked too.
 Every handled query is recorded to a local DuckDB log that feeds the dashboard —
 and never leaves the machine.
 
@@ -258,6 +306,10 @@ contributions are very welcome. Browse the
 [open issues](https://github.com/bonderaustriaAT/JustDNS/issues), open a new one
 to float an idea, or read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. Not a
 coder? A star, a bug report or plain feedback helps just as much. 😉
+
+## Use of AI
+
+The UI was largely developed with AI, and the documentation was also largely generated with AI.
 
 ## License
 

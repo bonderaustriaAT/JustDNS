@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
@@ -29,7 +29,10 @@ const HITS_SHOWN = 20;
 const HITS_REFRESH_MS = 5_000;
 
 /** The shipped brand groups, in display order, with their heading message key. */
-const GROUPS: { id: string; labelKey: "phishing.groupTechMail" | "phishing.groupBanksAt" | "phishing.groupBanksDe" }[] = [
+const GROUPS: {
+  id: string;
+  labelKey: "phishing.groupTechMail" | "phishing.groupBanksAt" | "phishing.groupBanksDe";
+}[] = [
   { id: "tech-mail", labelKey: "phishing.groupTechMail" },
   { id: "banks-at", labelKey: "phishing.groupBanksAt" },
   { id: "banks-de", labelKey: "phishing.groupBanksDe" },
@@ -61,6 +64,52 @@ function feedStatusText(
   }
   return t("phishing.feedFetching");
 }
+
+/** Fill `{name}` slots of a template with bold values. */
+function rich(template: string, vars: Record<string, ReactNode>): ReactNode[] {
+  return template
+    .split(/\{(\w+)\}/g)
+    .map((part, i) => (i % 2 === 1 ? <b key={i}>{vars[part] ?? part}</b> : part));
+}
+
+/** Small line icons, drawn in the current text colour. */
+const PLUS = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+const CROSS = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);
+const CHECK = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </svg>
+);
 
 /** A two-way warn/block segmented control. */
 function ModeSegment({
@@ -101,6 +150,11 @@ export function Phishing() {
   // just-activated feed is doing (loading, its domain count, or its failure).
   const [subs, setSubs] = useState<Subscription[]>([]);
   const [hits, setHits] = useState<QueryRow[]>([]);
+  // All flagged rows in the scanned window, for the head sentence.
+  const [hitStats, setHitStats] = useState<{
+    total: number;
+    blocked: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const saveTimer = useRef<number | undefined>(undefined);
@@ -144,7 +198,12 @@ export function Phishing() {
       try {
         const rows = await api.queries(HITS_SCAN, "", controller.signal);
         if (!active) return;
-        setHits(rows.filter((row) => row.phishing).slice(0, HITS_SHOWN));
+        const flagged = rows.filter((row) => row.phishing);
+        setHits(flagged.slice(0, HITS_SHOWN));
+        setHitStats({
+          total: flagged.length,
+          blocked: flagged.filter((row) => row.phishing?.blocked).length,
+        });
       } catch {
         // A failed poll keeps the last preview; the next tick retries.
       }
@@ -158,14 +217,24 @@ export function Phishing() {
     };
   }, []);
 
-  // Persist the whole settings object (debounced), so optional fields like
-  // geoWatch are never dropped by a partial write.
+  // Debounced read-modify-write: only the keys this page owns (phishing,
+  // notifications.onPhishing) go onto the fresh full server object.
   const scheduleSave = useCallback((next: ServerSettings) => {
     if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      api.saveSettings(next).catch(() => {
-        // A failed save leaves the optimistic UI in place; the next edit retries.
-      });
+      api
+        .patchSettings((current) => ({
+          ...current,
+          phishing: next.phishing,
+          notifications: {
+            ...DEFAULT_NOTIFICATIONS,
+            ...current.notifications,
+            onPhishing: next.notifications?.onPhishing ?? false,
+          },
+        }))
+        .catch(() => {
+          // A failed save leaves the optimistic UI in place; the next edit retries.
+        });
     }, SAVE_DEBOUNCE_MS);
   }, []);
 
@@ -178,7 +247,10 @@ export function Phishing() {
       setSettings((prev) => {
         if (!prev) return prev;
         const base = prev.phishing ?? DEFAULT_PHISHING;
-        const next: ServerSettings = { ...prev, phishing: { ...base, ...partial } };
+        const next: ServerSettings = {
+          ...prev,
+          phishing: { ...base, ...partial },
+        };
         scheduleSave(next);
         return next;
       });
@@ -190,7 +262,11 @@ export function Phishing() {
     (on: boolean) => {
       setSettings((prev) => {
         if (!prev) return prev;
-        const notifications = { ...DEFAULT_NOTIFICATIONS, ...prev.notifications, onPhishing: on };
+        const notifications = {
+          ...DEFAULT_NOTIFICATIONS,
+          ...prev.notifications,
+          onPhishing: on,
+        };
         const next: ServerSettings = { ...prev, notifications };
         scheduleSave(next);
         return next;
@@ -251,184 +327,241 @@ export function Phishing() {
     minute: "2-digit",
     second: "2-digit",
   });
+  const nf = new Intl.NumberFormat(locale);
 
   if (!settings) {
     return (
       <div className={styles.page}>
         <header className={styles.head}>
-          <h1 className={styles.title}>{t("phishing.title")}</h1>
+          <div className={styles.headText}>
+            <h1 className={styles.title}>{t("phishing.title")}</h1>
+            <p className={styles.say}>
+              {error ? t("phishing.unreachable", { error }) : t("phishing.loading")}
+            </p>
+          </div>
         </header>
-        <p className={styles.note}>
-          {error ? t("phishing.unreachable", { error }) : t("phishing.loading")}
-        </p>
       </div>
     );
   }
+
+  const say = !phishing.enabled
+    ? t("phishing.sayOff")
+    : hitStats === null
+      ? t("phishing.sayOn")
+      : hitStats.total === 0
+        ? t("phishing.sayOnNone", { n: nf.format(HITS_SCAN) })
+        : rich(t(hitStats.total === 1 ? "phishing.sayOnHitsOne" : "phishing.sayOnHits"), {
+            n: nf.format(hitStats.total),
+            scan: nf.format(HITS_SCAN),
+            blocked: nf.format(hitStats.blocked),
+          });
 
   return (
     <WriteGuard>
       <div className={styles.page}>
         <header className={styles.head}>
-          <h1 className={styles.title}>{t("phishing.title")}</h1>
-          <p className={styles.intro}>{t("phishing.intro")}</p>
+          <div className={styles.headText}>
+            <h1 className={styles.title}>{t("phishing.title")}</h1>
+            <p className={styles.say} aria-live="polite">
+              {say}
+            </p>
+          </div>
+          <div className={styles.master} data-on={phishing.enabled || undefined}>
+            <span className={styles.masterText}>
+              <span className={styles.masterLabel}>
+                {phishing.enabled ? t("phishing.stateOn") : t("phishing.stateOff")}
+              </span>
+              <span className={styles.masterHint}>{t("phishing.masterHint")}</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={phishing.enabled}
+              aria-label={t("phishing.masterLabel")}
+              className={styles.bigSwitch}
+              onClick={() => patch({ enabled: !phishing.enabled })}
+            >
+              <span className={styles.bigKnob} />
+            </button>
+          </div>
         </header>
 
-        <div className={styles.master}>
-          <div className={styles.masterText}>
-            <span className={styles.masterLabel}>{t("phishing.masterLabel")}</span>
-            <span className={styles.masterHint}>{t("phishing.masterHint")}</span>
-          </div>
-          <Toggle
-            checked={phishing.enabled}
-            onChange={(on) => patch({ enabled: on })}
-            label={t("phishing.masterLabel")}
-          />
-        </div>
+        <p className={styles.intro}>{t("phishing.intro")}</p>
 
         {!phishing.enabled ? (
-          <p className={styles.note}>{t("phishing.offHint")}</p>
+          <section className={`${styles.card} ${styles.off}`}>
+            <svg
+              className={styles.offArt}
+              viewBox="0 0 64 64"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M10 20c0-6 5-10 11-10 4 0 7 2 9 5" />
+              <path d="M30 15v26c0 6-4 10-10 10s-10-4-10-10" />
+              <path d="M30 41c4 0 6 2 6 5" />
+              <path d="M44 12l10 4v8c0 7-4 12-10 15-6-3-10-8-10-15v-8z" />
+            </svg>
+            <h2 className={styles.offTitle}>{t("phishing.offTitle")}</h2>
+            <p className={styles.offHint}>{t("phishing.offHint")}</p>
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={() => patch({ enabled: true })}
+            >
+              {t("phishing.turnOn")}
+            </button>
+          </section>
         ) : (
-          <>
-            {/* Lookalike / Punycode card */}
-            <section className={styles.card}>
-              <div className={styles.cardHead}>
-                <h2 className={styles.cardTitle}>{t("phishing.lookalikeTitle")}</h2>
-                <p className={styles.cardHint}>{t("phishing.lookalikeHint")}</p>
-              </div>
-
-              <div className={styles.modeRow}>
-                <span id="homoglyph-mode" className={styles.modeLabel}>
-                  {t("phishing.modeLabel")}
-                </span>
-                <ModeSegment
-                  value={phishing.homoglyphMode}
-                  onChange={(mode) => patch({ homoglyphMode: mode })}
-                  labelId="homoglyph-mode"
-                />
-                <span className={styles.modeDesc}>
-                  {t(
-                    phishing.homoglyphMode === "warn"
-                      ? "phishing.modeWarnHint"
-                      : "phishing.modeBlockHint",
-                  )}
-                </span>
-              </div>
-
-              <div className={styles.brandBlock}>
-                <h3 className={styles.subTitle}>{t("phishing.brandsTitle")}</h3>
-                <p className={styles.cardHint}>{t("phishing.brandsHint")}</p>
-                {GROUPS.map((group) => {
-                  const inGroup = brands.filter((b) => b.group === group.id);
-                  if (inGroup.length === 0) return null;
-                  return (
-                    <div key={group.id} className={styles.group}>
-                      <span className={styles.groupLabel}>{t(group.labelKey)}</span>
-                      <div className={styles.chips}>
-                        {inGroup.map((brand) => {
-                          const on = !disabled.has(brand.id);
-                          return (
-                            <button
-                              key={brand.id}
-                              type="button"
-                              className={styles.chip}
-                              data-on={on || undefined}
-                              aria-pressed={on}
-                              onClick={() => toggleBuiltin(brand.id, !on)}
-                            >
-                              {brand.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className={styles.brandBlock}>
-                <h3 className={styles.subTitle}>{t("phishing.customTitle")}</h3>
-                <p className={styles.cardHint}>{t("phishing.customHint")}</p>
-                <div className={styles.addRow}>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    value={draft}
-                    placeholder={t("phishing.addBrandPlaceholder")}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addBrand();
-                      }
-                    }}
-                  />
-                  <button type="button" className={styles.addButton} onClick={addBrand}>
-                    {t("phishing.addBrand")}
-                  </button>
+          <div className={styles.layout}>
+            <div className={styles.main}>
+              {/* Lookalike / Punycode */}
+              <section className={styles.card}>
+                <div className={styles.cardHead}>
+                  <h2 className={styles.cardTitle}>{t("phishing.lookalikeTitle")}</h2>
+                  <p className={styles.cardHint}>{t("phishing.lookalikeHint")}</p>
                 </div>
-                {phishing.brands.length === 0 ? (
-                  <p className={styles.empty}>{t("phishing.customNone")}</p>
-                ) : (
-                  <div className={styles.chips}>
-                    {phishing.brands.map((brand) => (
-                      <span key={brand} className={styles.customChip}>
-                        {brand}
-                        <button
-                          type="button"
-                          className={styles.remove}
-                          aria-label={t("phishing.removeBrand", { brand })}
-                          onClick={() => removeBrand(brand)}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
 
-            {/* NRD card */}
-            <section className={styles.card}>
-              <div className={styles.cardHead}>
-                <div className={styles.cardHeadRow}>
-                  <h2 className={styles.cardTitle}>{t("phishing.nrdTitle")}</h2>
+                <div className={styles.modeRow}>
+                  <span id="homoglyph-mode" className={styles.rowLabel}>
+                    {t("phishing.modeLabel")}
+                  </span>
+                  <ModeSegment
+                    value={phishing.homoglyphMode}
+                    onChange={(mode) => patch({ homoglyphMode: mode })}
+                    labelId="homoglyph-mode"
+                  />
+                  <span className={styles.modeDesc}>
+                    {t(
+                      phishing.homoglyphMode === "warn"
+                        ? "phishing.modeWarnHint"
+                        : "phishing.modeBlockHint",
+                    )}
+                  </span>
+                </div>
+
+                <div className={styles.block}>
+                  <h3 className={styles.subTitle}>{t("phishing.brandsTitle")}</h3>
+                  <p className={styles.subHint}>{t("phishing.brandsHint")}</p>
+                  {GROUPS.map((group) => {
+                    const inGroup = brands.filter((b) => b.group === group.id);
+                    if (inGroup.length === 0) return null;
+                    return (
+                      <div key={group.id} className={styles.group}>
+                        <span className={styles.groupLabel}>{t(group.labelKey)}</span>
+                        <div className={styles.chips}>
+                          {inGroup.map((brand) => {
+                            const on = !disabled.has(brand.id);
+                            return (
+                              <button
+                                key={brand.id}
+                                type="button"
+                                className={styles.chip}
+                                data-on={on || undefined}
+                                aria-pressed={on}
+                                onClick={() => toggleBuiltin(brand.id, !on)}
+                              >
+                                <span className={styles.chipCheck}>{CHECK}</span>
+                                {brand.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className={styles.block}>
+                  <h3 className={styles.subTitle}>{t("phishing.customTitle")}</h3>
+                  <p className={styles.subHint}>{t("phishing.customHint")}</p>
+                  <div className={styles.addRow}>
+                    <input
+                      type="text"
+                      className={styles.input}
+                      value={draft}
+                      placeholder={t("phishing.addBrandPlaceholder")}
+                      aria-label={t("phishing.customTitle")}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addBrand();
+                        }
+                      }}
+                    />
+                    <button type="button" className={styles.ghost} onClick={addBrand}>
+                      {PLUS}
+                      {t("phishing.addBrand")}
+                    </button>
+                  </div>
+                  {phishing.brands.length === 0 ? (
+                    <p className={styles.none}>{t("phishing.customNone")}</p>
+                  ) : (
+                    <div className={styles.chips}>
+                      {phishing.brands.map((brand) => (
+                        <span key={brand} className={styles.customChip}>
+                          {brand}
+                          <button
+                            type="button"
+                            className={styles.remove}
+                            aria-label={t("phishing.removeBrand", { brand })}
+                            onClick={() => removeBrand(brand)}
+                          >
+                            {CROSS}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* NRD */}
+              <section className={styles.card}>
+                <div className={`${styles.cardHead} ${styles.cardHeadRow}`}>
+                  <div>
+                    <h2 className={styles.cardTitle}>{t("phishing.nrdTitle")}</h2>
+                    <p className={styles.cardHint}>{t("phishing.nrdHint")}</p>
+                  </div>
                   <Toggle
                     checked={phishing.nrdEnabled}
                     onChange={(on) => patch({ nrdEnabled: on })}
                     label={t("phishing.nrdEnableLabel")}
                   />
                 </div>
-                <p className={styles.cardHint}>{t("phishing.nrdHint")}</p>
-              </div>
 
-              {phishing.nrdEnabled && (
-                <>
-                  <div className={styles.modeRow}>
-                    <span id="nrd-mode" className={styles.modeLabel}>
-                      {t("phishing.modeLabel")}
-                    </span>
-                    <ModeSegment
-                      value={phishing.nrdMode}
-                      onChange={(mode) => patch({ nrdMode: mode })}
-                      labelId="nrd-mode"
-                    />
-                    <span className={styles.modeDesc}>
-                      {t(
-                        phishing.nrdMode === "warn"
-                          ? "phishing.modeWarnHint"
-                          : "phishing.modeBlockHint",
-                      )}
-                    </span>
-                  </div>
+                {phishing.nrdEnabled && (
+                  <>
+                    <div className={styles.modeRow}>
+                      <span id="nrd-mode" className={styles.rowLabel}>
+                        {t("phishing.modeLabel")}
+                      </span>
+                      <ModeSegment
+                        value={phishing.nrdMode}
+                        onChange={(mode) => patch({ nrdMode: mode })}
+                        labelId="nrd-mode"
+                      />
+                      <span className={styles.modeDesc}>
+                        {t(
+                          phishing.nrdMode === "warn"
+                            ? "phishing.modeWarnHint"
+                            : "phishing.modeBlockHint",
+                        )}
+                      </span>
+                    </div>
 
-                  <div className={styles.brandBlock}>
-                    <h3 className={styles.subTitle}>{t("phishing.nrdFeedsTitle")}</h3>
-                    <p className={styles.cardHint}>{t("phishing.nrdFeedsHint")}</p>
+                    <div className={styles.block}>
+                      <h3 className={styles.subTitle}>{t("phishing.nrdFeedsTitle")}</h3>
+                      <p className={styles.subHint}>{t("phishing.nrdFeedsHint")}</p>
+                    </div>
                     {nrdPresets.length === 0 ? (
-                      <p className={styles.empty}>{t("phishing.nrdNoFeeds")}</p>
+                      <p className={styles.none}>{t("phishing.nrdNoFeeds")}</p>
                     ) : (
-                      <ul className={styles.feeds}>
+                      <ul className={styles.rows}>
                         {nrdPresets.map((preset) => (
                           <li key={preset.key} className={styles.feed}>
                             <div className={styles.feedText}>
@@ -437,10 +570,7 @@ export function Phishing() {
                                   {t(`phishing.feed.${preset.key}.name` as MessageKey)}
                                 </span>
                                 {preset.recommended && (
-                                  <span
-                                    className={styles.recommendedTag}
-                                    title={t("lists.recommendedHint")}
-                                  >
+                                  <span className={styles.tag} title={t("lists.recommendedHint")}>
                                     {t("lists.recommended")}
                                   </span>
                                 )}
@@ -466,65 +596,73 @@ export function Phishing() {
                         ))}
                       </ul>
                     )}
-                  </div>
-                </>
-              )}
-            </section>
+                  </>
+                )}
+              </section>
+            </div>
 
-            {/* Alert + recent hits */}
-            <section className={styles.card}>
-              <div className={styles.alertRow}>
-                <div className={styles.masterText}>
-                  <span className={styles.masterLabel}>{t("phishing.alertLabel")}</span>
-                  <span className={styles.masterHint}>
-                    {hasWebhook ? t("phishing.alertHint") : t("phishing.alertNeedsWebhook")}
-                  </span>
+            <aside className={styles.aside}>
+              <section className={styles.card}>
+                <div className={styles.cardHead}>
+                  <h2 className={styles.cardTitle}>{t("phishing.recentTitle")}</h2>
                 </div>
-                <Toggle
-                  checked={onPhishing}
-                  onChange={setAlert}
-                  disabled={!hasWebhook}
-                  label={t("phishing.alertLabel")}
-                />
-              </div>
-            </section>
+                {hits.length === 0 ? (
+                  <div className={styles.quiet}>
+                    <span className={styles.quietMark}>{CHECK}</span>
+                    <p>{t("phishing.recentNone")}</p>
+                  </div>
+                ) : (
+                  <ol className={styles.rows}>
+                    {hits.map((row, index) => {
+                      const flag = row.phishing!;
+                      const kind =
+                        flag.kind === "lookalike"
+                          ? t("phishing.kindLookalike")
+                          : flag.kind === "punycode"
+                            ? t("phishing.kindPunycode")
+                            : t("phishing.kindNrd");
+                      return (
+                        <li key={`${row.at_ms}-${index}`} className={styles.hit}>
+                          <span className={styles.hitName} title={row.name}>
+                            {displayName(row.name)}
+                          </span>
+                          <span className={styles.hitMeta}>
+                            <span className={styles.hitTime}>{timeFmt.format(row.at_ms)}</span>
+                            <span className={styles.hitKind}>
+                              {flag.brand ? `${kind}, ${flag.brand}` : kind}
+                            </span>
+                          </span>
+                          <span
+                            className={styles.hitBadge}
+                            data-mode={flag.blocked ? "block" : "warn"}
+                          >
+                            {flag.blocked ? t("phishing.badgeBlock") : t("phishing.badgeWarn")}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </section>
 
-            <section className={styles.card}>
-              <h2 className={styles.cardTitle}>{t("phishing.recentTitle")}</h2>
-              {hits.length === 0 ? (
-                <p className={styles.empty}>{t("phishing.recentNone")}</p>
-              ) : (
-                <ol className={styles.hits}>
-                  {hits.map((row, index) => {
-                    const flag = row.phishing!;
-                    const kind =
-                      flag.kind === "lookalike"
-                        ? t("phishing.kindLookalike")
-                        : flag.kind === "punycode"
-                          ? t("phishing.kindPunycode")
-                          : t("phishing.kindNrd");
-                    return (
-                      <li key={`${row.at_ms}-${index}`} className={styles.hit}>
-                        <span className={styles.hitTime}>{timeFmt.format(row.at_ms)}</span>
-                        <span className={styles.hitName} title={row.name}>
-                          {displayName(row.name)}
-                        </span>
-                        <span className={styles.hitKind}>
-                          {flag.brand ? `${kind} · ${flag.brand}` : kind}
-                        </span>
-                        <span
-                          className={styles.hitBadge}
-                          data-mode={flag.blocked ? "block" : "warn"}
-                        >
-                          {flag.blocked ? t("phishing.badgeBlock") : t("phishing.badgeWarn")}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </section>
-          </>
+              <section className={styles.card}>
+                <div className={styles.optRow}>
+                  <span className={styles.optText}>
+                    <span className={styles.optLabel}>{t("phishing.alertLabel")}</span>
+                    <span className={styles.optHint}>
+                      {hasWebhook ? t("phishing.alertHint") : t("phishing.alertNeedsWebhook")}
+                    </span>
+                  </span>
+                  <Toggle
+                    checked={onPhishing}
+                    onChange={setAlert}
+                    disabled={!hasWebhook}
+                    label={t("phishing.alertLabel")}
+                  />
+                </div>
+              </section>
+            </aside>
+          </div>
         )}
       </div>
     </WriteGuard>

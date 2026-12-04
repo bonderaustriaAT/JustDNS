@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
+import { WriteGuard } from "../components/WriteGuard";
 import { ApiError, api, type Alias, type Rewrite, type RewritesView } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -28,6 +29,40 @@ function splitTokens(raw: string): string[] {
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
 }
+
+/** Translated sentence with its numbers set in bold (placeholders §0§, §1§). */
+function rich(text: string, values: ReactNode[]): ReactNode[] {
+  return text.split(/§(\d)§/).map((part, i) =>
+    i % 2 === 1 ? <b key={i}>{values[Number(part)]}</b> : part,
+  );
+}
+
+const ARROW = (
+  <svg className={styles.ic} viewBox="0 0 24 24">
+    <path d="M4 12h15m-5-5 5 5-5 5" />
+  </svg>
+);
+
+const ICON = {
+  edit: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+      <path d="m13.5 6.5 4 4" />
+    </svg>
+  ),
+  trash: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h16M10 11v6M14 11v6" />
+      <path d="M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </svg>
+  ),
+  object: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="4" />
+      <path d="M9 12h6M12 9v6" />
+    </svg>
+  ),
+};
 
 export function Rewrites() {
   const { t } = useI18n();
@@ -179,25 +214,55 @@ export function Rewrites() {
   if (!view) {
     return (
       <div className={styles.page}>
-        <h1 className={styles.title}>{t("nav.rewrites")}</h1>
-        <p className={styles.lead}>{error ?? t("common.loading")}</p>
+        <header className={styles.head}>
+          <div className={styles.headText}>
+            <h1 className={styles.title}>{t("nav.rewrites")}</h1>
+            <p className={styles.say}>{t("rewrites.lead")}</p>
+          </div>
+        </header>
+        {error ? (
+          <p className={styles.banner} role="alert">
+            {error}
+          </p>
+        ) : (
+          <div className={styles.card}>
+            <div className={styles.skeleton} aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   const busy = pending.size > 0;
+  const activeCount = view.rewrites.filter((rewrite) => rewrite.enabled).length;
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <div>
+      <header className={styles.head}>
+        <div className={styles.headText}>
           <h1 className={styles.title}>
             {t("nav.rewrites")}
             <InfoHint label={t("nav.rewrites")} text={t("rewrites.hint")} />
           </h1>
-          <p className={styles.lead}>{t("rewrites.lead")}</p>
+          <p className={styles.say}>
+            {view.rewrites.length > 0
+              ? rich(t(view.rewrites.length === 1 ? "rewrites.sentenceOne" : "rewrites.sentence", {
+                  n: "§0§",
+                  on: "§1§",
+                  objects: t(view.aliases.length === 1 ? "rewrites.objectsOne" : "rewrites.objects", { n: "§2§" }),
+                }), [
+                  view.rewrites.length,
+                  activeCount,
+                  view.aliases.length,
+                ])
+              : t("rewrites.lead")}
+          </p>
         </div>
-      </div>
+      </header>
 
       {error ? (
         <p className={styles.banner} role="alert">
@@ -205,134 +270,181 @@ export function Rewrites() {
         </p>
       ) : null}
 
-      <form className={styles.addForm} onSubmit={submitAdd}>
-        <div className={styles.addRow}>
-          <input
-            className={styles.input}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={t("rewrites.namePlaceholderAdd")}
-            aria-label={t("rewrites.nameAriaAdd")}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <input
-            className={styles.input}
-            value={ips}
-            onChange={(event) => setIps(event.target.value)}
-            placeholder={t("rewrites.ipPlaceholder")}
-            aria-label={t("rewrites.ipAria")}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <button type="submit" className={styles.addButton} disabled={busy}>
-            {t("rewrites.save")}
-          </button>
-        </div>
-        <AliasPicker
-          available={view.aliases}
-          selected={picked}
-          onToggle={togglePicked}
-          busy={busy}
-        />
-      </form>
-      <p className={styles.hint}>{t("rewrites.multiHint")}</p>
-      <p className={styles.hint}>{t("rewrites.targetHint")}</p>
-
-      {view.rewrites.length === 0 ? (
-        <p className={styles.empty}>{t("rewrites.empty")}</p>
-      ) : (
-        <ul className={styles.entries}>
-          {view.rewrites.map((rewrite) => (
-            <RewriteRow
-              key={rewrite.name}
-              rewrite={rewrite}
-              aliasIps={aliasIpMap}
-              available={view.aliases}
-              editing={editing === rewrite.name}
-              busy={
-                pending.has(`edit:${rewrite.name}`) ||
-                pending.has(`en:${rewrite.name}`) ||
-                pending.has(`rm:${rewrite.name}`)
-              }
-              onStartEdit={() => {
-                setError(null);
-                setEditing(rewrite.name);
-              }}
-              onCancelEdit={() => setEditing(null)}
-              onSaveEdit={(newName, addresses, aliases) =>
-                saveEdit(rewrite.name, newName, addresses, aliases)
-              }
-              onToggle={(enabled) =>
-                run(`en:${rewrite.name}`, () => api.setRewriteEnabled(rewrite.name, enabled))
-              }
-              onRemove={() => setConfirming(rewrite.name)}
-            />
-          ))}
-        </ul>
-      )}
-
-      <section className={styles.section}>
-        <div className={styles.sectionHead}>
-          <h2 className={styles.sectionTitle}>
-            {t("aliases.title")}
-            <InfoHint label={t("aliases.title")} text={t("aliases.hint")} />
-          </h2>
-          <p className={styles.sectionLead}>{t("aliases.lead")}</p>
-        </div>
-
-        <form className={styles.addForm} onSubmit={submitAliasAdd}>
-          <div className={styles.addRow}>
-            <input
-              className={styles.input}
-              value={aliasName}
-              onChange={(event) => setAliasName(event.target.value)}
-              placeholder={t("aliases.namePlaceholderAdd")}
-              aria-label={t("aliases.nameAriaAdd")}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <input
-              className={styles.input}
-              value={aliasIps}
-              onChange={(event) => setAliasIps(event.target.value)}
-              placeholder={t("aliases.ipPlaceholder")}
-              aria-label={t("aliases.ipAria")}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button type="submit" className={styles.addButton} disabled={busy}>
-              {t("aliases.add")}
-            </button>
-          </div>
-        </form>
-        <p className={styles.hint}>{t("aliases.multiHint")}</p>
-
-        {view.aliases.length === 0 ? (
-          <p className={styles.empty}>{t("aliases.empty")}</p>
-        ) : (
-          <ul className={styles.aliasEntries}>
-            {view.aliases.map((alias) => (
-              <AliasRow
-                key={alias.name}
-                alias={alias}
-                editing={aliasEditing === alias.name}
-                busy={
-                  pending.has(`alias-edit:${alias.name}`) ||
-                  pending.has(`alias-rm:${alias.name}`)
-                }
-                onStartEdit={() => {
-                  setError(null);
-                  setAliasEditing(alias.name);
-                }}
-                onCancelEdit={() => setAliasEditing(null)}
-                onSaveEdit={(newName, addresses) => saveAliasEdit(alias.name, newName, addresses)}
-                onRemove={() => askRemoveAlias(alias)}
+      <WriteGuard>
+        <section className={styles.card} aria-label={t("nav.rewrites")}>
+          <form className={styles.composer} onSubmit={submitAdd}>
+            <h2 className={styles.composerTitle}>{t("rewrites.composerTitle")}</h2>
+            <div className={styles.composerRow}>
+              <input
+                className={`${styles.inp} ${styles.mono}`}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={t("rewrites.namePlaceholderAdd")}
+                aria-label={t("rewrites.nameAriaAdd")}
+                autoComplete="off"
+                spellCheck={false}
               />
-            ))}
-          </ul>
-        )}
-      </section>
+              <span className={styles.arrow} aria-hidden="true">
+                {ARROW}
+              </span>
+              <input
+                className={`${styles.inp} ${styles.mono}`}
+                value={ips}
+                onChange={(event) => setIps(event.target.value)}
+                placeholder={t("rewrites.ipPlaceholder")}
+                aria-label={t("rewrites.ipAria")}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="submit"
+                className={styles.btn}
+                disabled={busy}
+                data-busy={pending.has("add") || undefined}
+              >
+                {t("rewrites.save")}
+              </button>
+            </div>
+            <AliasPicker
+              available={view.aliases}
+              selected={picked}
+              onToggle={togglePicked}
+              busy={busy}
+            />
+            <p className={styles.hint}>
+              {t("rewrites.multiHint")} {t("rewrites.targetHint")}
+            </p>
+          </form>
+
+          {view.rewrites.length === 0 ? (
+            <div className={styles.empty}>
+              <svg className={styles.art} viewBox="0 0 120 60" aria-hidden="true">
+                <rect x="8" y="20" width="40" height="20" rx="10" />
+                <path d="M56 30h18m-6-6 6 6-6 6" />
+                <rect x="82" y="18" width="30" height="24" rx="4" />
+                <path d="M88 26h18M88 34h10" />
+              </svg>
+              <h3>{t("rewrites.emptyTitle")}</h3>
+              <p>{t("rewrites.empty")}</p>
+            </div>
+          ) : (
+            <>
+              <div className={styles.thead} aria-hidden="true">
+                <span />
+                <span>{t("rewrites.colName")}</span>
+                <span />
+                <span>{t("rewrites.colTarget")}</span>
+                <span />
+              </div>
+              <ul className={styles.rows}>
+                {view.rewrites.map((rewrite) => (
+                  <RewriteRow
+                    key={rewrite.name}
+                    rewrite={rewrite}
+                    aliasIps={aliasIpMap}
+                    available={view.aliases}
+                    editing={editing === rewrite.name}
+                    busy={
+                      pending.has(`edit:${rewrite.name}`) ||
+                      pending.has(`en:${rewrite.name}`) ||
+                      pending.has(`rm:${rewrite.name}`)
+                    }
+                    onStartEdit={() => {
+                      setError(null);
+                      setEditing(rewrite.name);
+                    }}
+                    onCancelEdit={() => setEditing(null)}
+                    onSaveEdit={(newName, addresses, aliases) =>
+                      saveEdit(rewrite.name, newName, addresses, aliases)
+                    }
+                    onToggle={(enabled) =>
+                      run(`en:${rewrite.name}`, () => api.setRewriteEnabled(rewrite.name, enabled))
+                    }
+                    onRemove={() => setConfirming(rewrite.name)}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+
+        <section className={styles.section} aria-labelledby="aliases-title">
+          <div className={styles.sectionHead}>
+            <h2 className={styles.sectionTitle} id="aliases-title">
+              {t("aliases.title")}
+              <InfoHint label={t("aliases.title")} text={t("aliases.hint")} />
+            </h2>
+            <p className={styles.sectionLead}>{t("aliases.lead")}</p>
+          </div>
+
+          <div className={styles.card}>
+            <form className={styles.composer} data-quiet onSubmit={submitAliasAdd}>
+              <div className={styles.composerRow}>
+                <input
+                  className={`${styles.inp} ${styles.mono}`}
+                  value={aliasName}
+                  onChange={(event) => setAliasName(event.target.value)}
+                  placeholder={t("aliases.namePlaceholderAdd")}
+                  aria-label={t("aliases.nameAriaAdd")}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <span className={styles.arrow} aria-hidden="true">
+                  {ARROW}
+                </span>
+                <input
+                  className={`${styles.inp} ${styles.mono}`}
+                  value={aliasIps}
+                  onChange={(event) => setAliasIps(event.target.value)}
+                  placeholder={t("aliases.ipPlaceholder")}
+                  aria-label={t("aliases.ipAria")}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="submit"
+                  className={styles.btnGhost}
+                  disabled={busy}
+                  data-busy={pending.has("alias-add") || undefined}
+                >
+                  {t("aliases.add")}
+                </button>
+              </div>
+              <p className={styles.hint}>{t("aliases.multiHint")}</p>
+            </form>
+
+            {view.aliases.length === 0 ? (
+              <div className={styles.empty} data-size="sm">
+                <p>{t("aliases.empty")}</p>
+              </div>
+            ) : (
+              <ul className={styles.rows}>
+                {view.aliases.map((alias) => (
+                  <AliasRow
+                    key={alias.name}
+                    alias={alias}
+                    usedBy={view.rewrites.filter((r) => r.aliases.includes(alias.name)).length}
+                    editing={aliasEditing === alias.name}
+                    busy={
+                      pending.has(`alias-edit:${alias.name}`) ||
+                      pending.has(`alias-rm:${alias.name}`)
+                    }
+                    onStartEdit={() => {
+                      setError(null);
+                      setAliasEditing(alias.name);
+                    }}
+                    onCancelEdit={() => setAliasEditing(null)}
+                    onSaveEdit={(newName, addresses) =>
+                      saveAliasEdit(alias.name, newName, addresses)
+                    }
+                    onRemove={() => askRemoveAlias(alias)}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </WriteGuard>
 
       {confirming ? (
         <ConfirmDialog
@@ -362,7 +474,7 @@ export function Rewrites() {
 }
 
 /** The toggle-chip picker for a rewrite's address objects. Clicking a chip adds
- *  or removes that object from the rewrite's targets. Shown both in the add form
+ *  or removes that object from the rewrite's targets. Shown both in the composer
  *  and in a row's inline editor. */
 function AliasPicker({
   available,
@@ -382,29 +494,27 @@ function AliasPicker({
       {available.length === 0 ? (
         <span className={styles.aliasPickEmpty}>{t("rewrites.aliasesNone")}</span>
       ) : (
-        <div className={styles.aliasPickChips}>
-          {available.map((alias) => (
-            <button
-              key={alias.name}
-              type="button"
-              className={styles.aliasPickChip}
-              data-on={selected.has(alias.name) || undefined}
-              aria-pressed={selected.has(alias.name)}
-              aria-label={t("rewrites.aliasToggleAria", { name: alias.name })}
-              title={alias.ips.join(", ")}
-              disabled={busy}
-              onClick={() => onToggle(alias.name)}
-            >
-              {alias.name}
-            </button>
-          ))}
-        </div>
+        available.map((alias) => (
+          <button
+            key={alias.name}
+            type="button"
+            className={styles.chip}
+            aria-pressed={selected.has(alias.name)}
+            aria-label={t("rewrites.aliasToggleAria", { name: alias.name })}
+            title={alias.ips.join(", ")}
+            disabled={busy}
+            onClick={() => onToggle(alias.name)}
+          >
+            {ICON.object}
+            {alias.name}
+          </button>
+        ))
       )}
     </div>
   );
 }
 
-/** One rewrite. Normally a row with an on/off toggle, the name, its targets as
+/** One rewrite. Normally a row with an on/off switch, the name, its targets as
  *  chips (addresses, then any address objects) and edit/remove controls. In edit
  *  mode the name, addresses and object picker turn into inputs right here. */
 function RewriteRow({
@@ -433,11 +543,11 @@ function RewriteRow({
   const { t } = useI18n();
   return (
     <li
-      className={styles.entry}
+      className={styles.row}
       data-editing={editing || undefined}
       data-off={!rewrite.enabled || undefined}
     >
-      <div className={styles.entryToggle}>
+      <div className={styles.rowSwitch}>
         <Toggle
           label={t(rewrite.enabled ? "rewrites.disableAria" : "rewrites.enableAria", {
             name: rewrite.name,
@@ -458,54 +568,54 @@ function RewriteRow({
         />
       ) : (
         <>
-          <span className={styles.entryName} title={rewrite.name}>
+          <span className={styles.name} title={rewrite.name}>
             {rewrite.name}
           </span>
-          <div className={styles.entryValue}>
-            <span className={styles.arrow} aria-hidden="true">
-              →
-            </span>
-            <span className={styles.ips}>
-              {rewrite.ips.map((ip) => (
-                <span key={ip} className={styles.ip}>
-                  {ip}
-                </span>
-              ))}
-              {rewrite.aliases.map((aliasName) => (
-                <span
-                  key={aliasName}
-                  className={styles.aliasRef}
-                  title={t("rewrites.aliasChipTitle", {
-                    ips: (aliasIps.get(aliasName) ?? []).join(", ") || aliasName,
-                  })}
-                >
-                  {aliasName}
-                </span>
-              ))}
-            </span>
-          </div>
-          <div className={styles.entryActions}>
+          <span className={styles.arrow} aria-hidden="true">
+            {ARROW}
+          </span>
+          <span className={styles.targets}>
+            {rewrite.ips.map((ip) => (
+              <span key={ip} className={styles.ip}>
+                {ip}
+              </span>
+            ))}
+            {rewrite.aliases.map((aliasName) => (
+              <span
+                key={aliasName}
+                className={styles.objRef}
+                title={t("rewrites.aliasChipTitle", {
+                  ips: (aliasIps.get(aliasName) ?? []).join(", ") || aliasName,
+                })}
+              >
+                {ICON.object}
+                {aliasName}
+              </span>
+            ))}
+          </span>
+          <span className={styles.rowActions}>
             <button
               type="button"
-              className={styles.action}
+              className={styles.iconBtn}
               aria-label={t("rewrites.editAria", { name: rewrite.name })}
               title={t("rewrites.editTitle")}
               disabled={busy}
               onClick={onStartEdit}
             >
-              {t("rewrites.editTitle")}
+              {ICON.edit}
             </button>
             <button
               type="button"
-              className={styles.remove}
+              className={styles.iconBtn}
+              data-danger
               aria-label={t("rewrites.removeAria", { name: rewrite.name })}
               title={t("rewrites.removeTitle")}
               disabled={busy}
               onClick={onRemove}
             >
-              ✕
+              {ICON.trash}
             </button>
-          </div>
+          </span>
         </>
       )}
     </li>
@@ -560,10 +670,10 @@ function RewriteEditor({
 
   return (
     <form className={styles.rowEdit} onSubmit={submit}>
-      <div className={styles.rowEditInputs}>
+      <div className={styles.composerRow}>
         <input
           ref={nameRef}
-          className={styles.rowEditInput}
+          className={`${styles.inp} ${styles.mono}`}
           value={draftName}
           onChange={(event) => setDraftName(event.target.value)}
           aria-label={t("rewrites.nameAriaEdit")}
@@ -571,32 +681,41 @@ function RewriteEditor({
           spellCheck={false}
         />
         <span className={styles.arrow} aria-hidden="true">
-          →
+          {ARROW}
         </span>
         <input
-          className={styles.rowEditInput}
+          className={`${styles.inp} ${styles.mono}`}
           value={draftIps}
           onChange={(event) => setDraftIps(event.target.value)}
           aria-label={t("rewrites.ipAria")}
           autoComplete="off"
           spellCheck={false}
         />
-        <button type="submit" className={styles.rowSave} disabled={busy}>
-          {t("rewrites.update")}
-        </button>
-        <button type="button" className={styles.rowCancel} onClick={onCancel} disabled={busy}>
-          {t("rewrites.cancel")}
-        </button>
       </div>
       <AliasPicker available={available} selected={draftAliases} onToggle={toggle} busy={busy} />
+      <div className={styles.editActions}>
+        <button type="button" className={styles.btnGhost} data-size="sm" onClick={onCancel} disabled={busy}>
+          {t("rewrites.cancel")}
+        </button>
+        <button
+          type="submit"
+          className={styles.btn}
+          data-size="sm"
+          disabled={busy}
+          data-busy={busy || undefined}
+        >
+          {t("rewrites.update")}
+        </button>
+      </div>
     </form>
   );
 }
 
-/** One address object: a row with the name, its addresses as chips, and
- *  edit/remove controls. Edit mode swaps the name and addresses for inputs. */
+/** One address object: a row with the name, its addresses as chips, how many
+ *  rewrites use it, and edit/remove controls. Edit mode swaps in inputs. */
 function AliasRow({
   alias,
+  usedBy,
   editing,
   busy,
   onStartEdit,
@@ -605,6 +724,7 @@ function AliasRow({
   onRemove,
 }: {
   alias: Alias;
+  usedBy: number;
   editing: boolean;
   busy: boolean;
   onStartEdit: () => void;
@@ -614,48 +734,59 @@ function AliasRow({
 }) {
   const { t } = useI18n();
   return (
-    <li className={styles.aliasEntry} data-editing={editing || undefined}>
+    <li className={styles.row} data-kind="object" data-editing={editing || undefined}>
+      <span className={styles.objGlyph} aria-hidden="true">
+        {ICON.object}
+      </span>
       {editing ? (
         <AliasEditor alias={alias} busy={busy} onSave={onSaveEdit} onCancel={onCancelEdit} />
       ) : (
         <>
-          <span className={styles.aliasEntryName} title={alias.name}>
-            {alias.name}
+          <span className={styles.nameBlock}>
+            <span className={styles.name} title={alias.name}>
+              {alias.name}
+            </span>
+            <span className={styles.usage}>
+              {usedBy === 1
+                ? t("aliases.usedByOne")
+                : usedBy > 1
+                  ? t("aliases.usedBy", { n: usedBy })
+                  : t("aliases.unused")}
+            </span>
           </span>
-          <div className={styles.entryValue}>
-            <span className={styles.arrow} aria-hidden="true">
-              →
-            </span>
-            <span className={styles.ips}>
-              {alias.ips.map((ip) => (
-                <span key={ip} className={styles.ip}>
-                  {ip}
-                </span>
-              ))}
-            </span>
-          </div>
-          <div className={styles.entryActions}>
+          <span className={styles.arrow} aria-hidden="true">
+            {ARROW}
+          </span>
+          <span className={styles.targets}>
+            {alias.ips.map((ip) => (
+              <span key={ip} className={styles.ip}>
+                {ip}
+              </span>
+            ))}
+          </span>
+          <span className={styles.rowActions}>
             <button
               type="button"
-              className={styles.action}
+              className={styles.iconBtn}
               aria-label={t("aliases.editAria", { name: alias.name })}
               title={t("aliases.editTitle")}
               disabled={busy}
               onClick={onStartEdit}
             >
-              {t("aliases.editTitle")}
+              {ICON.edit}
             </button>
             <button
               type="button"
-              className={styles.remove}
+              className={styles.iconBtn}
+              data-danger
               aria-label={t("aliases.removeAria", { name: alias.name })}
               title={t("aliases.removeTitle")}
               disabled={busy}
               onClick={onRemove}
             >
-              ✕
+              {ICON.trash}
             </button>
-          </div>
+          </span>
         </>
       )}
     </li>
@@ -694,10 +825,10 @@ function AliasEditor({
 
   return (
     <form className={styles.rowEdit} onSubmit={submit}>
-      <div className={styles.rowEditInputs}>
+      <div className={styles.composerRow}>
         <input
           ref={nameRef}
-          className={styles.rowEditInput}
+          className={`${styles.inp} ${styles.mono}`}
           value={draftName}
           onChange={(event) => setDraftName(event.target.value)}
           aria-label={t("aliases.nameAriaEdit")}
@@ -705,21 +836,29 @@ function AliasEditor({
           spellCheck={false}
         />
         <span className={styles.arrow} aria-hidden="true">
-          →
+          {ARROW}
         </span>
         <input
-          className={styles.rowEditInput}
+          className={`${styles.inp} ${styles.mono}`}
           value={draftIps}
           onChange={(event) => setDraftIps(event.target.value)}
           aria-label={t("aliases.ipAria")}
           autoComplete="off"
           spellCheck={false}
         />
-        <button type="submit" className={styles.rowSave} disabled={busy}>
-          {t("aliases.update")}
-        </button>
-        <button type="button" className={styles.rowCancel} onClick={onCancel} disabled={busy}>
+      </div>
+      <div className={styles.editActions}>
+        <button type="button" className={styles.btnGhost} data-size="sm" onClick={onCancel} disabled={busy}>
           {t("aliases.cancel")}
+        </button>
+        <button
+          type="submit"
+          className={styles.btn}
+          data-size="sm"
+          disabled={busy}
+          data-busy={busy || undefined}
+        >
+          {t("aliases.update")}
         </button>
       </div>
     </form>

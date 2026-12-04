@@ -70,6 +70,12 @@ export function InstallBanner() {
 
   return (
     <div className={styles.banner} role="region" aria-label={t("pwa.installTitle")}>
+      <span className={styles.glyph} aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" />
+          <path d="M5 19.5h14" />
+        </svg>
+      </span>
       <div className={styles.text}>
         <span className={styles.title}>{t("pwa.installTitle")}</span>
         {isIOS && !canPrompt ? <span className={styles.hint}>{t("pwa.installIosHint")}</span> : null}

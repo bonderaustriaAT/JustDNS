@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { ClusterStats } from "../components/ClusterStats";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Toggle } from "../components/Toggle";
 import {
+  ApiError,
   api,
   type HaPeer,
   type HaStatus,
@@ -10,12 +12,13 @@ import {
   type NodeConfig,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useAuth } from "../state/auth";
 import {
   CLUSTER_NODE_PHASE_KEY,
   CLUSTER_PHASE_KEY,
   useClusterUpdate,
 } from "../lib/useClusterUpdate";
-import { useAuth } from "../state/auth";
+import { RestoreDownload } from "../components/RestoreDownload";
 import styles from "./HighAvailability.module.css";
 
 /** How often the status refreshes while the page is open, so a sync that runs on
@@ -41,9 +44,12 @@ function peerHealth(peer: HaPeer, intervalSecs: number): Health {
  *  refetch so the panel never flashes empty. */
 function useHaStatus() {
   const { t } = useI18n();
+  const { refresh: refreshAuth } = useAuth();
   const [status, setStatus] = useState<HaStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Every reload (poll and after each HA action) also re-reads the session's
+  // primary flag, so canEdit follows role changes at once.
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       try {
@@ -54,8 +60,9 @@ function useHaStatus() {
         if (signal?.aborted) return;
         setError(err instanceof Error ? err.message : t("ha.loadFailed"));
       }
+      if (!signal?.aborted) await refreshAuth();
     },
-    [t],
+    [t, refreshAuth],
   );
 
   useEffect(() => {
@@ -72,7 +79,7 @@ function useHaStatus() {
 }
 
 export function HighAvailability() {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   // The public demo node opens this page to an anonymous read-only viewer, so the
   // roster shows but every managing control is withheld (the server refuses the
   // writes too). Everywhere else only an admin reaches this route.
@@ -101,7 +108,10 @@ export function HighAvailability() {
       {status.paired ? (
         <Cluster status={status} lang={lang} reload={reload} readOnly={demo} />
       ) : (
-        <Wizard status={status} reload={reload} />
+        <>
+          <p className={styles.hint}>{t("ha.leadMore")}</p>
+          <Wizard status={status} reload={reload} />
+        </>
       )}
     </div>
   );
@@ -126,22 +136,27 @@ function Header({ nodeId }: { nodeId: string | null }) {
 }
 
 /** One step shell: a numbered marker that becomes a check when done, a title, and
- *  the step's body only while it is the active step (done and upcoming steps stay
- *  collapsed). */
+ *  the step's body only while it is open. A done step's title reopens it, so a
+ *  wrong value can be corrected without starting over. */
 function Step({
   index,
   state,
+  open,
+  onToggle,
   title,
   children,
 }: {
   index: number;
   state: "done" | "active" | "upcoming";
+  open: boolean;
+  onToggle?: () => void;
   title: string;
   children?: React.ReactNode;
 }) {
   const { t } = useI18n();
+  const canReopen = state === "done" && onToggle;
   return (
-    <section className={styles.step} data-state={state}>
+    <section className={styles.step} data-state={state} data-open={open || undefined}>
       <div className={styles.marker} aria-hidden="true">
         {state === "done" ? (
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -153,37 +168,64 @@ function Step({
       </div>
       <div className={styles.stepBody}>
         <h2 className={styles.stepTitle}>
-          {title}
-          {state === "done" && <span className={styles.doneTag}>{t("ha.stepDone")}</span>}
+          {canReopen ? (
+            <button
+              type="button"
+              className={styles.stepToggle}
+              aria-expanded={open}
+              onClick={onToggle}
+            >
+              {title}
+              <span className={styles.doneTag}>{t("ha.stepDone")}</span>
+              <span className={styles.editTag}>{open ? t("ha.stepClose") : t("ha.stepEdit")}</span>
+            </button>
+          ) : (
+            title
+          )}
         </h2>
-        {state === "active" && <div className={styles.stepForm}>{children}</div>}
+        {open && <div className={styles.stepForm}>{children}</div>}
       </div>
     </section>
   );
 }
 
 /** The guided set-up: enable → shared key → own address → join, each step
- *  unlocking the next. A node sits at the join step until it is pointed at another
- *  node (or another node joins it), then the view switches to the cluster list. */
+ *  unlocking the next. A done step can be reopened to correct it. A node sits at
+ *  the join step until it is pointed at another node (or another node joins it),
+ *  then the view switches to the cluster list. */
 function Wizard({ status, reload }: { status: HaStatus; reload: () => Promise<void> }) {
   const { t } = useI18n();
   // The first unfinished step is the active one.
   const active = !status.enabled ? 1 : !status.keySet ? 2 : !status.selfUrl ? 3 : 4;
+  // A reopened done step; null shows the active step.
+  const [reopened, setReopened] = useState<number | null>(null);
+  const shown = reopened !== null && reopened < active ? reopened : active;
   const stepState = (n: number): "done" | "active" | "upcoming" =>
     n < active ? "done" : n === active ? "active" : "upcoming";
+  const toggle = (n: number) => () => setReopened((cur) => (cur === n ? null : n));
+  const save = async () => {
+    await reload();
+    setReopened(null);
+  };
+  const props = (n: number) => ({
+    index: n,
+    state: stepState(n),
+    open: n === shown,
+    onToggle: toggle(n),
+  });
 
   return (
     <div className={styles.steps}>
-      <Step index={1} state={stepState(1)} title={t("ha.enable.title")}>
-        <EnableStep status={status} reload={reload} />
+      <Step {...props(1)} title={t("ha.enable.title")}>
+        <EnableStep status={status} reload={save} />
       </Step>
-      <Step index={2} state={stepState(2)} title={t("ha.key.title")}>
-        <KeyStep status={status} reload={reload} />
+      <Step {...props(2)} title={t("ha.key.title")}>
+        <KeyStep status={status} reload={save} />
       </Step>
-      <Step index={3} state={stepState(3)} title={t("ha.address.title")}>
-        <AddressStep status={status} reload={reload} />
+      <Step {...props(3)} title={t("ha.address.title")}>
+        <AddressStep status={status} reload={save} />
       </Step>
-      <Step index={4} state={stepState(4)} title={t("ha.connect.title")}>
+      <Step {...props(4)} title={t("ha.connect.title")}>
         <ConnectStep reload={reload} />
       </Step>
     </div>
@@ -193,12 +235,16 @@ function Wizard({ status, reload }: { status: HaStatus; reload: () => Promise<vo
 function EnableStep({ status, reload }: { status: HaStatus; reload: () => Promise<void> }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function toggle(next: boolean) {
     setBusy(true);
+    setError(null);
     try {
       await api.haEnable(next);
       await reload();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : t("ha.actionFailed"));
     } finally {
       setBusy(false);
     }
@@ -218,6 +264,7 @@ function EnableStep({ status, reload }: { status: HaStatus; reload: () => Promis
           {status.enabled ? t("ha.enable.on") : t("ha.enable.off")}
         </span>
       </div>
+      {error && <p className={styles.fieldError}>{error}</p>}
     </>
   );
 }
@@ -386,6 +433,7 @@ function ConnectStep({ reload }: { reload: () => Promise<void> }) {
         </button>
       </div>
       <p className={styles.hint}>{t("ha.connect.preferHint")}</p>
+      <p className={styles.hint}>{t("ha.connect.primaryHint")}</p>
 
       {error && <p className={styles.fieldError}>{error}</p>}
       <button className={styles.buttonPrimary} type="submit" disabled={busy || url.trim().length === 0}>
@@ -438,19 +486,37 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
   const [open, setOpen] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [revealBusy, setRevealBusy] = useState(false);
-  const [revealError, setRevealError] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  // Password prompt before the reveal; null = closed.
+  const [revealPw, setRevealPw] = useState<string | null>(null);
+  const [revealCode, setRevealCode] = useState("");
   const nodeCount = status.peers.length + 1;
   const full = nodeCount >= MAX_NODES;
 
-  async function reveal() {
+  function closePrompt() {
+    setRevealPw(null);
+    setRevealCode("");
+  }
+
+  async function reveal(event: React.FormEvent) {
+    event.preventDefault();
+    if (!revealPw) return;
     setRevealBusy(true);
-    setRevealError(false);
+    setRevealError(null);
     try {
-      const { key } = await api.haRevealKey();
-      if (key) setRevealed(key);
-      else setRevealError(true);
-    } catch {
-      setRevealError(true);
+      const { key } = await api.haRevealKey(revealPw, revealCode.trim() || undefined);
+      if (key) {
+        setRevealed(key);
+        closePrompt();
+      } else {
+        setRevealError(t("ha.addNode.keyError"));
+      }
+    } catch (err) {
+      setRevealError(
+        err instanceof ApiError && (err.status === 401 || err.status === 403)
+          ? t("ha.addNode.revealWrong")
+          : t("ha.addNode.keyError"),
+      );
     } finally {
       setRevealBusy(false);
     }
@@ -494,19 +560,62 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
                         {t("ha.addNode.hideKey")}
                       </button>
                     </>
+                  ) : revealPw !== null ? (
+                    <form className={styles.form} onSubmit={reveal}>
+                      <label className={styles.nodeField}>
+                        <span>{t("ha.addNode.revealPassword")}</span>
+                        <input
+                          className={styles.input}
+                          type="password"
+                          autoComplete="current-password"
+                          autoFocus
+                          value={revealPw}
+                          onChange={(event) => setRevealPw(event.target.value)}
+                        />
+                      </label>
+                      <label className={styles.nodeField}>
+                        <span>{t("ha.addNode.revealCode")}</span>
+                        <input
+                          className={styles.input}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          value={revealCode}
+                          onChange={(event) => setRevealCode(event.target.value)}
+                        />
+                      </label>
+                      <div className={styles.inlineRow}>
+                        <button
+                          type="submit"
+                          className={styles.buttonSecondary}
+                          disabled={revealBusy || revealPw === ""}
+                        >
+                          {t("ha.addNode.showKey")}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.linkButton}
+                          onClick={closePrompt}
+                          disabled={revealBusy}
+                        >
+                          {t("ha.cancel")}
+                        </button>
+                      </div>
+                    </form>
                   ) : (
                     <button
                       type="button"
                       className={styles.buttonSecondary}
-                      onClick={reveal}
-                      disabled={revealBusy || !status.keySet}
+                      onClick={() => {
+                        setRevealError(null);
+                        setRevealPw("");
+                      }}
+                      disabled={!status.keySet}
                     >
                       {t("ha.addNode.showKey")}
                     </button>
                   )}
-                  {revealError && (
-                    <span className={styles.fieldError}>{t("ha.addNode.keyError")}</span>
-                  )}
+                  {revealError && <span className={styles.fieldError}>{revealError}</span>}
                 </div>
               </li>
               <li>
@@ -554,13 +663,11 @@ function ClusterUpdatePanel() {
       return;
     }
     setTarget(info?.latestVersion ?? null);
-    cu.resetPassword();
     setDialogOpen(true);
   }
 
   function closeDialog() {
     setDialogOpen(false);
-    cu.resetPassword();
   }
 
   async function confirmStart() {
@@ -584,11 +691,6 @@ function ClusterUpdatePanel() {
 
       {upToDate && <p className={styles.summarySub}>{t("update.upToDate")}</p>}
       {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
-      {cu.downloadWarning && (
-        <p className={styles.summarySub} role="status">
-          {cu.downloadWarning}
-        </p>
-      )}
 
       {state && state.phase !== "idle" && (
         <div className={styles.clusterUpdateState}>
@@ -624,48 +726,13 @@ function ClusterUpdatePanel() {
           }
           details={
             <>
-              <label className={styles.nodeField}>
-                <span>{t("ha.node.backupPassword")}</span>
-                <input
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  value={cu.password}
-                  onChange={(event) => cu.setPassword(event.target.value)}
-                />
-              </label>
-              <label className={styles.nodeField}>
-                <span>{t("update.backupPasswordConfirmLabel")}</span>
-                <input
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  value={cu.confirm}
-                  onChange={(event) => cu.setConfirm(event.target.value)}
-                />
-                {cu.mismatch && (
-                  <span className={styles.fieldError}>{t("update.passwordMismatch")}</span>
-                )}
-              </label>
-              <div className={styles.nodeField}>
-                <button
-                  type="button"
-                  className={styles.buttonSecondary}
-                  onClick={() => cu.downloadFile()}
-                  disabled={!cu.valid}
-                >
-                  {cu.downloaded
-                    ? t("update.downloadDone")
-                    : t("update.downloadRestore")}
-                </button>
-                {cu.error && <span className={styles.fieldError}>{cu.error}</span>}
-              </div>
+              <RestoreDownload />
+              {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
             </>
           }
           confirmLabel={t("ha.cluster.updateButton")}
           cancelLabel={t("ha.cancel")}
           busy={cu.busy}
-          confirmDisabled={!cu.valid}
           onConfirm={confirmStart}
           onCancel={closeDialog}
         />
@@ -691,6 +758,8 @@ function Cluster({
   const [leaving, setLeaving] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<HaPeer | null>(null);
   const [synced, setSynced] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   // Cluster-wide health is the worst of the peers, so one node in trouble is not
   // hidden behind the others.
@@ -701,13 +770,19 @@ function Cluster({
   const clusterHealth: Health = worst ?? "pending";
   const nodeCount = status.peers.length + 1;
 
+  const failText = (err: unknown) =>
+    err instanceof Error && err.message ? err.message : t("ha.actionFailed");
+
   async function syncNow() {
     setBusy(true);
     setSynced(false);
+    setActionError(null);
     try {
       await api.haSyncNow();
       setSynced(true);
       await reload();
+    } catch (err) {
+      setActionError(failText(err));
     } finally {
       setBusy(false);
     }
@@ -717,10 +792,13 @@ function Cluster({
     const nodeId = pendingRemove?.peerNodeId;
     if (!nodeId) return;
     setBusy(true);
+    setDialogError(null);
     try {
       await api.haDisconnect(nodeId);
       setPendingRemove(null);
       await reload();
+    } catch (err) {
+      setDialogError(failText(err));
     } finally {
       setBusy(false);
     }
@@ -728,10 +806,13 @@ function Cluster({
 
   async function leave() {
     setBusy(true);
+    setDialogError(null);
     try {
       await api.haDisconnect();
       setLeaving(false);
       await reload();
+    } catch (err) {
+      setDialogError(failText(err));
     } finally {
       setBusy(false);
     }
@@ -760,7 +841,11 @@ function Cluster({
       </div>
 
       {synced && <p className={styles.fieldOk}>{t("ha.synced")}</p>}
+      {actionError && <p className={styles.fieldError}>{actionError}</p>}
 
+      <ClusterStats />
+
+      <h2 className={styles.sectionTitle}>{t("ha.nodesTitle")}</h2>
       <ul className={styles.nodeList}>
         <SelfNode status={status} reload={reload} readOnly={readOnly} />
         {status.peers.map((peer) => (
@@ -786,11 +871,15 @@ function Cluster({
         <ConfirmDialog
           title={t("ha.leave")}
           body={t("ha.leaveConfirm")}
+          details={dialogError ? <p className={styles.fieldError}>{dialogError}</p> : undefined}
           confirmLabel={t("ha.leave")}
           cancelLabel={t("ha.cancel")}
           busy={busy}
           onConfirm={leave}
-          onCancel={() => setLeaving(false)}
+          onCancel={() => {
+            setLeaving(false);
+            setDialogError(null);
+          }}
         />
       )}
 
@@ -811,13 +900,17 @@ function Cluster({
                 <li>{t("ha.removeNodeConseqNotify")}</li>
                 <li>{t("ha.removeNodeConseqGhost")}</li>
               </ul>
+              {dialogError && <p className={styles.fieldError}>{dialogError}</p>}
             </div>
           }
           confirmLabel={t("ha.removeNodeAction")}
           cancelLabel={t("ha.cancel")}
           busy={busy}
           onConfirm={confirmRemove}
-          onCancel={() => setPendingRemove(null)}
+          onCancel={() => {
+            setPendingRemove(null);
+            setDialogError(null);
+          }}
         />
       )}
     </div>
@@ -851,7 +944,7 @@ function NodeManage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [updatePassword, setUpdatePassword] = useState<string | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
 
   async function openEditor() {
     setEditing(true);
@@ -896,12 +989,11 @@ function NodeManage({
   }
 
   async function runUpdate() {
-    if (updatePassword == null) return;
     setBusy(true);
     setError(null);
     try {
-      await api.haNodeUpdate(nodeId, updatePassword);
-      setUpdatePassword(null);
+      await api.haNodeUpdate(nodeId);
+      setUpdateOpen(false);
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("ha.node.updateFailed"));
@@ -955,7 +1047,7 @@ function NodeManage({
             type="button"
             className={styles.linkButton}
             onClick={() => {
-              setUpdatePassword("");
+              setUpdateOpen(true);
               setError(null);
             }}
             disabled={busy}
@@ -984,27 +1076,15 @@ function NodeManage({
         </form>
       )}
 
-      {updatePassword != null && (
+      {updateOpen && (
         <ConfirmDialog
           title={t("ha.node.updateTitle")}
           body={t("ha.node.updateBody")}
-          details={
-            <label className={styles.nodeField}>
-              <span>{t("ha.node.backupPassword")}</span>
-              <input
-                className={styles.input}
-                type="password"
-                autoComplete="new-password"
-                value={updatePassword}
-                onChange={(event) => setUpdatePassword(event.target.value)}
-              />
-            </label>
-          }
           confirmLabel={t("ha.node.update")}
           cancelLabel={t("ha.cancel")}
           busy={busy}
           onConfirm={runUpdate}
-          onCancel={() => setUpdatePassword(null)}
+          onCancel={() => setUpdateOpen(false)}
         />
       )}
     </div>

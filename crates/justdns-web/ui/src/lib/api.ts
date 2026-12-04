@@ -34,6 +34,66 @@ export interface ClientCount {
 
 /** Last-24h figures for the overview's statistics. The live query rate is
  *  derived on the client from successive `stats` polls, not part of this. */
+/** One slot of the day clock. */
+export interface ClockSlot {
+  slotMs: number;
+  total: number;
+  blocked: number;
+  cached: number;
+}
+
+export interface ClockStats {
+  nodeScope: string;
+  fromMs: number;
+  toMs: number;
+  slotMinutes: number;
+  firstDataMs: number | null;
+  generatedMs: number;
+  slots: ClockSlot[];
+}
+
+export interface RangeStats {
+  nodeScope: string;
+  fromMs: number;
+  toMs: number;
+  total: number;
+  blocked: number;
+  cached: number;
+  upstream: number;
+  medianMs: number | null;
+  activeClients: number;
+  topClients: { client: string; name?: string; count: number; blocked: number }[];
+  topBlocked: { name: string; count: number }[];
+}
+
+export interface ClusterNodeStats {
+  nodeId: string;
+  name: string;
+  url?: string;
+  version?: string;
+  role?: "primary" | "follower";
+  isSelf: boolean;
+  lastSyncMs?: number;
+  total: number;
+  blocked: number;
+  cached: number;
+  upstream: number;
+  medianMs: number | null;
+  activeClients: number;
+  share: number;
+  lastRowMs: number | null;
+  hourly: { hourMs: number; total: number; blocked: number; cached: number }[];
+}
+
+export interface ClusterStats {
+  haEnabled: boolean;
+  fromMs: number;
+  toMs: number;
+  generatedMs: number;
+  total: number;
+  nodes: ClusterNodeStats[];
+}
+
 export interface DayStats {
   total: number;
   blocked: number;
@@ -226,6 +286,185 @@ export interface PrivacyModuleSettings {
 /** The opt-in module set. Matches the Rust `Modules`. */
 export interface ModulesSettings {
   privacy: PrivacyModuleSettings;
+  /** Absent on an older server: treat as off. */
+  conditionalForwarding?: ConditionalForwardingModuleSettings;
+  /** JustHome portals. Absent on an older server: treat as off. */
+  justHome?: JustHomeModuleSettings;
+}
+
+/** The JustHome module switch. */
+export interface JustHomeModuleSettings {
+  enabled: boolean;
+}
+
+export type HomeIconKind = "symbol" | "brand" | "emoji" | "letter" | "image";
+export type HomeColor = "green" | "blue" | "violet" | "amber" | "rose" | "slate";
+
+/** Tile icon. symbol: name = id from /api/home/icons. brand: name = simple-icons
+ *  slug, value = path data. emoji/letter: value. image: value = PNG data URL. */
+export interface HomeIcon {
+  kind: HomeIconKind;
+  name: string;
+  value: string;
+  color: HomeColor;
+}
+
+export interface HomeEntry {
+  id: string;
+  title: string;
+  url: string;
+  description: string;
+  icon: HomeIcon;
+  check: boolean;
+  /** Tile size on the glass page. */
+  size?: "s" | "m" | "l";
+}
+
+export interface HomeSection {
+  id: string;
+  title: string;
+  entries: HomeEntry[];
+}
+
+export type HomeAccess = "public" | "login";
+
+export interface HomePortal {
+  id: string;
+  name: string;
+  host: string;
+  access: HomeAccess;
+  /** Empty with access "login": every JustDNS user may open it. */
+  users: string[];
+  sections: HomeSection[];
+  /** Entry ids in the dock, at most 6. */
+  dock?: string[];
+  style?: HomeStyle;
+}
+
+export interface HomeStyle {
+  background: string;
+  photo: string;
+  blur: number;
+  opacity: number;
+  theme: string;
+}
+
+/** `GET /api/home`. */
+export interface HomeView {
+  available: boolean;
+  enabled: boolean;
+  serverIpv4: string;
+  serverIpv6: string;
+  /** The shared port 80 listener (block page and portals) is up. */
+  listening: boolean;
+  portals: HomePortal[];
+  /** Portal hosts shadowed by a manual DNS rewrite. */
+  hostConflicts: string[];
+}
+
+export type HomeCheckState = "up" | "down" | "unknown";
+
+export interface HomeEntryStatus {
+  state: HomeCheckState;
+  latencyMs?: number;
+  checkedAt?: number;
+}
+
+/** `GET /api/home/status`. */
+export interface HomeStatusView {
+  entries: Record<string, HomeEntryStatus>;
+}
+
+/** One built-in symbol: trusted inner SVG markup for viewBox 0 0 24 24. */
+export interface HomeSymbol {
+  id: string;
+  label: string;
+  svg: string;
+}
+
+/** An enabled DNS rewrite not yet used in any portal. */
+export interface HomeSuggestion {
+  name: string;
+  url: string;
+}
+
+/** The Conditional Forwarding module switch. Matches the Rust module struct. */
+export interface ConditionalForwardingModuleSettings {
+  enabled: boolean;
+}
+
+/** How a forwarding target is reached. */
+export type ForwardProtocol = "plain" | "dot" | "doh";
+
+/** One DNS server a forwarding rule sends to. Port defaults: 53 plain, 853 dot,
+ *  443 doh. `serverName` is required for dot/doh, `path` is doh only. */
+export interface ForwardTarget {
+  protocol: ForwardProtocol;
+  address: string;
+  serverName?: string;
+  path?: string;
+}
+
+/** A conditional forwarding rule: a domain zone or a network (reverse zones)
+ *  sent to its own servers, tried in order. Empty devices+groups = all clients. */
+export interface ForwardRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  kind: "domain" | "network";
+  zone: string;
+  network: string;
+  targets: ForwardTarget[];
+  devices: string[];
+  groups: string[];
+  filter: boolean;
+  dnssec: boolean;
+  namesInLog: boolean;
+  note: string;
+}
+
+/** A rule as sent on create (and inside a template): no id yet. */
+export type ForwardRuleDraft = Omit<ForwardRule, "id">;
+
+/** `GET /api/forwarding`. */
+export interface ForwardingView {
+  enabled: boolean;
+  rules: ForwardRule[];
+}
+
+/** A ready-made rule set for a common router or network. */
+export interface ForwardTemplate {
+  key: string;
+  label: { de: string; en: string };
+  description: { de: string; en: string };
+  rules: ForwardRuleDraft[];
+}
+
+export type ForwardTestType = "A" | "AAAA" | "PTR" | "SOA" | "TXT" | "SRV";
+
+/** Result of `POST /api/forwarding/test`. */
+export interface ForwardTestResult {
+  targets: { target: string; ok: boolean; latencyMs: number | null; error: string | null }[];
+  answer: {
+    name: string;
+    rcode: string;
+    records: { type: string; data: string; ttl: number }[];
+    via: string | null;
+    dnssecChecked: boolean;
+  } | null;
+  reverse: { ip: string; name: string | null } | null;
+}
+
+/** The `{error}` text of a 422 (or any JSON error body), else the raw message. */
+export function apiErrorText(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  try {
+    const body = JSON.parse(error.message) as { error?: unknown };
+    if (typeof body.error === "string" && body.error) return body.error;
+  } catch {
+    // Plain-text body.
+  }
+  return error.message || null;
 }
 
 /** Default module set, mirroring the Rust `Modules::default`: Privacy off, a
@@ -692,6 +931,8 @@ export interface BackupSyncInfo {
   lastRunMs: number;
   lastOk: boolean;
   lastError: string;
+  /** NFS transport in this build (false on arm64 / Raspberry Pi). */
+  nfsAvailable: boolean;
 }
 
 /// The writable auto-backup settings. An empty (or omitted) `password` /
@@ -773,6 +1014,11 @@ export interface QueryRow {
   addresses: string[];
   /** The device name of the client that asked, when a device matches it. */
   device_name?: string;
+  /** Client name from the PTR cache of a forwarding network rule, only when the
+   *  device has no own name. Runtime only, not stored. */
+  ptrName?: string | null;
+  /** The answering resolver; `forward:<rule>` for a forwarded answer. */
+  resolver?: string | null;
   /** The DNSSEC verdict, present only when validation recorded one. */
   dnssec?: DnssecStatus;
   /** The phishing verdict, present only when the detector fired on this query. */
@@ -1197,8 +1443,9 @@ export interface RefreshResponse {
   lists: ListsView;
 }
 
-/** An account role, most to least powerful. Matches the Rust `Role`. */
-export type Role = "admin" | "editor" | "viewer";
+/** An account role, most to least powerful. Matches the Rust `Role`. "portal"
+ *  may only open login-protected JustHome portals, not the dashboard. */
+export type Role = "admin" | "editor" | "viewer" | "portal";
 
 /** Whether an admin exists yet and who, if anyone, the caller is logged in as.
  *  `role` is the signed-in user's role, absent when not signed in. */
@@ -1481,6 +1728,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** Raw response body, when the caller read it. */
+    public readonly detail: string = "",
   ) {
     super(message);
     this.name = "ApiError";
@@ -1521,16 +1770,27 @@ async function putJson<T>(path: string, body: T, signal?: AbortSignal): Promise<
   return response.json() as Promise<T>;
 }
 
+interface SendOptions {
+  /** 401 = wrong credential in the body, not an expired session: no bounce to
+   *  login, the caller shows the error inline. */
+  noAuthBounce?: boolean;
+}
+
 /** Send a guarded mutation (POST/PUT/DELETE). A 401 bounces to login like the
  * read calls; other failures carry the server's message so the UI can show it. */
-async function sendJson<Res>(method: string, path: string, body?: unknown): Promise<Res> {
+async function sendJson<Res>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: SendOptions,
+): Promise<Res> {
   const response = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    if (response.status === 401) onUnauthorized?.();
+    if (response.status === 401 && !options?.noAuthBounce) onUnauthorized?.();
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || `${path} antwortete mit ${response.status}`);
   }
@@ -1546,15 +1806,66 @@ async function postJson<Res>(path: string, body: unknown): Promise<Res> {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new ApiError(response.status, `${path} antwortete mit ${response.status}`);
+    const detail = await response.text().catch(() => "");
+    throw new ApiError(response.status, `${path} antwortete mit ${response.status}`, detail);
   }
   // 204 No Content (logout) has no body to parse.
   return (response.status === 204 ? undefined : await response.json()) as Res;
 }
 
 export const api = {
+  /** JustHome: availability, the detected server address and all portals. */
+  home: (signal?: AbortSignal) => getJson<HomeView>("/api/home", signal),
+  createHomePortal: (portal: Omit<HomePortal, "id">) =>
+    sendJson<HomePortal>("POST", "/api/home/portals", portal),
+  updateHomePortal: (portal: HomePortal) =>
+    sendJson<HomePortal>("PUT", `/api/home/portals/${encodeURIComponent(portal.id)}`, portal),
+  deleteHomePortal: (id: string) =>
+    sendJson<void>("DELETE", `/api/home/portals/${encodeURIComponent(id)}`),
+  homeStatus: (signal?: AbortSignal) => getJson<HomeStatusView>("/api/home/status", signal),
+  homeIcons: (signal?: AbortSignal) => getJson<HomeSymbol[]>("/api/home/icons", signal),
+  homeSuggestions: (signal?: AbortSignal) =>
+    getJson<HomeSuggestion[]>("/api/home/suggestions", signal),
+  /** Conditional Forwarding: module state and all rules. */
+  forwarding: (signal?: AbortSignal) => getJson<ForwardingView>("/api/forwarding", signal),
+  createForwardRule: (rule: ForwardRuleDraft) =>
+    sendJson<ForwardRule>("POST", "/api/forwarding/rules", rule),
+  updateForwardRule: (rule: ForwardRule) =>
+    sendJson<ForwardRule>("PUT", `/api/forwarding/rules/${encodeURIComponent(rule.id)}`, rule),
+  deleteForwardRule: (id: string) =>
+    sendJson<void>("DELETE", `/api/forwarding/rules/${encodeURIComponent(id)}`),
+  forwardTemplates: (signal?: AbortSignal) =>
+    getJson<ForwardTemplate[]>("/api/forwarding/templates", signal),
+  /** Test a rule (saved or not) against an example name. Rate-limited. */
+  testForwardRule: (
+    rule: ForwardRuleDraft & { id?: string },
+    name: string,
+    recordType?: ForwardTestType,
+  ) =>
+    sendJson<ForwardTestResult>("POST", "/api/forwarding/test", {
+      rule,
+      name,
+      ...(recordType ? { recordType } : {}),
+    }),
   stats: (signal?: AbortSignal) => getJson<Stats>("/api/stats", signal),
   statsDay: (signal?: AbortSignal) => getJson<DayStats>("/api/stats/day", signal),
+  /** 96 quarter-hour slots of the last 24 h. `node`: all, local or a node id. */
+  statsClock: (node = "all", signal?: AbortSignal) =>
+    getJson<ClockStats>(`/api/stats/clock?node=${encodeURIComponent(node)}`, signal),
+  /** Totals and top lists over `[from, to)`, at most 24 h. */
+  statsRange: (from: number, to: number, node = "all", signal?: AbortSignal) =>
+    getJson<RangeStats>(
+      `/api/stats/range?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
+      signal,
+    ),
+  /** Per-node figures of the cluster over `[from, to)`, default last 24 h. */
+  clusterStats: (from?: number, to?: number, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (from != null) params.set("from", String(from));
+    if (to != null) params.set("to", String(to));
+    const qs = params.toString();
+    return getJson<ClusterStats>(`/api/cluster/stats${qs ? `?${qs}` : ""}`, signal);
+  },
   activity: (signal?: AbortSignal) => getJson<ActivityBucket[]>("/api/activity", signal),
   /** The domains a single client looked up most over the last 24 hours, most
    *  lookups first. A never-seen client yields an empty list. */
@@ -1668,6 +1979,12 @@ export const api = {
   settings: (signal?: AbortSignal) => getJson<ServerSettings>("/api/settings", signal),
   saveSettings: (settings: ServerSettings, signal?: AbortSignal) =>
     putJson<ServerSettings>("/api/settings", settings, signal),
+  /** Read-modify-write: fetch the full current settings, apply `change`, PUT
+   *  the whole object back. Keeps fields edited elsewhere in the meantime. */
+  patchSettings: async (change: (current: ServerSettings) => ServerSettings) => {
+    const current = await getJson<ServerSettings>("/api/settings");
+    return putJson<ServerSettings>("/api/settings", change(current));
+  },
   /** Send a test notification through the saved webhook so the operator can
    *  confirm the channel works. Resolves on 204; the ApiError detail carries
    *  the delivery error (bad URL, HTTP status from the webhook) on failure.
@@ -1906,18 +2223,28 @@ export const api = {
   account: (signal?: AbortSignal) => getJson<AccountInfo>("/api/account", signal),
   /** Change one's own password after proving the current one. */
   changeOwnPassword: (currentPassword: string, newPassword: string) =>
-    sendJson<void>("PUT", "/api/account/password", { currentPassword, newPassword }),
+    sendJson<void>(
+      "PUT",
+      "/api/account/password",
+      { currentPassword, newPassword },
+      { noAuthBounce: true },
+    ),
   /** Begin enrolling oneself in MFA; returns the secret/QR/recovery to show once. */
   accountMfaBegin: () => sendJson<MfaSetup>("POST", "/api/account/mfa/begin"),
   /** Confirm one's own enrolment with a code, turning MFA on. */
   accountMfaConfirm: (code: string) =>
-    sendJson<void>("POST", "/api/account/mfa/confirm", { code }),
+    sendJson<void>("POST", "/api/account/mfa/confirm", { code }, { noAuthBounce: true }),
   /** Turn one's own MFA off (refused when MFA is required for the account). */
   accountMfaDisable: (password: string) =>
-    sendJson<void>("POST", "/api/account/mfa/disable", { password }),
+    sendJson<void>("POST", "/api/account/mfa/disable", { password }, { noAuthBounce: true }),
   /** Replace one's own recovery codes, after proving the password. */
   accountMfaRegenerateRecovery: (password: string) =>
-    sendJson<RecoveryCodes>("POST", "/api/account/mfa/recovery", { password }),
+    sendJson<RecoveryCodes>(
+      "POST",
+      "/api/account/mfa/recovery",
+      { password },
+      { noAuthBounce: true },
+    ),
 
   // --- User management (admin only) ---
   /** Every account, for the admin's user-management view. */
@@ -1969,11 +2296,10 @@ export const api = {
   getUpdate: (signal?: AbortSignal) => getJson<UpdateInfo>("/api/update", signal),
   /** Force a fresh check against GitHub now. */
   checkUpdate: () => sendJson<UpdateInfo>("POST", "/api/update/check"),
-  /** Start a one-click update: write the safety backup to `backupPath` (must be
-   *  under the data volume), encrypted with `password`, and ask the sidecar to
-   *  pull and recreate. The password keeps the on-disk safety backup unreadable. */
-  startUpdate: (backupPath: string, password: string) =>
-    sendJson<UpdateInfo>("POST", "/api/update", { backupPath, password }),
+  /** Start a one-click update: the server writes its safety backup to
+   *  `backupPath` (sealed with the node key), then the sidecar pulls and recreates. */
+  startUpdate: (backupPath: string) =>
+    sendJson<UpdateInfo>("POST", "/api/update", { backupPath }),
   /** The light progress poll, used while an update runs and the UI reconnects. */
   updateStatus: (signal?: AbortSignal) => getJson<UpdateStatus>("/api/update/status", signal),
   /** Switch this node's release channel (stable/beta) and refresh. Per node. */
@@ -2013,23 +2339,30 @@ export const api = {
   /** Set a node's own identity fields from the managing node. */
   haSetNodeConfig: (nodeId: string, config: NodeConfig) =>
     sendJson<void>("PUT", `/api/ha/nodes/${encodeURIComponent(nodeId)}/config`, config),
-  /** Trigger a one-click update on a node from the managing node. The backup
-   *  password encrypts the pre-update safety backup written on that node. */
-  haNodeUpdate: (nodeId: string, password: string) =>
-    sendJson<void>("POST", `/api/ha/nodes/${encodeURIComponent(nodeId)}/update`, { password }),
+  /** Trigger a one-click update on a node from the managing node. The node
+   *  writes its own safety backup first (sealed with its node key). */
+  haNodeUpdate: (nodeId: string) =>
+    sendJson<void>("POST", `/api/ha/nodes/${encodeURIComponent(nodeId)}/update`, {}),
   /** Start a rolling update of the whole cluster from the primary: every follower
    *  first (one at a time, each confirmed back on the new version), then the primary
    *  itself last. Returns at once with the initial progress; poll
    *  `haClusterUpdateStatus` for the rest. */
-  haClusterUpdate: (password: string) =>
-    sendJson<ClusterUpdateState>("POST", "/api/ha/cluster-update", { password }),
+  haClusterUpdate: () =>
+    sendJson<ClusterUpdateState>("POST", "/api/ha/cluster-update", {}),
   /** Poll the progress of a running (or the most recent) cluster-wide update. */
   haClusterUpdateStatus: (signal?: AbortSignal) =>
     getJson<ClusterUpdateState>("/api/ha/cluster-update", signal),
   /** Reveal the shared sync key so an admin can copy it to a new node. Returns
-   *  `null` when no key is set or the key is pinned by the environment. */
-  haRevealKey: (signal?: AbortSignal) =>
-    getJson<{ key: string | null }>("/api/ha/key/reveal", signal),
+   *  `null` when no key is set or the key is pinned by the environment. Needs
+   *  the current password, plus the MFA code when MFA is on; a wrong one is a
+   *  401 shown inline, not a logout. */
+  haRevealKey: (password: string, code?: string) =>
+    sendJson<{ key: string | null }>(
+      "POST",
+      "/api/ha/key/reveal",
+      code ? { password, code } : { password },
+      { noAuthBounce: true },
+    ),
 
   // --- Access requests (admin only) ---
   /** The pending "ask to unblock this page" queue, newest first. */

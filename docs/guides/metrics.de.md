@@ -17,7 +17,8 @@ Der Endpunkt ist **standardmäßig aus**. Am einfachsten schaltest du ihn im Das
 ein: Öffne **Einstellungen → Netzwerk**, finde **Metrics-Token (Prometheus)**, drücke
 **Token generieren**, kopiere es — es wird automatisch gespeichert. Danach ist
 `/metrics` erreichbar und der Scraper muss dieses Token mitschicken. Leerst du das
-Feld, ist der Endpunkt wieder aus. Das Token liegt bei der übrigen Konfiguration,
+Feld (**Entfernen**), ist der Endpunkt wieder aus. Das Token ändern kann nur ein Admin;
+andere Rollen sehen das Feld leer. Das Token liegt bei der übrigen Konfiguration,
 verschlüsselt im Ruhezustand.
 
 Ohne gesetztes Token antwortet `/metrics` mit **404** (als gäbe es ihn nicht). Mit
@@ -113,15 +114,19 @@ Alle Namen tragen das Präfix `justdns_`.
 | `justdns_responses_servfail_total` | counter | Als SERVFAIL zurückgegebene Antworten. |
 | `justdns_dnssec_verdicts_total{verdict}` | counter | DNSSEC-Urteile nach Ergebnis (`secure`/`insecure`/`bogus`/`indeterminate`). |
 | `justdns_cache_entries` | gauge | Aktuell im Antwort-Cache liegende Einträge. |
-| `justdns_active_clients` | gauge | Clients, die im aktiven Fenster abgefragt haben. |
+| `justdns_active_clients` | gauge | Verschiedene Client-Adressen unter den letzten 1.000 Anfragen, die diese Node beantwortet hat. |
 | `justdns_list_entries{list}` | gauge | Geladene Listeneinträge nach Herkunft (`ads`/`malware`/`allow`/`custom`). |
 | `justdns_listener_up{listener}` | gauge | Ob ein Listener bedient, `1`/`0` (`udp`/`tcp`/`dot`/`doh`). |
-| `justdns_feed_last_refresh_timestamp_seconds` | gauge | Unix-Zeit der letzten Listenaktualisierung. |
-| `justdns_feed_last_refresh_success` | gauge | Ob die letzte Listenaktualisierung gelang, `1`/`0`. |
+| `justdns_feed_last_refresh_timestamp_seconds` | gauge | Unix-Zeit der letzten Listenaktualisierung (erst vorhanden, wenn eine gelaufen ist). |
+| `justdns_feed_last_refresh_success` | gauge | Ob die letzte Listenaktualisierung gelang, `1`/`0` (erst vorhanden, wenn eine gelaufen ist). |
 | `justdns_query_duration_avg_ms` | gauge | Mittlere Bearbeitungszeit über den letzten Tag. |
 | `justdns_query_duration_ms{quantile}` | gauge | Median und 95. Perzentil der Bearbeitungszeit über den letzten Tag. |
-| `justdns_resolver_queries_total{resolver}` | gauge | Antworten je Upstream über den letzten Tag. |
+| `justdns_resolver_queries_total{resolver}` | gauge | Antworten je Upstream über den letzten Tag (bis zu 20 Upstreams; fehlt, solange kein Upstream geantwortet hat). |
 | `justdns_resolver_duration_ms{resolver,quantile}` | gauge | Median/p95 der Bearbeitungszeit je Upstream über den letzten Tag. |
+
+Alle Werte gelten **je Node**: Im [Cluster](high-availability.de.md) fragst du jede Node
+ab. Abfragezähler und Latenzwerte stammen aus dem Protokoll, wachsen also nur, solange
+**Anfrageprotokoll** in den [Einstellungen](settings.de.md) eingeschaltet ist.
 
 ---
 
@@ -130,10 +135,11 @@ Alle Namen tragen das Präfix `justdns_`.
 **Billig abzuholen.** Jede Zahl kommt aus denselben In-Memory-Griffen, die auch das
 Dashboard liest — die laufenden Summen des Abfragespeichers, die Latenz-Zusammen­
 fassung des Tages sowie die Cache-, Blocker- und Laufzeitstatus-Griffe — ein Scrape
-führt also nie eine DuckDB-Abfrage aus. Die Counter sind Prozess-Lebenszeit-Summen,
-beim Start aus dem Log rehydriert; sie überstehen einen Neustart, statt auf null zu
-springen (daran denken bei `rate()` — es verkraftet Counter-Resets, aber bei einem
-sauberen Neustart gibt es hier keinen).
+führt also nie eine DuckDB-Abfrage aus. Die Counter zählen die eigenen Anfragen dieser Node. Beim Start werden sie aus den
+noch im Log liegenden Zeilen dieser Node neu aufgebaut, ein Neustart setzt sie also
+nicht auf null. Sie beginnen aber bei dem, was das Aufbewahrungsfenster noch hält, daher
+kann ein Counter nach einem Neustart niedriger zurückkommen als vorher; `rate()` und
+`increase()` behandeln das wie einen normalen Counter-Reset.
 
 **Latenz ist eine Zusammenfassung, kein Histogramm.** JustDNS hält Mittel, Median und
 p95 des Tages vor, nicht die rohen Buckets — die Dauer-Metriken sind daher einfache

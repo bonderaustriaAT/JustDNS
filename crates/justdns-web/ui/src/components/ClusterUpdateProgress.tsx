@@ -77,7 +77,7 @@ export function ClusterUpdateProgress({ state }: { state: ClusterUpdateState }) 
           aria-valuemin={0}
           aria-valuemax={100}
         >
-          <i style={{ width: `${overall}%` }} data-done={state.phase === "done"} />
+          <i style={{ transform: `scaleX(${overall / 100})` }} data-done={state.phase === "done"} />
         </div>
         <span className={styles.pct}>{overall}%</span>
       </div>

@@ -11,7 +11,12 @@
 //! normal setup. One policy, shared by every outbound-fetch path, so the node
 //! never guards one surface and leaves another open.
 
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 /// Whether `url`'s host is a destination the node must never fetch: the
 /// link-local range (which carries the `169.254.169.254` cloud metadata endpoint
@@ -34,13 +39,26 @@ pub fn host_is_disallowed(url: &str) -> bool {
     }
 }
 
+/// Cloud metadata endpoints outside link-local: Alibaba, Azure wireserver.
+const METADATA_V4: [Ipv4Addr; 2] = [
+    Ipv4Addr::new(100, 100, 100, 200),
+    Ipv4Addr::new(168, 63, 129, 16),
+];
+/// AWS IPv6 metadata endpoint.
+const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
+
 /// Whether an address is a never-legitimate outbound destination: link-local
-/// (includes the cloud metadata endpoint and IPv6 `fe80::/10`), unspecified, or
-/// the IPv4 broadcast address. Loopback and private ranges are intentionally
-/// allowed.
+/// (includes the cloud metadata endpoint and IPv6 `fe80::/10`), known metadata
+/// endpoints, unspecified, or the IPv4 broadcast address. Loopback and private
+/// ranges are intentionally allowed.
 fn is_disallowed_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast(),
+        IpAddr::V4(v4) => {
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || METADATA_V4.contains(&v4)
+        }
         IpAddr::V6(v6) => {
             // A dual-stack resolver (or a crafted literal) can present the metadata
             // endpoint as an IPv4-mapped address — `::ffff:169.254.169.254`. Unwrap
@@ -49,9 +67,54 @@ fn is_disallowed_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_disallowed_ip(IpAddr::V4(v4));
             }
-            v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80
+            v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80 || v6 == METADATA_V6
         }
     }
+}
+
+/// Resolver that fails when any resolved address is disallowed. The connector
+/// only dials what this returns, so a rebinding DNS answer between the URL
+/// check and the connect cannot reach a metadata address.
+#[derive(Debug, Default)]
+struct GuardedResolver {
+    inner: DefaultResolver,
+}
+
+impl Resolver for GuardedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let addrs = self.inner.resolve(uri, config, timeout)?;
+        check_addrs(&addrs)?;
+        Ok(addrs)
+    }
+}
+
+fn check_addrs(addrs: &[SocketAddr]) -> Result<(), ureq::Error> {
+    if addrs.iter().any(|addr| is_disallowed_ip(addr.ip())) {
+        return Err(ureq::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "destination resolves to a link-local/metadata address and is not allowed",
+        )));
+    }
+    Ok(())
+}
+
+/// Shared agent for outbound feed fetches: no redirects, global timeout, and
+/// only dials addresses checked by [`GuardedResolver`]. The timeout of the
+/// first call wins.
+pub(crate) fn guarded_agent(timeout: Duration) -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .max_redirects(0)
+            .build();
+        ureq::Agent::with_parts(config, DefaultConnector::new(), GuardedResolver::default())
+    })
 }
 
 /// Extract the host from a URL without a URL-parser dependency: drop the scheme,
@@ -78,11 +141,41 @@ mod tests {
 
     #[test]
     fn metadata_and_link_local_are_disallowed() {
-        assert!(host_is_disallowed("http://169.254.169.254/latest/meta-data/"));
+        assert!(host_is_disallowed(
+            "http://169.254.169.254/latest/meta-data/"
+        ));
         assert!(host_is_disallowed("http://169.254.1.1"));
         assert!(host_is_disallowed("http://0.0.0.0/x"));
         assert!(host_is_disallowed("http://[::ffff:169.254.169.254]/x"));
         assert!(host_is_disallowed("http://[fe80::1]/x"));
+    }
+
+    #[test]
+    fn other_cloud_metadata_endpoints_are_disallowed() {
+        assert!(host_is_disallowed("http://[fd00:ec2::254]/latest"));
+        assert!(host_is_disallowed("http://100.100.100.200/latest"));
+        assert!(host_is_disallowed("http://168.63.129.16/machine"));
+        assert!(host_is_disallowed("http://[::ffff:168.63.129.16]/x"));
+        assert!(!host_is_disallowed("http://100.100.100.100/x"));
+        assert!(!host_is_disallowed("http://[fd00:ec2::253]/x"));
+    }
+
+    #[test]
+    fn resolver_check_rejects_any_bad_address() {
+        let good: SocketAddr = "203.0.113.7:80".parse().unwrap();
+        let bad: SocketAddr = "169.254.169.254:80".parse().unwrap();
+        assert!(check_addrs(&[good]).is_ok());
+        assert!(check_addrs(&[good, bad]).is_err());
+    }
+
+    #[test]
+    fn guarded_agent_refuses_metadata_without_pre_check() {
+        // Resolver alone must refuse before any dial.
+        let error = guarded_agent(Duration::from_secs(2))
+            .get("http://169.254.169.254/latest/meta-data/")
+            .call()
+            .unwrap_err();
+        assert!(error.to_string().contains("not allowed"), "{error}");
     }
 
     #[test]

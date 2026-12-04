@@ -9,8 +9,8 @@ Handy heute 240-mal Google kontaktiert hat, oder dass ein Smart-TV ständig mit 
 Analyse-Firma redet, von der du noch nie gehört hast. Aus einer trockenen Domain-Liste wird
 eine Geschichte, die man auch jemandem zeigen kann, der keine DNS-Logs liest.
 
-Du öffnest sie über **Privatsphäre** in der Seitenleiste (das Auge-im-Schild-Symbol, nahe
-der Übersicht und dem Protokoll). Jeder angemeldete Benutzer darf sie lesen.
+Du öffnest sie über **Privatsphäre** in der Seitenleiste (der erste Eintrag unter *Schutz*,
+direkt unter der Übersicht und dem Protokoll). Jeder angemeldete Benutzer darf sie lesen.
 
 ## Was du siehst
 
@@ -20,8 +20,7 @@ Oben drei Zahlen für das ganze Netzwerk über den gewählten Zeitraum:
 - **Geblockt** – wie viele davon JustDNS abgewiesen hat, mit dem geblockten Anteil.
 - **Durchgekommen** – wie viele beantwortet wurden, weil keine Liste gegriffen hat.
 
-Darunter eine Schlagzeile in einem Satz (*„wohnzimmer-tv kontaktierte Google 1.204×"*),
-die **meistkontaktierten Firmen** über alle Geräte und eine Liste **nach Gerät**. Jede
+Darunter die **meistkontaktierten Firmen** über alle Geräte und eine Liste **nach Gerät**. Jede
 Firmenzeile trägt einen farbigen Punkt für ihre Kategorie und einen Balken, dessen grüner
 Teil den geblockten Anteil zeigt – ein überwiegend grüner Balken heißt also, deine Listen
 tun ihre Arbeit, ein überwiegend bernsteinfarbener ist eine Firma, die durchkommt.
@@ -50,7 +49,8 @@ du Listen bearbeiten darfst (Editor oder Admin), trägt jede Ansicht einen **Blo
 - **Firma blocken** fügt *alle* Domains, die der Katalog zu dieser Firma kennt, zu deiner
   [Blockliste](lists.de.md) hinzu – nicht nur die bisher gesehenen – damit sie ab der
   nächsten Anfrage überall geblockt ist.
-- **Blocken** neben einer einzelnen Domain fügt nur diesen einen Namen hinzu.
+- Der kleine Knopf neben einer einzelnen Domain in der Liste *Domains* fügt nur diesen
+  einen Namen hinzu.
 - **Für dieses Gerät** — öffne ein Gerät (tippe es in der Aufschlüsselung nach Geräten
   an); jede Firmenzeile trägt dann diesen Knopf. Er blockt die Firma nur für dieses
   eine Gerät, indem er sie zur eigenen [Richtlinie](policies.de.md) des Geräts
@@ -83,11 +83,22 @@ Jede Firma im Katalog gehört zu einer von vier Familien, jede mit eigener Farbe
   wird hier schlicht nicht gezählt – das ist kein „unbekannter Verkehr", sondern Verkehr,
   den diese Funktion nicht zuordnet. Ein ruhiges Dashboard kann ein ruhiges Netzwerk heißen
   oder Listen, die die meisten Tracker schon vorher geblockt haben.
-- **Zwei Block-Reichweiten.** Der **Blocken**-Knopf in der Firmenansicht fügt zur
+- **Zwei Block-Reichweiten.** Der Knopf **Firma blocken** in der Firmenansicht fügt zur
   netzwerkweiten Blockliste hinzu; der **Für dieses Gerät**-Knopf in einer Geräteansicht
   blockt eine Firma nur für dieses eine Gerät, über seine
   [Geräte-Richtlinie](policies.de.md). Um einen ganzen Dienst mit einem Schalter zu sperren,
   die [Blockierten Dienste](blocked-services.de.md).
+
+## Weitere Bereiche der Seite
+
+- **Wohin telefonieren deine Geräte** zeigt die Länder und Netze (ASN), in die die
+  Antworten aufgelöst wurden, auf einer Weltkarte. Siehe [Weltkarte](world-map.de.md).
+- **Privatsphäre-Modul.** Ist das optionale Privatsphäre-Modul eingeschaltet
+  (Einstellungen, Module), bekommt die Seite Reiter: *Tracker* (dieses Dashboard),
+  *Überwachungs-Graph* (eine Heatmap Gerät × Firma und eine Firmen-Rangliste, mit einem
+  Knopf *Trennen* je Gerät), *DNS-Chaff* (Köder-Anfragen an die Upstreams, mit einem
+  Regler *Intensität* in Anfragen pro Minute, 0 pausiert) und *Chaff-Protokoll* (die
+  zuletzt gesendeten Köder-Anfragen). Köder-Anfragen erscheinen nie im DNS-Protokoll.
 
 ---
 

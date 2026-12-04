@@ -41,7 +41,7 @@ function when(ms: number, t: ReturnType<typeof useI18n>["t"]): string {
  *  category label, with the exact rule appended when it differs from the domain. */
 function blockedBy(req: AccessRequest, t: ReturnType<typeof useI18n>["t"]): string {
   const categoryKey = req.blockCategory ? CATEGORY_LABEL[req.blockCategory] : undefined;
-  const source = req.blockList ?? (categoryKey ? t(categoryKey) : (req.blockCategory ?? "—"));
+  const source = req.blockList ?? (categoryKey ? t(categoryKey) : (req.blockCategory ?? "…"));
   if (req.blockRule && req.blockRule !== req.domain) {
     return `${source} (${req.blockRule})`;
   }
@@ -176,7 +176,7 @@ function RequestCard({
         <button type="button" className={styles.reject} disabled={busy} onClick={() => void run(() => api.rejectAccessRequest(req.id))}>
           {t("access.reject")}
         </button>
-        <button type="button" className={styles.release} disabled={busy} onClick={release}>
+        <button type="button" className={styles.release} disabled={busy} data-busy={busy || undefined} onClick={release}>
           {busy ? t("access.releasing") : t("access.release")}
         </button>
       </div>
@@ -222,11 +222,21 @@ export function AccessRequests() {
     setRequests((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
 
   const body = useMemo(() => {
-    if (requests === null) return null;
+    if (requests === null)
+      return (
+        <div className={styles.grid} aria-hidden="true">
+          <div className={styles.cardSkeleton} />
+          <div className={styles.cardSkeleton} />
+        </div>
+      );
     if (requests.length === 0) {
       return (
         <div className={styles.empty}>
-          <p className={styles.emptyTitle}>{t("access.empty")}</p>
+          <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+            <path d="M30 14h60a6 6 0 0 1 6 6v22a6 6 0 0 1-6 6H30a6 6 0 0 1-6-6V20a6 6 0 0 1 6-6z" />
+            <path d="M26 18l34 20 34-20" />
+          </svg>
+          <h2 className={styles.emptyTitle}>{t("access.empty")}</h2>
           <p className={styles.emptyHint}>{t("access.emptyHint")}</p>
         </div>
       );
@@ -243,7 +253,10 @@ export function AccessRequests() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <h1 className={styles.title}>{t("access.title")}</h1>
+        <h1 className={styles.title}>
+          {t("access.title")}
+          {requests && requests.length > 0 && <span className={styles.count}>{requests.length}</span>}
+        </h1>
         <p className={styles.intro}>{t("access.intro")}</p>
       </header>
 

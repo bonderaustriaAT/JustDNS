@@ -5,47 +5,195 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Running JustDNS in Docker
 
-A two-stage build produces a small Debian image with just the `justdns`
-binary. It listens on UDP and TCP port 53 and forwards to the EU resolvers
-over DoT unless told otherwise.
+JustDNS ships as a published container image: a small Debian image with the
+`justdns` binary, the embedded web UI and the bundled offline GeoIP databases. It
+listens on UDP and TCP port 53 and forwards to the EU resolvers over DoT unless
+told otherwise.
 
-## Build
+Images:
 
-From the repository root:
+- `ghcr.io/bonderaustriaat/justdns` (GitHub Container Registry, the default)
+- `docker.io/bonderosa/justdns` (Docker Hub mirror, same build)
+- `ghcr.io/bonderaustriaat/justdns-updater` (the updater sidecar for one-click updates)
+
+The app and updater images are multi-arch (`linux/amd64`, `linux/arm64`); Docker
+pulls the right variant by itself. For a Raspberry Pi see
+[JustDNS on the Raspberry Pi](guides/raspberry-pi.md).
+
+**Prerequisite:** Docker Engine with the Compose plugin. If it is not installed yet,
+follow the official guide for your system:
+[Debian](https://docs.docker.com/engine/install/debian/),
+[Ubuntu](https://docs.docker.com/engine/install/ubuntu/),
+[other Linux distributions](https://docs.docker.com/engine/install/).
+Afterwards see [post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/)
+(run Docker without `sudo`, start on boot). Check with `docker compose version`.
+
+## Recommended: Compose bundle
+
+The [`deploy/`](../deploy) folder holds the official install: the resolver plus the
+updater sidecar, which is the only container with the Docker socket. See the
+[quick start in the README](../README.md#quick-start-docker).
 
 ```sh
-docker build -t justdns:dev .
+cd deploy
+cp .env.example .env
+docker compose up -d
 ```
 
-## Run
+## Single container
 
 ```sh
-docker run --rm -p 53:53/udp -p 53:53/tcp -p 8080:8080 justdns:dev
+docker run -d --name justdns \
+  -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp \
+  -v justdns-data:/data -v justdns-keys:/keys \
+  ghcr.io/bonderaustriaat/justdns:latest
 ```
 
-The web UI is then at <http://localhost:8080>.
+The web UI is then at <http://localhost:8080>. Without the sidecar the one-click
+update in the dashboard is not available.
+
+Always mount both volumes:
+
+- `/data` holds the query log, the configuration, accounts, lists, devices, groups,
+  schedules, the audit log, reports, certificates, HA state and the diagnostic logs.
+  A data format marker (`/data/.justdns-format`) lets a release refuse to start on
+  data written by a newer one.
+- `/keys` holds the at-rest master key (`master.key`), kept apart from the data on
+  purpose. It is generated on first boot. Back it up separately: without it the
+  encrypted files cannot be read. If the key is missing but the configuration is
+  already encrypted, JustDNS stops with a clear message instead of creating a new key.
+
+The optional features need their ports published too: `-p 853:853/tcp` (DoT),
+`-p 8443:8443/tcp` (DoH) and `-p 80:80/tcp -p 443:443/tcp` (block page). They stay
+off until switched on in the dashboard.
 
 On a Proxmox LXC the container host often already runs a resolver on port 53
 (`systemd-resolved`). Either stop it, or map JustDNS to a spare port for
 testing:
 
 ```sh
-docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 justdns:dev
+docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 \
+  -v justdns-data:/data -v justdns-keys:/keys \
+  ghcr.io/bonderaustriaat/justdns:latest
 ```
+
+The container has a health check against `GET /api/health`. It answers `200` when
+everything runs and `503` when a background task has stalled.
 
 ## Configuration
 
 Everything is set through environment variables; the defaults give a working
-forwarder.
+forwarder. Most settings are made in the dashboard afterwards: values such as
+`JUSTDNS_IPV6` only seed `config.json` on the first start, after that the file is the
+source of truth.
 
-| Variable                | Default         | Meaning                                                            |
-| ----------------------- | --------------- | ------------------------------------------------------------------ |
-| `JUSTDNS_LISTEN`        | `0.0.0.0:53`    | DNS address and port to listen on.                                 |
-| `JUSTDNS_WEB_LISTEN`    | `0.0.0.0:8080`  | Address and port for the web UI.                                   |
-| `JUSTDNS_IPV6`          | `false`         | Answer AAAA queries. Off by default, so clients use IPv4.          |
-| `JUSTDNS_CACHE_CAPACITY`| `10000`         | Maximum cached entries.                                            |
-| `JUSTDNS_UPSTREAMS`     | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`) to use instead of the DoT defaults. |
-| `RUST_LOG`              | `info`          | Log filter (e.g. `justdns=debug`).                                 |
+The "Default" column shows the value the image sets (or the built-in default when
+the image sets none). Outside the image, data paths without `JUSTDNS_DATA_DIR` resolve
+in the working directory.
+
+### Network
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_LISTEN` | `0.0.0.0:53` | DNS address and port to listen on. |
+| `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address and port for the web UI and API. |
+| `JUSTDNS_DOT_LISTEN` | `0.0.0.0:853` | DNS-over-TLS listener, used when DoT is switched on in the dashboard. |
+| `JUSTDNS_DOH_LISTEN` | `0.0.0.0:8443` | DNS-over-HTTPS listener, used when DoH is switched on in the dashboard. |
+| `JUSTDNS_BLOCKPAGE_HTTP_LISTEN` | `0.0.0.0:80` | Block page over HTTP, used when the block page is on. |
+| `JUSTDNS_BLOCKPAGE_HTTPS_LISTEN` | `0.0.0.0:443` | Block page over HTTPS, used when the block page is on. |
+
+### DNS
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_IPV6` | `false` | Answer AAAA queries. Seeds the setting on first start. |
+| `JUSTDNS_DNSSEC` | `false` | Validate DNSSEC on upstream answers. The compose file sets `true`. |
+| `JUSTDNS_CACHE_CAPACITY` | `10000` | Maximum cached entries. |
+| `JUSTDNS_UPSTREAMS` | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`, port defaults to 53) to use instead of the shipped DoT resolvers. Pins the resolver pool; the speed profile then only tunes the cache. |
+
+### Data and keys
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_DATA_DIR` | `/data` | Data directory. File paths not set explicitly resolve under it. Also holds `ha.json` and the update request files (`update/`). |
+| `JUSTDNS_SECRET_KEY_PATH` | `/keys/master.key` | At-rest master key. Not placed under the data directory. |
+| `JUSTDNS_DB_PATH` | `/data/queries.duckdb` | Query log database. |
+| `JUSTDNS_CONFIG_PATH` | `/data/config.json` | Runtime configuration. |
+| `JUSTDNS_AUTH_PATH` | `/data/auth.json` | Accounts. |
+| `JUSTDNS_LISTS_PATH` | `/data/lists.json` | Own lists and subscriptions. |
+| `JUSTDNS_LISTS_CACHE` | `/data/lists-cache` | Cache of downloaded feeds. |
+| `JUSTDNS_REWRITES_PATH` | `/data/rewrites.json` | DNS rewrites. |
+| `JUSTDNS_CLIENTS_PATH` | `/data/clients.json` | Devices and groups. |
+| `JUSTDNS_SCHEDULES_PATH` | `/data/schedules.json` | Schedules. |
+| `JUSTDNS_AUDIT_PATH` | `/data/audit.log` | Security audit log. |
+| `JUSTDNS_REPORTS_PATH` | `/data/reports.json` | Generated reports. |
+| `JUSTDNS_ACCESS_PATH` | `/data/access-requests.json` | Pending unblock requests from the block page. |
+| `JUSTDNS_TLS_DIR` | `/data/tls` | TLS material of older releases, migrated once into the certificate store. |
+| `JUSTDNS_CERTS_DIR` | `/data/certs` | Certificate store. |
+| `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatic)* | Memory budget for the query log database. Unset: about 60% of the container memory limit (128 to 4096 MB); without a container limit a quarter of the host RAM (128 to 512 MB). |
+
+### Logging
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_SYSLOG` | on | Rotating diagnostic log file. `0`, `off`, `false` or `no` switches the file off. |
+| `JUSTDNS_SYSLOG_DIR` | `/data/logs` | Directory of the diagnostic log files. |
+| `JUSTDNS_SYSLOG_RETENTION` | `7` | Number of daily log files kept. |
+| `RUST_LOG` | `info` | Log filter (e.g. `justdns=debug`). |
+
+### Security
+
+Switches count as on for any value except empty, `0` and `false`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_COOKIE_SECURE` | off | Mark the login cookie `Secure`. Set it when the dashboard is only reached over HTTPS (own certificate or reverse proxy). |
+| `JUSTDNS_TRUST_PROXY_SETUP` | off | Allow the first-run setup through a reverse proxy. By default a setup request with forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is refused; setup is only accepted directly from a local or private address. |
+| `JUSTDNS_ALLOW_PLAINTEXT_MIGRATION` | off | Load a plaintext `auth.json` although an encrypted one was seen before. Only for a deliberate manual migration. |
+| `JUSTDNS_METRICS_TOKEN` | *(empty)* | Bearer token for `GET /metrics`, used when no token is set in the dashboard. Empty leaves the endpoint off. |
+
+### GeoIP
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_GEOIP_COUNTRY_DB` | `/usr/share/justdns/geoip/dbip-country-lite.mmdb` | Country database (MMDB). Empty switches it off. |
+| `JUSTDNS_GEOIP_ASN_DB` | `/usr/share/justdns/geoip/dbip-asn-lite.mmdb` | Network (ASN) database (MMDB). Empty switches it off. |
+
+See [GeoIP](guides/geoip.md) for your own MaxMind files.
+
+### High availability
+
+Normally set up in the dashboard; see [High availability](guides/high-availability.md).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_SYNC_KEY` | *(unset)* | Shared sync key, overrides the key from the HA assistant. Must be identical on all nodes. |
+| `JUSTDNS_NODE_ID` | *(generated)* | Node id. Generated and stored in `ha.json` when unset. |
+| `JUSTDNS_SYNC_INTERVAL` | `30` | Seconds between sync cycles (minimum 5). |
+
+### Updates
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_UPDATE_REPO` | `bonderaustriaAT/JustDNS` | GitHub repository checked for releases. |
+| `JUSTDNS_UPDATE_CHANNEL` | `stable` | Release channel (`stable` or `beta`) until one is chosen in the dashboard, which stores it per node. |
+
+The updater sidecar reads these (set in `deploy/docker-compose.yml`):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `JUSTDNS_IMAGE` | *(required)* | Image repository the sidecar pulls and recreates. |
+| `JUSTDNS_SERVICE` | `justdns` | Compose service to recreate. |
+| `JUSTDNS_COMPOSE_FILE` | `/project/docker-compose.yml` | Compose file inside the sidecar. |
+| `JUSTDNS_ENV_FILE` | `/project/.env` | `.env` file in which `JUSTDNS_TAG` is pinned. |
+| `JUSTDNS_DATA_DIR` | `/data` | Shared data volume with the request and status files. |
+| `JUSTDNS_UPDATE_POLL` | `10` | Seconds between checks for an update request. |
+| `JUSTDNS_UPDATE_HEALTH_TIMEOUT` | `120` | Seconds the new container has to report healthy; otherwise the sidecar rolls back to the previous version. |
+| `JUSTDNS_UPDATE_PULL_TIMEOUT` | `600` | Upper bound in seconds for one image pull. |
+
+The `.env` file of the bundle sets `JUSTDNS_TAG` (default `latest`, pinned by the
+updater after each update), `JUSTDNS_IMAGE`, `JUSTDNS_UPDATER_IMAGE` and
+`JUSTDNS_UPDATER_TAG`.
 
 ### Listening interfaces (IPv4)
 
@@ -65,8 +213,9 @@ Point it at a plain upstream instead of the encrypted defaults:
 
 ```sh
 docker run --rm -p 5353:53/udp -p 5353:53/tcp \
+  -v justdns-data:/data -v justdns-keys:/keys \
   -e JUSTDNS_UPSTREAMS=9.9.9.9,1.1.1.1 \
-  justdns:dev
+  ghcr.io/bonderaustriaat/justdns:latest
 ```
 
 ## Test with dig
@@ -84,10 +233,22 @@ section:
 dig @127.0.0.1 -p 5353 example.com AAAA
 ```
 
-Set `-e JUSTDNS_IPV6=true` to have AAAA queries forwarded upstream.
+Set `-e JUSTDNS_IPV6=true` on a fresh data volume (or switch IPv6 on in the
+dashboard) to have AAAA queries forwarded upstream.
 
 Force TCP to check the length-prefixed path:
 
 ```sh
 dig +tcp @127.0.0.1 -p 5353 example.com A
 ```
+
+## Building the image from source (developers)
+
+To build the image yourself instead of pulling it, run from the repository root:
+
+```sh
+docker build -t justdns:dev .
+```
+
+Then use `justdns:dev` in place of the published image name in the commands above.
+A local build reports its version as `dev`.

@@ -1,52 +1,94 @@
-/* The "this area is admin-only" page a signed-in non-admin lands on when they
-   follow a deep link into an admin area, instead of a silent redirect to the
-   overview. Follows the plain page classes the other pages use. */
-
+/* Admin-only area reached by a non-admin: calm full stop with a way back. */
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  align-items: flex-start;
+  gap: 16px;
+  max-inline-size: 36em;
+  padding-block-start: clamp(24px, 10vh, 120px);
+}
+
+.art {
+  inline-size: 120px;
+  block-size: 60px;
+  margin-block-end: 6px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .title {
-  font-size: var(--step-3);
+  font: 600 2.667rem/1.05 var(--font-display);
+  letter-spacing: -0.03em;
 }
 
 .lead {
   color: var(--text-muted);
-  font-size: var(--step--1);
-  max-inline-size: var(--measure);
-  margin-block-start: 2px;
+  font: 400 1.2rem/1.45 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
 }
 
 .note {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  max-inline-size: var(--measure);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  padding: 11px 16px;
+  border-radius: 14px;
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: 0.933rem;
+  overflow-wrap: anywhere;
 }
 
 .back {
-  font: inherit;
-  font-size: var(--step--1);
-  font-weight: 600;
-  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  block-size: 44px;
+  margin-block-start: 8px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  color: var(--signal-ink);
   background: var(--signal);
-  border: 1px solid var(--signal);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  align-self: flex-start;
+  font-weight: 600;
+  transition: transform 0.18s var(--ease), background 0.2s;
+}
+
+.back svg {
+  inline-size: 18px;
+  block-size: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.25s var(--ease);
 }
 
 .back:hover {
-  background: color-mix(in srgb, var(--signal) 85%, #000);
+  text-decoration: none;
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.back:hover svg {
+  transform: translateX(-3px);
+}
+
+.back:active {
+  transform: scale(0.96);
 }
 
 .back:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 860px) {
+  .title {
+    font-size: 2.133rem;
+  }
+
+  .lead {
+    font-size: 1.067rem;
+  }
 }

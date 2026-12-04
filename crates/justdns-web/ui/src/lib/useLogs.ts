@@ -66,6 +66,12 @@ export interface LogRow {
   client: string;
   /** The device name of the client, when one is set. */
   deviceName?: string;
+  /** Client name from a forwarding PTR lookup, only when no device name. */
+  ptrName?: string;
+  /** Rule name of a conditionally forwarded answer (`forward:<name>`). */
+  forwardedVia?: string;
+  /** Answering upstream label, absent for forwards, cache, blocks. */
+  resolver?: string;
   name: string;
   /** The raw stored name (with trailing dot), as the trace lookup needs it to
    *  match the durable row; `name` is the display form. */
@@ -103,7 +109,7 @@ export interface LogRow {
 
 function rcodeTone(responseCode: number, isBlocked: boolean): RcodeTone {
   if (isBlocked || responseCode === 0) return "none";
-  if (responseCode === 2) return "danger"; // SERVFAIL — a real failure
+  if (responseCode === 2) return "danger"; // SERVFAIL, a real failure
   return "neutral";
 }
 
@@ -122,6 +128,12 @@ function toLogRow(row: QueryRow, lang: Lang, fmt: ReturnType<typeof formatters>)
     fullTime: fmt.dateTime.format(row.at_ms),
     client: row.client,
     deviceName: row.device_name,
+    ptrName: row.device_name ? undefined : (row.ptrName ?? undefined),
+    forwardedVia: row.resolver?.startsWith("forward:")
+      ? row.resolver.slice("forward:".length)
+      : undefined,
+    resolver:
+      row.resolver && !row.resolver.startsWith("forward:") ? row.resolver : undefined,
     name: displayName(row.name),
     rawName: row.name,
     type: recordTypeLabel(row.record_type),
@@ -156,6 +168,7 @@ export function useLogs(
   enabled = true,
   geoCountry?: string,
   geoAsn?: number,
+  intervalMs = LIVE_REFRESH_MS,
 ): LogsState {
   const { lang, t, locale } = useI18n();
   const [state, setState] = useState<LogsState>({
@@ -195,18 +208,24 @@ export function useLogs(
       }
     }
 
-    load();
-    const timer = live ? setInterval(load, LIVE_REFRESH_MS) : undefined;
+    // Next poll only after the previous one finished: no overlap, no
+    // out-of-order responses.
+    let timer: number | undefined;
+    const tick = async () => {
+      await load();
+      if (active && live) timer = window.setTimeout(tick, intervalMs);
+    };
+    void tick();
     return () => {
       active = false;
       controller.abort();
-      if (timer) clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
     // `lang`/`locale` are in the deps so the labels and the time formatting are
     // rebuilt in the new language when the user switches. `geoCountry`/`geoAsn`
     // are primitives so a changed geo filter re-runs the poll without an object
     // identity re-triggering it every render.
-  }, [query, live, enabled, geoCountry, geoAsn, lang, locale, t]);
+  }, [query, live, enabled, geoCountry, geoAsn, intervalMs, lang, locale, t]);
 
   return state;
 }
@@ -263,6 +282,8 @@ export function useHistory(filter: HistoryFilter, enabled: boolean): HistoryStat
     const epoch = (epochRef.current += 1);
     const controller = new AbortController();
     setLoading(true);
+    // A superseded loadMore drops its result without resetting this.
+    setLoadingMore(false);
     setError(null);
     (async () => {
       try {

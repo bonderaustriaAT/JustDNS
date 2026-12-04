@@ -1,0 +1,97 @@
+name: "Feature-Wunsch / Feature request"
+description: "Idee für eine neue Funktion oder eine Verbesserung. / Idea for a new feature or an improvement."
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke für die Idee! Beschreib vor allem das **Problem** dahinter. Oft gibt es mehr als eine Lösung.
+        Thanks for the idea! Above all, describe the **problem** behind it. There is often more than one solution.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Welches Problem soll gelöst werden? / What problem should this solve?"
+      description: "Was willst du erreichen, und was hindert dich heute daran? / What do you want to achieve, and what stops you today?"
+      placeholder: "Ich möchte ..., aber ... / I want to ..., but ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: "Wie stellst du dir die Lösung vor? / What solution do you have in mind?"
+      description: "Wie würdest du es in der Oberfläche oder Konfiguration bedienen? Skizzen und Screenshots helfen. / How would you use it in the UI or config? Sketches and screenshots help."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternativen und Workarounds / Alternatives and workarounds"
+      description: "Was hast du schon probiert? Wie lösen andere Tools das (z. B. Pi-hole, AdGuard Home, Technitium)? / What did you try? How do other tools handle it (e.g. Pi-hole, AdGuard Home, Technitium)?"
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Bereich / Area"
+      multiple: true
+      options:
+        - "DNS-Auflösung / DNS resolution"
+        - "Filter und Listen / Filtering and lists"
+        - "Geräte, Gruppen, Richtlinien / Devices, groups, policies"
+        - "Zeitpläne / Schedules"
+        - "Phishing-Schutz / Phishing protection"
+        - "DNSSEC"
+        - "Verschlüsseltes DNS (DoT/DoH), Zertifikate / Encrypted DNS, certificates"
+        - "Conditional Forwarding"
+        - "Protokoll, Berichte, Metriken / Query log, reports, metrics"
+        - "Benachrichtigungen / Notifications"
+        - "Web-Oberfläche / Web UI"
+        - "Anmeldung, Benutzer, MFA / Login, users, MFA"
+        - "Backup und Wiederherstellung / Backup and restore"
+        - "Hochverfügbarkeit / High availability"
+        - "Installation und Updates / Installation and updates"
+        - "API und Integrationen / API and integrations"
+        - "Dokumentation / Documentation"
+        - "Andere / Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: setting
+    attributes:
+      label: "Wo setzt du JustDNS ein? / Where do you use JustDNS?"
+      options:
+        - "Zuhause, Familie / Home, family"
+        - "Homelab"
+        - "Kleine Firma, Verein, Schule / Small business, club, school"
+        - "Andere / Other"
+
+  - type: dropdown
+    id: importance
+    attributes:
+      label: "Wie wichtig ist das für dich? / How important is this to you?"
+      options:
+        - "Nice to have"
+        - "Wichtig, es gibt einen Workaround / Important, there is a workaround"
+        - "Blockiert mich, kein Workaround / Blocks me, no workaround"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Sonstiges / Anything else"
+      description: "Links, Beispiele, Standards (RFCs), verwandte Issues. / Links, examples, standards (RFCs), related issues."
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: "Vorab geprüft / Checked first"
+      options:
+        - label: "Ich habe nach bestehenden Issues und in der Doku gesucht. / I searched existing issues and the docs."
+          required: true
+        - label: "Ich würde beim Testen einer Beta helfen. / I would help test a beta."
+        - label: "Ich würde selbst einen Pull Request beisteuern. / I would contribute a pull request."

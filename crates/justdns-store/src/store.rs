@@ -3,20 +3,23 @@
 
 //! The query store the rest of JustDNS talks to. A cheap, cloneable handle
 //! records each event into the hot in-memory view at once and streams it to a
-//! background task that batches writes into the DuckDB log, so the DNS path is
-//! never blocked on disk I/O. Reads are served from the hot view.
+//! dedicated writer thread that batches writes into the DuckDB log, so the DNS
+//! path is never blocked on disk I/O. Reads are served from the hot view.
 
-use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::{self, Duration};
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::duck::{
-    Cursor, DuckReader, DuckStore, HistoryRow, PeriodReport, QueryFilter, StoreError,
-    TrackerScanRow, natural_key,
+    AddressCountRow, Cursor, DuckReader, DuckStore, HistoryRow, OriginScope, OriginSummary,
+    PeriodReport, QueryFilter, SlotCount, StoreError, TrackerScanRow, WindowSummary, natural_key,
+    wall_now_ms,
 };
 use crate::event::{QueryEvent, QueryTrace};
 use crate::recorder::{
@@ -31,6 +34,20 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 /// Bound on the writer queue. Past this, new events still reach the hot view
 /// but skip the durable log rather than slowing the DNS path.
 const CHANNEL_CAPACITY: usize = 4096;
+/// Most rows kept for retry while the log cannot be written; the oldest go first.
+const MAX_RETAINED: usize = 10_000;
+/// Retry backoff after a failed flush, doubling up to the max.
+const RETRY_MIN: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(60);
+/// At most one warning per this interval for a recurring writer problem.
+const WARN_INTERVAL: Duration = Duration::from_secs(60);
+const WARN_INTERVAL_MS: i64 = 60_000;
+/// Time budget per retention-prune pass; the rest continues on later ticks.
+const PRUNE_BUDGET: Duration = Duration::from_secs(2);
+/// How long the distinct-client list is reused.
+const CLIENTS_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Largest distinct-client list kept in the cache (bounds its memory).
+const CLIENTS_CACHE_MAX: usize = 50_000;
 
 /// A message to the background writer: a log row (event + its origin, empty for a
 /// locally answered query) or a retention prune up to a cutoff.
@@ -54,11 +71,74 @@ struct AlertWaker {
     changed: Condvar,
 }
 
+/// Rate limit for the "queue full" warning: last warn time and drops since.
+#[derive(Default)]
+struct DropWarn {
+    last_ms: AtomicI64,
+    dropped: AtomicU64,
+}
+
+impl DropWarn {
+    /// Count one drop; warn at most once per [`WARN_INTERVAL_MS`].
+    fn note(&self, what: &str) {
+        let dropped = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+        let now = wall_now_ms();
+        let last = self.last_ms.load(Ordering::Relaxed);
+        if now - last >= WARN_INTERVAL_MS
+            && self
+                .last_ms
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            self.dropped.store(0, Ordering::Relaxed);
+            warn!(dropped, "query-log writer queue full; {what}");
+        }
+    }
+}
+
+/// Cached distinct-client list: when it was read and the list.
+type ClientsCache = Mutex<Option<(Instant, Arc<Vec<String>>)>>;
+
+/// The sending side of the writer thread. When the last [`Store`] clone goes,
+/// the queue is closed and the thread joined, so its final flush and the DuckDB
+/// teardown finish before process exit instead of racing it.
+struct WriterLink {
+    tx: Option<SyncSender<WriterMsg>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WriterLink {
+    fn try_send(&self, msg: WriterMsg) -> Result<(), TrySendError<WriterMsg>> {
+        match &self.tx {
+            Some(tx) => tx.try_send(msg),
+            None => Err(TrySendError::Disconnected(msg)),
+        }
+    }
+}
+
+impl Drop for WriterLink {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Lock a mutex, recovering the data if a panic poisoned it.
+fn relock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A cloneable handle to the query store.
 #[derive(Clone)]
 pub struct Store {
     recorder: Arc<Recorder>,
-    writer: mpsc::Sender<WriterMsg>,
+    writer: Arc<WriterLink>,
+    /// Rate limit for queue-full warnings.
+    drop_warn: Arc<DropWarn>,
+    /// Short-lived cache of the distinct-client list.
+    clients_cache: Arc<ClientsCache>,
     /// Wakes the alert evaluator the moment an alert-worthy event is recorded.
     alert: Arc<AlertWaker>,
     /// A second DuckDB connection for reading the full history. Cloned from the
@@ -69,42 +149,85 @@ pub struct Store {
 }
 
 impl Store {
-    /// Open the log at `path`, keep `capacity` events in the hot view, and spawn
-    /// the background writer. The returned [`JoinHandle`] resolves once the
-    /// writer has flushed its final batch after the last handle is dropped.
+    /// Open the log at `path`, keep `capacity` events in the hot view, and start
+    /// the writer thread. The returned [`JoinHandle`] resolves once the writer has
+    /// flushed its final batch after the last handle is dropped. Must be called
+    /// inside a tokio runtime.
+    ///
+    /// A log that cannot be opened (a corrupt file) is set aside as
+    /// `<file>.corrupt-<ms>` (and its `.wal` alongside) and a fresh log is started,
+    /// so a damaged file never crash-loops the node. Nothing is deleted. A file
+    /// held by another process is not touched; that error is returned.
     pub fn open(
         path: impl AsRef<Path>,
         capacity: usize,
     ) -> Result<(Self, JoinHandle<()>), StoreError> {
-        Self::spawn(DuckStore::open(path)?, capacity)
+        let path = path.as_ref();
+        let duck = match DuckStore::open(path) {
+            Ok(duck) => duck,
+            Err(first) if path.exists() && !is_lock_error(&first) => {
+                let moved = set_aside_corrupt(path, wall_now_ms());
+                error!(
+                    error = %first,
+                    moved = ?moved,
+                    "query log could not be opened; set it aside and starting a fresh log"
+                );
+                DuckStore::open(path)?
+            }
+            Err(error) => return Err(error),
+        };
+        Self::spawn(duck, Recorder::with_wall_clock(capacity))
     }
 
-    /// Like [`Store::open`], but backed by an in-memory DuckDB log (tests).
+    /// Like [`Store::open`], but backed by an in-memory DuckDB log (tests). The
+    /// day figures are not trimmed by wall clock, so fixed test times work.
     pub fn in_memory(capacity: usize) -> Result<(Self, JoinHandle<()>), StoreError> {
-        Self::spawn(DuckStore::open_in_memory()?, capacity)
+        Self::spawn(DuckStore::open_in_memory()?, Recorder::new(capacity))
     }
 
-    fn spawn(duck: DuckStore, capacity: usize) -> Result<(Self, JoinHandle<()>), StoreError> {
-        let recorder = Arc::new(Recorder::new(capacity));
+    fn spawn(duck: DuckStore, recorder: Recorder) -> Result<(Self, JoinHandle<()>), StoreError> {
+        let recorder = Arc::new(recorder);
         // Rehydrate the hot view from the log so a restart continues the figures
-        // rather than starting blank: the lifetime totals and the day's activity
-        // come from the whole log, the recent ring from the newest events.
-        recorder.rehydrate(duck.recent(capacity)?, duck.stats()?, duck.day_buckets()?);
+        // rather than starting blank. Best-effort: a failed read starts blank.
+        rehydrate(&duck, &recorder);
 
         // Clone the read connection off the same database before the original is
-        // moved into the writer task — afterwards the web layer cannot reach it.
+        // moved into the writer thread; afterwards the web layer cannot reach it.
         let reader = Arc::new(Mutex::new(duck.reader()?));
-        let (writer, rx) = mpsc::channel(CHANNEL_CAPACITY);
-        let handle = tokio::spawn(writer_loop(duck, rx));
+        let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("justdns-querylog".to_owned())
+            .spawn(move || {
+                writer_loop(duck, rx);
+                let _ = done_tx.send(());
+            })
+            .map_err(|error| {
+                StoreError::Io(format!("cannot start the query-log writer: {error}"))
+            })?;
+        let handle = tokio::spawn(async move {
+            let _ = done_rx.await;
+        });
+        let writer = Arc::new(WriterLink {
+            tx: Some(tx),
+            thread: Some(thread),
+        });
         Ok((
             Self {
                 recorder,
                 writer,
+                drop_warn: Arc::new(DropWarn::default()),
+                clients_cache: Arc::new(Mutex::new(None)),
                 reader,
                 alert: Arc::new(AlertWaker::default()),
             },
             handle,
         ))
+    }
+
+    /// Lock the history reader, recovering it if a panic poisoned the mutex.
+    fn reader(&self) -> MutexGuard<'_, DuckReader> {
+        relock(&self.reader)
     }
 
     /// Record a handled query: into the hot view at once, and queued for the
@@ -125,7 +248,7 @@ impl Store {
             .try_send(WriterMsg::Row(Box::new(event), String::new()))
             .is_err()
         {
-            warn!("query-log writer queue full; dropping a durable log entry");
+            self.drop_warn.note("dropping durable log entries");
         }
         if alert_worthy {
             self.nudge_alert();
@@ -135,7 +258,7 @@ impl Store {
     /// The current alert generation, captured once before a wait so a nudge that
     /// lands during a pass is still seen on the next [`wait_for_alert`].
     pub fn alert_generation(&self) -> u64 {
-        *self.alert.generation.lock().expect("alert waker poisoned")
+        *relock(&self.alert.generation)
     }
 
     /// Block until an alert-worthy event is recorded (the generation moves past
@@ -143,17 +266,17 @@ impl Store {
     /// This is how the notification evaluator paces itself: a timed pass for the
     /// conditions it polls, plus an immediate wake when a phishing hit lands.
     pub fn wait_for_alert(&self, seen: &mut u64, timeout: Duration) {
-        let guard = self.alert.generation.lock().expect("alert waker poisoned");
+        let guard = relock(&self.alert.generation);
         let (guard, _) = self
             .alert
             .changed
             .wait_timeout_while(guard, timeout, |generation| *generation == *seen)
-            .expect("alert waker poisoned");
+            .unwrap_or_else(PoisonError::into_inner);
         *seen = *guard;
     }
 
     fn nudge_alert(&self) {
-        let mut generation = self.alert.generation.lock().expect("alert waker poisoned");
+        let mut generation = relock(&self.alert.generation);
         *generation = generation.wrapping_add(1);
         self.alert.changed.notify_all();
     }
@@ -180,10 +303,11 @@ impl Store {
     /// restart rehydrates the dashboard from `origin = ''` alone.
     pub fn ingest_remote(&self, origin: &str, events: &[QueryEvent]) -> Option<i64> {
         let since_ms = events.first()?.at_ms;
-        let mut seen = {
-            let reader = self.reader.lock().expect("history reader mutex poisoned");
-            reader.existing_keys(origin, since_ms).unwrap_or_default()
-        };
+        let until_ms = events.iter().map(|event| event.at_ms).max()?;
+        let mut seen = self
+            .reader()
+            .existing_keys(origin, since_ms, until_ms)
+            .unwrap_or_default();
         let mut watermark = None;
         for event in events {
             let key = natural_key(event);
@@ -210,8 +334,8 @@ impl Store {
     /// (all origins). Best-effort and processed in order with the writes, so it
     /// never races the appender. A full queue drops it; the next cycle retries.
     pub fn prune(&self, cutoff_ms: i64) {
-        if self.writer.try_send(WriterMsg::Prune(cutoff_ms)).is_err() {
-            warn!("query-log writer queue full; skipping a retention prune");
+        if let Err(TrySendError::Full(_)) = self.writer.try_send(WriterMsg::Prune(cutoff_ms)) {
+            self.drop_warn.note("skipping a retention prune");
         }
     }
 
@@ -236,10 +360,7 @@ impl Store {
         &self,
         filter: &QueryFilter,
     ) -> Result<(Vec<HistoryRow>, Option<Cursor>), StoreError> {
-        let rows = {
-            let reader = self.reader.lock().expect("history reader mutex poisoned");
-            reader.query(filter)?
-        };
+        let rows = { self.reader().query(filter)? };
         // A full page means there may be more; the cursor is the last row's key.
         let next = (rows.len() == filter.limit)
             .then(|| rows.last().map(|row| (row.event.at_ms, row.rowid)))
@@ -258,8 +379,7 @@ impl Store {
         name: &str,
         record_type: u16,
     ) -> Result<Option<QueryTrace>, StoreError> {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.trace_for(at_ms, client, name, record_type)
+        self.reader().trace_for(at_ms, client, name, record_type)
     }
 
     /// This node's own (locally answered) events with `at_ms >= since_ms`, oldest
@@ -272,8 +392,7 @@ impl Store {
         since_ms: i64,
         limit: usize,
     ) -> Result<Vec<QueryEvent>, StoreError> {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.since_local(since_ms, limit)
+        self.reader().since_local(since_ms, limit)
     }
 
     /// Every distinct client address in the durable log, up to `limit`. The
@@ -281,8 +400,56 @@ impl Store {
     /// group-filter (which may be a CIDR range) into the exact addresses to match.
     /// A quick blocking read; wrap async callers in `spawn_blocking`.
     pub fn distinct_clients(&self, limit: usize) -> Result<Vec<String>, StoreError> {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.distinct_clients(limit)
+        self.reader().distinct_clients(limit)
+    }
+
+    /// Every distinct client address in the log for which `keep` is true, with no
+    /// cap on how many addresses are scanned. The full list is cached for a
+    /// minute (when it is not huge) so paging through a device filter does not
+    /// rescan the log each time. A blocking read; wrap async callers in
+    /// `spawn_blocking`.
+    pub fn clients_matching<F>(&self, mut keep: F) -> Result<Vec<String>, StoreError>
+    where
+        F: FnMut(&str) -> bool,
+    {
+        let cached = relock(&self.clients_cache)
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < CLIENTS_CACHE_TTL)
+            .map(|(_, list)| Arc::clone(list));
+        if let Some(list) = cached {
+            return Ok(list.iter().filter(|c| keep(c)).cloned().collect());
+        }
+        let mut all: Option<Vec<String>> = Some(Vec::new());
+        let mut matched = Vec::new();
+        self.reader().distinct_clients_each(|client| {
+            if keep(&client) {
+                matched.push(client.clone());
+            }
+            if let Some(list) = all.as_mut() {
+                if list.len() < CLIENTS_CACHE_MAX {
+                    list.push(client);
+                } else {
+                    // Too many to cache; keep streaming without it.
+                    all = None;
+                }
+            }
+        })?;
+        if let Some(list) = all {
+            *relock(&self.clients_cache) = Some((Instant::now(), Arc::new(list)));
+        }
+        Ok(matched)
+    }
+
+    /// Lookups per `(client, answer addresses)` over `[start_ms, end_ms]`, busiest
+    /// first, up to `limit` groups; aggregated in SQL so the network view never
+    /// loads raw rows. A blocking read; wrap async callers in `spawn_blocking`.
+    pub fn address_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<AddressCountRow>, StoreError> {
+        self.reader().address_counts(start_ms, end_ms, limit)
     }
 
     /// Aggregate the durable log over `[start_ms, end_ms)` for a scheduled report —
@@ -295,8 +462,66 @@ impl Store {
         end_ms: i64,
         top_n: usize,
     ) -> Result<PeriodReport, StoreError> {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.period_report(start_ms, end_ms, top_n)
+        self.reader().period_report(start_ms, end_ms, top_n)
+    }
+
+    /// Gapless slot grid over `[start_ms, end_ms)` for `scope`. Blocking read.
+    pub fn slot_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        slot_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<SlotCount>, StoreError> {
+        self.reader().slot_counts(start_ms, end_ms, slot_ms, scope)
+    }
+
+    /// Slot grids per origin, see [`DuckReader::slot_counts_by_origin`]. Blocking read.
+    pub fn slot_counts_by_origin(
+        &self,
+        grid_start_ms: i64,
+        slot_ms: i64,
+        slots: usize,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<HashMap<String, Vec<SlotCount>>, StoreError> {
+        self.reader()
+            .slot_counts_by_origin(grid_start_ms, slot_ms, slots, from_ms, to_ms)
+    }
+
+    /// Totals and top lists over `[start_ms, end_ms)` for `scope`. Blocking read.
+    pub fn window_summary(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+        top_n: usize,
+    ) -> Result<WindowSummary, StoreError> {
+        self.reader().window_summary(start_ms, end_ms, scope, top_n)
+    }
+
+    /// Per-origin totals over `[start_ms, end_ms)`. Blocking read.
+    pub fn origin_summaries(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<Vec<OriginSummary>, StoreError> {
+        self.reader().origin_summaries(start_ms, end_ms)
+    }
+
+    /// Oldest and newest row per origin, see [`DuckReader::origin_edges`]. Blocking read.
+    pub fn origin_edges(&self) -> Result<Vec<crate::OriginEdge>, StoreError> {
+        self.reader().origin_edges()
+    }
+
+    /// Oldest row time for `scope`. Blocking read.
+    pub fn first_row_ms(&self, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        self.reader().first_row_ms(scope)
+    }
+
+    /// Newest row time for `scope`. Blocking read.
+    pub fn last_row_ms(&self, scope: &OriginScope) -> Result<Option<i64>, StoreError> {
+        self.reader().last_row_ms(scope)
     }
 
     /// How many **blocked** lookups each client made over `[start_ms, end_ms)`,
@@ -308,8 +533,8 @@ impl Store {
         end_ms: i64,
         limit: usize,
     ) -> Result<Vec<(String, u64)>, StoreError> {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.blocked_counts_by_client(start_ms, end_ms, limit)
+        self.reader()
+            .blocked_counts_by_client(start_ms, end_ms, limit)
     }
 
     /// Per-client, per-name lookup counts over `[start_ms, end_ms)` for the
@@ -322,8 +547,7 @@ impl Store {
         end_ms: i64,
         limit: usize,
     ) -> Result<Vec<TrackerScanRow>, StoreError> {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.tracker_scan(start_ms, end_ms, limit)
+        self.reader().tracker_scan(start_ms, end_ms, limit)
     }
 
     /// Stream the privacy scan, handing each row to `visit` as it is read rather
@@ -340,8 +564,8 @@ impl Store {
     where
         F: FnMut(TrackerScanRow),
     {
-        let reader = self.reader.lock().expect("history reader mutex poisoned");
-        reader.tracker_scan_each(start_ms, end_ms, limit, visit)
+        self.reader()
+            .tracker_scan_each(start_ms, end_ms, limit, visit)
     }
 
     /// A snapshot of the running totals.
@@ -385,60 +609,209 @@ impl Store {
     }
 }
 
-/// Drain events into batches and persist them, flushing on size or on a timer,
-/// and once more when every sender has been dropped.
-async fn writer_loop(duck: DuckStore, mut rx: mpsc::Receiver<WriterMsg>) {
-    let mut batch: Vec<(QueryEvent, String)> = Vec::with_capacity(FLUSH_BATCH);
-    let mut ticker = time::interval(FLUSH_INTERVAL);
-    ticker.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+/// Seed the hot view from the log. Each read is best-effort, so a damaged
+/// aggregate leaves that part blank instead of failing startup.
+fn rehydrate(duck: &DuckStore, recorder: &Recorder) {
+    let recent = duck.recent(recorder.capacity()).unwrap_or_else(|error| {
+        warn!(%error, "could not reload recent queries from the log");
+        Vec::new()
+    });
+    let stats = duck.stats().unwrap_or_else(|error| {
+        warn!(%error, "could not reload query totals from the log");
+        Stats::default()
+    });
+    let day = duck
+        .day_buckets(recorder.day_floor_ms())
+        .unwrap_or_else(|error| {
+            warn!(%error, "could not reload the day's activity from the log");
+            Vec::new()
+        });
+    recorder.rehydrate(recent, stats, day);
+}
 
-    loop {
-        tokio::select! {
-            received = rx.recv() => match received {
-                Some(WriterMsg::Row(event, origin)) => {
-                    batch.push((*event, origin));
-                    if batch.len() >= FLUSH_BATCH {
-                        flush(&duck, &mut batch);
-                    }
+/// Whether an open error is another process holding the file lock (not damage).
+fn is_lock_error(error: &StoreError) -> bool {
+    let text = error.to_string().to_ascii_lowercase();
+    text.contains("could not set lock") || text.contains("conflicting lock")
+}
+
+/// Rename the log and its `.wal` to `*.corrupt-<ms>`. Returns the new paths.
+fn set_aside_corrupt(path: &Path, now_ms: i64) -> Vec<PathBuf> {
+    let mut moved = Vec::new();
+    let mut wal = path.as_os_str().to_owned();
+    wal.push(".wal");
+    for from in [path.to_path_buf(), PathBuf::from(wal)] {
+        if !from.exists() {
+            continue;
+        }
+        let mut to = from.as_os_str().to_owned();
+        to.push(format!(".corrupt-{now_ms}"));
+        let to = PathBuf::from(to);
+        match std::fs::rename(&from, &to) {
+            Ok(()) => moved.push(to),
+            Err(error) => {
+                error!(%error, path = %from.display(), "could not set the damaged query log aside")
+            }
+        }
+    }
+    moved
+}
+
+/// The writer's pending batch plus its retry and warning state.
+struct Pending {
+    batch: Vec<(QueryEvent, String)>,
+    /// No size-triggered flush before this (backoff after a failure).
+    retry_at: Option<Instant>,
+    backoff: Duration,
+    /// Rows dropped because the retained batch hit [`MAX_RETAINED`].
+    dropped: u64,
+    last_warn: Option<Instant>,
+}
+
+impl Pending {
+    fn new() -> Self {
+        Self {
+            batch: Vec::with_capacity(FLUSH_BATCH),
+            retry_at: None,
+            backoff: RETRY_MIN,
+            dropped: 0,
+            last_warn: None,
+        }
+    }
+
+    fn push(&mut self, row: (QueryEvent, String)) {
+        if self.batch.len() >= MAX_RETAINED {
+            // Keep the newest rows; drop the oldest beyond the cap.
+            let excess = self.batch.len() + 1 - MAX_RETAINED;
+            self.batch.drain(..excess);
+            self.dropped += excess as u64;
+        }
+        self.batch.push(row);
+    }
+
+    fn in_backoff(&self) -> bool {
+        self.retry_at.is_some_and(|at| Instant::now() < at)
+    }
+
+    /// Flush on size, unless a failed flush is waiting out its backoff.
+    fn maybe_flush(&mut self, duck: &DuckStore) {
+        if self.batch.len() >= FLUSH_BATCH && !self.in_backoff() {
+            self.flush(duck);
+        }
+    }
+
+    /// Timer/explicit flush; still honours the backoff after a failure.
+    fn flush_due(&mut self, duck: &DuckStore) {
+        if !self.in_backoff() {
+            self.flush(duck);
+        }
+    }
+
+    /// Write the batch. On failure the rows are kept (bounded) for a later retry
+    /// so a transient error does not lose them, and the warning is rate-limited.
+    fn flush(&mut self, duck: &DuckStore) {
+        if self.batch.is_empty() {
+            return;
+        }
+        match duck.insert_mixed(&self.batch) {
+            Ok(()) => {
+                self.batch.clear();
+                if self.batch.capacity() > FLUSH_BATCH * 4 {
+                    self.batch.shrink_to(FLUSH_BATCH);
                 }
-                // Flush first so the prune sees every queued row, then delete the
-                // rows past the retention window on the same connection (no race
-                // with the appender, which only this task drives).
-                Some(WriterMsg::Prune(cutoff_ms)) => {
-                    flush(&duck, &mut batch);
-                    match duck.prune_before(cutoff_ms) {
-                        Ok(removed) if removed > 0 => {
-                            tracing::debug!(removed, "pruned query-log rows past retention")
-                        }
-                        Ok(_) => {}
-                        Err(error) => warn!(%error, "failed to prune the query log"),
-                    }
+                if self.retry_at.take().is_some() || self.dropped > 0 {
+                    warn!(
+                        dropped = self.dropped,
+                        "query-log writes recovered after a failure"
+                    );
                 }
-                // Flush on demand and acknowledge, so a caller waiting on the flush
-                // knows every queued row is now in the log and queryable.
-                Some(WriterMsg::Flush(ack)) => {
-                    flush(&duck, &mut batch);
-                    let _ = ack.send(());
+                self.dropped = 0;
+                self.backoff = RETRY_MIN;
+            }
+            Err(error) => {
+                self.retry_at = Some(Instant::now() + self.backoff);
+                self.backoff = (self.backoff * 2).min(RETRY_MAX);
+                let now = Instant::now();
+                if self
+                    .last_warn
+                    .is_none_or(|last| now.duration_since(last) >= WARN_INTERVAL)
+                {
+                    self.last_warn = Some(now);
+                    warn!(
+                        %error,
+                        retained = self.batch.len(),
+                        dropped = self.dropped,
+                        "failed to write to the query log; retrying"
+                    );
                 }
-                None => {
-                    flush(&duck, &mut batch);
-                    break;
-                }
-            },
-            _ = ticker.tick() => flush(&duck, &mut batch),
+            }
         }
     }
 }
 
-/// Write the pending batch to the log, keeping it even if a write fails so the
-/// hot view and the log cannot silently diverge on a transient error.
-fn flush(duck: &DuckStore, batch: &mut Vec<(QueryEvent, String)>) {
-    if batch.is_empty() {
-        return;
+/// Drain events into batches and persist them, flushing on size or on a timer,
+/// and once more when every sender has been dropped. Runs on its own thread, so
+/// the blocking DuckDB work never stalls the async runtime.
+fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>) {
+    let mut pending = Pending::new();
+    let mut next_tick = Instant::now() + FLUSH_INTERVAL;
+    // A retention prune still to finish (it runs in time-bounded slices).
+    let mut prune_to: Option<i64> = None;
+
+    loop {
+        let wait = next_tick.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait) {
+            Ok(WriterMsg::Row(event, origin)) => {
+                pending.push((*event, origin));
+                pending.maybe_flush(&duck);
+            }
+            // Flush first so the prune sees every queued row, then delete on the
+            // same connection (no race with the appender, which only this thread
+            // drives).
+            Ok(WriterMsg::Prune(cutoff_ms)) => {
+                pending.flush_due(&duck);
+                prune_to = Some(prune_to.map_or(cutoff_ms, |old| old.max(cutoff_ms)));
+                run_prune(&duck, &mut prune_to);
+            }
+            // Flush on demand and acknowledge, so a caller waiting on the flush
+            // knows every queued row is now in the log and queryable.
+            Ok(WriterMsg::Flush(ack)) => {
+                pending.flush_due(&duck);
+                let _ = ack.send(());
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                next_tick = Instant::now() + FLUSH_INTERVAL;
+                pending.flush_due(&duck);
+                if prune_to.is_some() {
+                    run_prune(&duck, &mut prune_to);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                pending.flush(&duck);
+                break;
+            }
+        }
     }
-    match duck.insert_mixed(batch) {
-        Ok(()) => batch.clear(),
-        Err(error) => warn!(%error, "failed to write a batch to the query log"),
+}
+
+/// One time-bounded retention pass; clears `prune_to` once it is done.
+fn run_prune(duck: &DuckStore, prune_to: &mut Option<i64>) {
+    let Some(cutoff_ms) = *prune_to else {
+        return;
+    };
+    match duck.prune_before_chunked(cutoff_ms, Some(PRUNE_BUDGET)) {
+        Ok((removed, done)) => {
+            if removed > 0 {
+                tracing::debug!(removed, done, "pruned query-log rows past retention");
+            }
+            if done {
+                *prune_to = None;
+            }
+        }
+        Err(error) => {
+            warn!(%error, "failed to prune the query log");
+            *prune_to = None;
+        }
     }
 }
 
@@ -562,6 +935,58 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("duckdb.wal"));
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_log_is_set_aside_and_a_fresh_one_opens() {
+        let path = temp_path();
+        std::fs::write(&path, b"definitely not a duckdb file").unwrap();
+        let (store, writer) = Store::open(&path, 10).expect("fresh log after recovery");
+        store.record(event(1));
+        drop(store);
+        writer.await.unwrap();
+
+        let dir = path.parent().unwrap();
+        let stem = path.file_name().unwrap().to_string_lossy().into_owned();
+        let aside: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&format!("{stem}.corrupt-")))
+            .collect();
+        assert_eq!(aside.len(), 1, "the damaged file is kept, renamed");
+        let kept = std::fs::read(dir.join(&aside[0])).unwrap();
+        assert_eq!(kept, b"definitely not a duckdb file");
+
+        let _ = std::fs::remove_file(dir.join(&aside[0]));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("duckdb.wal"));
+    }
+
+    #[test]
+    fn retained_batch_is_capped_dropping_the_oldest() {
+        let mut pending = Pending::new();
+        for at in 0..(MAX_RETAINED as i64 + 5) {
+            pending.push((event(at), String::new()));
+        }
+        assert_eq!(pending.batch.len(), MAX_RETAINED);
+        assert_eq!(pending.dropped, 5);
+        assert_eq!(pending.batch[0].0.at_ms, 5, "oldest rows dropped first");
+    }
+
+    #[tokio::test]
+    async fn clients_matching_filters_and_uses_the_cache() {
+        let (store, _writer) = Store::in_memory(10).unwrap();
+        let mut other = event(2);
+        other.client = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9));
+        store.record(event(1));
+        store.record(other);
+        store.flush_blocking();
+        let hit = store.clients_matching(|c| c == "10.0.0.9").unwrap();
+        assert_eq!(hit, vec!["10.0.0.9".to_owned()]);
+        // Cached: the same answer without a rescan.
+        let all = store.clients_matching(|_| true).unwrap();
+        assert_eq!(all.len(), 2);
     }
 
     #[tokio::test]

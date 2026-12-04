@@ -10,13 +10,17 @@ import {
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useClusterUpdate } from "../lib/useClusterUpdate";
-import { downloadRestore } from "../lib/downloadRestore";
+import { focusFirst, trapTab } from "../lib/focus";
+import { reloadToNewVersion } from "../lib/swUpdate";
 import { ClusterUpdateProgress } from "./ClusterUpdateProgress";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { RestoreDownload } from "./RestoreDownload";
 import styles from "./UpdateCard.module.css";
 
 /** How often to poll progress while an update runs. */
 const POLL_MS = 2_000;
+/** Pause between "done" and the reload into the new version. */
+const RELOAD_DELAY_MS = 2_500;
 
 type Flow =
   | { kind: "idle" }
@@ -36,12 +40,7 @@ export function UpdateCard() {
   const [checking, setChecking] = useState(false);
   const [flow, setFlow] = useState<Flow>({ kind: "idle" });
   const [backupPath, setBackupPath] = useState("");
-  const [downloaded, setDownloaded] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
-  // The password the pre-update backup is encrypted with, typed twice so a typo
-  // in a password that cannot be recovered is caught before the update runs.
-  const [backupPw, setBackupPw] = useState("");
-  const [backupPw2, setBackupPw2] = useState("");
 
   // Cluster awareness: on a primary in a cluster the one-click update becomes a
   // rolling cluster update; a follower manages updates from the primary instead.
@@ -78,7 +77,12 @@ export function UpdateCard() {
     };
   }, []);
 
-  // Load the cached status once on mount.
+  // Load the cached status once on mount, then trigger a fresh check if the
+  // cached result is stale — arriving on the System page should always show
+  // the current state of the world, not whatever the last background tick
+  // happened to find. Stale means: never checked, or checked more than five
+  // minutes ago, so navigating back and forth within one sitting does not
+  // hammer the GitHub endpoint on every visit.
   useEffect(() => {
     const controller = new AbortController();
     api
@@ -86,11 +90,18 @@ export function UpdateCard() {
       .then((next) => {
         setInfo(next);
         setBackupPath(next.defaultBackupPath);
+        const stale =
+          next.checkedAtMs === undefined ||
+          Date.now() - next.checkedAtMs > 5 * 60 * 1000;
+        if (stale && !controller.signal.aborted) {
+          recheck();
+        }
       })
       .catch(() => {
         /* The System page already surfaces an unreachable backend. */
       });
     return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Switching the release channel is per node (never synced) and refreshes the
@@ -148,7 +159,9 @@ export function UpdateCard() {
         }
         if (status.progress) {
           setPhase(status.progress.phase);
-          if (status.progress.phase === "failed") {
+          // "rolled_back": the new version did not come up healthy and the
+          // updater restored the previous one.
+          if (status.progress.phase === "failed" || status.progress.phase === "rolled_back") {
             setFlow({
               kind: "failed",
               message: status.progress.message ?? "",
@@ -168,31 +181,50 @@ export function UpdateCard() {
     };
   }, [running]);
 
+  // Update done: load the new UI (SW update + reload), after the success line
+  // had a moment on screen.
+  const done = flow.kind === "done";
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => void reloadToNewVersion(), RELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+
+  // Dialog focus handling like Modal: focus in, Escape closes, Tab trapped,
+  // focus back to the trigger on close.
+  const dialogOpen = flow.kind === "dialog";
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const restoreTo = document.activeElement as HTMLElement | null;
+    focusFirst(dialogRef.current);
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setFlow((cur) => (cur.kind === "dialog" ? { kind: "idle" } : cur));
+        return;
+      }
+      const node = dialogRef.current;
+      if (node && trapTab(node, event)) event.preventDefault();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      restoreTo?.focus();
+    };
+  }, [dialogOpen]);
+
   const openDialog = useCallback(() => {
-    setDownloaded(false);
     setDialogError(null);
-    setBackupPw("");
-    setBackupPw2("");
     setFlow({ kind: "dialog" });
   }, []);
 
-  const pwMismatch = backupPw !== "" && backupPw2 !== "" && backupPw !== backupPw2;
-  const pwValid = backupPw !== "" && backupPw === backupPw2;
-
   async function startUpdate() {
     if (!info?.latestVersion) return;
-    if (!pwValid) {
-      setDialogError(t("update.passwordMismatch"));
-      return;
-    }
     setDialogError(null);
     try {
-      // No download here: the server writes its own encrypted safety backup to
-      // the path shown in the dialog before the sidecar pulls anything, so the
-      // update never depends on a browser download. The restore file above is
-      // a pure courtesy copy — easy to skip on a phone, where blob downloads
-      // are flaky and the file has nowhere sensible to go anyway.
-      await api.startUpdate(backupPath, backupPw);
+      // Server sichert selbst (Node-Schluessel), kein Passwort noetig.
+      await api.startUpdate(backupPath);
       setFlow({
         kind: "running",
         from: info.currentVersion,
@@ -206,20 +238,6 @@ export function UpdateCard() {
     }
   }
 
-  async function doDownload() {
-    if (!pwValid) {
-      setDialogError(t("update.passwordMismatch"));
-      return;
-    }
-    setDialogError(null);
-    try {
-      await downloadRestore(backupPw);
-      setDownloaded(true);
-    } catch {
-      setDialogError(t("update.downloadFailed"));
-    }
-  }
-
   // The cluster path (primary in a cluster): check for a release first, then a
   // password-confirmed rolling update driven by the shared hook.
   async function openClusterDialog() {
@@ -230,12 +248,10 @@ export function UpdateCard() {
       setBackupPath(next.defaultBackupPath);
       if (!next.updateAvailable) return; // Card now shows "up to date".
     }
-    cluster.resetPassword();
     setClusterDialog(true);
   }
   function closeClusterDialog() {
     setClusterDialog(false);
-    cluster.resetPassword();
   }
   async function confirmCluster() {
     if (await cluster.start()) closeClusterDialog();
@@ -415,9 +431,6 @@ export function UpdateCard() {
       {clusterMode && cluster.error ? (
         <p className={styles.note} role="alert">{cluster.error}</p>
       ) : null}
-      {clusterMode && cluster.downloadWarning ? (
-        <p className={styles.note} role="status">{cluster.downloadWarning}</p>
-      ) : null}
 
       {clusterMode && cluster.state && cluster.state.phase !== "idle" ? (
         <>
@@ -438,38 +451,10 @@ export function UpdateCard() {
             if (event.target === event.currentTarget) setFlow({ kind: "idle" });
           }}
         >
-          <div className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("update.dialogTitle", { version: info.latestVersion })}>
+          <div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("update.dialogTitle", { version: info.latestVersion })}>
             <h3 className={styles.dialogTitle}>
               {t("update.dialogTitle", { version: info.latestVersion })}
             </h3>
-
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>{t("update.backupPasswordLabel")}</span>
-              <input
-                className={styles.input}
-                type="password"
-                autoComplete="new-password"
-                value={backupPw}
-                onChange={(event) => setBackupPw(event.target.value)}
-                placeholder={t("update.backupPasswordPlaceholder")}
-              />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>{t("update.backupPasswordConfirmLabel")}</span>
-              <input
-                className={styles.input}
-                type="password"
-                autoComplete="new-password"
-                value={backupPw2}
-                onChange={(event) => setBackupPw2(event.target.value)}
-                placeholder={t("update.backupPasswordConfirmPlaceholder")}
-              />
-              <span className={styles.fieldHint}>
-                {pwMismatch
-                  ? t("update.passwordMismatch")
-                  : t("update.backupPasswordHint")}
-              </span>
-            </label>
 
             {info.updaterPresent ? (
               <>
@@ -486,14 +471,7 @@ export function UpdateCard() {
                     {t("update.backupPathHint", { dir: dataDir })}
                   </span>
                 </label>
-                <button
-                  type="button"
-                  className={styles.secondary}
-                  onClick={doDownload}
-                  disabled={!pwValid}
-                >
-                  {downloaded ? t("update.downloadDone") : t("update.downloadRestore")}
-                </button>
+                <RestoreDownload />
                 {dialogError ? <p className={styles.dialogError}>{dialogError}</p> : null}
                 <div className={styles.dialogActions}>
                   <button type="button" className={styles.cancel} onClick={() => setFlow({ kind: "idle" })}>
@@ -503,7 +481,6 @@ export function UpdateCard() {
                     type="button"
                     className={styles.update}
                     onClick={startUpdate}
-                    disabled={!pwValid}
                   >
                     {t("update.start")}
                   </button>
@@ -515,14 +492,7 @@ export function UpdateCard() {
                 <p className={styles.dialogIntro}>{t("update.manualIntro")}</p>
                 <pre className={styles.command}>{manualCommand}</pre>
                 <p className={styles.fieldHint}>{t("update.manualHint")}</p>
-                <button
-                  type="button"
-                  className={styles.secondary}
-                  onClick={doDownload}
-                  disabled={!pwValid}
-                >
-                  {downloaded ? t("update.downloadDone") : t("update.downloadRestore")}
-                </button>
+                <RestoreDownload />
                 {dialogError ? <p className={styles.dialogError}>{dialogError}</p> : null}
                 <div className={styles.dialogActions}>
                   <button type="button" className={styles.cancel} onClick={() => setFlow({ kind: "idle" })}>
@@ -545,48 +515,7 @@ export function UpdateCard() {
                 <span className={styles.dialogWarnIcon} aria-hidden="true" />
                 {t("update.cluster.warnDialog")}
               </p>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>{t("update.backupPasswordLabel")}</span>
-                <input
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  value={cluster.password}
-                  onChange={(event) => cluster.setPassword(event.target.value)}
-                  placeholder={t("update.backupPasswordPlaceholder")}
-                />
-              </label>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>{t("update.backupPasswordConfirmLabel")}</span>
-                <input
-                  className={styles.input}
-                  type="password"
-                  autoComplete="new-password"
-                  value={cluster.confirm}
-                  onChange={(event) => cluster.setConfirm(event.target.value)}
-                  placeholder={t("update.backupPasswordConfirmPlaceholder")}
-                />
-                <span className={styles.fieldHint}>
-                  {cluster.mismatch
-                    ? t("update.passwordMismatch")
-                    : t("update.backupPasswordHint")}
-                </span>
-              </label>
-              <button
-                type="button"
-                className={styles.secondary}
-                onClick={() => cluster.downloadFile()}
-                disabled={!cluster.valid}
-              >
-                {cluster.downloaded
-                  ? t("update.downloadDone")
-                  : t("update.downloadRestore")}
-              </button>
-              {cluster.downloadWarning && (
-                <p className={styles.dialogError} role="status">
-                  {cluster.downloadWarning}
-                </p>
-              )}
+              <RestoreDownload />
               {cluster.error && (
                 <p className={styles.dialogError} role="alert">{cluster.error}</p>
               )}
@@ -595,7 +524,6 @@ export function UpdateCard() {
           confirmLabel={t("update.updateCluster")}
           cancelLabel={t("update.cancel")}
           busy={cluster.busy}
-          confirmDisabled={!cluster.valid}
           onConfirm={confirmCluster}
           onCancel={closeClusterDialog}
         />

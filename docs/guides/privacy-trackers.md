@@ -9,8 +9,8 @@ times today, or that a smart TV keeps talking to an analytics firm you have neve
 of. It turns a dry list of domains into a story you can show someone who does not read
 DNS logs.
 
-Open it from **Privacy** in the sidebar (the eye-in-shield icon, near the overview and
-the query log). It is readable by any signed-in user.
+Open it from **Privacy** in the sidebar (the first entry under *Protection*, just below
+the overview and the query log). It is readable by any signed-in user.
 
 ## What you see
 
@@ -20,8 +20,7 @@ At the top, three figures for the whole network over the chosen window:
 - **Blocked** — how many of those JustDNS turned away, with the blocked share.
 - **Got through** — how many were answered, because no list caught them.
 
-Then a one-line headline (*"living-room-tv contacted Google 1,204×"*), the
-**most-contacted companies** across all devices, and a **by-device** list. Each company
+Then the **most-contacted companies** across all devices and a **by device** list. Each company
 row carries a coloured dot for its category and a bar whose green part is the share that
 was blocked — so a mostly-green bar means your lists are doing their job, and a mostly
 amber one is a company that is getting through.
@@ -49,7 +48,8 @@ each view carries a **Block** button:
 - **Block company** adds *every* domain the catalogue knows for that company to your
   [block list](lists.md) — not only the ones seen so far — so it is blocked everywhere
   from the next query on.
-- **Block** next to a single domain adds just that one name.
+- The small button next to a single domain in the *Domains* list adds just that one
+  name.
 - **For this device** — open a device (tap it in the by-device breakdown) and each
   company row carries this button. It blocks the company for that one device only, by
   adding it to the device's own [policy](policies.md), so the rest of the network is
@@ -82,10 +82,21 @@ colour:
   simply not counted here — it is not "unknown traffic", just traffic this feature does
   not attribute. A quiet dashboard can mean a quiet network, or lists that blocked most
   trackers upstream before they could be attributed.
-- **Two scopes of block.** The company view's **Block** button adds to your network-wide
+- **Two scopes of block.** The company view's **Block company** button adds to your network-wide
   block list; a device view's **For this device** button blocks a company for that one
   device only, via its [per-device policy](policies.md). To block a whole product with one
   switch, use [blocked services](blocked-services.md).
+
+## Further sections of the page
+
+- **Where your devices phone home** shows the countries and networks (ASN) the answers
+  resolved into, on a world map. See [World map](world-map.md).
+- **Privacy module.** When the optional Privacy module is switched on (Settings,
+  Modules), the page gains tabs: *Trackers* (this dashboard), *Surveillance graph* (a
+  heatmap of device × company and a company ranking, with a *Cut off* button per
+  device), *DNS chaff* (decoy lookups to the upstreams, with an *Intensity* slider in
+  lookups per minute, 0 pauses it) and *Chaff log* (the decoy lookups sent most
+  recently). Decoy lookups never appear in the DNS query log.
 
 ---
 

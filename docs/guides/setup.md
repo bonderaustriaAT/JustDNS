@@ -12,46 +12,58 @@ Have JustDNS reachable in a browser (the address of the machine or container it 
 on). If you already have a [backup](backup.md) from another install, keep the backup
 file (`.jdbak`) and its password handy — the wizard can restore from it.
 
+Open the wizard directly from your local network. First-run setup is only accepted
+from a local or private address, and it is refused through a reverse proxy (a
+request with forwarding headers) unless the container runs with
+`JUSTDNS_TRUST_PROXY_SETUP=true`. See [Running JustDNS in Docker](../docker.md#security).
+
 A language switcher sits at the top of the wizard, so you can run it in English or
 German.
 
 ## Step 1 — Choose how to start
 
-- **Fresh setup** — set everything up from scratch with a few sensible defaults.
-- **Restore from backup** — bring back the settings, lists, rewrites, devices and
-  groups from a backup file.
+- **Set up fresh**: login, resolvers and log retention, with sensible defaults for
+  everything else.
+- **Restore a backup**: bring back the settings, lists, rewrites, address objects,
+  devices, groups and schedules from a backup file.
+
+Either way you create a new login, because a backup carries none.
 
 ## Step 2 — Create your admin account
 
-Pick a **username** and **password** (at least 8 characters, entered twice). This is
-the login you'll use for the dashboard from now on. On a fresh setup you can also give
-the instance a **name** here — handy if you run more than one. There is no password
+Pick a **Username** and **Password** (at least 8 characters, entered again under
+**Repeat password**). This is the login you'll use for the dashboard from now on. On a
+fresh setup you can also fill in **Name of this instance** here (default: JustDNS),
+shown in the top bar and handy if you run more than one. There is no password
 recovery, so store it somewhere safe.
 
 The account is created the moment you move on from this step, and its credentials
 can't be changed later in the wizard.
 
-## If you chose "Fresh setup"
+## If you chose "Set up fresh"
 
-**Step 3 — Upstream resolvers.** Choose how JustDNS looks up names it doesn't answer
-itself:
+**Step 3: Which resolvers?** Choose how JustDNS looks up names it doesn't answer
+itself. The profile sets which DNS servers are used and how eagerly answers are
+cached:
 
-- **Privacy** — encrypted resolvers that don't log.
-- **Balanced** — a sensible mix of speed and privacy (the default).
-- **Speed** — the fastest public resolvers.
+- **Privacy**: privacy-friendly EU resolvers; nothing is served past its validity.
+- **Balanced**: a good mix of privacy and speed (the default).
+- **Speed**: the fastest public resolvers and an aggressively warm cache.
 
 You can change this later under [Settings](settings.md).
 
-**Step 4 — Finish.** Pick how many **days of query history** to keep (7, 30, 90 or
-365), review the summary, and finish. You land on the dashboard, signed in.
+**Step 4: Almost done.** Under **Keep logs for**, pick how many days of query history
+to keep (7, 30, 90 or 365), review the summary (instance, resolvers, retention) and
+click **Finish**. You land on the dashboard, signed in.
 
-## If you chose "Restore from backup"
+## If you chose "Restore a backup"
 
-**Step 3 — Upload the file.** Select your backup file (`.jdbak`) and enter the password
-it was encrypted with. JustDNS checks it's a real JustDNS backup and refuses anything
-else; a wrong password is reported as such. On success, all your settings, lists,
-rewrites, devices and groups come back and you land on the dashboard. An older,
-unencrypted backup still restores too — leave the password empty for it.
+**Step 3: Restore a backup.** Select your **Backup file** (`.jdbak`) and enter the
+**Backup password** it was downloaded with, then click **Restore & start**. JustDNS
+checks it's a real JustDNS backup and refuses anything else; a wrong password is
+reported as such. On success, your settings, lists, rewrites, address objects,
+devices, groups and schedules come back and you land on the dashboard. An older,
+unencrypted backup still restores too: leave the password empty for it.
 
 Note: a backup never carries a login, which is why you still create an admin account
 in step 2 even when restoring.
@@ -63,18 +75,23 @@ in step 2 even when restoring.
   [Devices](devices.md).
 - Tune what gets blocked globally, then refine per device or group with
   [policies](policies.md).
+- Protect your login with a second factor (TOTP), see
+  [Users, roles & two-factor](users-roles-mfa.md).
 
 ---
 
 ## For the technically curious
 
 The wizard is gated on whether an admin account exists; once one does, the route is
-closed and the normal login takes over. Both branches create the account first,
-because every later call (saving settings, restoring a backup) is authenticated —
-the restore in particular runs as an authenticated request against the same endpoint
-the Settings page uses. "Fresh" writes only the fields the wizard exposes (instance
-name, speed profile, log retention) on top of the stored defaults, so untouched
-settings keep their default values rather than being overwritten. The speed profile
-maps to a resolver set; retention is the window the [query log](query-log.md) store
-prunes to. Everything the wizard writes lands on the `/data` volume, so it survives
-image updates and restarts.
+closed and the normal login takes over. The setup request itself is refused from a
+public source address, and from a request carrying `X-Forwarded-For`, `Forwarded` or
+`X-Real-IP` unless `JUSTDNS_TRUST_PROXY_SETUP` is set. Both branches create the
+account first, because every later call (saving settings, restoring a backup) is
+authenticated, the restore in particular runs as an authenticated request against
+the same endpoint the Settings page uses. "Set up fresh" reads the stored settings and
+saves them back with only the fields the wizard exposes changed (instance name, speed
+profile, log retention); the server also changes only the fields a save carries, so
+untouched settings keep their default values. The speed profile maps to a resolver
+set; retention is the window the [query log](query-log.md) store prunes to.
+Everything the wizard writes lands on the `/data` volume, so it survives image
+updates and restarts.

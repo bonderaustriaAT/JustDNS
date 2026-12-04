@@ -17,7 +17,8 @@ The endpoint is **off by default**. The simplest way to switch it on is in the
 dashboard: open **Settings → Network**, find **Metrics token (Prometheus)**, press
 **Generate token**, copy it, and it saves automatically. From then on `/metrics` is
 served and the scraper must present that token. Clearing the field turns the endpoint
-off again. The token is stored with the rest of your configuration, encrypted at rest.
+off again (**Remove**). Changing the token needs an admin; other roles see the field
+blank. The token is stored with the rest of your configuration, encrypted at rest.
 
 With no token set, `/metrics` answers **404** (as if it did not exist). With one set,
 a scraper must present it as `Authorization: Bearer <token>`, or it gets **401**. A
@@ -113,15 +114,19 @@ All names carry a `justdns_` prefix.
 | `justdns_responses_servfail_total` | counter | Answers returned as SERVFAIL. |
 | `justdns_dnssec_verdicts_total{verdict}` | counter | DNSSEC verdicts by outcome (`secure`/`insecure`/`bogus`/`indeterminate`). |
 | `justdns_cache_entries` | gauge | Entries currently in the response cache. |
-| `justdns_active_clients` | gauge | Clients that queried within the active window. |
+| `justdns_active_clients` | gauge | Distinct client addresses among the last 1,000 queries this node answered. |
 | `justdns_list_entries{list}` | gauge | Loaded list entries by origin (`ads`/`malware`/`allow`/`custom`). |
 | `justdns_listener_up{listener}` | gauge | Whether a listener is serving, `1`/`0` (`udp`/`tcp`/`dot`/`doh`). |
-| `justdns_feed_last_refresh_timestamp_seconds` | gauge | Unix time of the last list refresh. |
-| `justdns_feed_last_refresh_success` | gauge | Whether the last list refresh succeeded, `1`/`0`. |
+| `justdns_feed_last_refresh_timestamp_seconds` | gauge | Unix time of the last list refresh (only present once a refresh has run). |
+| `justdns_feed_last_refresh_success` | gauge | Whether the last list refresh succeeded, `1`/`0` (only present once a refresh has run). |
 | `justdns_query_duration_avg_ms` | gauge | Mean query handling time over the last day. |
 | `justdns_query_duration_ms{quantile}` | gauge | Median and 95th-percentile handling time over the last day. |
-| `justdns_resolver_queries_total{resolver}` | gauge | Answers per upstream over the last day. |
+| `justdns_resolver_queries_total{resolver}` | gauge | Answers per upstream over the last day (up to 20 upstreams; absent while no upstream has answered). |
 | `justdns_resolver_duration_ms{resolver,quantile}` | gauge | Per-upstream median/p95 handling time over the last day. |
+
+All figures are **per node**: in a [cluster](high-availability.md), scrape every node.
+The query counters and latency figures come from the query log, so they only grow while
+**Query log** is switched on in [Settings](settings.md).
 
 ---
 
@@ -130,10 +135,11 @@ All names carry a `justdns_` prefix.
 **Cheap to scrape.** Every figure comes from the same in-memory handles the
 dashboard reads — the query store's running totals, the day's latency summary, the
 cache and blocker handles, and the runtime-status handle — so a scrape never runs a
-DuckDB query. The counters are process-lifetime totals, rehydrated from the log on
-start, so they survive a restart rather than resetting to zero (keep that in mind
-when using `rate()` — it handles counter resets, but there is no reset here on a
-clean restart).
+DuckDB query. The counters count this node's own queries. On start they are rebuilt from this
+node's rows still in the log, so a restart does not drop them to zero. They do restart
+from what the retention window still holds, though, so after a restart a counter can
+come back lower than before; `rate()` and `increase()` treat that like a normal counter
+reset.
 
 **Latency is a summary, not a histogram.** JustDNS keeps the day's mean, median and
 p95 rather than raw buckets, so the duration metrics are plain gauges carrying those

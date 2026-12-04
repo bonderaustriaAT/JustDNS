@@ -473,20 +473,7 @@ impl AlertEvaluator {
         let groups: HashMap<String, Group> =
             groups_list.into_iter().map(|g| (g.id.clone(), g)).collect();
         let resolver = ClientResolver::new(devices);
-        let filter = QueryFilter {
-            before: None,
-            start_ms: Some(now - WATCHED_GEO_WINDOW_MS),
-            end_ms: Some(now),
-            sources: Vec::new(),
-            record_type: None,
-            response_code: None,
-            resolver: None,
-            origin: None,
-            clients: None,
-            needle: None,
-            phishing: None,
-            limit: WATCHED_GEO_SCAN_LIMIT,
-        };
+        let filter = own_recent_rows(now, WATCHED_GEO_WINDOW_MS, WATCHED_GEO_SCAN_LIMIT);
         let rows = match self.store.history(&filter) {
             Ok((rows, _)) => rows,
             Err(error) => {
@@ -548,20 +535,7 @@ impl AlertEvaluator {
             .phishing_last_ms
             .retain(|_, last| now - *last < PHISHING_COOLDOWN_MS);
 
-        let filter = QueryFilter {
-            before: None,
-            start_ms: Some(now - PHISHING_WINDOW_MS),
-            end_ms: Some(now),
-            sources: Vec::new(),
-            record_type: None,
-            response_code: None,
-            resolver: None,
-            origin: Some(String::new()),
-            clients: None,
-            needle: None,
-            phishing: None,
-            limit: PHISHING_SCAN_LIMIT,
-        };
+        let filter = own_recent_rows(now, PHISHING_WINDOW_MS, PHISHING_SCAN_LIMIT);
         let rows = match self.store.history(&filter) {
             Ok((rows, _)) => rows,
             Err(error) => {
@@ -715,6 +689,26 @@ fn describe_geo(info: &GeoInfo) -> String {
     }
 }
 
+/// This node's own query rows of the last `window_ms`. Alert scans read only these:
+/// rows merged in from peers are alerted on by the node that answered them, so a
+/// cluster sends each alert once instead of once per node.
+fn own_recent_rows(now: i64, window_ms: i64, limit: usize) -> QueryFilter {
+    QueryFilter {
+        before: None,
+        start_ms: Some(now - window_ms),
+        end_ms: Some(now),
+        sources: Vec::new(),
+        record_type: None,
+        response_code: None,
+        resolver: None,
+        origin: Some(String::new()),
+        clients: None,
+        needle: None,
+        phishing: None,
+        limit,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,6 +719,18 @@ mod tests {
             webhook_format: format,
             ..Notifications::default()
         }
+    }
+
+    #[test]
+    fn alert_scans_read_only_this_nodes_rows() {
+        let filter = own_recent_rows(10_000, 1_000, 50);
+        assert_eq!(
+            filter.origin.as_deref(),
+            Some(""),
+            "peer rows are not alerted twice"
+        );
+        assert_eq!(filter.start_ms, Some(9_000));
+        assert_eq!(filter.limit, 50);
     }
 
     #[test]

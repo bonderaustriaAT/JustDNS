@@ -45,7 +45,7 @@ export interface Settings extends ServerSettings {
 }
 
 /// Server defaults, mirroring the Rust `Settings::default`. Shown until the
-/// first load returns, and as the fallback if the API is unreachable.
+/// first load returns. Never written back to the server.
 const SERVER_DEFAULTS: ServerSettings = {
   blockAdsTrackers: true,
   safeSearch: false,
@@ -73,37 +73,11 @@ const SERVER_DEFAULTS: ServerSettings = {
 
 const EXPERT_KEY = "justdns.expertMode";
 const SAVE_DEBOUNCE_MS = 400;
+/// Server snapshot older than this: re-fetch before a save.
+const STALE_MS = 5000;
+const LOAD_RETRY_MS = 5000;
 
-const SERVER_KEYS: (keyof ServerSettings)[] = [
-  "blockAdsTrackers",
-  "safeSearch",
-  "blockMalware",
-  "upstreamMode",
-  "encryptUpstream",
-  "speedProfile",
-  "customUpstreamsEnabled",
-  "customUpstreams",
-  "ipv6",
-  "queryLog",
-  "logRetentionDays",
-  "instanceName",
-  "blockResponse",
-  "activeWindowSecs",
-  "timezone",
-  "requireMfa",
-  "reports",
-  "blockPage",
-  "notifications",
-  "metricsToken",
-  "modules",
-];
-
-function toServer(settings: Settings): ServerSettings {
-  return SERVER_KEYS.reduce((acc, key) => {
-    (acc[key] as ServerSettings[typeof key]) = settings[key];
-    return acc;
-  }, {} as ServerSettings);
-}
+type ServerKey = keyof ServerSettings;
 
 function loadExpertMode(): boolean {
   try {
@@ -115,6 +89,8 @@ function loadExpertMode(): boolean {
 
 interface SettingsContextValue {
   settings: Settings;
+  /// False until the first server load succeeded. Saving waits for it.
+  loaded: boolean;
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 }
 
@@ -125,53 +101,125 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     ...SERVER_DEFAULTS,
     expertMode: loadExpertMode(),
   }));
+  const [loaded, setLoaded] = useState(false);
 
-  // Load the server-persisted settings once; keep the local expertMode.
-  useEffect(() => {
-    const controller = new AbortController();
-    api
-      .settings(controller.signal)
-      .then((server) => setSettings((prev) => ({ ...prev, ...server })))
-      .catch(() => {
-        // Unreachable API: keep the defaults so the page still works.
-      });
-    return () => controller.abort();
-  }, []);
-
+  // Last full server object (load or save response), incl. fields the UI type
+  // does not model. A save PUTs it whole with only the changed keys replaced.
+  const lastServer = useRef<ServerSettings | null>(null);
+  const lastServerAt = useRef(0);
+  // Keys changed here and not yet saved.
+  const dirty = useRef(new Map<ServerKey, unknown>());
   const saveTimer = useRef<number | undefined>(undefined);
+  const saving = useRef(false);
 
-  const scheduleSave = useCallback((next: Settings) => {
-    if (saveTimer.current !== undefined) {
-      window.clearTimeout(saveTimer.current);
-    }
-    saveTimer.current = window.setTimeout(() => {
-      api.saveSettings(toServer(next)).catch(() => {
-        // A failed save leaves the optimistic UI in place; the next change
-        // retries.
-      });
-    }, SAVE_DEBOUNCE_MS);
+  // Fresh server object into the UI, unsaved local edits stay on top.
+  const adopt = useCallback((server: ServerSettings) => {
+    lastServer.current = server;
+    lastServerAt.current = Date.now();
+    const pending = Object.fromEntries(dirty.current) as Partial<ServerSettings>;
+    setSettings((prev) => ({ ...prev, ...server, ...pending }));
+    setLoaded(true);
   }, []);
 
-  const update = useCallback<SettingsContextValue["update"]>(
-    (key, value) => {
-      setSettings((prev) => {
-        const next = { ...prev, [key]: value };
-        if (key === "expertMode") {
-          try {
-            localStorage.setItem(EXPERT_KEY, value ? "true" : "false");
-          } catch {
-            // A browser that refuses storage still gets a working session.
-          }
-        } else {
-          scheduleSave(next);
-        }
-        return next;
-      });
+  const fetchServer = useCallback(
+    async (signal?: AbortSignal) => {
+      const server = await api.settings(signal);
+      adopt(server);
+      return server;
     },
-    [scheduleSave],
+    [adopt],
   );
 
-  const value = useMemo(() => ({ settings, update }), [settings, update]);
+  const scheduleRef = useRef<() => void>(() => {});
+
+  const flush = useCallback(async () => {
+    if (saving.current || dirty.current.size === 0) return;
+    saving.current = true;
+    try {
+      let base = lastServer.current;
+      if (!base || Date.now() - lastServerAt.current > STALE_MS) {
+        try {
+          base = await fetchServer();
+        } catch {
+          // No full server object: never write defaults. Next change retries.
+          return;
+        }
+      }
+      const sent = new Map(dirty.current);
+      dirty.current.clear();
+      const body = { ...base, ...Object.fromEntries(sent) } as ServerSettings;
+      try {
+        adopt(await api.saveSettings(body));
+      } catch {
+        // Optimistic UI stays; re-queue keys not changed again meanwhile.
+        for (const [key, value] of sent) {
+          if (!dirty.current.has(key)) dirty.current.set(key, value);
+        }
+      }
+    } finally {
+      saving.current = false;
+    }
+    // Edits made while the request was in flight.
+    if (dirty.current.size > 0) scheduleRef.current();
+  }, [adopt, fetchServer]);
+
+  scheduleRef.current = () => {
+    if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = undefined;
+      void flush();
+    }, SAVE_DEBOUNCE_MS);
+  };
+
+  // First load (retried until it succeeds), refresh on focus/visibility.
+  useEffect(() => {
+    const controller = new AbortController();
+    let retry: number | undefined;
+    const load = () => {
+      fetchServer(controller.signal)
+        .then(() => {
+          if (dirty.current.size > 0) scheduleRef.current();
+        })
+        .catch(() => {
+          if (controller.signal.aborted || lastServer.current) return;
+          retry = window.setTimeout(load, LOAD_RETRY_MS);
+        });
+    };
+    load();
+    const onFocus = () => {
+      if (document.visibilityState === "hidden" || saving.current) return;
+      if (!lastServer.current || Date.now() - lastServerAt.current < 1000) return;
+      fetchServer(controller.signal).catch(() => {
+        // Keep the last snapshot; a save re-fetches anyway.
+      });
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      controller.abort();
+      if (retry !== undefined) window.clearTimeout(retry);
+      if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [fetchServer]);
+
+  const update = useCallback<SettingsContextValue["update"]>((key, value) => {
+    if (key === "expertMode") {
+      try {
+        localStorage.setItem(EXPERT_KEY, value ? "true" : "false");
+      } catch {
+        // A browser that refuses storage still gets a working session.
+      }
+    } else {
+      dirty.current.set(key as ServerKey, value);
+      // Before the first load nothing is written; the load schedules it.
+      if (lastServer.current) scheduleRef.current();
+    }
+    setSettings((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const value = useMemo(() => ({ settings, loaded, update }), [settings, loaded, update]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

@@ -1,41 +1,52 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 28px;
+  padding-block-start: clamp(24px, 5vh, 48px);
+  animation: rise 0.5s var(--ease) both;
 }
 
+/* Page head */
 .head {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 10px;
 }
 
 .title {
-  font-size: var(--step-2);
-  letter-spacing: -0.02em;
+  font: 600 var(--step-4) / 1.05 var(--font-display);
+  letter-spacing: -0.03em;
 }
 
-.intro {
-  max-inline-size: var(--measure);
+.say {
+  max-inline-size: 34em;
+  min-block-size: 1.4em;
   color: var(--text-muted);
-  font-size: var(--step--1);
+  font: 400 1.2rem / 1.4 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
 }
 
-/* The Bogus alert: a solid red banner, shown only when a tampered answer has
-   been refused. */
+.say b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bogus alert */
 .alert {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
 }
 
 .alertIcon {
-  inline-size: 1.4rem;
-  block-size: 1.4rem;
+  inline-size: 22px;
+  block-size: 22px;
   flex: none;
   color: var(--danger);
   margin-block-start: 1px;
@@ -49,258 +60,377 @@
 
 .alertTitle {
   color: var(--text);
-  font-size: var(--step-0);
+  font-weight: 600;
 }
 
 .alertHint {
   color: var(--text-muted);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
 }
 
-/* Four counter cards, one per verdict. Each is a toggle that filters the table
-   to its verdict; the active one carries a tinted edge and surface. */
-.cards {
+/* Two cards: verdicts left, recent answers right */
+.layout {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-3);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 24px;
+  align-items: start;
 }
 
 .card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  text-align: start;
-  font: inherit;
-  cursor: pointer;
+  min-inline-size: 0;
   background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
 }
 
-.card[data-state="secure"] {
-  --tone: var(--signal);
-}
-.card[data-state="insecure"] {
-  --tone: var(--rewrite);
-}
-.card[data-state="bogus"] {
-  --tone: var(--danger);
-}
-.card[data-state="indeterminate"] {
-  --tone: var(--text-muted);
+.cardHead {
+  padding: 22px 22px 14px;
 }
 
-.card:hover {
+.cardTitle {
+  font: 600 1.133rem var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.cardHint {
+  margin-block-start: 4px;
+  color: var(--text-muted);
+  font-size: 0.933rem;
+  text-wrap: pretty;
+}
+
+/* Verdict share, stacked */
+.stack {
+  display: flex;
+  gap: 2px;
+  block-size: 6px;
+  margin: 4px 22px 10px;
+  border-radius: 3px;
+  overflow: hidden;
   background: var(--surface-sunken);
 }
 
-.card[data-active] {
-  border-color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
+.stackPart {
+  flex-basis: 0;
+  min-inline-size: 3px;
+  background: var(--tone);
+  transform-origin: left;
+  animation: grow 0.7s var(--ease) both;
 }
 
-.card:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.cardCount {
-  font-family: var(--font-mono);
-  font-size: var(--step-2);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-  color: var(--tone);
-}
-
-.cardLabel {
-  font-size: var(--step--1);
-  color: var(--text-muted);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .card {
-    transition: none;
+@keyframes grow {
+  from {
+    transform: scaleX(0);
   }
 }
 
-/* The line under the cards: the filter hint, or the active filter with a reset. */
-.hint {
+.stackPart,
+.verdict,
+.badge {
+  --tone: var(--text-faint);
+}
+
+.page [data-state="secure"] {
+  --tone: var(--s-ok);
+}
+.page [data-state="insecure"] {
+  --tone: var(--s-rw);
+}
+.page [data-state="bogus"] {
+  --tone: var(--s-block);
+}
+.page [data-state="indeterminate"] {
+  --tone: var(--text-faint);
+}
+
+/* Verdict rows, each one a filter */
+.verdicts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.verdicts li + li {
+  border-block-start: 1px solid var(--line);
+}
+
+.verdict {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+  inline-size: 100%;
+  padding: 14px 22px;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  transition: background 0.2s var(--ease);
+}
+
+.verdict:hover {
+  background: var(--signal-soft);
+}
+
+.verdict[data-active] {
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+
+.verdict:focus-visible {
+  outline-offset: -2px;
+}
+
+.mark {
+  inline-size: 12px;
+  block-size: 12px;
+  margin-block-start: 5px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 18%, transparent);
+}
+
+.verdictText {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-block-size: 1.5rem;
-  font-size: var(--step--1);
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.verdictName {
+  font-weight: 600;
+}
+
+.verdictDesc {
   color: var(--text-muted);
+  font-size: 0.867rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.verdictNum {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.verdictCount {
+  font: 600 1.133rem var(--font-display);
+}
+
+.verdictPct {
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+
+.filterLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-block-size: 48px;
+  padding: 12px 22px 16px;
+  max-inline-size: none;
+  border-block-start: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.867rem;
 }
 
 .filtered {
   color: var(--text);
+  font-weight: 600;
 }
 
 .clear {
-  font: inherit;
-  font-size: var(--step--1);
+  min-block-size: 32px;
+  padding: 0;
   color: var(--signal-strong);
+  font-weight: 600;
   background: none;
   border: none;
-  padding: 0;
-  cursor: pointer;
+}
+
+.clear:hover {
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
 
-.clear:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
+/* Recent answers */
 .note {
+  padding: 8px 22px 22px;
   color: var(--text-muted);
-  font-size: var(--step-1);
-  padding-block: var(--space-4);
-  max-inline-size: var(--measure);
 }
 
-/* The table of recent validated queries — same grid as the query log so the two
-   read alike. */
 .list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.columns,
 .row {
   display: grid;
-  grid-template-columns: 4.75rem minmax(6.5rem, 10rem) minmax(0, 1fr) auto;
-  column-gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "domain status"
+    "meta   status";
   align-items: center;
-}
-
-.columns {
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  padding-block: var(--space-2);
-  border-block-end: 1px solid var(--line-strong);
-}
-
-.statusHead {
-  justify-self: end;
-}
-
-.item {
+  column-gap: 16px;
+  row-gap: 2px;
+  padding: 12px 22px;
   border-block-start: 1px solid var(--line);
+  transition: background 0.2s var(--ease);
 }
 
-.item:first-of-type {
-  border-block-start: none;
+.row:hover {
+  background: var(--signal-soft);
 }
 
-.row {
-  padding-block: var(--space-2);
-}
-
-/* A bogus row carries a red edge and a faint red wash so it stands out while
-   scrolling — the one verdict worth catching the eye. */
-.item[data-bogus] .row {
-  box-shadow: inset 2px 0 0 var(--danger);
-  background: color-mix(in srgb, var(--danger) 7%, transparent);
-}
-
-.time {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.client {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.row[data-bogus] {
+  background: var(--danger-soft);
 }
 
 .domain {
-  font-family: var(--font-mono);
-  font-size: var(--step--1);
+  grid-area: domain;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
+}
+
+.meta {
+  grid-area: meta;
+  display: flex;
+  gap: 10px;
   min-inline-size: 0;
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.client {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .statusCell {
+  grid-area: status;
   justify-self: end;
 }
 
 .badge {
-  font-size: 0.72rem;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  white-space: nowrap;
-  color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 15%, transparent);
-}
-
-.badge[data-state="secure"] {
-  --tone: var(--signal-strong);
-}
-.badge[data-state="insecure"] {
-  --tone: var(--rewrite);
-}
-.badge[data-state="indeterminate"] {
-  --tone: var(--text-muted);
-  background: var(--surface-sunken);
-}
-.badge[data-state="bogus"] {
-  --tone: #fff;
-  background: var(--danger);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
   font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-muted);
+  border: 1px solid var(--line-strong);
 }
 
-@media (max-width: 720px) {
-  .cards {
-    grid-template-columns: repeat(2, 1fr);
+.badge::before {
+  content: "";
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.badge[data-state="bogus"] {
+  color: #fff;
+  background: var(--s-block);
+  border-color: transparent;
+}
+
+.badge[data-state="bogus"]::before {
+  background: #fff;
+}
+
+/* Empty state */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 36px 28px 44px;
+  text-align: center;
+}
+
+.emptyArt {
+  inline-size: 56px;
+  block-size: 56px;
+  margin-block-end: 6px;
+  color: var(--text-faint);
+}
+
+.emptyTitle {
+  font: 600 1.2rem var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.emptyHint {
+  max-inline-size: 34em;
+  color: var(--text-muted);
+  font-size: 0.933rem;
+  text-wrap: pretty;
+}
+
+.ghost {
+  margin-block-start: 8px;
+  min-block-size: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  font-size: 0.933rem;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.18s var(--ease);
+}
+
+.ghost:hover {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
+.ghost:active {
+  transform: scale(0.96);
+}
+
+@media (max-width: 1000px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 600px) {
-  .columns {
-    display: none;
+@media (max-width: 860px) {
+  .title {
+    font-size: var(--step-3);
   }
 
+  .say {
+    font-size: 1.067rem;
+  }
+
+  .verdict,
   .row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "domain domain status"
-      "time   client status";
-    column-gap: var(--space-2);
-    row-gap: 2px;
-    padding-block: var(--space-3);
+    padding-inline: 18px;
   }
 
-  .domain {
-    grid-area: domain;
-  }
-
-  .time {
-    grid-area: time;
-  }
-
-  .client {
-    grid-area: client;
-    justify-self: start;
-  }
-
-  .statusCell {
-    grid-area: status;
-    align-self: center;
+  .verdict {
+    min-block-size: 56px;
   }
 }

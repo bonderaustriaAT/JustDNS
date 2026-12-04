@@ -17,8 +17,9 @@ scan the log and see the cause without opening anything:
   CNAME-cloaked tracker that was uncovered.
 - **Threat IP** (blue) — the answer resolved to an address on a response-IP
   [threat list](lists.md), so the whole answer was refused.
-- **Phishing** (violet) and **Warning** (amber) — a [phishing](phishing.md) block or a
-  warn-only hit. These already carry the phishing marker, so they keep it.
+- **Phishing** and **Warning**: a [phishing](phishing.md) block or a warn-only hit.
+  These rows show the **Phishing** marker instead of a separate tag, red for a block and
+  amber for a warning.
 
 ## Opening the trace
 
@@ -43,7 +44,7 @@ the rest.
 
 ## The pause banner
 
-If you had the [troubleshooting pause](query-log.md) armed when the query came in, a
+If you had the troubleshooting pause on the [overview](overview.md) armed when the query came in, a
 banner at the top of the trace says so. While the pause is on, the protective stages are
 skipped, so they are not listed: the trace shows how the query was actually handled, not
 how it would have been with protection on.
@@ -63,9 +64,12 @@ So when a block is a false positive, you are one click from the page that fixes 
 
 ## In a cluster
 
-In a [high-availability](high-availability.md) cluster, the trace also names the node
-that made the decision, so you can tell which server handled a query when devices use
-more than one.
+In a [high-availability](high-availability.md) cluster, the stored history includes the
+rows of the other nodes, and the **server badge** on the row tells you which node made
+the decision. The full trace is not copied between nodes, though: it stays on the node
+that answered. Opening a row that another node answered shows the reason tag and the
+record as usual, and the Decision section names the node that decided and says that only
+that node stores the trace. To see it, open the log on that node.
 
 ---
 
@@ -85,7 +89,8 @@ from it before the row enters the ring. When you open an entry, the UI fetches t
 on demand for that one row (`GET /api/queries/trace`, matched on the row's time, client,
 name and record type). So the explainability costs nothing on the query path and nothing
 in the resolver's memory, and an older row recorded before this feature simply shows no
-trace.
+trace. The cluster sync carries the row and its reason tag to the peers, but not the
+trace column.
 
 **Why pass steps are kept.** The trace records the gates that passed, not just the one
 that blocked, so the drawer can show the whole path a query took — useful for confirming

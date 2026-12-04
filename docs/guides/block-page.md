@@ -9,9 +9,9 @@ silent failure with a real web page that tells the user *this site is blocked*.
 
 You find it under **Settings → Block page** (admin only). It is **off** by default.
 
-## Two modes
+## Three modes
 
-When you turn the block page on, you pick a **mode**:
+When you turn the block page on, you pick one of three **modes**:
 
 - **Behind your own reverse proxy (recommended).** If you already run a reverse proxy
   (NGINX Proxy Manager, Traefik, …), let it provide **only the certificate**: it
@@ -29,19 +29,24 @@ When you turn the block page on, you pick a **mode**:
   shows a certificate warning first (see below) — there is no way around that when
   the page answers *as* a foreign domain.
 
-Either way, nothing else about blocking changes: which names are blocked, your
+In every mode, nothing else about blocking changes: which names are blocked, your
 per-device and per-group rules, and the logs all work exactly as before. Only the
 *answer* for a blocked name changes, from a dead IP to one that serves (or
-redirects to) the page.
+redirects to) the page. While the block page is on, it replaces the null IP /
+NXDOMAIN choice under *Answer for blocked domains*.
 
-## The server IP (both modes)
+The page also carries an **Ask to unblock this page** button, so a visitor can send
+you an [access request](access-requests.md).
 
-Both modes need **one** thing: the **server IPv4** — the address this JustDNS box
+## The server IP (all modes)
+
+Every mode needs **one** thing: the **server IPv4**: the address this JustDNS box
 is reachable at on your LAN (e.g. `192.168.20.2`). Blocked `A` queries are answered
 with it, so the browser connects to JustDNS instead of a dead address. **Leave it
-empty and nothing is served** — blocked `A` queries fall back to the null IP and
-you get "connection refused" again. Set the **server IPv6** too if you use IPv6;
-otherwise `AAAA` blocks keep returning the null IP (`::`).
+empty and nothing is served**, blocked `A` queries get an empty answer (no
+address), so the browser has nothing to connect to. Set the **server IPv6** too if
+you use IPv6; otherwise blocked `AAAA` queries also get an empty answer and the
+browser uses the IPv4 page.
 
 ## Hosted mode, step by step
 
@@ -104,7 +109,7 @@ at it (`Server IPv4`) and bypass the proxy — open a blocked domain over `https
 you land on *this* node's `:443`. There it presents the store's default certificate;
 the browser warns (we hold no certificate for a foreign domain) and then redirects to
 the clean landing page. That warning on blocked `https://` domains is unavoidable in
-**either** mode (see [The HTTPS certificate warning](#the-https-certificate-warning));
+**every** mode (see [The HTTPS certificate warning](#the-https-certificate-warning));
 the proxy only removes it on the landing page itself.
 
 > **The path doesn't matter.** The node serves the page on **any** path of the landing
@@ -178,9 +183,9 @@ way around this without breaking open the encrypted connection, which JustDNS do
 
 In practice:
 
-- Over plain **HTTP**, both modes are clean — the page shows, or the redirect fires,
+- Over plain **HTTP**, every mode is clean, the page shows, or the redirect fires,
   with no warning.
-- Over **HTTPS to the blocked domain**, the warning appears first in *either* mode.
+- Over **HTTPS to the blocked domain**, the warning appears first in *every* mode.
 - **The win is the *landing* page:** once redirected, the visitor is on your own
   valid-certificate hostname, so that page is clean. In reverse-proxy mode the proxy
   provides that certificate; in hosted mode the certificate JustDNS selects does. In
@@ -239,9 +244,9 @@ Almost always one of these two:
 
 **The DNS side.** When the block page is on, the pipeline's block branch answers a
 blocked `A` with the configured IPv4 and a blocked `AAAA` with the configured IPv6,
-instead of the null IP. An address family with no configured IP falls back to the
-previous behaviour (null IP / NXDOMAIN), so an IPv4-only setup still does the right
-thing for `AAAA`. The target is held in a shared slot the settings update live, so
+instead of the null IP. An address family with no configured IP, and every other
+record type, gets an empty answer (NOERROR without records), so an IPv4-only setup
+still does the right thing for `AAAA`: the browser falls back to the IPv4 page. The target is held in a shared slot the settings update live, so
 toggling the page needs no restart.
 
 **The web side — one server, two jobs.** Two listeners run only while the page is
@@ -285,7 +290,7 @@ page on your own name (where the certificate *does* match) is the clean path.
 heading, message, landing URL **and the chosen certificate id** are **shared** across
 a [cluster](high-availability.md) —
 the certificate store itself is synced (see
-[certificates](certificates.md#high-availability)), so the id names the same
+[certificates](certificates.md#for-the-technically-curious)), so the id names the same
 certificate on every node. Only the **server IPs** stay **node-local**: each node
 points blocked names at itself, so a sync never carries them between nodes (you can
 still set them per node). With a shared landing URL, every node redirects to the

@@ -10,7 +10,7 @@
 use std::env::{self, VarError};
 use std::net::{IpAddr, SocketAddr};
 use std::num::ParseIntError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use justdns_dns::upstream::{Upstream, UpstreamConfig, UpstreamMode};
 
@@ -49,6 +49,9 @@ pub struct Config {
     /// SERVFAIL. Seeded from `JUSTDNS_DNSSEC`.
     pub dnssec_enabled: bool,
     pub cache_capacity: u64,
+    /// `JUSTDNS_DATA_DIR`, if set. Bare default file names resolve under it, so
+    /// a plain `docker run` keeps every file on the data volume.
+    pub data_dir: Option<PathBuf>,
     pub db_path: PathBuf,
     /// Where the editable runtime configuration is stored. Env values seed it
     /// on first run; afterwards this file is the source of truth.
@@ -146,16 +149,26 @@ impl Config {
                 })
             })?;
 
-        let db_path = PathBuf::from(
-            read_var("JUSTDNS_DB_PATH")?.unwrap_or_else(|| DEFAULT_DB_PATH.to_owned()),
+        let data_dir = read_var("JUSTDNS_DATA_DIR")?
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+
+        let db_path = data_path(
+            read_var("JUSTDNS_DB_PATH")?,
+            DEFAULT_DB_PATH,
+            data_dir.as_deref(),
         );
 
-        let config_path = PathBuf::from(
-            read_var("JUSTDNS_CONFIG_PATH")?.unwrap_or_else(|| DEFAULT_CONFIG_PATH.to_owned()),
+        let config_path = data_path(
+            read_var("JUSTDNS_CONFIG_PATH")?,
+            DEFAULT_CONFIG_PATH,
+            data_dir.as_deref(),
         );
 
-        let auth_path = PathBuf::from(
-            read_var("JUSTDNS_AUTH_PATH")?.unwrap_or_else(|| DEFAULT_AUTH_PATH.to_owned()),
+        let auth_path = data_path(
+            read_var("JUSTDNS_AUTH_PATH")?,
+            DEFAULT_AUTH_PATH,
+            data_dir.as_deref(),
         );
 
         let secret_key_path = PathBuf::from(
@@ -163,37 +176,52 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_SECRET_KEY_PATH.to_owned()),
         );
 
-        let lists_path = PathBuf::from(
-            read_var("JUSTDNS_LISTS_PATH")?.unwrap_or_else(|| DEFAULT_LISTS_PATH.to_owned()),
+        let lists_path = data_path(
+            read_var("JUSTDNS_LISTS_PATH")?,
+            DEFAULT_LISTS_PATH,
+            data_dir.as_deref(),
         );
 
-        let lists_cache_dir = PathBuf::from(
-            read_var("JUSTDNS_LISTS_CACHE")?.unwrap_or_else(|| DEFAULT_LISTS_CACHE.to_owned()),
+        let lists_cache_dir = data_path(
+            read_var("JUSTDNS_LISTS_CACHE")?,
+            DEFAULT_LISTS_CACHE,
+            data_dir.as_deref(),
         );
 
-        let rewrites_path = PathBuf::from(
-            read_var("JUSTDNS_REWRITES_PATH")?.unwrap_or_else(|| DEFAULT_REWRITES_PATH.to_owned()),
+        let rewrites_path = data_path(
+            read_var("JUSTDNS_REWRITES_PATH")?,
+            DEFAULT_REWRITES_PATH,
+            data_dir.as_deref(),
         );
 
-        let clients_path = PathBuf::from(
-            read_var("JUSTDNS_CLIENTS_PATH")?.unwrap_or_else(|| DEFAULT_CLIENTS_PATH.to_owned()),
+        let clients_path = data_path(
+            read_var("JUSTDNS_CLIENTS_PATH")?,
+            DEFAULT_CLIENTS_PATH,
+            data_dir.as_deref(),
         );
 
-        let schedules_path = PathBuf::from(
-            read_var("JUSTDNS_SCHEDULES_PATH")?
-                .unwrap_or_else(|| DEFAULT_SCHEDULES_PATH.to_owned()),
+        let schedules_path = data_path(
+            read_var("JUSTDNS_SCHEDULES_PATH")?,
+            DEFAULT_SCHEDULES_PATH,
+            data_dir.as_deref(),
         );
 
-        let audit_path = PathBuf::from(
-            read_var("JUSTDNS_AUDIT_PATH")?.unwrap_or_else(|| DEFAULT_AUDIT_PATH.to_owned()),
+        let audit_path = data_path(
+            read_var("JUSTDNS_AUDIT_PATH")?,
+            DEFAULT_AUDIT_PATH,
+            data_dir.as_deref(),
         );
 
-        let reports_path = PathBuf::from(
-            read_var("JUSTDNS_REPORTS_PATH")?.unwrap_or_else(|| DEFAULT_REPORTS_PATH.to_owned()),
+        let reports_path = data_path(
+            read_var("JUSTDNS_REPORTS_PATH")?,
+            DEFAULT_REPORTS_PATH,
+            data_dir.as_deref(),
         );
 
-        let access_path = PathBuf::from(
-            read_var("JUSTDNS_ACCESS_PATH")?.unwrap_or_else(|| DEFAULT_ACCESS_PATH.to_owned()),
+        let access_path = data_path(
+            read_var("JUSTDNS_ACCESS_PATH")?,
+            DEFAULT_ACCESS_PATH,
+            data_dir.as_deref(),
         );
 
         let (upstreams, upstreams_overridden) = match read_var("JUSTDNS_UPSTREAMS")? {
@@ -223,12 +251,16 @@ impl Config {
             },
         )?;
 
-        let tls_dir = PathBuf::from(
-            read_var("JUSTDNS_TLS_DIR")?.unwrap_or_else(|| DEFAULT_TLS_DIR.to_owned()),
+        let tls_dir = data_path(
+            read_var("JUSTDNS_TLS_DIR")?,
+            DEFAULT_TLS_DIR,
+            data_dir.as_deref(),
         );
 
-        let certs_dir = PathBuf::from(
-            read_var("JUSTDNS_CERTS_DIR")?.unwrap_or_else(|| DEFAULT_CERTS_DIR.to_owned()),
+        let certs_dir = data_path(
+            read_var("JUSTDNS_CERTS_DIR")?,
+            DEFAULT_CERTS_DIR,
+            data_dir.as_deref(),
         );
 
         let blockpage_http_listen = parse_var(
@@ -259,6 +291,7 @@ impl Config {
             ipv6_enabled,
             dnssec_enabled,
             cache_capacity,
+            data_dir,
             db_path,
             config_path,
             auth_path,
@@ -320,6 +353,40 @@ fn parse_plain_address(entry: &str) -> Option<Upstream> {
         });
     }
     entry.parse::<IpAddr>().ok().map(Upstream::plain)
+}
+
+/// An explicit env value wins as given; otherwise the default name, placed under
+/// the data dir when one is set. A file an older release left at the bare name
+/// (working directory) is migrated into the data dir on first start; if the move
+/// fails, the old location keeps being used, so nothing is ever lost.
+fn data_path(value: Option<String>, default: &str, data_dir: Option<&Path>) -> PathBuf {
+    match (value, data_dir) {
+        (Some(value), _) => PathBuf::from(value),
+        (None, Some(dir)) => migrate_legacy(&PathBuf::from(default), dir.join(default)),
+        (None, None) => PathBuf::from(default),
+    }
+}
+
+/// Move `legacy` to `placed` when only the legacy one exists. Returns the path to
+/// use: `placed` after a move (or when there was nothing to move), `legacy` when
+/// the move failed.
+fn migrate_legacy(legacy: &Path, placed: PathBuf) -> PathBuf {
+    if placed.exists() || !legacy.exists() || legacy == placed {
+        return placed;
+    }
+    if let Some(parent) = placed.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::rename(legacy, &placed) {
+        Ok(()) => {
+            tracing::info!(from = %legacy.display(), to = %placed.display(), "migrated data file into the data dir");
+            placed
+        }
+        Err(error) => {
+            tracing::warn!(%error, from = %legacy.display(), to = %placed.display(), "could not migrate data file; using the old location");
+            legacy.to_path_buf()
+        }
+    }
 }
 
 fn is_truthy(value: &str) -> bool {
@@ -386,5 +453,41 @@ mod tests {
         assert!(is_truthy("on"));
         assert!(!is_truthy("0"));
         assert!(!is_truthy(""));
+    }
+
+    #[test]
+    fn a_legacy_file_is_moved_into_the_data_dir() {
+        let base = std::env::temp_dir().join(format!("justdns-migrate-{}", std::process::id()));
+        let legacy = base.join("clients.json");
+        let placed = base.join("data").join("clients.json");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(&legacy, b"[1]").unwrap();
+        assert_eq!(migrate_legacy(&legacy, placed.clone()), placed);
+        assert_eq!(std::fs::read(&placed).unwrap(), b"[1]");
+        assert!(!legacy.exists());
+        // Second start: nothing left to move, the placed file is used.
+        assert_eq!(migrate_legacy(&legacy, placed.clone()), placed);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn data_paths_resolve_under_data_dir() {
+        let dir = Path::new("/data");
+        assert_eq!(
+            data_path(None, DEFAULT_REPORTS_PATH, Some(dir)),
+            PathBuf::from("/data/reports.json")
+        );
+        assert_eq!(
+            data_path(None, DEFAULT_CLIENTS_PATH, None),
+            PathBuf::from("clients.json")
+        );
+        assert_eq!(
+            data_path(
+                Some("/elsewhere/a.json".into()),
+                DEFAULT_AUDIT_PATH,
+                Some(dir)
+            ),
+            PathBuf::from("/elsewhere/a.json")
+        );
     }
 }

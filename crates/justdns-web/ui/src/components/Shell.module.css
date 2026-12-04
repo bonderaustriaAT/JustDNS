@@ -1,502 +1,678 @@
-/* App shell: a grouped left sidebar beside the content on desktop; on phones the
-   sidebar becomes a slide-in drawer behind a hamburger, with a bottom tab bar for
-   the most-used pages. */
-
 .shell {
-  --sidebar-w: 256px;
-  display: grid;
-  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  min-block-size: 100dvh;
-}
-
-/* ── Sidebar ─────────────────────────────────────────────────────────────── */
-
-.sidebar {
-  position: sticky;
-  inset-block-start: 0;
-  block-size: 100dvh;
-  overflow-y: auto;
-  background: var(--surface);
-  border-inline-end: 1px solid var(--line);
-  /* A slim, quiet scrollbar instead of the OS default: the collapsible sections
-     keep the list short enough that it rarely scrolls at all, and when it does
-     the bar should not shout. */
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-
-.sidebar::-webkit-scrollbar {
-  inline-size: 8px;
-}
-
-.sidebar::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 999px;
-}
-
-.sidebar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.sidebarInner {
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  min-block-size: 100%;
-  gap: var(--space-5);
-  padding: calc(var(--space-4) + env(safe-area-inset-top)) var(--space-3) var(--space-4);
 }
 
-.sidebarHead {
-  display: flex;
+.skip {
+  position: fixed;
+  left: 16px;
+  top: -60px;
+  z-index: 99;
+  background: var(--signal);
+  color: var(--signal-ink);
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+/* Top bar */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: var(--space-2);
-  padding-inline: var(--space-2);
+  gap: 16px;
+  padding: 14px var(--page-pad);
+  padding-top: max(14px, env(safe-area-inset-top));
+}
+
+.bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -18px;
+  z-index: -1;
+  background: linear-gradient(var(--bg0) 35%, transparent);
+  pointer-events: none;
 }
 
 .brand {
-  display: flex;
+  justify-self: start;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  min-inline-size: 0;
+  gap: 10px;
+  padding: 4px 10px 4px 4px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font: 650 1.2rem var(--font-display);
+  letter-spacing: -0.02em;
+  min-width: 0;
+}
+
+.brand:hover {
+  text-decoration: none;
 }
 
 .mark {
-  inline-size: 13px;
-  block-size: 13px;
+  width: 30px;
+  height: 30px;
   flex: none;
-  border-radius: 50%;
-  background: var(--signal);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 22%, transparent);
+}
+
+.markRing {
+  fill: none;
+  stroke: var(--signal);
+  stroke-width: 4;
+}
+
+.markCore {
+  fill: var(--signal);
+  transform-origin: center;
+  animation: breathe 4.2s var(--ease) infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.78);
+  }
 }
 
 .wordmark {
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: var(--step-1);
-  letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .instance {
-  padding-inline-start: var(--space-2);
-  border-inline-start: 1px solid var(--line-strong);
-  margin-inline-start: var(--space-1);
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  max-inline-size: 16ch;
+  font: 500 0.733rem var(--font-body);
+  letter-spacing: 0;
+  color: var(--text-faint);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 14ch;
 }
 
-/* Close button sits in the drawer head on mobile only. */
-.closeDrawer {
-  display: none;
-  margin-inline-start: auto;
-  padding: var(--space-1);
-  color: var(--text-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
-.closeDrawer svg {
-  inline-size: 22px;
-  block-size: 22px;
-  display: block;
-}
-
-.groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  flex: 1;
-}
-
-/* Each labelled section stacks its rows with the same tight rhythm; the sections
-   themselves are spaced apart by the `.groups` gap. */
-.navSection {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-/* A quiet heading above each section's rows: small, muted and spaced out, so it
-   reads as a signpost for the block below rather than a clickable row. */
-.sectionLabel {
-  padding: var(--space-1) var(--space-2) 2px;
-  color: var(--text-muted);
-  font-size: 0.68rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.75;
-}
-
-.navItem,
-.navItemActive {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  inline-size: 100%;
-  /* A touch more vertical room than the old rows: with the sections folded the
-     list is short, so each entry can breathe (was "zu eng"). */
-  padding: calc(var(--space-2) + 2px) var(--space-2);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font: inherit;
-  text-align: start;
-  background: none;
-  border: none;
-  cursor: pointer;
-  /* Allow a long label to wrap to a second line instead of being clipped with an
-     ellipsis — some names ("System & Diagnose", "Hochverfügbarkeit", and longer
-     translations) do not fit the indented group column on one line. */
-  white-space: normal;
-}
-
-.navItem:hover {
-  color: var(--text);
-  background: var(--surface-sunken);
-  text-decoration: none;
-}
-
-.navItemActive {
-  color: var(--text);
-  background: var(--surface-sunken);
-  box-shadow: inset 2px 0 0 var(--signal);
-  text-decoration: none;
-}
-
-.navItem:focus-visible,
-.navItemActive:focus-visible,
-.navSub:focus-visible,
-.navSubActive:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-.navIcon {
-  display: inline-flex;
-  flex: none;
-}
-
-.navIcon svg {
-  inline-size: 18px;
-  block-size: 18px;
-}
-
-.navText {
-  flex: 1;
-  min-inline-size: 0;
-  /* Wrap rather than truncate; break an over-long single word only as a last
-     resort so nothing is ever cut off. */
-  overflow-wrap: break-word;
-}
-
-/* The pending-count pill on the Freigaben row: a small signal-coloured badge that
-   draws the eye to a new request without shouting. */
-.navBadge {
-  flex: none;
-  min-inline-size: 1.25rem;
-  padding: 0 0.4rem;
-  border-radius: 999px;
-  background: var(--signal);
-  color: #fff;
-  font-size: 0.72rem;
-  font-weight: 650;
-  line-height: 1.35rem;
-  text-align: center;
-}
-
-/* The two Block/Allow sub-pages. A quiet guide line and a small indent tie them
-   to the parent row, lined up under its label (past the parent icon), with their
-   own icons forming a second column of their own. */
-.subNav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-block-start: 2px;
-  margin-inline-start: calc(var(--space-2) + 9px);
-  padding-inline-start: var(--space-2);
-  border-inline-start: 1px solid var(--line);
-}
-
-.navSub,
-.navSubActive {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  white-space: normal;
-}
-
-/* The small leading icon on a sub-page row: a notch smaller than a top-level
-   icon so the submenu stays visibly subordinate. */
-.navSubIcon {
-  display: inline-flex;
-  flex: none;
-}
-
-.navSubIcon svg {
-  inline-size: 15px;
-  block-size: 15px;
-}
-
-.navSub:hover {
-  color: var(--text);
-  background: var(--surface-sunken);
-  text-decoration: none;
-}
-
-.navSubActive {
-  color: var(--text);
-  background: var(--surface-sunken);
-  box-shadow: inset 2px 0 0 var(--signal);
-  text-decoration: none;
-}
-
-.caret {
-  margin-inline-start: auto;
-  font-size: 0.8em;
-  color: var(--text-muted);
-  transition: transform 0.15s ease;
-}
-
-.caret[data-open] {
-  transform: rotate(90deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .caret {
-    transition: none;
-  }
-}
-
-/* ── Content column + top bar ────────────────────────────────────────────── */
-
-.content {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-}
-
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding-block: var(--space-3);
-  padding-inline: var(--space-4);
-  padding-block-start: calc(var(--space-3) + env(safe-area-inset-top));
-  border-block-end: 1px solid var(--line);
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 10;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(8px);
-}
-
-.topbarActions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-inline-start: auto;
-}
-
-/* The hamburger and the in-bar brand are mobile-only; on desktop the sidebar
-   carries the brand and the bar holds only the language and account controls. */
-.hamburger,
-.topBrand {
-  display: none;
-}
-
-.hamburger {
-  padding: var(--space-1);
-  color: var(--text);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
-.hamburger svg {
-  inline-size: 24px;
-  block-size: 24px;
-  display: block;
-}
-
-.hamburger:focus-visible,
-.closeDrawer:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-radius: var(--radius-sm);
-}
-
-/* Language switcher: two snug buttons sharing one outline, the active one filled
-   so the choice reads at a glance. */
-.langSwitch {
-  display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.langButton {
-  font: inherit;
-  font-size: var(--step--2);
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: var(--space-1) var(--space-2);
-  transition:
-    color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.langButton + .langButton {
-  border-inline-start: 1px solid var(--line-strong);
-}
-
-.langButton:hover {
-  color: var(--text);
-}
-
-.langButton[data-active] {
-  color: var(--bg);
-  background: var(--signal);
-}
-
-.langButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .langButton {
-    transition: none;
-  }
-}
-
-/* ── Account menu (top bar) ──────────────────────────────────────────────── */
-
-.menu {
+/* Capsule navigation */
+.caps {
   position: relative;
   display: flex;
+  gap: 2px;
+  padding: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
 }
 
-.accountButton {
-  font: inherit;
-  background: none;
-  border: none;
-  cursor: pointer;
+.capsThumb {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  width: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.18),
+    0 4px 12px -6px rgba(0, 0, 0, 0.35);
+  transition:
+    transform 0.5s var(--ease),
+    width 0.5s var(--ease),
+    opacity 0.2s;
+}
+
+:root[data-theme="dark"] .capsThumb {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .capsThumb {
+    background: rgba(255, 255, 255, 0.1);
+  }
+}
+
+.capLink {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  font-weight: 550;
+  font-size: 0.933rem;
   color: var(--text-muted);
   white-space: nowrap;
+  transition: color 0.2s;
 }
 
-.accountButton:hover {
+.capLink:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.capLink[data-current] {
   color: var(--text);
 }
 
-.accountButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
+.badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--danger-fill);
+  color: #fff;
+  font: 650 0.7rem/1 var(--font-body);
+  font-variant-numeric: tabular-nums;
 }
 
-.user {
-  font-size: var(--step--1);
+/* Right side */
+.barRight {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.allButton,
+.iconButton,
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-muted);
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border-color 0.2s,
+    transform 0.2s var(--ease);
+}
+
+.allButton:hover,
+.iconButton:hover,
+.avatar:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--signal-soft);
+}
+
+.iconButton:active,
+.avatar:active {
+  transform: scale(0.92);
+}
+
+.allButton {
+  gap: 8px;
+  padding: 0 8px 0 14px;
+  font-weight: 550;
+  font-size: 0.933rem;
+  white-space: nowrap;
+}
+
+.allButton svg,
+.iconButton svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.allKbd {
+  margin: 0;
+}
+
+.iconButton {
+  width: 40px;
+  padding: 0;
+}
+
+.avatar {
+  width: 40px;
+  padding: 0;
+  font: 650 0.95rem var(--font-display);
+  color: var(--text);
+}
+
+/* Account menu */
+.menu {
+  position: relative;
 }
 
 .menuList {
   position: absolute;
-  inset-block-start: calc(100% + var(--space-2));
-  inset-inline-end: 0;
-  min-inline-size: 180px;
-  display: flex;
-  flex-direction: column;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 220px;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-strong);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  display: grid;
   gap: 2px;
-  padding: var(--space-1);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 12px 28px -14px rgb(0 0 0 / 0.55);
-  z-index: 20;
+  animation: pop 0.22s var(--ease);
+  z-index: 30;
 }
 
-.menuItem,
-.menuItemActive {
-  padding: var(--space-2) var(--space-3);
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.menuHead {
+  padding: 8px 12px 6px;
+  font-weight: 650;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.menuItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 0;
   border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--step--1);
-  text-align: start;
-  background: none;
-  border: none;
-  cursor: pointer;
-  white-space: nowrap;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.933rem;
 }
 
 .menuItem:hover {
-  color: var(--text);
-  background: var(--surface-sunken);
+  background: var(--signal-soft);
   text-decoration: none;
 }
 
-.menuItemActive {
-  color: var(--text);
-  background: var(--surface-sunken);
-  text-decoration: none;
-  box-shadow: inset 2px 0 0 var(--signal);
-}
-
-/* ── Main content ────────────────────────────────────────────────────────── */
-
-.main {
-  padding: var(--space-6) var(--space-5);
-  max-inline-size: 1240px;
-  inline-size: 100%;
-  margin-inline: auto;
-}
-
-/* A loud, full-width yellow notice across the very top of every page when the
-   current node or role may only read — most prominent for a follower node that
-   is managed from the primary. Spans the whole shell (sidebar + content) as the
-   first grid row; on phones the shell is a block, so it stacks above the bar. */
-.globalBanner {
-  grid-column: 1 / -1;
+.menuRow,
+.sheetRow {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding-block: var(--space-2);
-  padding-inline: var(--space-4);
-  padding-block-start: calc(var(--space-2) + env(safe-area-inset-top));
-  /* Amber reads as the same warning yellow in both light and dark mode; the
-     dark-brown text and border are the amber ramp's deep stops for contrast. */
-  background: var(--amber);
-  color: #633806;
-  border-block-end: 1px solid #ba7517;
-  font-size: var(--step--1);
-  line-height: 1.4;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 6px 6px 12px;
+  font-size: 0.933rem;
+  color: var(--text-muted);
 }
 
-.globalBannerIcon {
-  inline-size: 18px;
-  block-size: 18px;
-  flex-shrink: 0;
+.langSwitch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
 }
 
-.globalBannerLink {
-  color: #412402;
+.langButton {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
   font-weight: 600;
-  text-decoration: underline;
-  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+
+.langButton[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* Sub-page tabs */
+.sectionTabs {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: 2px var(--page-pad) 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  position: relative;
+  z-index: 2;
+}
+
+.sectionTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.sectionTab,
+.sectionTabActive {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  font-weight: 550;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border-color 0.2s;
+}
+
+.sectionTab:hover {
+  color: var(--text);
+  background: var(--signal-soft);
+  text-decoration: none;
+}
+
+.sectionTabActive {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.sectionTabActive:hover {
+  text-decoration: none;
+}
+
+.sectionTabIcon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  color: var(--signal-strong);
+}
+
+.sectionTabIcon svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Notice under the bar */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% - 2 * var(--page-pad));
+  max-width: calc(var(--page-max) - 2 * var(--page-pad));
+  margin: 12px auto 0;
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  color: var(--text);
+  font-size: 0.933rem;
+}
+
+.notice svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Content */
+.main {
+  flex: 1;
+  width: 100%;
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: clamp(20px, 3.5vh, 40px) var(--page-pad) 72px;
+  animation: rise 0.5s var(--ease) both;
+}
+
+.footer {
+  margin-top: var(--space-6);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  font-size: 0.8rem;
+  color: var(--text-faint);
+}
+
+.version {
+  font-family: var(--font-mono);
+}
+
+/* Phone tab bar and areas sheet */
+.tabbar {
+  display: none;
+}
+
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow-y: auto;
+  padding: max(16px, env(safe-area-inset-top)) var(--page-pad) 120px;
+  background: var(--bg1);
+  animation: sheetIn 0.32s var(--ease);
+}
+
+@keyframes sheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+.sheetHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.sheetTitle {
+  font-size: var(--step-3);
+}
+
+.sheetSearch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text-muted);
+  font-size: 1rem;
+}
+
+.sheetSearch svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sheetGroups {
+  display: grid;
+  gap: 22px;
+  margin-top: 22px;
+}
+
+.sheetGroup {
+  display: grid;
+  gap: 2px;
+}
+
+.sheetGroupTitle {
+  font: 650 0.8rem var(--font-body);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  padding: 0 12px 6px;
+}
+
+.sheetLink,
+.sheetLinkActive {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 1.05rem;
+  text-align: left;
+}
+
+.sheetLink:hover,
+.sheetLinkActive {
+  background: var(--signal-soft);
+  text-decoration: none;
+}
+
+.sheetIcon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  color: var(--signal-strong);
+}
+
+.sheetIcon svg {
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 1180px) {
+  .allLabel,
+  .allKbd {
+    display: none;
+  }
+
+  .allButton {
+    width: 40px;
+    padding: 0;
+  }
+
+  .capLink {
+    padding: 8px 12px;
+  }
+}
+
+@media (max-width: 860px) {
+  .bar {
+    grid-template-columns: 1fr auto;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: 12px;
+  }
+
+  .caps {
+    display: none;
+  }
+
+  .allButton {
+    display: none;
+  }
+
+  .main {
+    padding-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+
+  .tabbar {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 6px;
+    border-radius: 28px;
+    background: var(--glass-strong);
+    border: 1px solid var(--glass-line);
+    box-shadow: var(--shadow-strong);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    backdrop-filter: blur(22px) saturate(1.4);
+  }
+
+  .tab {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    padding: 8px 4px;
+    border: 0;
+    border-radius: 22px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .tab:hover {
+    text-decoration: none;
+  }
+
+  .tab[data-current] {
+    color: var(--text);
+    background: var(--signal-soft);
+  }
+
+  .tab .badge {
+    position: absolute;
+    top: 4px;
+    right: calc(50% - 22px);
+  }
+
+  .tabIcon {
+    display: inline-flex;
+    width: 22px;
+    height: 22px;
+  }
+
+  .tabIcon svg {
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .tabLabel {
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markCore {
+    animation: none;
+  }
 }
 
 /* The public demo node's standing banner: the same warning amber as the
@@ -524,148 +700,4 @@
   inline-size: 18px;
   block-size: 18px;
   flex-shrink: 0;
-}
-
-/* Quiet version line at the foot of every page. */
-.footer {
-  margin-block-start: var(--space-6);
-  padding-block-start: var(--space-4);
-  border-block-start: 1px solid var(--line);
-  color: var(--text-muted);
-  font-size: var(--step--1);
-  text-align: center;
-}
-
-.version {
-  font-family: var(--font-mono);
-  color: var(--text);
-}
-
-/* ── Drawer scrim (mobile) ───────────────────────────────────────────────── */
-
-.scrim {
-  display: none;
-}
-
-/* ── Mobile tab bar (hidden on desktop) ──────────────────────────────────── */
-
-.tabbar {
-  display: none;
-}
-
-/* ── Phones ──────────────────────────────────────────────────────────────── */
-
-@media (max-width: 720px) {
-  .shell {
-    display: block;
-  }
-
-  /* Sidebar becomes an off-canvas drawer. */
-  .sidebar {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-start: 0;
-    z-index: 40;
-    inline-size: min(82%, 320px);
-    border-inline-end: 1px solid var(--line-strong);
-    transform: translateX(-100%);
-    transition: transform 0.22s ease;
-  }
-
-  .sidebar[data-open] {
-    transform: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .sidebar {
-      transition: none;
-    }
-  }
-
-  .closeDrawer {
-    display: inline-flex;
-  }
-
-  .scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 35;
-    background: color-mix(in srgb, #000 55%, transparent);
-  }
-
-  /* Top bar shows the hamburger and brand; the sidebar is hidden off-canvas. */
-  .hamburger,
-  .topBrand {
-    display: flex;
-  }
-
-  .main {
-    padding-block-start: var(--space-5);
-    /* Room so content and the version footer clear the fixed tab bar. */
-    padding-block-end: calc(var(--space-6) + 1.75rem + env(safe-area-inset-bottom));
-  }
-
-  .tabbar {
-    display: flex;
-    position: fixed;
-    inset-inline: 0;
-    inset-block-end: 0;
-    z-index: 20;
-    gap: var(--space-1);
-    padding-inline: var(--space-2);
-    padding-block-start: var(--space-1);
-    padding-block-end: calc(var(--space-1) + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--bg) 92%, transparent);
-    backdrop-filter: blur(12px);
-    border-block-start: 1px solid var(--line);
-  }
-
-  .tab,
-  .tabActive {
-    flex: 1 1 0;
-    min-inline-size: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    min-block-size: 46px;
-    padding-block: var(--space-1);
-    color: var(--text-muted);
-    text-decoration: none;
-    font-size: 0.66rem;
-    letter-spacing: 0.01em;
-    text-align: center;
-  }
-
-  .tabLabel {
-    max-inline-size: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .tab:hover {
-    color: var(--text);
-  }
-
-  .tabActive {
-    color: var(--signal);
-  }
-
-  .tabIcon {
-    display: inline-flex;
-  }
-
-  .tab svg,
-  .tabActive svg {
-    inline-size: 22px;
-    block-size: 22px;
-  }
-}
-
-@media (max-width: 400px) {
-  .user {
-    display: none;
-  }
 }

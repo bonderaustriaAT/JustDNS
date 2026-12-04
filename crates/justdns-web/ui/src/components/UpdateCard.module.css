@@ -1,101 +1,151 @@
+/* Update-Karte im Stil Horizont: Karte, Pillen-Knöpfe, Kanal als Auswahlkarten. */
+
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
+  gap: 18px;
+  padding: 22px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
 
 .head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 12px;
 }
 
 .title {
-  font-size: var(--step-1);
+  font: 600 1.133rem / 1.3 var(--font-display);
 }
 
-.recheck {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: var(--space-1) var(--space-3);
-  cursor: pointer;
-}
-
-.recheck:hover:not(:disabled) {
+/* Knöpfe */
+.recheck,
+.secondary,
+.cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 15px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--text);
-  border-color: var(--line-strong);
+  font: inherit;
+  font-size: 0.933rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, transform 0.15s var(--ease);
 }
 
-.recheck:disabled {
-  opacity: 0.6;
-  cursor: default;
+.recheck:hover:not(:disabled),
+.secondary:hover:not(:disabled),
+.cancel:hover:not(:disabled) {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
+.update {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--signal);
+  color: var(--signal-ink);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.15s var(--ease);
+}
+
+.update:hover:not(:disabled) {
+  background: var(--signal-strong);
+}
+
+.recheck:active:not(:disabled),
+.secondary:active:not(:disabled),
+.cancel:active:not(:disabled),
+.update:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.recheck:disabled,
+.secondary:disabled,
+.cancel:disabled,
+.update:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .note {
   color: var(--text-muted);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
   line-height: 1.5;
+  text-wrap: pretty;
 }
 
 .checked {
-  color: var(--text-muted);
-  font-size: 0.72rem;
+  color: var(--text-faint);
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 
-/* An available update: the version badge leads, the running version trails. */
+/* Neue Version */
 .available {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  gap: 8px 14px;
 }
 
 .badge {
-  font-size: var(--step-0);
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+  border: 1px solid color-mix(in srgb, var(--signal-strong) 40%, transparent);
   font-weight: 600;
-  color: var(--surface);
-  background: var(--signal);
-  border-radius: var(--radius-sm);
-  padding: 2px var(--space-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .current {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.933rem;
 }
 
 .changelog {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  gap: 8px;
 }
 
 .changelogTitle {
-  font-size: var(--step--1);
-  font-weight: 600;
   color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
 }
 
 .changelogBody {
   margin: 0;
   max-block-size: 16rem;
   overflow: auto;
-  padding: var(--space-3);
+  padding: 14px 18px;
   background: var(--surface-sunken);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  font-size: var(--step--1);
-  line-height: 1.5;
+  border-radius: var(--radius);
+  color: var(--text);
+  font: 0.867rem / 1.6 var(--font-mono);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -104,71 +154,48 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
-}
-
-.update {
-  font: inherit;
-  font-size: var(--step-0);
-  font-weight: 600;
-  color: var(--surface);
-  background: var(--signal);
-  border: 1px solid var(--signal-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-
-.update:hover {
-  background: var(--signal-strong);
-}
-
-.secondary {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-}
-
-.secondary:hover {
-  border-color: var(--signal);
+  gap: 14px;
 }
 
 .releaseLink {
-  font-size: var(--step--1);
-  color: var(--signal);
+  color: var(--signal-strong);
+  font-size: 0.933rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 4px;
 }
 
-/* Progress, done and failed banners. */
+.releaseLink:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Fortschritt, fertig, fehlgeschlagen */
 .progress {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  background: var(--surface-sunken);
-  border-radius: var(--radius-sm);
+  gap: 14px;
+  padding: 14px 18px;
+  background: var(--signal-soft);
+  border-radius: var(--radius);
 }
 
 .progressTitle {
   display: block;
-  font-size: var(--step-0);
+  font-weight: 600;
 }
 
 .progressPhase {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.867rem;
 }
 
 .spinner {
   flex: none;
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
+  inline-size: 20px;
+  block-size: 20px;
   border: 2px solid color-mix(in srgb, var(--signal) 30%, transparent);
-  border-top-color: var(--signal);
+  border-top-color: var(--signal-strong);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -186,237 +213,294 @@
 }
 
 .done {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--signal) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--signal) 40%, transparent);
+  padding: 14px 18px;
+  border-radius: var(--radius);
+  background: var(--signal-soft);
   color: var(--text);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
+  font-weight: 550;
+  animation: rise 0.4s var(--ease);
 }
 
 .failed {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  padding: 14px 18px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
   color: var(--danger);
-  font-size: var(--step--1);
+  font-size: 0.933rem;
 }
 
-/* The pre-update dialog. A lightweight modal in the card's own overlay. */
+/* Dialog vor dem Update */
 .overlay {
   position: fixed;
   inset: 0;
   z-index: 50;
   display: grid;
   place-items: center;
-  padding: var(--space-4);
-  background: color-mix(in srgb, var(--ink) 55%, transparent);
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg0) 62%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: fadeIn 0.25s ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
 }
 
 .dialog {
   inline-size: min(34rem, 100%);
-  max-block-size: 85vh;
+  max-block-size: 86vh;
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5);
+  gap: 16px;
+  padding: 26px;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: 0 10px 40px color-mix(in srgb, var(--ink) 30%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-strong);
+  animation: pop 0.32s var(--spring);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
 }
 
 .dialogTitle {
-  font-size: var(--step-1);
+  font: 600 1.333rem / 1.2 var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 .dialogIntro {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.933rem;
   line-height: 1.5;
 }
 
 .field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  gap: 6px;
 }
 
 .fieldLabel {
-  font-size: var(--step--1);
+  color: var(--text-muted);
+  font-size: 0.8rem;
   font-weight: 600;
 }
 
 .input {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--field);
+  height: 44px;
+  padding: 0 18px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--field);
+  color: var(--text);
+  font: 0.9rem var(--font-mono);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.input:hover {
+  border-color: var(--text-faint);
 }
 
 .input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-color: var(--signal);
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: 0 0 0 3px var(--signal-soft);
 }
 
 .fieldHint {
-  font-size: 0.72rem;
-  color: var(--text-muted);
+  color: var(--text-faint);
+  font-size: 0.8rem;
   line-height: 1.5;
 }
 
 .command {
   margin: 0;
-  padding: var(--space-3);
+  padding: 14px 18px;
   background: var(--surface-sunken);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  font-size: 0.72rem;
-  line-height: 1.5;
+  border-radius: var(--radius);
+  color: var(--text);
+  font: 0.8rem / 1.6 var(--font-mono);
   white-space: pre-wrap;
   word-break: break-all;
   user-select: all;
 }
 
 .dialogError {
-  font-size: var(--step--1);
   color: var(--danger);
+  font-size: 0.867rem;
 }
 
-/* The standing reminder in the cluster-update dialog: no settings changes until
-   every node is up on the new version. */
+/* Hinweis im Cluster-Dialog */
 .dialogWarn {
   display: flex;
-  gap: var(--space-2);
+  gap: 10px;
   align-items: flex-start;
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--warn-soft);
   color: var(--text);
-  font-size: var(--step--1);
+  font-size: 0.867rem;
   line-height: 1.5;
 }
 
 .dialogWarnIcon {
+  position: relative;
   flex: none;
-  inline-size: 1rem;
-  block-size: 1rem;
-  margin-block-start: 2px;
+  inline-size: 18px;
+  block-size: 18px;
+  margin-block-start: 1px;
   border-radius: 50%;
   background: var(--warn);
-  position: relative;
 }
 
 .dialogWarnIcon::after {
   content: "!";
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.72rem;
+  display: grid;
+  place-items: center;
+  color: var(--surface);
+  font-size: 0.75rem;
   font-weight: 700;
-  color: var(--ink);
 }
 
 .dialogActions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: 8px;
 }
 
-.cancel {
-  font: inherit;
-  font-size: var(--step--1);
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-}
-
-/* Release channel picker: two selectable cards (stable / beta). The active one
-   is marked with an accent border and a small badge; beta adds a warning line. */
+/* Kanal: Auswahlkarten */
 .channel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  gap: 10px;
 }
+
 .channelLabel {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
 }
+
 .channelCards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
 }
+
 .channelCard {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  text-align: left;
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 16px 18px 16px 48px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
   font: inherit;
-  padding: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  text-align: left;
   cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease);
 }
+
+.channelCard::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 19px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
+  transition: border 0.2s var(--ease);
+}
+
 .channelCard:hover:not(:disabled) {
-  border-color: var(--line-strong);
+  border-color: var(--text-faint);
 }
+
+.channelCard:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
 .channelCard:disabled {
-  cursor: default;
-  opacity: 0.6;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
+
 .channelActive {
-  border: 2px solid var(--signal);
-  padding: calc(var(--space-3) - 1px);
+  border-color: var(--signal-strong);
+  background: var(--signal-soft);
 }
+
+.channelActive::before {
+  border: 6px solid var(--signal);
+}
+
+.channelActive:hover:not(:disabled) {
+  border-color: var(--signal-strong);
+}
+
 .channelName {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  font-size: var(--step-0);
+  gap: 8px;
   font-weight: 600;
-  color: var(--text);
 }
+
 .channelBadge {
-  font-size: 0.68rem;
+  padding: 1px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--signal-strong) 45%, transparent);
+  color: var(--signal-strong);
+  font-size: 0.75rem;
   font-weight: 600;
-  color: var(--signal);
-  border: 1px solid var(--signal);
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-2);
 }
+
 .channelDesc {
-  font-size: var(--step--1);
   color: var(--text-muted);
-  line-height: 1.4;
+  font-size: 0.933rem;
+  line-height: 1.45;
 }
+
 .channelWarn {
-  font-size: var(--step--1);
   color: var(--text-muted);
+  font-size: 0.867rem;
   line-height: 1.5;
 }
 
 .channelBlock {
-  margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
-  color: var(--warn);
-  font-size: var(--step--1);
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: 0.867rem;
   line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: 18px;
+  }
+
+  .dialog {
+    padding: 20px;
+  }
+
+  .dialogActions {
+    flex-wrap: wrap-reverse;
+  }
+
+  .dialogActions > * {
+    flex: 1 1 auto;
+  }
 }

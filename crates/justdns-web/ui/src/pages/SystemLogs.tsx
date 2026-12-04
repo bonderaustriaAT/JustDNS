@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UpdateCard } from "../components/UpdateCard";
 import { api, type DiagInfo, type LogVerbosity, type SystemLogRecord } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { saveBlob } from "../lib/saveBlob";
 import styles from "./SystemLogs.module.css";
 
 /** How many diagnostic events the stream pulls at once. */
@@ -220,15 +221,8 @@ export function SystemLogs() {
       })
       .join("\n");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    a.href = url;
-    a.download = `justdns-log-${stamp}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    saveBlob(blob, `justdns-log-${stamp}.txt`);
   }
 
   const levels: { key: LevelFilter; labelKey: "systemlogs.filterAll" | "systemlogs.filterWarn" | "systemlogs.filterError" }[] = [
@@ -286,7 +280,7 @@ export function SystemLogs() {
                   ? diag.feeds.lastError
                     ? t("diag.feedsError")
                     : t("diag.feedsOk")
-                  : "—"}
+                  : "…"}
               </span>
             </div>
 
@@ -319,7 +313,7 @@ export function SystemLogs() {
       </section>
 
       {/* Verbosity: raise what the engine emits (not just what the stream
-          shows). Temporary — a restart returns to the shipping default. */}
+          shows). Temporary, a restart returns to the shipping default. */}
       {diag !== null && (
         <section className={styles.verbosity} aria-label={t("systemlogs.verbosityTitle")}>
           <div className={styles.verbosityText}>
@@ -398,20 +392,32 @@ export function SystemLogs() {
                 ))}
               </select>
             )}
-            <input
-              type="search"
-              className={styles.search}
-              placeholder={t("systemlogs.search")}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <label className={styles.searchField}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" />
+                <path d="M16 16l4 4" />
+              </svg>
+              <input
+                type="search"
+                className={styles.search}
+                placeholder={t("systemlogs.search")}
+                aria-label={t("systemlogs.search")}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
             <button
               type="button"
               className={styles.download}
               onClick={download}
+              aria-label={t("systemlogs.download")}
+              title={t("systemlogs.download")}
               disabled={!rows || rows.length === 0}
             >
-              {t("systemlogs.download")}
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" />
+              </svg>
+              <span className={styles.downloadLabel}>{t("systemlogs.download")}</span>
             </button>
           </div>
         </div>
@@ -449,9 +455,30 @@ export function SystemLogs() {
             {error ? t("systemlogs.unreachable", { error }) : loading ? t("systemlogs.loading") : t("common.noData")}
           </p>
         ) : rows.length === 0 ? (
-          <p className={styles.note}>
-            {level || needle || category ? t("systemlogs.emptyFiltered") : t("systemlogs.empty")}
-          </p>
+          <div className={styles.empty}>
+            <svg className={styles.emptyArt} viewBox="0 0 120 60" aria-hidden="true">
+              <path d="M30 16h60M30 28h44M30 40h52" />
+              <circle cx="20" cy="16" r="2" />
+              <circle cx="20" cy="28" r="2" />
+              <circle cx="20" cy="40" r="2" />
+            </svg>
+            <p className={styles.emptyText}>
+              {level || needle || category ? t("systemlogs.emptyFiltered") : t("systemlogs.empty")}
+            </p>
+            {(level || needle || category) && (
+              <button
+                type="button"
+                className={styles.download}
+                onClick={() => {
+                  setLevel(null);
+                  setCategory(null);
+                  setSearch("");
+                }}
+              >
+                {t("systemlogs.filterAll")}
+              </button>
+            )}
+          </div>
         ) : (
           <div className={styles.list} ref={listRef}>
             <div className={styles.columns} aria-hidden="true">

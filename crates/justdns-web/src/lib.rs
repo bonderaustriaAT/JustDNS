@@ -56,10 +56,14 @@ use tokio::net::TcpListener;
 use tracing::{info, warn};
 
 mod backup_sync;
+mod clock;
 mod demo;
+mod forwarding;
 mod geo_watch;
 mod ha;
 mod ha_crypto;
+pub mod home;
+pub mod liveness;
 mod metrics;
 mod notify;
 mod privacy_module;
@@ -84,10 +88,6 @@ const DEMO_USER: &str = "demo";
 const DEFAULT_QUERY_LIMIT: usize = 50;
 /// Upper bound on how many recent queries a caller may request at once.
 const MAX_QUERY_LIMIT: usize = 500;
-/// How many distinct client addresses the explorer scans when turning a device-
-/// or group-filter into a concrete `client IN (…)` set. Far above any real home
-/// or small-office client count, so the set is complete in practice.
-const MAX_FILTER_CLIENTS: usize = 50_000;
 /// How many of a peer's query-log events to pull per HA sync cycle. Bounds the
 /// per-round transfer; a large backlog is caught up over several cycles.
 const HA_QUERY_PULL_LIMIT: usize = 5_000;
@@ -123,6 +123,10 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 /// this is the backstop, and a fresh unknown key past it is quietly not
 /// counted rather than a live one being evicted.
 const MAX_THROTTLE_KEYS: usize = 4096;
+/// Longest username a login accepts (bytes, as the account store checks).
+const MAX_USERNAME_BYTES: usize = 64;
+/// Longest password a login accepts (bytes, as the account store checks).
+const MAX_PASSWORD_BYTES: usize = 1024;
 
 /// Smallest sync key the wizard accepts. The key alone authorises the peer
 /// snapshot, which from HA Stage B carries every password hash and TOTP secret,
@@ -144,7 +148,59 @@ const HA_PEER_THROTTLE_KEY: &str = "ha-peer";
 struct LoginThrottle {
     /// How many failures within the window lock the key.
     max_attempts: u32,
-    inner: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
+    inner: Arc<Mutex<HashMap<String, ThrottleSlot>>>,
+}
+
+/// One throttle key's window: failures, window start, and whether the lock was
+/// already reported (one audit entry per lock window).
+struct ThrottleSlot {
+    count: u32,
+    started: Instant,
+    noticed: bool,
+}
+
+impl ThrottleSlot {
+    fn fresh() -> Self {
+        Self {
+            count: 0,
+            started: Instant::now(),
+            noticed: false,
+        }
+    }
+}
+
+/// Outcome of [`LoginThrottle::try_reserve`].
+#[derive(Debug, PartialEq, Eq)]
+enum Reserve {
+    /// An attempt was counted; refund it on success.
+    Counted,
+    /// Locked. `first` is true once per lock window (log it then only).
+    Locked { first: bool },
+}
+
+/// Longest throttle key kept (bytes), so caller-chosen names cannot bloat the map.
+const MAX_THROTTLE_KEY_BYTES: usize = 160;
+
+/// Clip a throttle key to [`MAX_THROTTLE_KEY_BYTES`] on a char boundary.
+fn throttle_key(key: &str) -> &str {
+    if key.len() <= MAX_THROTTLE_KEY_BYTES {
+        return key;
+    }
+    let mut cut = MAX_THROTTLE_KEY_BYTES;
+    while !key.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &key[..cut]
+}
+
+/// The login throttle key: username plus source address (socket IP; the
+/// dashboard has no trusted-proxy setting), so a stranger cannot lock a user out
+/// from elsewhere.
+fn login_key(username: &str, addr: Option<IpAddr>) -> String {
+    match addr {
+        Some(ip) => format!("{username}|{ip}"),
+        None => format!("{username}|-"),
+    }
 }
 
 impl LoginThrottle {
@@ -164,14 +220,15 @@ impl LoginThrottle {
     /// Whether `key` has used up its attempts for the current window. A window
     /// that has elapsed is reset (and the key forgotten) on the way through.
     fn is_locked(&self, key: &str) -> bool {
+        let key = throttle_key(key);
         let mut map = self.inner.lock().expect("throttle lock poisoned");
         match map.get(key) {
-            Some((count, started)) => {
-                if started.elapsed() > LOGIN_WINDOW {
+            Some(slot) => {
+                if slot.started.elapsed() > LOGIN_WINDOW {
                     map.remove(key);
                     false
                 } else {
-                    *count >= self.max_attempts
+                    slot.count >= self.max_attempts
                 }
             }
             None => false,
@@ -181,22 +238,50 @@ impl LoginThrottle {
     /// Note one failed attempt for `key`, starting a fresh window if the last
     /// one has elapsed.
     fn note_failure(&self, key: &str) {
+        let _ = self.reserve_inner(key, false);
+    }
+
+    /// Check and count one attempt atomically, before the expensive check runs,
+    /// so parallel requests cannot all slip past the budget. Refund on success.
+    fn try_reserve(&self, key: &str) -> Reserve {
+        self.reserve_inner(key, true)
+    }
+
+    fn reserve_inner(&self, key: &str, gate: bool) -> Reserve {
+        let key = throttle_key(key);
         let mut map = self.inner.lock().expect("throttle lock poisoned");
         // A flood of distinct keys (made-up usernames) must not grow the map
         // without bound; sweep what has expired and, still at the cap, skip an
         // unknown fresh key instead of evicting a live one.
         if map.len() >= MAX_THROTTLE_KEYS {
             let now = Instant::now();
-            map.retain(|_, (_, started)| now.duration_since(*started) < LOGIN_WINDOW);
+            map.retain(|_, slot| now.duration_since(slot.started) < LOGIN_WINDOW);
             if map.len() >= MAX_THROTTLE_KEYS && !map.contains_key(key) {
-                return;
+                return Reserve::Counted;
             }
         }
-        let entry = map.entry(key.to_owned()).or_insert((0, Instant::now()));
-        if entry.1.elapsed() > LOGIN_WINDOW {
-            *entry = (0, Instant::now());
+        let slot = map
+            .entry(key.to_owned())
+            .or_insert_with(ThrottleSlot::fresh);
+        if slot.started.elapsed() > LOGIN_WINDOW {
+            *slot = ThrottleSlot::fresh();
         }
-        entry.0 += 1;
+        if gate && slot.count >= self.max_attempts {
+            let first = !slot.noticed;
+            slot.noticed = true;
+            return Reserve::Locked { first };
+        }
+        slot.count += 1;
+        Reserve::Counted
+    }
+
+    /// Give back one reserved attempt (the check it guarded succeeded).
+    fn refund(&self, key: &str) {
+        let key = throttle_key(key);
+        let mut map = self.inner.lock().expect("throttle lock poisoned");
+        if let Some(slot) = map.get_mut(key) {
+            slot.count = slot.count.saturating_sub(1);
+        }
     }
 
     /// Forget a key's attempts after a successful sign-in.
@@ -204,7 +289,7 @@ impl LoginThrottle {
         self.inner
             .lock()
             .expect("throttle lock poisoned")
-            .remove(key);
+            .remove(throttle_key(key));
     }
 }
 
@@ -285,6 +370,8 @@ struct AppState {
     /// Shared so the background sync loop, the peer endpoints and the management
     /// API all see the same state. Off (and inert) until the user enables it.
     ha: Arc<ha::Ha>,
+    /// Node master key. Seals the pre-update backup when no password is given.
+    sealer: justdns_secret::Sealer,
     /// Generated summary reports, persisted on the data volume. The scheduler
     /// thread writes into it; the `/api/reports` handlers read from it.
     reports: ReportStore,
@@ -309,11 +396,25 @@ struct AppState {
     /// background generator reads the live switch from the config, so this holds
     /// only what the API reads back, never the on/off state itself.
     privacy: privacy_module::PrivacyRuntime,
+    /// Conditional Forwarding table and PTR name cache, shared with the pipeline.
+    forwarder: Arc<justdns_dns::forward::Forwarder>,
+    /// Per-session budget for the forwarding test endpoint.
+    forward_tests: forwarding::TestLimiter,
+    /// JustHome portals.
+    home: Arc<home::HomeService>,
+    /// Short-lived cache for `/api/stats/clock`.
+    clock_cache: clock::ClockCache,
 }
 
 impl FromRef<AppState> for Store {
     fn from_ref(state: &AppState) -> Self {
         state.store.clone()
+    }
+}
+
+impl FromRef<AppState> for Arc<justdns_dns::forward::Forwarder> {
+    fn from_ref(state: &AppState) -> Self {
+        state.forwarder.clone()
     }
 }
 
@@ -443,10 +544,12 @@ pub async fn serve(
     metrics_token: Option<Arc<str>>,
     geo: Option<Arc<GeoDb>>,
     resolver: justdns_dns::router::SharedRouter,
+    forwarder: Arc<justdns_dns::forward::Forwarder>,
     // Seals the secret-bearing state files the web layer owns itself: ha.json,
     // which carries the cluster sync key. The same machine key the binary
     // already uses for the account and settings stores.
     sealer: justdns_secret::Sealer,
+    home: Arc<home::HomeService>,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
     // protocol the updater sidecar watches. The periodic check runs on its own
@@ -456,13 +559,16 @@ pub async fn serve(
     {
         let update = update.clone();
         let config = config.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("update-check", None, move || {
             std::thread::sleep(Duration::from_secs(15));
-            loop {
+            move || {
                 if config.get().update_checks {
                     update.refresh();
                 }
-                std::thread::sleep(Duration::from_secs(6 * 60 * 60));
+                // Half an hour: frequent enough that an update surfaces on its
+                // own, sparse enough that the unauthenticated GitHub endpoint
+                // stays well below its rate limit.
+                std::thread::sleep(Duration::from_secs(30 * 60));
             }
         });
     }
@@ -471,7 +577,7 @@ pub async fn serve(
     // `<data>/ha.json`; it is inert until the user enables HA and pairs a peer.
     // The state file carries the sync key, so it is sealed at rest like the
     // other secret-bearing files.
-    let ha = Arc::new(ha::Ha::from_env(status.version(), sealer));
+    let ha = Arc::new(ha::Ha::from_env(status.version(), sealer.clone()));
 
     // Generated summary reports, loaded from the data volume (empty on first run).
     let reports = ReportStore::load(&reports_path);
@@ -520,12 +626,18 @@ pub async fn serve(
         metrics_token,
         update,
         ha,
+        sealer,
         reports,
         cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
         geo,
         demo,
         privacy: privacy_module::PrivacyRuntime::new(),
+        forwarder,
+        forward_tests: forwarding::TestLimiter::default(),
+        home,
+        clock_cache: clock::ClockCache::default(),
     };
+    app_state.home.spawn_checks();
 
     // Privacy module: the chaff generator runs for the life of the process but
     // parks on a cheap sleep while the module is off, so a node that never opts
@@ -570,11 +682,11 @@ pub async fn serve(
     // being down never blocks the sync among the rest (the mesh stays converged).
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("ha-sync", None, move || {
             let interval = state.ha.interval();
             // A short warm-up so the stores and listeners are up before first sync.
             std::thread::sleep(Duration::from_secs(10));
-            loop {
+            move || {
                 if state.ha.enabled() {
                     sync_mesh(&state);
                 }
@@ -589,9 +701,9 @@ pub async fn serve(
     // so it never races the appender. Runs on its own thread, like the checkers.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("log-prune", None, move || {
             std::thread::sleep(Duration::from_secs(45));
-            loop {
+            move || {
                 let days = i64::from(state.config.get().log_retention_days.max(1));
                 state.store.prune(now_ms() as i64 - days * MS_PER_DAY);
                 std::thread::sleep(RETENTION_PRUNE_INTERVAL);
@@ -605,9 +717,9 @@ pub async fn serve(
     // this does nothing until the admin turns one on.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("reports", None, move || {
             std::thread::sleep(Duration::from_secs(30));
-            loop {
+            move || {
                 run_due_reports(&state);
                 std::thread::sleep(REPORT_CHECK_INTERVAL);
             }
@@ -626,7 +738,7 @@ pub async fn serve(
     // recorded hit is already queryable.
     {
         let state = app_state.clone();
-        std::thread::spawn(move || {
+        liveness::spawn_supervised("alerts", None, move || {
             let store = state.store.clone();
             let evaluator = notify::AlertEvaluator::new(
                 state.config.clone(),
@@ -640,7 +752,7 @@ pub async fn serve(
             // Let the node settle before the first pass (a nudge can cut it short).
             let mut seen = store.alert_generation();
             store.wait_for_alert(&mut seen, Duration::from_secs(15));
-            loop {
+            move || {
                 store.flush_blocking();
                 evaluator.evaluate();
                 store.wait_for_alert(&mut seen, ALERT_CHECK_INTERVAL);
@@ -671,9 +783,7 @@ pub async fn serve(
 /// - `style-src` allows `'unsafe-inline'` because the UI sets inline `style`
 ///   attributes (e.g. meter-bar widths); scripts carry no such allowance, as the
 ///   build emits only external, self-hosted modules.
-/// - the Google Fonts hosts are allowed for the web fonts the dashboard loads
-///   (`fonts.googleapis.com` for the stylesheet, `fonts.gstatic.com` for the
-///   files). Self-hosting them later would let these drop out.
+/// - fonts are bundled with the dashboard, so `font-src` stays on `'self'`.
 ///
 /// `frame-ancestors 'none'` blocks clickjacking; `object-src 'none'` and
 /// `base-uri 'self'` close off plugin and base-tag tricks.
@@ -683,8 +793,8 @@ object-src 'none'; \
 frame-ancestors 'none'; \
 form-action 'self'; \
 script-src 'self'; \
-style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
-font-src 'self' https://fonts.gstatic.com; \
+style-src 'self' 'unsafe-inline'; \
+font-src 'self'; \
 img-src 'self' data:; \
 connect-src 'self'; \
 worker-src 'self'; \
@@ -696,9 +806,23 @@ manifest-src 'self'";
 /// to configure. No `Strict-Transport-Security` yet — the dashboard is commonly
 /// reached over plain HTTP, and HSTS there would be a foot-gun; it belongs with
 /// serving the dashboard over HTTPS by default.
+///
+/// Also the cross-site request guard ([`cross_site_rejection`]) and
+/// `Cache-Control: no-store` on every API response (some carry secrets: MFA
+/// setup, admin settings, backups).
 async fn security_headers(request: Request, next: Next) -> Response {
-    let mut response = next.run(request).await;
+    let is_api = request.uri().path().starts_with("/api/");
+    let mut response = match cross_site_rejection(&request) {
+        Some(rejected) => rejected,
+        None => next.run(request).await,
+    };
     let headers = response.headers_mut();
+    if is_api && !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
@@ -724,6 +848,51 @@ async fn security_headers(request: Request, next: Next) -> Response {
     response
 }
 
+/// CSRF guard for state-changing `/api/` requests (login and setup included).
+/// Refused when the browser says the request is cross-site: `Sec-Fetch-Site`
+/// other than `same-origin`/`none`, or (older browsers, no `Sec-Fetch-Site`) an
+/// `Origin` that matches neither `Host` nor `X-Forwarded-Host`. Requests without
+/// either header (curl, scripts, HA peers with `X-Ha-Auth`) pass: a browser
+/// always sends one of them on a cross-site write.
+fn cross_site_rejection(request: &Request) -> Option<Response> {
+    if matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    ) || !request.uri().path().starts_with("/api/")
+    {
+        return None;
+    }
+    let headers = request.headers();
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let refused = if let Some(site) = headers.get("sec-fetch-site") {
+        !matches!(site.to_str(), Ok("same-origin" | "none"))
+    } else if let Some(origin) = headers.get(header::ORIGIN) {
+        let origin_host = origin
+            .to_str()
+            .ok()
+            .and_then(|o| o.split_once("://"))
+            .map(|(_, rest)| rest.trim_end_matches('/'));
+        let matches_host = |candidate: Option<&str>| {
+            candidate.is_some_and(|h| origin_host.is_some_and(|o| o.eq_ignore_ascii_case(h.trim())))
+        };
+        let authority = request.uri().authority().map(|a| a.as_str());
+        let forwarded = text("x-forwarded-host").and_then(|v| v.split(',').next());
+        !(matches_host(text("host")) || matches_host(authority) || matches_host(forwarded))
+    } else {
+        false
+    };
+    refused.then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "cross-site request refused".to_owned(),
+        )
+            .into_response()
+    })
+}
+
+/// Read-only forwarding test: open to viewers and on followers.
+const FORWARD_TEST_PATH: &str = "/api/forwarding/test";
+
 fn router(state: AppState) -> Router {
     // The data API sits behind a login guard. The auth endpoints and the static
     // UI (so the login screen itself can load) stay public.
@@ -732,6 +901,9 @@ fn router(state: AppState) -> Router {
         .route("/api/stats/day", get(stats_day))
         .route("/api/stats/top-domains", get(top_domains))
         .route("/api/stats/resolvers", get(resolvers))
+        .route("/api/stats/clock", get(clock::stats_clock))
+        .route("/api/stats/range", get(clock::stats_range))
+        .route("/api/cluster/stats", get(clock::cluster_stats))
         .route("/api/activity", get(activity))
         .route("/api/queries", get(queries))
         .route("/api/queries/history", get(queries_history))
@@ -745,6 +917,27 @@ fn router(state: AppState) -> Router {
         .route("/api/dnssec", get(dnssec))
         .route("/api/phishing/brands", get(phishing_brands))
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/forwarding", get(forwarding::get_forwarding))
+        .route("/api/forwarding/rules", post(forwarding::create_rule))
+        .route(
+            "/api/forwarding/rules/{id}",
+            put(forwarding::update_rule).delete(forwarding::delete_rule),
+        )
+        .route("/api/forwarding/templates", get(forwarding::get_templates))
+        .route(FORWARD_TEST_PATH, post(forwarding::test_rule))
+        .route("/api/home", get(home::get_home))
+        .route("/api/home/server", put(home::put_server))
+        .route("/api/home/portals", post(home::create_portal))
+        .route(
+            "/api/home/portals/{id}",
+            put(home::update_portal).delete(home::delete_portal),
+        )
+        .route("/api/home/status", get(home::get_status))
+        .route("/api/home/icons", get(home::get_icons))
+        .route("/api/home/suggestions", get(home::get_suggestions))
+        .route("/api/home/portals/{id}/designer", get(home::designer))
+        .route("/api/home/glass.js", get(home::glass_script))
+        .route("/api/home/fonts/{name}", get(home::get_font))
         .route("/api/classify", get(classify))
         .route("/api/lists", get(get_lists))
         .route(
@@ -869,7 +1062,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/status", get(ha_status))
         .route("/api/ha/enable", post(ha_enable))
         .route("/api/ha/key", put(ha_set_key))
-        .route("/api/ha/key/reveal", get(ha_reveal_key))
+        .route("/api/ha/key/reveal", post(ha_reveal_key))
         .route("/api/ha/address", put(ha_set_address))
         .route("/api/ha/peers", post(ha_connect).delete(ha_disconnect))
         .route("/api/ha/sync", post(ha_sync_now))
@@ -969,6 +1162,10 @@ fn required_role(method: &Method, path: &str) -> Role {
     if path == "/api/account" || path.starts_with("/api/account/") {
         return Role::Viewer;
     }
+    // The forwarding test only reads; viewers may run it (rate-limited).
+    if path == FORWARD_TEST_PATH {
+        return Role::Viewer;
+    }
     // Administration surfaces.
     if path == "/api/users"
         || path.starts_with("/api/users/")
@@ -985,9 +1182,13 @@ fn required_role(method: &Method, path: &str) -> Role {
     {
         return Role::Admin;
     }
+    // JustHome decides who may open which portal: an administrator's job.
+    let is_write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if path.starts_with("/api/home") && (is_write || path.ends_with("/designer")) {
+        return Role::Admin;
+    }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
     // an administrator's job.
-    let is_write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     if (path == "/api/settings"
         || path.starts_with("/api/tls")
         || path.starts_with("/api/services")
@@ -1074,7 +1275,7 @@ async fn require_auth(
     // just set). Account changes must be made on the primary; reads are never
     // blocked — a follower is a full, viewable dashboard.
     let is_write = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let exempt = path == "/api/ha" || path.starts_with("/api/ha/");
+    let exempt = path == "/api/ha" || path.starts_with("/api/ha/") || path == FORWARD_TEST_PATH;
     if is_write && !exempt {
         let role = cluster_role(&state);
         if !role.is_primary {
@@ -1203,6 +1404,68 @@ struct MfaSetupPayload {
     recovery_codes: Vec<String>,
 }
 
+/// Settings paths that differ between `before` and `after`, one level deep
+/// (`phishing.enabled`). A changed boolean carries its new value; other values
+/// are left out, since some fields are secrets. Runtime status of the
+/// auto-backup is skipped.
+fn changed_settings_fields(before: &Settings, after: &Settings) -> Vec<String> {
+    let (Ok(serde_json::Value::Object(old)), Ok(serde_json::Value::Object(new))) =
+        (serde_json::to_value(before), serde_json::to_value(after))
+    else {
+        return Vec::new();
+    };
+    let describe = |path: String, value: &serde_json::Value| match value {
+        serde_json::Value::Bool(on) => format!("{path}={on}"),
+        _ => path,
+    };
+    let mut changed = Vec::new();
+    for (key, value) in &new {
+        let previous = old.get(key);
+        if previous == Some(value) {
+            continue;
+        }
+        match (previous, value) {
+            (Some(serde_json::Value::Object(a)), serde_json::Value::Object(b)) => {
+                for (sub, sub_value) in b {
+                    if key == "backupSync" && sub.starts_with("last") {
+                        continue;
+                    }
+                    if a.get(sub) != Some(sub_value) {
+                        changed.push(describe(format!("{key}.{sub}"), sub_value));
+                    }
+                }
+                for sub in a.keys().filter(|sub| !b.contains_key(*sub)) {
+                    changed.push(format!("{key}.{sub}"));
+                }
+            }
+            _ => changed.push(describe(key.clone(), value)),
+        }
+    }
+    changed
+}
+
+/// The changed field list for an audit detail, shortened to fit the field limit.
+fn audit_fields(changed: &[String]) -> String {
+    let limit = justdns_audit::MAX_FIELD_CHARS;
+    let mut out = String::new();
+    for (index, field) in changed.iter().enumerate() {
+        let rest = changed.len() - index;
+        let sep = if out.is_empty() { "" } else { ", " };
+        let suffix = if rest > 1 {
+            format!(" +{}", rest - 1)
+        } else {
+            String::new()
+        };
+        if out.chars().count() + sep.len() + field.chars().count() + suffix.len() > limit {
+            out.push_str(&format!(" +{rest}"));
+            return out;
+        }
+        out.push_str(sep);
+        out.push_str(field);
+    }
+    out
+}
+
 /// Record an audit entry, ignoring a disk-write failure (the running instance
 /// stays consistent; a lost line is not worth failing the request over).
 fn record(state: &AppState, entry: AuditEntry) {
@@ -1272,7 +1535,15 @@ fn auth_error(error: AuthError) -> (StatusCode, String) {
         AuthError::Hash(_)
         | AuthError::Io { .. }
         | AuthError::Parse { .. }
-        | AuthError::Decrypt { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+        | AuthError::Decrypt { .. }
+        | AuthError::PlaintextRefused { .. } => {
+            // Paths and env names go to the log, not the client.
+            warn!(%error, "account store error");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error, see the server log".to_owned(),
+            );
+        }
     };
     (status, error.to_string())
 }
@@ -1297,15 +1568,41 @@ fn demo_auth_closed(state: &AppState) -> Result<(), (StatusCode, String)> {
 /// tens of megabytes; running it on an async worker would let a handful of
 /// parallel requests stall every other connection on the box. A panic in the
 /// task surfaces as a 500 rather than taking the handler down.
+///
+/// A global gate caps how many run at once (each Argon2 run holds ~19 MiB), so
+/// a flood of unauthenticated logins cannot exhaust memory. The permit moves
+/// into the task, so a dropped request does not free its slot early. A caller
+/// that waits too long gets 503.
 async fn blocking<T, F>(task: F) -> Result<T, (StatusCode, String)>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    tokio::task::spawn_blocking(task)
+    let gate = ARGON_GATE
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(ARGON_PERMITS)))
+        .clone();
+    let permit = tokio::time::timeout(ARGON_WAIT, gate.acquire_owned())
         .await
-        .map_err(|error| internal(format!("background task failed: {error}")))
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "server busy, try again shortly".to_owned(),
+            )
+        })?
+        .map_err(|_| internal("hashing gate closed".to_owned()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        task()
+    })
+    .await
+    .map_err(|error| internal(format!("background task failed: {error}")))
 }
+
+/// Concurrent Argon2 runs allowed (see [`blocking`]).
+const ARGON_PERMITS: usize = 3;
+/// Longest wait for an Argon2 slot before answering 503.
+const ARGON_WAIT: Duration = Duration::from_secs(15);
+static ARGON_GATE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
 
 /// The calling socket's address, when the server was built with connection
 /// info. Extracting softly (rather than via [`axum::extract::ConnectInfo`])
@@ -1333,10 +1630,18 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientAddr {
 fn is_private_source(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
-        IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
-        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
+}
+
+/// Env switch allowing first-run setup through a reverse proxy.
+const TRUST_PROXY_SETUP_ENV: &str = "JUSTDNS_TRUST_PROXY_SETUP";
+
+/// Whether a request came through a proxy that announced itself.
+fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    ["x-forwarded-for", "forwarded", "x-real-ip"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
 }
 
 /// Read a boolean environment switch: present and anything but `0`, `false` or
@@ -1352,10 +1657,17 @@ fn env_flag(name: &str) -> bool {
 /// claim is also restricted to local/private source addresses: a fresh instance
 /// that reaches the internet before its admin does cannot be claimed by a
 /// stranger who gets there first.
+///
+/// Behind a reverse proxy the socket address is the proxy's own (private), so
+/// the check above would pass for anyone on the internet. A request carrying
+/// forwarding headers is therefore refused, unless the operator sets
+/// `JUSTDNS_TRUST_PROXY_SETUP=true` (proxy only reachable from the LAN, or setup
+/// done on purpose through it).
 async fn auth_setup(
     State(state): State<AppState>,
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
+    headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
     demo_auth_closed(&state)?;
@@ -1363,6 +1675,20 @@ async fn auth_setup(
         return Err((
             StatusCode::FORBIDDEN,
             "first-run setup is only available from the local network".into(),
+        ));
+    }
+    if has_forwarding_headers(&headers) && !env_flag(TRUST_PROXY_SETUP_ENV) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "first-run setup through a reverse proxy is disabled; open the dashboard \
+             directly from the local network (or set JUSTDNS_TRUST_PROXY_SETUP=true)"
+                .into(),
+        ));
+    }
+    if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "username or password is too long".into(),
         ));
     }
     let users = state.users.clone();
@@ -1383,10 +1709,61 @@ async fn auth_setup(
     ))
 }
 
+/// Reserve one login/second-factor attempt: the per-address budget first, then
+/// the (username, address) pair. A lock is audited once per window, as `system`.
+fn reserve_login_attempt(
+    state: &AppState,
+    ip_key: Option<&str>,
+    pair_key: &str,
+    username: &str,
+) -> Result<(), (StatusCode, String)> {
+    if let Some(key) = ip_key {
+        if let Reserve::Locked { first } = state.ip_throttle.try_reserve(key) {
+            if first {
+                record(
+                    state,
+                    AuditEntry::failure("system", "login.throttled")
+                        .target(username)
+                        .detail("address"),
+                );
+            }
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many attempts from this address, try again in a few minutes".into(),
+            ));
+        }
+    }
+    if let Reserve::Locked { first } = state.throttle.try_reserve(pair_key) {
+        if let Some(key) = ip_key {
+            state.ip_throttle.refund(key);
+        }
+        if first {
+            record(
+                state,
+                AuditEntry::failure("system", "login.throttled").target(username),
+            );
+        }
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again in a few minutes".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Give back an attempt reserved by [`reserve_login_attempt`].
+fn refund_login_attempt(state: &AppState, ip_key: Option<&str>, pair_key: &str) {
+    if let Some(key) = ip_key {
+        state.ip_throttle.refund(key);
+    }
+    state.throttle.refund(pair_key);
+}
+
 /// Step one of signing in: check the username and password. On success the
 /// response says whether the login is finished or a second factor is still
 /// needed (a code, or first setting MFA up). Repeated failures are throttled
-/// per username and per source address.
+/// per (username, source address) pair and per source address; the attempt is
+/// reserved before hashing and refunded when the password is right.
 async fn auth_login(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -1394,40 +1771,35 @@ async fn auth_login(
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
     demo_auth_closed(&state)?;
-    if state.throttle.is_locked(&creds.username) {
-        record(
-            &state,
-            AuditEntry::failure(&creds.username, "login.throttled").target(&creds.username),
-        );
+    // Oversized input is refused before it costs anything.
+    if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
         return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many attempts, try again in a few minutes".into(),
+            StatusCode::BAD_REQUEST,
+            "username or password is too long".into(),
         ));
     }
     let ip_key = addr.map(|ip| format!("ip:{ip}"));
-    if let Some(key) = &ip_key {
-        if state.ip_throttle.is_locked(key) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many attempts from this address, try again in a few minutes".into(),
-            ));
-        }
-    }
+    let pair_key = login_key(&creds.username, addr);
+    reserve_login_attempt(&state, ip_key.as_deref(), &pair_key, &creds.username)?;
 
     // The Argon2 verification is deliberately off the async runtime (see
     // `blocking`), so a flood of login requests cannot stall the box.
     let users = state.users.clone();
     let username = creds.username.clone();
     let password = creds.password.clone();
-    let verified = blocking(move || users.verify(&username, &password)).await?;
-    let Some(username) = verified else {
-        state.throttle.note_failure(&creds.username);
-        if let Some(key) = &ip_key {
-            state.ip_throttle.note_failure(key);
+    let verified = match blocking(move || users.verify(&username, &password)).await {
+        Ok(verified) => verified,
+        Err(error) => {
+            // Not a guess (busy or failed task): give the attempt back.
+            refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+            return Err(error);
         }
+    };
+    let Some(username) = verified else {
+        // The attempt was already counted by the reservation above.
         record(
             &state,
-            AuditEntry::failure(&creds.username, "login.failure")
+            AuditEntry::failure("system", "login.failure")
                 .target(&creds.username)
                 .detail("password"),
         );
@@ -1436,6 +1808,15 @@ async fn auth_login(
             "invalid username or password".into(),
         ));
     };
+    refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+
+    // JustHome-only accounts never reach the dashboard.
+    if state.users.role_of(&username) == Some(Role::Portal) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "portal account: this account may only open JustHome portals".into(),
+        ));
+    }
 
     // The password was right. Does this user still need a second factor?
     if state.users.mfa_enabled(&username) {
@@ -1464,10 +1845,7 @@ async fn auth_login(
     }
 
     // No second factor needed — finish here.
-    state.throttle.clear(&username);
-    if let Some(key) = &ip_key {
-        state.ip_throttle.clear(key);
-    }
+    state.throttle.clear(&pair_key);
     let token = state.sessions.create(&username);
     record(
         &state,
@@ -1493,28 +1871,20 @@ async fn auth_mfa(
     let Some((username, SessionState::PendingMfa)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending login".into()));
     };
-    if state.throttle.is_locked(&username) {
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many attempts, try again in a few minutes".into(),
-        ));
+    // Recovery codes are short; anything longer is junk.
+    if body.code.len() > 64 {
+        return Err((StatusCode::BAD_REQUEST, "invalid code".into()));
     }
     let ip_key = addr.map(|ip| format!("ip:{ip}"));
-    if let Some(key) = &ip_key {
-        if state.ip_throttle.is_locked(key) {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many attempts from this address, try again in a few minutes".into(),
-            ));
-        }
-    }
+    let pair_key = login_key(&username, addr);
+    reserve_login_attempt(&state, ip_key.as_deref(), &pair_key, &username)?;
 
     // Checking a recovery code hashes it against every stored code hash, so the
     // attempt runs on the blocking pool like the password check.
     let code = body.code.trim().to_owned();
     let users = state.users.clone();
     let for_task = username.clone();
-    let method = blocking(move || {
+    let method = match blocking(move || {
         if users.verify_totp(&for_task, &code) {
             Some("mfa")
         } else if users.consume_recovery(&for_task, &code) {
@@ -1523,15 +1893,18 @@ async fn auth_mfa(
             None
         }
     })
-    .await?;
-    let Some(method) = method else {
-        state.throttle.note_failure(&username);
-        if let Some(key) = &ip_key {
-            state.ip_throttle.note_failure(key);
+    .await
+    {
+        Ok(method) => method,
+        Err(error) => {
+            refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+            return Err(error);
         }
+    };
+    let Some(method) = method else {
         record(
             &state,
-            AuditEntry::failure(&username, "login.failure")
+            AuditEntry::failure("system", "login.failure")
                 .target(&username)
                 .detail("mfa"),
         );
@@ -1540,10 +1913,8 @@ async fn auth_mfa(
 
     let token = cookie_token(&jar).expect("pending session had a cookie");
     state.sessions.promote(&token);
-    state.throttle.clear(&username);
-    if let Some(key) = &ip_key {
-        state.ip_throttle.clear(key);
-    }
+    refund_login_attempt(&state, ip_key.as_deref(), &pair_key);
+    state.throttle.clear(&pair_key);
     record(
         &state,
         AuditEntry::success(&username, "login.success")
@@ -1586,17 +1957,19 @@ async fn auth_enroll_confirm(
     let Some((username, SessionState::PendingEnroll)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending enrolment".into()));
     };
-    if !state.users.verify_totp(&username, body.code.trim()) {
+    if !state
+        .users
+        .confirm_enrollment(&username, body.code.trim())
+        .map_err(auth_error)?
+    {
         record(
             &state,
             AuditEntry::failure(&username, "mfa.enable").target(&username),
         );
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    state.users.confirm_mfa(&username).map_err(auth_error)?;
     let token = cookie_token(&jar).expect("pending session had a cookie");
     state.sessions.promote(&token);
-    state.throttle.clear(&username);
     record(
         &state,
         AuditEntry::success(&username, "mfa.enable").target(&username),
@@ -1714,14 +2087,127 @@ async fn change_own_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What a sensitive action asks of an already signed-in user.
+#[derive(Clone, Copy)]
+enum ReauthNeeds {
+    /// The password, or a current TOTP code.
+    PasswordOrCode,
+    /// The password, plus a current TOTP code when MFA is active.
+    PasswordAndCode,
+}
+
+/// Re-check a signed-in user before a sensitive action. Failures count against a
+/// per-user budget so a hijacked session cannot guess the password at line rate.
+/// Refusal is 403 (not 401), so the UI does not treat it as a lost session.
+async fn reauthenticate(
+    state: &AppState,
+    username: &str,
+    password: Option<String>,
+    code: Option<String>,
+    needs: ReauthNeeds,
+) -> Result<(), (StatusCode, String)> {
+    let key = format!("reauth:{username}");
+    if state.throttle.is_locked(&key) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts, try again in a few minutes".into(),
+        ));
+    }
+    let code = code.map(|c| c.trim().to_owned()).filter(|c| !c.is_empty());
+    let password = password.filter(|p| !p.is_empty());
+    let mfa_on = state.users.mfa_enabled(username);
+    let ok = match needs {
+        ReauthNeeds::PasswordOrCode => {
+            let code_ok = mfa_on
+                && code
+                    .as_deref()
+                    .is_some_and(|c| state.users.verify_totp(username, c));
+            code_ok || verify_password_gated(state, username, password).await?
+        }
+        ReauthNeeds::PasswordAndCode => {
+            let password_ok = verify_password_gated(state, username, password).await?;
+            password_ok
+                && (!mfa_on
+                    || code
+                        .as_deref()
+                        .is_some_and(|c| state.users.verify_totp(username, c)))
+        }
+    };
+    if ok {
+        return Ok(());
+    }
+    state.throttle.note_failure(&key);
+    Err((
+        StatusCode::FORBIDDEN,
+        if mfa_on {
+            "password or code is incorrect".into()
+        } else {
+            "password is incorrect".into()
+        },
+    ))
+}
+
+/// Verify `password` for `username` on the gated Argon2 pool; a missing
+/// password is simply wrong.
+async fn verify_password_gated(
+    state: &AppState,
+    username: &str,
+    password: Option<String>,
+) -> Result<bool, (StatusCode, String)> {
+    let Some(password) = password else {
+        return Ok(false);
+    };
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Ok(false);
+    }
+    let users = state.users.clone();
+    let username = username.to_owned();
+    blocking(move || users.verify_password(&username, &password)).await
+}
+
+/// Optional re-authentication for starting a new MFA enrolment while MFA is
+/// already active: the current password or a current code.
+#[derive(Deserialize, Default)]
+struct MfaBeginBody {
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Begin enrolling oneself in MFA voluntarily. Returns the secret, QR and
-/// recovery codes to show once; MFA is not active until confirmed. The
-/// recovery-code hashing runs on the blocking pool, like every other Argon2
-/// computation the handlers trigger.
+/// recovery codes to show once; MFA is not active until confirmed. With MFA
+/// already active, the request must carry the current password or a valid code,
+/// and the active factor stays in force until the new one is confirmed. The
+/// recovery-code hashing runs on the blocking pool.
 async fn account_mfa_begin(
     State(state): State<AppState>,
     identity: Identity,
+    body: axum::body::Bytes,
 ) -> Result<Json<MfaSetupPayload>, (StatusCode, String)> {
+    if state.users.mfa_enabled(&identity.username) {
+        let body: MfaBeginBody = if body.iter().all(u8::is_ascii_whitespace) {
+            MfaBeginBody::default()
+        } else {
+            serde_json::from_slice(&body)
+                .map_err(|_| (StatusCode::BAD_REQUEST, "invalid request body".to_owned()))?
+        };
+        if let Err(error) = reauthenticate(
+            &state,
+            &identity.username,
+            body.password,
+            body.code,
+            ReauthNeeds::PasswordOrCode,
+        )
+        .await
+        {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "mfa.enable").target(&identity.username),
+            );
+            return Err(error);
+        }
+    }
     let for_task = state.clone();
     let name = identity.username.clone();
     let payload = blocking(move || begin_enrollment(&for_task, &name)).await??;
@@ -1736,14 +2222,11 @@ async fn account_mfa_confirm(
 ) -> Result<StatusCode, (StatusCode, String)> {
     if !state
         .users
-        .verify_totp(&identity.username, body.code.trim())
+        .confirm_enrollment(&identity.username, body.code.trim())
+        .map_err(auth_error)?
     {
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    state
-        .users
-        .confirm_mfa(&identity.username)
-        .map_err(auth_error)?;
     record(
         &state,
         AuditEntry::success(&identity.username, "mfa.enable").target(&identity.username),
@@ -1813,7 +2296,9 @@ async fn account_mfa_regenerate_recovery(
             return Err((StatusCode::UNAUTHORIZED, "password is incorrect".into()));
         }
         let codes = justdns_auth::mfa::generate_recovery_codes();
-        users.replace_recovery(&username, &codes).map_err(auth_error)?;
+        users
+            .replace_recovery(&username, &codes)
+            .map_err(auth_error)?;
         Ok(codes)
     })
     .await??;
@@ -1910,7 +2395,12 @@ async fn reset_user_password(
     let users = state.users.clone();
     let target = username.clone();
     let new_password = body.new_password.clone();
-    blocking(move || users.set_password(&target, &new_password).map_err(auth_error)).await??;
+    blocking(move || {
+        users
+            .set_password(&target, &new_password)
+            .map_err(auth_error)
+    })
+    .await??;
     state.sessions.remove_user(&username);
     record(
         &state,
@@ -3376,6 +3866,7 @@ struct TlsSettingsBody {
 
 async fn put_tls(
     State(state): State<AppState>,
+    identity: Identity,
     Json(body): Json<TlsSettingsBody>,
 ) -> Result<Json<TlsStatus>, (StatusCode, String)> {
     if state.certs.is_none() {
@@ -3391,6 +3882,11 @@ async fn put_tls(
         .config
         .set(settings)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "tls.update")
+            .detail(format!("dot={} doh={}", body.dot_enabled, body.doh_enabled)),
+    );
     Ok(Json(tls_status(&state)))
 }
 
@@ -3732,7 +4228,7 @@ async fn download_cert_ca(
             .into_response()),
         None => Err((
             StatusCode::NOT_FOUND,
-            "no local CA — the certificate was uploaded".to_owned(),
+            "no local CA, the certificate was uploaded".to_owned(),
         )),
     }
 }
@@ -3861,12 +4357,18 @@ async fn restore_backup(
     // An encrypted backup needs its password; a legacy plaintext backup restores
     // as-is, so old exports keep working. The password-to-key derivation is
     // Argon2id, so the open runs on the blocking pool.
-    let json_bytes = if justdns_secret::is_backup_encrypted(&raw) {
+    let json_bytes = if justdns_secret::is_sealed(&raw) {
+        // Pre-update backup without password: only this node's key opens it.
+        state.sealer.open(UPDATE_BACKUP_PURPOSE, &raw).ok_or((
+            StatusCode::BAD_REQUEST,
+            "this backup was made by another node and can only be restored there".to_owned(),
+        ))?
+    } else if justdns_secret::is_backup_encrypted(&raw) {
         let password = request.password.unwrap_or_default();
         if password.is_empty() {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "this backup is encrypted — enter its password".to_owned(),
+                "this backup is encrypted, enter its password".to_owned(),
             ));
         }
         blocking(move || {
@@ -3919,6 +4421,20 @@ async fn restore_backup(
     let prev_lists = lists.snapshot();
     let prev_settings = config.get();
 
+    // Exported backups carry the write-only secrets blanked: keep the live value
+    // for an empty one instead of wiping it. The auto-backup config is node-side
+    // and managed through its own endpoints, so it stays as it is.
+    let mut backup = backup;
+    let restored = &mut backup.settings;
+    if restored.notifications.webhook_url.is_empty() {
+        restored.notifications.webhook_url = prev_settings.notifications.webhook_url.clone();
+    }
+    if restored.metrics_token.is_empty() {
+        restored.metrics_token = prev_settings.metrics_token.clone();
+    }
+    restored.backup_sync = prev_settings.backup_sync.clone();
+    sanitize_phishing(&mut restored.phishing);
+
     let applied = (move || -> Result<(), (StatusCode, String)> {
         rewrites
             .replace_all(backup.rewrites, backup.aliases)
@@ -3931,7 +4447,7 @@ async fn restore_backup(
             .map_err(schedule_error)?;
         lists.replace(backup.lists).map_err(list_error)?;
         config
-            .set(backup.settings)
+            .update(|current| *current = backup.settings)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         Ok(())
     })();
@@ -3943,7 +4459,14 @@ async fn restore_backup(
         let _ = clients.replace(prev_clients, prev_groups);
         let _ = schedules.replace(prev_schedules);
         let _ = lists.replace(prev_lists);
-        let _ = config.set(prev_settings);
+        // Keep backup run status written meanwhile, roll back the rest.
+        let _ = config.update(|current| {
+            let backup_sync = std::mem::take(&mut current.backup_sync);
+            *current = prev_settings;
+            current.backup_sync.last_run_ms = backup_sync.last_run_ms;
+            current.backup_sync.last_ok = backup_sync.last_ok;
+            current.backup_sync.last_error = backup_sync.last_error;
+        });
         warn!(error = %error.1, "backup restore failed; rolled back");
         return Err(error);
     }
@@ -3968,16 +4491,19 @@ fn now_ms() -> u64 {
 /// and freeze it, resolving device names from the current catalogue. The DuckDB
 /// read is blocking, so callers already off the async executor (the scheduler
 /// thread) call it directly; the async handler wraps it in `spawn_blocking`.
-fn generate_report(state: &AppState, period: ReportPeriod, from_ms: i64, to_ms: i64) -> Report {
-    let aggregate = state
-        .store
-        .period_report(from_ms, to_ms, REPORT_TOP_N)
-        .unwrap_or_default();
+/// A failed read stores nothing, so the window stays due and is retried.
+fn generate_report(
+    state: &AppState,
+    period: ReportPeriod,
+    from_ms: i64,
+    to_ms: i64,
+) -> Result<Report, justdns_store::StoreError> {
+    let aggregate = state.store.period_report(from_ms, to_ms, REPORT_TOP_N)?;
     let resolver = ClientResolver::new(state.clients.view());
     let summary = ReportSummary::from_period(aggregate, &resolver);
-    state
+    Ok(state
         .reports
-        .add(Report::new(period, from_ms, to_ms, summary))
+        .add(Report::new(period, from_ms, to_ms, summary)))
 }
 
 /// Generate any report whose window has come due and is not already stored. Run
@@ -3994,8 +4520,10 @@ fn run_due_reports(state: &AppState) {
         now,
         state.reports.latest_from(ReportPeriod::Daily),
     ) {
-        generate_report(state, ReportPeriod::Daily, from, to);
-        info!(from, to, "generated daily report");
+        match generate_report(state, ReportPeriod::Daily, from, to) {
+            Ok(_) => info!(from, to, "generated daily report"),
+            Err(error) => warn!(%error, from, to, "daily report failed; retrying next tick"),
+        }
     }
     if let Some((from, to)) = due_weekly(
         reports,
@@ -4003,8 +4531,10 @@ fn run_due_reports(state: &AppState) {
         now,
         state.reports.latest_from(ReportPeriod::Weekly),
     ) {
-        generate_report(state, ReportPeriod::Weekly, from, to);
-        info!(from, to, "generated weekly report");
+        match generate_report(state, ReportPeriod::Weekly, from, to) {
+            Ok(_) => info!(from, to, "generated weekly report"),
+            Err(error) => warn!(%error, from, to, "weekly report failed; retrying next tick"),
+        }
     }
 }
 
@@ -4080,6 +4610,7 @@ async fn reports_run(
     let report =
         tokio::task::spawn_blocking(move || generate_report(&state_for_gen, period, from, to))
             .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     record(
         &state,
@@ -4154,6 +4685,8 @@ struct BackupSyncView {
     last_run_ms: u64,
     last_ok: bool,
     last_error: String,
+    /// NFS transport compiled in (missing on arm64).
+    nfs_available: bool,
 }
 
 impl From<BackupSync> for BackupSyncView {
@@ -4173,6 +4706,7 @@ impl From<BackupSync> for BackupSyncView {
             last_run_ms: b.last_run_ms,
             last_ok: b.last_ok,
             last_error: b.last_error,
+            nfs_available: backup_sync::NFS_AVAILABLE,
         }
     }
 }
@@ -4216,6 +4750,12 @@ async fn put_backup_sync(
     identity: Identity,
     Json(input): Json<BackupSyncInput>,
 ) -> Result<Json<BackupSyncView>, (StatusCode, String)> {
+    if input.protocol == BackupProtocol::Nfs && !backup_sync::NFS_AVAILABLE {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            backup_sync::NFS_UNAVAILABLE.to_owned(),
+        ));
+    }
     let mut settings = state.config.get();
     {
         let b = &mut settings.backup_sync;
@@ -4360,25 +4900,34 @@ fn autofill_block_page_ips(state: &AppState) {
         return;
     };
 
-    let mut settings = state.config.get();
-    if !settings.block_page.enabled {
-        return;
-    }
-    let changed = match ip {
-        std::net::IpAddr::V4(_) if settings.block_page.server_ipv4.trim().is_empty() => {
-            settings.block_page.server_ipv4 = ip.to_string();
-            true
+    // JustHome portal names point at the same address.
+    let home_on = state.home.available() && state.config.get().modules.just_home.enabled;
+    let fill = |block_page: &mut justdns_config::BlockPage| -> bool {
+        if !block_page.enabled && !home_on {
+            return false;
         }
-        std::net::IpAddr::V6(_) if settings.block_page.server_ipv6.trim().is_empty() => {
-            settings.block_page.server_ipv6 = ip.to_string();
-            true
+        match ip {
+            std::net::IpAddr::V4(_) if block_page.server_ipv4.trim().is_empty() => {
+                block_page.server_ipv4 = ip.to_string();
+                true
+            }
+            std::net::IpAddr::V6(_) if block_page.server_ipv6.trim().is_empty() => {
+                block_page.server_ipv6 = ip.to_string();
+                true
+            }
+            _ => false,
         }
-        _ => false,
     };
-    if !changed {
+    // Cheap pre-check, so a no-op never takes the write lock or saves.
+    if !fill(&mut state.config.get().block_page) {
         return;
     }
-    match state.config.set(settings) {
+    let mut changed = false;
+    let result = state.config.update(|settings| {
+        changed = fill(&mut settings.block_page);
+    });
+    match result {
+        Ok(()) if !changed => {}
         Ok(()) => {
             tracing::info!(%ip, "filled the block-page server IP from the cluster address")
         }
@@ -4532,6 +5081,10 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for user in state.users.snapshot() {
         put("user", &user.username.clone(), serde_json::to_value(user));
     }
+    // Pass through what this build cannot read, overriding a stale local copy.
+    for (name, entities) in state.ha.foreign() {
+        collections.entry(name).or_default().extend(entities);
+    }
     collections
 }
 
@@ -4539,13 +5092,102 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
 /// (stamping edits and deletions, pruning expired tombstones), persisting the
 /// result. Shared by the snapshot endpoint and the sync loop so a served snapshot
 /// and a merge both see fresh metadata.
+/// Serialises every read-modify-write of the local HA state (refresh, merge and
+/// apply, the join restamp). Never held across a peer fetch, so two nodes syncing
+/// each other at once cannot wait on each other.
+static HA_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn ha_sync_guard() -> std::sync::MutexGuard<'static, ()> {
+    HA_SYNC_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn ha_refresh(state: &AppState) -> (BTreeMap<String, ha::Collection>, ha::Ledger) {
     let collections = ha_collections(state);
     let now = now_ms();
-    let mut ledger = ha::restamp(&collections, &state.ha.ledger(), &state.ha.node_id(), now);
+    let mut ledger = ha::restamp(
+        &collections,
+        &state.ha.ledger_for_refresh(&collections),
+        &state.ha.node_id(),
+        now,
+    );
     ha::prune_tombstones(&mut ledger, now, ha::TOMBSTONE_RETAIN_MS);
     state.ha.set_ledger(ledger.clone());
     (collections, ledger)
+}
+
+/// Collections this build knows how to apply.
+const HA_KNOWN_COLLECTIONS: [&str; 15] = [
+    "settings",
+    "blockPage",
+    "cluster",
+    "blockingPause",
+    "cert",
+    "allow",
+    "block",
+    "subscription",
+    "rewrite",
+    "alias",
+    "device",
+    "group",
+    "schedule",
+    "accessRequest",
+    "user",
+];
+
+/// Whether one entity of a known collection parses with this build's types.
+fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
+    fn ok<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> bool {
+        serde_json::from_value::<T>(value.clone()).is_ok()
+    }
+    match collection {
+        "settings" => ok::<Settings>(value),
+        "blockPage" => ok::<BlockPage>(value),
+        "cluster" => ok::<Cluster>(value),
+        "blockingPause" => ok::<BlockingPauseSync>(value),
+        "cert" => ok::<CertRecord>(value),
+        "allow" | "block" => ok::<ListEntry>(value),
+        "subscription" => serde_json::from_value::<Subscription>(value.clone())
+            .is_ok_and(|sub| sub.kind != justdns_lists::ListKind::Unknown),
+        "rewrite" => ok::<Rewrite>(value),
+        "alias" => ok::<Alias>(value),
+        "device" => ok::<Device>(value),
+        "group" => ok::<Group>(value),
+        "schedule" => ok::<Schedule>(value),
+        "accessRequest" => ok::<AccessRequest>(value),
+        "user" => ok::<User>(value),
+        _ => false,
+    }
+}
+
+/// Split merged collections into what this build can apply and what it must pass
+/// through: unknown collections and entities that do not parse (written by a newer
+/// release during a rolling update). Dropping those instead would turn them into
+/// deletions that spread to the nodes that wrote them.
+fn ha_split_foreign(
+    collections: &BTreeMap<String, ha::Collection>,
+) -> (
+    BTreeMap<String, ha::Collection>,
+    BTreeMap<String, ha::Collection>,
+) {
+    let mut readable: BTreeMap<String, ha::Collection> = BTreeMap::new();
+    let mut foreign: BTreeMap<String, ha::Collection> = BTreeMap::new();
+    for (name, entities) in collections {
+        let known = HA_KNOWN_COLLECTIONS.contains(&name.as_str());
+        for (id, value) in entities {
+            let target = if known && ha_entity_readable(name, value) {
+                &mut readable
+            } else {
+                &mut foreign
+            };
+            target
+                .entry(name.clone())
+                .or_default()
+                .insert(id.clone(), value.clone());
+        }
+    }
+    (readable, foreign)
 }
 
 /// Deserialise one merged collection back into a `Vec<T>`. An absent collection
@@ -4650,18 +5292,60 @@ fn cluster_of(side: &BTreeMap<String, ha::Collection>) -> Cluster {
 /// explicit primary change (see `ha_set_primary`), never on an ordinary settings
 /// save, so an unrelated save can neither move nor clear the designation.
 fn effective_primary(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> String {
-    let l = cluster_of(&local.collections);
-    let r = cluster_of(&remote.collections);
-    let winner = if r.primary_set_at_ms > l.primary_set_at_ms {
-        r
-    } else if r.primary_set_at_ms < l.primary_set_at_ms {
-        l
-    } else if !r.primary_node_id.is_empty() {
+    let (l, r) = (
+        cluster_of(&local.collections),
+        cluster_of(&remote.collections),
+    );
+    let winner = if remote_designation_wins(&l, &r) {
         r
     } else {
         l
     };
     winner.primary_node_id.trim().to_owned()
+}
+
+/// Whether the peer's primary designation beats the local one: newer
+/// `primary_set_at_ms` first, on a tie a non-empty id.
+fn remote_designation_wins(l: &Cluster, r: &Cluster) -> bool {
+    match r.primary_set_at_ms.cmp(&l.primary_set_at_ms) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => {
+            (!r.primary_node_id.is_empty(), r.primary_node_id.as_str())
+                > (!l.primary_node_id.is_empty(), l.primary_node_id.as_str())
+        }
+    }
+}
+
+/// Carry the winning primary designation into `merged`, whichever side's config
+/// it otherwise keeps. Without this a primary that lost its own designation kept
+/// its empty one, and the follower mirroring it cleared the primary cluster-wide.
+fn adopt_winning_designation(
+    merged: &mut ha::Merged,
+    local: &ha::SyncSnapshot,
+    remote: &ha::SyncSnapshot,
+) {
+    let (l, r) = (
+        cluster_of(&local.collections),
+        cluster_of(&remote.collections),
+    );
+    let source = if remote_designation_wins(&l, &r) {
+        remote
+    } else {
+        local
+    };
+    let Ok(value) = serde_json::to_value(cluster_of(&source.collections)) else {
+        return;
+    };
+    merged
+        .collections
+        .entry("cluster".to_owned())
+        .or_default()
+        .insert("cluster".to_owned(), value);
+    let key = ha::entity_key("cluster", "cluster");
+    if let Some(entry) = source.ledger.get(&key) {
+        merged.ledger.insert(key, entry.clone());
+    }
 }
 
 /// Resolve one sync cycle's configuration. When a primary (main node) is designated
@@ -4686,19 +5370,117 @@ fn merge_config(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> ha::Merg
         // The peer is the primary: adopt its whole config (collections and ledger).
         // `ha_apply` restores this node's own identity fields afterward, so mirroring
         // never renames the node or repoints its certificates.
-        ha::Merged {
+        let mut merged = ha::Merged {
             collections: remote.collections.clone(),
             ledger: remote.ledger.clone(),
-        }
+        };
+        adopt_winning_designation(&mut merged, local, remote);
+        merge_node_side_writes(&mut merged, local, remote);
+        merged
     } else {
         // Either this node is the primary, or the peer is another follower: keep this
         // node's own config and never adopt a non-primary's over it. A follower
         // receives the primary's config when it syncs against the primary itself.
-        ha::Merged {
+        let mut merged = ha::Merged {
             collections: local.collections.clone(),
             ledger: local.ledger.clone(),
+        };
+        adopt_winning_designation(&mut merged, local, remote);
+        merge_node_side_writes(&mut merged, local, remote);
+        merged
+    }
+}
+
+/// Collections written on whichever node a client happens to reach, not through
+/// the (follower-gated) admin API: access requests raised on a node's block page.
+/// Mirroring would drop a follower's request, so these merge last-writer-wins in
+/// both directions even under a main node.
+const NODE_SIDE_COLLECTIONS: [&str; 1] = ["accessRequest"];
+
+/// Recovery codes used on any node stay used. A login on a follower removes a code
+/// from that node's copy; the account itself keeps following the main node, but
+/// when either side's code list is a strict subset of the kept one (codes were
+/// consumed, not regenerated), the smaller list wins.
+fn carry_consumed_recovery(
+    merged: &mut ha::Merged,
+    local: &ha::SyncSnapshot,
+    remote: &ha::SyncSnapshot,
+) {
+    fn codes(user: &serde_json::Value) -> Option<Vec<String>> {
+        user.get("mfa")?.get("recovery")?.as_array().map(|codes| {
+            codes
+                .iter()
+                .filter_map(|c| c.as_str().map(str::to_owned))
+                .collect()
+        })
+    }
+    let Some(users) = merged.collections.get_mut("user") else {
+        return;
+    };
+    for (name, user) in users.iter_mut() {
+        let Some(mut kept) = codes(user) else {
+            continue;
+        };
+        for side in [local, remote] {
+            let Some(other) = side
+                .collections
+                .get("user")
+                .and_then(|users| users.get(name))
+                .and_then(codes)
+            else {
+                continue;
+            };
+            if other.len() < kept.len() && other.iter().all(|code| kept.contains(code)) {
+                kept = other;
+            }
+        }
+        if let Some(recovery) = user.get_mut("mfa").and_then(|mfa| mfa.get_mut("recovery")) {
+            *recovery = serde_json::Value::from(kept);
         }
     }
+}
+
+fn merge_node_side_writes(
+    merged: &mut ha::Merged,
+    local: &ha::SyncSnapshot,
+    remote: &ha::SyncSnapshot,
+) {
+    let only = |side: &ha::SyncSnapshot| ha::SyncSnapshot {
+        node_id: side.node_id.clone(),
+        collections: side
+            .collections
+            .iter()
+            .filter(|(name, _)| NODE_SIDE_COLLECTIONS.contains(&name.as_str()))
+            .map(|(name, entities)| (name.clone(), entities.clone()))
+            .collect(),
+        ledger: side
+            .ledger
+            .iter()
+            .filter(|(key, _)| {
+                NODE_SIDE_COLLECTIONS
+                    .iter()
+                    .any(|name| key.starts_with(&format!("{name}/")))
+            })
+            .map(|(key, meta)| (key.clone(), meta.clone()))
+            .collect(),
+        version: String::new(),
+        roster: BTreeMap::new(),
+    };
+    let (local_part, remote_part) = (only(local), only(remote));
+    let mut part = ha::merge(&local_part, &remote_part);
+    for name in NODE_SIDE_COLLECTIONS {
+        merged.collections.remove(name);
+        if let Some(entities) = part.collections.remove(name) {
+            merged.collections.insert(name.to_owned(), entities);
+        }
+    }
+    merged.ledger.retain(|key, _| {
+        !NODE_SIDE_COLLECTIONS
+            .iter()
+            .any(|name| key.starts_with(&format!("{name}/")))
+    });
+    merged.ledger.extend(part.ledger);
+    carry_consumed_recovery(merged, local, remote);
 }
 
 /// Apply a merged set of collections to the live stores, reusing the same
@@ -4771,12 +5553,24 @@ fn ha_apply(
             .map_err(|error| error.to_string())?;
     }
 
-    if let Some(value) = collections
+    // When the settings blob itself was not readable (a newer release's field), the
+    // separately synced block page and main node entries still apply on top of the
+    // local settings, so this node keeps following a main node change.
+    let settings_value = collections
         .get("settings")
         .and_then(|entities| entities.get("settings"))
-    {
+        .cloned()
+        .or_else(|| {
+            let separate = ["cluster", "blockPage"]
+                .iter()
+                .any(|name| collections.contains_key(*name));
+            separate
+                .then(|| serde_json::to_value(state.config.get()).ok())
+                .flatten()
+        });
+    if let Some(value) = settings_value {
         let mut settings: Settings =
-            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+            serde_json::from_value(value).map_err(|error| error.to_string())?;
         // Restore the node-local identity fields the snapshot blanks, so a merge
         // never renames this node, re-mints its certificate, repoints its DoT/DoH
         // certificate selections (each node picks a cert for its own hostname), or
@@ -4817,10 +5611,17 @@ fn ha_apply(
             settings.cluster =
                 serde_json::from_value(cluster_value.clone()).map_err(|error| error.to_string())?;
         }
+        let changed = changed_settings_fields(&state.config.get(), &settings);
         state
             .config
             .set(settings)
             .map_err(|error| error.to_string())?;
+        if !changed.is_empty() {
+            record(
+                state,
+                AuditEntry::success("ha:cluster", "settings.sync").detail(audit_fields(&changed)),
+            );
+        }
     }
 
     // Apply the cluster-wide troubleshooting pause, independently of the settings
@@ -4858,14 +5659,89 @@ fn ha_apply(
 /// can record it against that peer for the status view. The first-join winner bump
 /// is not here — it is applied once at connect time (see [`ha::Ha::connect`]).
 fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
-    let (local_collections, local_ledger) = ha_refresh(state);
     let remote = state.ha.fetch_snapshot(&peer.url)?;
+
+    // Everything from the local refresh to the apply runs under the sync lock and
+    // after the fetch, so an edit made while the fetch was in flight is part of the
+    // local side instead of being reverted by a stale capture.
+    if !sync_peer_config(state, &remote)? {
+        return Ok(());
+    }
+
+    // Stage C: pull this peer's own query-log events and union them into our
+    // durable log, incrementally by a per-peer watermark. Best-effort — a failed
+    // or partial pull just resumes next cycle — so it never fails the config sync.
+    sync_peer_queries(state, &remote.node_id, &peer.url);
+    Ok(())
+}
+
+/// A peer error as the status view shows it: a clock skew refusal (412) is named,
+/// everything else passes as it is.
+fn ha_friendly_error(error: &str) -> String {
+    if error.contains("status: 412") || error.contains("status code 412") {
+        "clock skew over 60 s between this node and the peer; check NTP/time sync on both"
+            .to_owned()
+    } else {
+        error.to_owned()
+    }
+}
+
+/// Whether this node runs the scheduled off-box backup. With a main node only the
+/// main node does; without one, in a paired cluster only the member with the
+/// lowest node id does, so the nodes do not write N copies to the same share and
+/// prune each other's history.
+pub(crate) fn runs_cluster_backup(state: &AppState) -> bool {
+    let role = cluster_role(state);
+    let primary_removed = role.primary_node_id.as_ref().is_some_and(|id| {
+        state
+            .ha
+            .roster()
+            .get(id)
+            .is_some_and(|member| member.deleted)
+    });
+    if (role.primary_node_id.is_some() && !primary_removed)
+        || state.ha.peers().is_empty()
+        || !state.ha.enabled()
+    {
+        return role.is_primary;
+    }
+    // Only peers synced within the last day count, so a node that is down for
+    // good does not stop the cluster's backups.
+    let me = state.ha.node_id();
+    let recent = now_ms().saturating_sub(MS_PER_DAY as u64);
+    let lowest_other = state
+        .ha
+        .peers()
+        .into_iter()
+        .filter(|peer| peer.last_sync_ms.is_some_and(|at| at >= recent))
+        .filter_map(|peer| peer.peer_node_id)
+        .min();
+    lowest_other.is_none_or(|other| me < other)
+}
+
+/// The locked part of a peer sync: roster, refresh, merge, apply. `Ok(false)` when
+/// the peer's roster showed we were removed and we left.
+fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool, String> {
+    let _guard = ha_sync_guard();
 
     // Learn the peer's roster so new members become visible to the auto-mesh, and
     // refresh its displayed version from the snapshot (it upgrades without re-pairing,
     // so the version captured at connect time would otherwise stay frozen).
     state.ha.merge_roster_in(&remote.roster);
+    if state.ha.detached() {
+        // The peer's roster says we were removed: we just left, so stop here.
+        ha_forget_designation(state);
+        return Ok(false);
+    }
+    ha_clear_removed_primary(state);
     state.ha.note_peer_version(&remote.node_id, &remote.version);
+
+    // Back after more than the tombstone window: peers may have pruned deletions
+    // we never saw, so hand every collision to the cluster this once.
+    if state.ha.take_adopt_pending() {
+        state.ha.restamp_ledger_for_adopt();
+    }
+    let (local_collections, local_ledger) = ha_refresh(state);
 
     let local = ha::SyncSnapshot {
         node_id: state.ha.node_id(),
@@ -4874,22 +5750,31 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
         version: state.ha.version(),
         roster: state.ha.roster(),
     };
-    let merged = merge_config(&local, &remote);
+    let merged = merge_config(&local, remote);
+
+    // Split off what this build cannot read; it is passed through, not applied.
+    let (mut readable, mut foreign) = ha_split_foreign(&merged.collections);
+    if state.certs.is_none() {
+        // No certificate store here: pass certificates through untouched.
+        if let Some(certs) = readable.remove("cert") {
+            foreign.entry("cert".to_owned()).or_default().extend(certs);
+        }
+    }
+    state.ha.set_foreign(foreign);
 
     // Only touch the stores when the merge actually changed local state, so a
     // steady state does not reload lists or rewrite the config every cycle.
     if merged.collections != local_collections {
-        ha_apply(state, &merged.collections)?;
+        state.ha.set_pending_ledger(Some(merged.ledger.clone()));
+        if let Err(error) = ha_apply(state, &readable) {
+            state.ha.set_pending_ledger(None);
+            return Err(error);
+        }
     }
     let mut ledger = merged.ledger;
     ha::prune_tombstones(&mut ledger, now_ms(), ha::TOMBSTONE_RETAIN_MS);
     state.ha.set_ledger(ledger);
-
-    // Stage C: pull this peer's own query-log events and union them into our
-    // durable log, incrementally by a per-peer watermark. Best-effort — a failed
-    // or partial pull just resumes next cycle — so it never fails the config sync.
-    sync_peer_queries(state, &remote.node_id, &peer.url);
-    Ok(())
+    Ok(true)
 }
 
 /// Pull one peer's query-log events since our watermark and ingest them. Bounded
@@ -4925,11 +5810,15 @@ fn sync_peer_queries(state: &AppState, peer_node_id: &str, peer_url: &str) {
 /// others from converging, and a node coming back online catches up on the next
 /// cycle without any manual step.
 fn sync_mesh(state: &AppState) {
+    state.ha.mark_alive();
     for peer in state.ha.peers() {
+        if state.ha.detached() {
+            break;
+        }
         let Some(node_id) = peer.peer_node_id.clone() else {
             continue;
         };
-        let result = sync_peer(state, &peer);
+        let result = sync_peer(state, &peer).map_err(|error| ha_friendly_error(&error));
         state.ha.record_sync(&node_id, result);
     }
     // New members discovered via any peer's roster this cycle (or earlier) get
@@ -4969,6 +5858,11 @@ fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAu
             state.peer_auth_throttle.clear(HA_PEER_THROTTLE_KEY);
             Ok(caller)
         }
+        None if state.ha.peer_auth_skew_ms(token).is_some() => {
+            // Holds the key, but the clocks disagree: say so, and do not count it
+            // as a wrong guess.
+            Err(StatusCode::PRECONDITION_FAILED)
+        }
         None => {
             // Once too many wrong guesses pile up in the window, refuse further ones
             // so the shared key — which alone unlocks the credential-bearing snapshot
@@ -4988,7 +5882,9 @@ fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAu
 fn ha_note_caller(state: &AppState, caller: &ha::PeerAuth) {
     if let Some(url) = &caller.self_url {
         if !caller.node_id.is_empty() && !url.is_empty() {
-            state.ha.note_announced(&caller.node_id, url);
+            state
+                .ha
+                .note_announced(&caller.node_id, url, caller.self_at_ms);
         }
     }
 }
@@ -5036,7 +5932,10 @@ async fn ha_snapshot(State(state): State<AppState>, headers: HeaderMap) -> Respo
         Err(deny) => return deny.into_response(),
     };
     ha_note_caller(&state, &caller);
-    let (collections, ledger) = ha_refresh(&state);
+    let (collections, ledger) = {
+        let _guard = ha_sync_guard();
+        ha_refresh(&state)
+    };
     ha_sealed(
         &state,
         &ha::SyncSnapshot {
@@ -5078,7 +5977,16 @@ async fn ha_depart(
     } else {
         request.at_ms
     };
-    state.ha.tombstone_node(&request.node_id, at_ms);
+    let _guard = ha_sync_guard();
+    if request.node_id.trim() == state.ha.node_id() {
+        state.ha.removed_by_peer(at_ms);
+        if state.ha.detached() {
+            ha_forget_designation(&state);
+        }
+    } else {
+        state.ha.tombstone_node(&request.node_id, at_ms);
+        ha_clear_removed_primary(&state);
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -5172,8 +6080,18 @@ fn cluster_role(state: &AppState) -> ClusterRole {
         };
     }
     let my_id = state.ha.node_id();
-    let is_primary = primary_id == my_id;
-    let primary_url = if is_primary {
+    // A node with HA off or without peers stands alone, and a primary that was
+    // removed (tombstoned) cannot lock the rest; otherwise follow the designation.
+    let primary_removed = state
+        .ha
+        .roster()
+        .get(&primary_id)
+        .is_some_and(|member| member.deleted);
+    let is_primary = primary_id == my_id
+        || !state.ha.enabled()
+        || state.ha.peers().is_empty()
+        || primary_removed;
+    let primary_url = if primary_id == my_id {
         state.ha.status().self_url
     } else {
         // Find the primary in the roster by its stable node id.
@@ -5464,8 +6382,8 @@ async fn ha_node_config_put(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NodeUpdateRequest {
-    /// The backup password, used to encrypt the pre-update safety backup written on
-    /// the target node.
+    /// Optional backup password for the target node's pre-update backup.
+    #[serde(default)]
     password: String,
     /// The version every node in a cluster-wide update must move to, pinned by the
     /// primary so a release appearing mid-run cannot split the cluster. Absent for a
@@ -5748,6 +6666,7 @@ fn lock_cluster(state: &AppState) -> std::sync::MutexGuard<'_, ClusterUpdate> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClusterUpdateStart {
+    #[serde(default)]
     password: String,
 }
 
@@ -5766,12 +6685,6 @@ async fn cluster_update_start(
         return Err((
             StatusCode::FORBIDDEN,
             "only the primary node can update the whole cluster".to_owned(),
-        ));
-    }
-    if body.password.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "a backup password is required".to_owned(),
         ));
     }
     if !state.update.updater_present() {
@@ -6087,16 +7000,47 @@ struct HaKeyReveal {
     key: Option<String>,
 }
 
+/// Re-authentication for revealing the sync key: the current password, plus a
+/// current TOTP code when the admin has MFA on.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HaRevealRequest {
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Reveal the shared sync key so an admin can copy it when joining a new node.
-/// Admin-only (the whole `/api/ha` surface is), and never returns an env-pinned
-/// key. The reveal is audited so looking up the credential leaves a trace.
-async fn ha_reveal_key(State(state): State<AppState>, identity: Identity) -> Json<HaKeyReveal> {
+/// Admin-only (the whole `/api/ha` surface is), never returns an env-pinned key,
+/// and needs the password (and MFA code) again: the key unlocks every password
+/// hash and TOTP secret, so a stolen session alone must not yield it. Audited.
+async fn ha_reveal_key(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(request): Json<HaRevealRequest>,
+) -> Result<Json<HaKeyReveal>, (StatusCode, String)> {
+    if let Err(error) = reauthenticate(
+        &state,
+        &identity.username,
+        request.password,
+        request.code,
+        ReauthNeeds::PasswordAndCode,
+    )
+    .await
+    {
+        record(
+            &state,
+            AuditEntry::failure(&identity.username, "ha.key.reveal"),
+        );
+        return Err(error);
+    }
     let key = state.ha.revealable_key();
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.key.reveal"),
     );
-    Json(HaKeyReveal { key })
+    Ok(Json(HaKeyReveal { key }))
 }
 
 #[derive(Deserialize)]
@@ -6159,15 +7103,70 @@ async fn ha_connect(
         HaPrefer::Local => ha::JoinMode::Win,
         HaPrefer::Peer => ha::JoinMode::Adopt,
     };
+    {
+        let _guard = ha_sync_guard();
+        // A standalone node joining another cluster drops a designation left over
+        // from an earlier one; a node already in a cluster keeps its own.
+        if mode == ha::JoinMode::Adopt && state.ha.peers().is_empty() {
+            ha_forget_designation(&state);
+        }
+        // Stamp the current config into the ledger first: a fresh node has never
+        // been refreshed, and the join restamp only acts on what the ledger holds.
+        ha_refresh(&state);
+    }
     let hello = state
         .ha
         .connect(&request.url, mode)
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error))?;
+        .map_err(|error| (StatusCode::BAD_GATEWAY, ha_friendly_error(&error)))?;
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.connect"),
     );
     Ok(Json(hello))
+}
+
+/// Clear the main-node designation cluster-wide when the designated node has been
+/// removed (its roster entry is a tombstone). Stamped now, so the clearing wins
+/// over the old designation everywhere and the remaining nodes sync again.
+fn ha_clear_removed_primary(state: &AppState) {
+    let primary = state.config.primary_node_id().trim().to_owned();
+    if primary.is_empty() || primary == state.ha.node_id() {
+        return;
+    }
+    let removed = state
+        .ha
+        .roster()
+        .get(&primary)
+        .is_some_and(|member| member.deleted);
+    if !removed {
+        return;
+    }
+    let result = state.config.update(|settings| {
+        // Only clear if the designation is still the removed node.
+        if settings.cluster.primary_node_id.trim() == primary {
+            settings.cluster.primary_node_id.clear();
+            settings.cluster.primary_set_at_ms = now_ms() as i64;
+        }
+    });
+    if let Err(error) = result {
+        warn!(%error, "could not clear the removed main node designation");
+    }
+}
+
+/// Drop a main-node designation carried over from an earlier cluster, stamped as
+/// the oldest possible, so the cluster being joined decides who the main node is.
+fn ha_forget_designation(state: &AppState) {
+    let cluster = state.config.get().cluster;
+    if cluster.primary_node_id.is_empty() && cluster.primary_set_at_ms == 0 {
+        return;
+    }
+    let result = state.config.update(|settings| {
+        settings.cluster.primary_node_id.clear();
+        settings.cluster.primary_set_at_ms = 0;
+    });
+    if let Err(error) = result {
+        warn!(%error, "could not clear the previous main node designation");
+    }
 }
 
 #[derive(Deserialize)]
@@ -6190,15 +7189,35 @@ async fn ha_disconnect(
     let at_ms = now_ms();
     match query.node {
         Some(node) if !node.trim().is_empty() => {
-            // Inform the peers that stay (everyone but the one being removed), then
+            // Inform every peer, the removed one included (it then leaves), then
             // tombstone and drop it locally so the auto-mesh never reconnects to it.
-            let others: Vec<ha::Peer> = state
-                .ha
-                .peers()
-                .into_iter()
-                .filter(|peer| peer.peer_node_id.as_deref() != Some(node.as_str()))
-                .collect();
+            let mut others: Vec<ha::Peer> = state.ha.peers();
+            if !others
+                .iter()
+                .any(|peer| peer.peer_node_id.as_deref() == Some(node.as_str()))
+            {
+                let url = state
+                    .ha
+                    .roster()
+                    .get(node.as_str())
+                    .filter(|member| !member.deleted && !member.url.is_empty())
+                    .map(|member| member.url.clone());
+                if let Some(url) = url {
+                    others.push(ha::Peer {
+                        url,
+                        added_at_ms: at_ms,
+                        peer_node_id: Some(node.clone()),
+                        peer_version: None,
+                        last_sync_ms: None,
+                        last_error: None,
+                    });
+                }
+            }
             state.ha.disconnect(&node);
+            {
+                let _guard = ha_sync_guard();
+                ha_clear_removed_primary(&state);
+            }
             let broadcast_state = state.clone();
             let departed = node.clone();
             tokio::task::spawn_blocking(move || {
@@ -6215,6 +7234,10 @@ async fn ha_disconnect(
             let self_id = state.ha.node_id();
             let peers = state.ha.peers();
             state.ha.leave();
+            {
+                let _guard = ha_sync_guard();
+                ha_forget_designation(&state);
+            }
             let broadcast_state = state.clone();
             tokio::task::spawn_blocking(move || {
                 ha_broadcast_depart(&broadcast_state, &self_id, at_ms, &peers);
@@ -6314,16 +7337,18 @@ struct StartUpdate {
     /// Where to write the safety backup. Must be inside the data volume so it
     /// survives the container recreate.
     backup_path: String,
-    /// The password the pre-update safety backup is encrypted with. Required, so
-    /// the on-disk backup is never readable in the clear. The UI collects it twice
-    /// to guard against a typo in a password that cannot be verified later.
+    /// Optional backup password. Empty: sealed with the node master key.
+    #[serde(default)]
     password: String,
 }
+
+/// Sealer purpose of a pre-update backup without password.
+const UPDATE_BACKUP_PURPOSE: &str = "update-backup";
 
 /// The shared core of every one-click update, whether triggered locally by an
 /// admin or remotely by the primary node over the HA channel. Validates the
 /// backup path, refuses when there is nothing to update to or no sidecar is
-/// present, writes the password-encrypted safety backup to the persistent volume,
+/// present, writes the encrypted safety backup to the persistent volume,
 /// then asks the sidecar to pull the latest release. Returns the target version on
 /// success. `requested_by` is recorded by the sidecar and names who asked (an admin
 /// username, or `ha:<node>` for a remote trigger). Does **not** write an audit
@@ -6368,13 +7393,6 @@ fn perform_update(
         ));
     }
 
-    if password.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "a backup password is required".to_owned(),
-        ));
-    }
-
     if !checker.is_within_data(backup_path) {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -6409,13 +7427,16 @@ fn perform_update(
         ));
     }
 
-    // The safety net on disk comes before anything is triggered. It is encrypted
-    // with the admin's password, so the on-disk backup is not readable in the
-    // clear even though it keeps the webhook credential.
+    // Safety backup first, never plaintext on disk: admin password if given,
+    // else the node master key (restorable on this node without password).
     let backup = build_backup(state);
     let json = serde_json::to_vec_pretty(&backup)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let sealed = justdns_secret::seal_backup(password, &json);
+    let sealed = if password.is_empty() {
+        state.sealer.seal(UPDATE_BACKUP_PURPOSE, &json)
+    } else {
+        justdns_secret::seal_backup(password, &json)
+    };
     if let Some(parent) = backup_path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
@@ -6438,16 +7459,18 @@ async fn start_update(
     identity: Identity,
     Json(body): Json<StartUpdate>,
 ) -> Result<Json<UpdateView>, (StatusCode, String)> {
-    let path = std::path::PathBuf::from(&body.backup_path);
+    // Only a new file under <data>/backups/; never an overwrite or a symlink.
+    let path = state
+        .update
+        .user_backup_path(&body.backup_path)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     // The safety backup is password-sealed (Argon2id), and the update check
     // itself does file I/O: run the whole thing on the blocking pool.
     let for_task = state.clone();
     let password = body.password.clone();
     let requested_by = identity.username.clone();
-    let target = blocking(move || {
-        perform_update(&for_task, &path, &password, &requested_by, None)
-    })
-    .await??;
+    let target = blocking(move || perform_update(&for_task, &path, &password, &requested_by, None))
+        .await??;
     record(
         &state,
         AuditEntry::success(&identity.username, "update.start").target(&target),
@@ -6532,22 +7555,56 @@ fn redact_settings_secrets(settings: &mut Settings) {
 async fn put_settings(
     State(state): State<AppState>,
     identity: Identity,
-    Json(mut settings): Json<Settings>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Settings>, (StatusCode, String)> {
-    sanitize_phishing(&mut settings.phishing);
-    // The auto-backup config (share credentials, schedule and status) is managed
-    // only through its own `/api/backup/sync` endpoints; the general settings save
-    // does not carry it (the UI omits it), so keep the stored value instead of
-    // letting an omitted field reset it to defaults.
-    settings.backup_sync = state.config.get().backup_sync;
+    let Some(changes) = body.as_object().cloned() else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "settings must be a JSON object".to_owned(),
+        ));
+    };
+    // Only the fields the request carries change; everything it leaves out keeps
+    // its stored value instead of falling back to a default. A client that only
+    // knows part of the settings (an older UI, a script) can then never switch
+    // off a protection it did not send. The auto-backup config and the main node
+    // designation have their own endpoints and are never changed here.
+    let mut failure = None;
+    let mut changed = Vec::new();
     state
         .config
-        .set(settings)
+        .update(|current| {
+            let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(&*current) else {
+                failure = Some("settings could not be read".to_owned());
+                return;
+            };
+            merged.extend(changes);
+            match serde_json::from_value::<Settings>(serde_json::Value::Object(merged)) {
+                Ok(_) if failure.is_some() => {}
+                Ok(settings) if justdns_schedule::validate_tz(&settings.timezone).is_err() => {
+                    failure = Some(format!("unknown time zone: {}", settings.timezone));
+                }
+                Ok(mut settings) => {
+                    let before = current.clone();
+                    sanitize_phishing(&mut settings.phishing);
+                    settings.backup_sync = std::mem::take(&mut current.backup_sync);
+                    settings.cluster = std::mem::take(&mut current.cluster);
+                    settings.forwarding = std::mem::take(&mut current.forwarding);
+                    settings.home = std::mem::take(&mut current.home);
+                    *current = settings;
+                    changed = changed_settings_fields(&before, current);
+                }
+                Err(error) => failure = Some(error.to_string()),
+            }
+        })
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "settings.update"),
-    );
+    if let Some(error) = failure {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, error));
+    }
+    let mut entry = AuditEntry::success(&identity.username, "settings.update");
+    if !changed.is_empty() {
+        entry = entry.detail(audit_fields(&changed));
+    }
+    record(&state, entry);
     // If the admin just turned the block page on without a server IP, fill it from
     // this node's own cluster address so blocked names resolve to the right node.
     autofill_block_page_ips(&state);
@@ -6718,7 +7775,7 @@ fn release_for_group(state: &AppState, req: &AccessRequest, domain: &str) -> Res
         .resolve(client)
         .and_then(|device| device.group.clone())
         .ok_or_else(|| {
-            "this device is not in a group — release for the device or for everyone instead"
+            "this device is not in a group, release for the device or for everyone instead"
                 .to_owned()
         })?;
     let group = state
@@ -7481,10 +8538,10 @@ async fn privacy_block(
     Ok(Json(PrivacyBlockResult { added }))
 }
 
-/// How many events the "where answers resolve" scan reads at most over its
-/// window, and how many networks / devices the drill-downs carry — busiest first,
-/// enough for the view without an unbounded payload.
-const NETWORK_SCAN_LIMIT: usize = 200_000;
+/// How many (client, answer addresses) groups the "where answers resolve" scan
+/// reads at most over its window (busiest first), and how many networks / devices
+/// the drill-downs carry, enough for the view without an unbounded payload.
+const NETWORK_SCAN_LIMIT: usize = 50_000;
 const NETWORK_TOP: usize = 60;
 const NETWORK_TOP_DEVICES: usize = 50;
 
@@ -7581,25 +8638,15 @@ async fn privacy_networks(
     let to_ms = now_ms() as i64;
     let from_ms = to_ms - span_ms;
 
-    // Scan the durable window for events (with their answer addresses). DuckDB
-    // reads are blocking, so keep them off the async executor.
-    let filter = QueryFilter {
-        before: None,
-        start_ms: Some(from_ms),
-        end_ms: Some(to_ms),
-        sources: Vec::new(),
-        record_type: None,
-        response_code: None,
-        resolver: None,
-        origin: None,
-        clients: None,
-        needle: None,
-        phishing: None,
-        limit: NETWORK_SCAN_LIMIT,
-    };
+    // Counts per (client, answer addresses), grouped in SQL; geo lookups run
+    // after the reader lock is released. Blocking read, off the executor.
     let store_for_read = store.clone();
-    let rows = match tokio::task::spawn_blocking(move || store_for_read.history(&filter)).await {
-        Ok(Ok((rows, _))) => rows,
+    let rows = match tokio::task::spawn_blocking(move || {
+        store_for_read.address_counts(from_ms, to_ms, NETWORK_SCAN_LIMIT)
+    })
+    .await
+    {
+        Ok(Ok(rows)) => rows,
         Ok(Err(error)) => {
             warn!(%error, "network attribution scan failed");
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
@@ -7618,18 +8665,19 @@ async fn privacy_networks(
     let mut total_contacts = 0u64;
 
     for row in &rows {
-        let client = row.event.client;
+        let client = row.client;
+        let hits = row.count;
         // One query counts once per distinct network it resolved into, so a name
         // answered by several addresses in one ASN is not over-counted (matching
         // the per-query tracker view and the log's own network badges).
-        for info in distinct_networks(&db, &row.event.addresses) {
-            total_contacts += 1;
+        for info in distinct_networks(&db, &row.addresses) {
+            total_contacts += hits;
             let net = per_network.entry(info.clone()).or_default();
-            net.contacts += 1;
-            *net.devices.entry(client).or_default() += 1;
+            net.contacts += hits;
+            *net.devices.entry(client).or_default() += hits;
             let dev = per_device.entry(client).or_default();
-            dev.contacts += 1;
-            *dev.networks.entry(info).or_default() += 1;
+            dev.contacts += hits;
+            *dev.networks.entry(info).or_default() += hits;
         }
     }
 
@@ -7745,6 +8793,23 @@ struct NamedQueryEvent {
     /// when false, so an unwatched row and an older client both read it as off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     watched: bool,
+    /// The client's PTR name from a Conditional Forwarding network rule; only
+    /// looked up when no device names the client. Runtime only, never stored.
+    #[serde(rename = "ptrName")]
+    ptr_name: Option<String>,
+}
+
+/// The PTR name for a row whose client has no device name.
+fn ptr_name_for(
+    forwarder: &justdns_dns::forward::Forwarder,
+    device_name: &Option<String>,
+    client: IpAddr,
+) -> Option<String> {
+    if device_name.is_some() {
+        None
+    } else {
+        forwarder.ptr_name(client)
+    }
 }
 
 /// Enrich a query's answer addresses with their country and network, dropping
@@ -7864,6 +8929,7 @@ async fn nodes(State(state): State<AppState>) -> Json<NodesResponse> {
 
 async fn queries(
     State(store): State<Store>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -7922,8 +8988,10 @@ async fn queries(
         .map(|event| {
             let networks = geo_networks(&geo, &event.addresses);
             let watched = watcher.watched(event.client, &networks);
+            let device_name = resolver.name_for(event.client).map(str::to_owned);
             NamedQueryEvent {
-                device_name: resolver.name_for(event.client).map(str::to_owned),
+                ptr_name: ptr_name_for(&forwarder, &device_name, event.client),
+                device_name,
                 watched,
                 event,
                 origin: String::new(),
@@ -8026,6 +9094,7 @@ struct HistoryResponse {
 /// resolved afterwards from the client store, as in `queries`.
 async fn queries_history(
     State(store): State<Store>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -8069,8 +9138,21 @@ async fn queries_history(
     let client_filter: Option<Vec<String>> = if device_target.is_some() || group_id.is_some() {
         let resolver = ClientResolver::new(clients.view());
         let store_for_clients = store.clone();
-        let observed = match tokio::task::spawn_blocking(move || {
-            store_for_clients.distinct_clients(MAX_FILTER_CLIENTS)
+        // Uncapped scan (cached ~60s in the store), matched while streaming.
+        let matched = match tokio::task::spawn_blocking(move || {
+            store_for_clients.clients_matching(|client| {
+                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
+                    return false;
+                };
+                match resolver.resolve(ip) {
+                    Some(device) => match (&device_target, &group_id) {
+                        (Some(target), _) => &device.target == target,
+                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
+                        (None, None) => false,
+                    },
+                    None => false,
+                }
+            })
         })
         .await
         {
@@ -8084,22 +9166,6 @@ async fn queries_history(
                 Vec::new()
             }
         };
-        let matched = observed
-            .into_iter()
-            .filter(|client| {
-                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
-                    return false;
-                };
-                match resolver.resolve(ip) {
-                    Some(device) => match (&device_target, &group_id) {
-                        (Some(target), _) => &device.target == target,
-                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
-                        (None, None) => false,
-                    },
-                    None => false,
-                }
-            })
-            .collect::<Vec<_>>();
         Some(matched)
     } else {
         None
@@ -8157,8 +9223,10 @@ async fn queries_history(
         .map(|row| {
             let networks = geo_networks(&geo, &row.event.addresses);
             let watched = watcher.watched(row.event.client, &networks);
+            let device_name = resolver.name_for(row.event.client).map(str::to_owned);
             NamedQueryEvent {
-                device_name: resolver.name_for(row.event.client).map(str::to_owned),
+                ptr_name: ptr_name_for(&forwarder, &device_name, row.event.client),
+                device_name,
                 watched,
                 event: row.event,
                 origin: row.origin,
@@ -8196,6 +9264,7 @@ struct DnssecResponse {
 
 async fn dnssec(
     State(store): State<Store>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -8229,8 +9298,10 @@ async fn dnssec(
         .map(|event| {
             let networks = geo_networks(&geo, &event.addresses);
             let watched = watcher.watched(event.client, &networks);
+            let device_name = resolver.name_for(event.client).map(str::to_owned);
             NamedQueryEvent {
-                device_name: resolver.name_for(event.client).map(str::to_owned),
+                ptr_name: ptr_name_for(&forwarder, &device_name, event.client),
+                device_name,
                 watched,
                 event,
                 origin: String::new(),
@@ -8256,13 +9327,24 @@ async fn dnssec(
 struct HealthResponse {
     status: &'static str,
     uptime_secs: u64,
+    /// Stale critical loops or components flagged down; 503 when non-empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failing: Vec<&'static str>,
 }
 
-async fn health(State(status): State<Arc<RuntimeStatus>>) -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok",
+async fn health(State(status): State<Arc<RuntimeStatus>>) -> (StatusCode, Json<HealthResponse>) {
+    let failing = liveness::global().report().failing;
+    let code = if failing.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let body = HealthResponse {
+        status: if failing.is_empty() { "ok" } else { "degraded" },
         uptime_secs: status.uptime_secs(),
-    })
+        failing,
+    };
+    (code, Json(body))
 }
 
 #[derive(Deserialize)]
@@ -8831,9 +9913,18 @@ mod tests {
 
     fn test_state(store: Store) -> AppState {
         let blocker = test_blocker();
+        let config = test_config();
+        let users = test_users();
+        let audit = test_audit();
+        let home = home::HomeService::new(
+            config.clone(),
+            users.clone(),
+            audit.clone(),
+            Arc::new(justdns_rewrite::Rewriter::new()),
+        );
         AppState {
             store,
-            config: test_config(),
+            config,
             lists: test_lists(blocker.clone()),
             rewrites: test_rewrites(),
             clients: test_clients(),
@@ -8841,9 +9932,9 @@ mod tests {
             access: test_access(),
             cache: DnsCache::new(100),
             blocker,
-            users: test_users(),
+            users,
             sessions: SessionStore::new(justdns_auth::DEFAULT_SESSION_TTL),
-            audit: test_audit(),
+            audit,
             throttle: LoginThrottle::new(),
             peer_auth_throttle: LoginThrottle::new(),
             ip_throttle: LoginThrottle::with_limit(MAX_IP_LOGIN_ATTEMPTS),
@@ -8862,11 +9953,16 @@ mod tests {
                 "v0.0.0-test",
                 justdns_secret::Sealer::ephemeral(),
             )),
+            sealer: justdns_secret::Sealer::ephemeral(),
             reports: test_reports(),
             cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
             geo: None,
             demo: false,
             privacy: privacy_module::PrivacyRuntime::new(),
+            forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
+            forward_tests: forwarding::TestLimiter::default(),
+            home,
+            clock_cache: clock::ClockCache::default(),
         }
     }
 
@@ -9280,12 +10376,13 @@ mod tests {
             assert!(csp.contains("default-src 'self'"), "{label}: {csp}");
             assert!(csp.contains("frame-ancestors 'none'"), "{label}: {csp}");
             assert!(csp.contains("object-src 'none'"), "{label}: {csp}");
-            // The SPA needs inline styles and the Google Fonts hosts; scripts do not.
+            // The SPA needs inline styles; fonts are self-hosted; scripts stay strict.
             assert!(
                 csp.contains("style-src 'self' 'unsafe-inline'"),
                 "{label}: {csp}"
             );
-            assert!(csp.contains("fonts.googleapis.com"), "{label}: {csp}");
+            assert!(!csp.contains("fonts.googleapis.com"), "{label}: {csp}");
+            assert!(csp.contains("font-src 'self';"), "{label}: {csp}");
             assert!(csp.contains("script-src 'self';"), "{label}: {csp}");
             assert!(
                 !csp.contains("script-src 'self' 'unsafe-inline'"),
@@ -9331,6 +10428,90 @@ mod tests {
         let mut settings = state.config.get();
         settings.cluster.primary_node_id = "some-other-node".to_owned();
         state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
+        state
+            .ha
+            .push_test_peer("some-other-node", "http://10.0.0.9:8080");
+    }
+
+    #[tokio::test]
+    async fn node_without_peers_is_writable_despite_stale_primary() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "some-other-node".to_owned();
+        state.config.set(settings).unwrap();
+        assert!(
+            cluster_role(&state).is_primary,
+            "a removed node must not lock itself out"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_partial_settings_save_keeps_everything_it_did_not_send() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        state
+            .config
+            .update(|s| {
+                s.phishing.enabled = true;
+                s.cluster.primary_node_id = "keep-me".into();
+            })
+            .unwrap();
+        let app = router(state.clone());
+        let put = |body: &'static str| {
+            Request::put("/api/settings")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = send(
+            &app,
+            put(r#"{"ipv6":true,"cluster":{"primaryNodeId":"","primarySetAtMs":9}}"#),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let saved = state.config.get();
+        assert!(saved.ipv6, "the sent field changed");
+        assert!(saved.phishing.enabled, "an unsent protection stays on");
+        assert_eq!(
+            saved.cluster.primary_node_id, "keep-me",
+            "the designation is not changed here"
+        );
+        let entry = &state.audit.recent(1)[0];
+        assert_eq!(entry.action, "settings.update");
+        assert_eq!(
+            entry.detail.as_deref(),
+            Some("ipv6=true"),
+            "names only what changed"
+        );
+
+        let res = send(&app, put(r#"{"timezone":"Mars/Olympus"}"#)).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_ne!(state.config.get().timezone, "Mars/Olympus");
+    }
+
+    #[test]
+    fn changed_settings_fields_names_paths_without_secret_values() {
+        let before = Settings::default();
+        let mut after = before.clone();
+        after.phishing.enabled = true;
+        after.notifications.webhook_url = "https://secret.example/hook".into();
+        after.backup_sync.last_run_ms = 42;
+        let changed = changed_settings_fields(&before, &after);
+        assert!(changed.contains(&"phishing.enabled=true".to_owned()));
+        assert!(changed.contains(&"notifications.webhookUrl".to_owned()));
+        assert!(!changed.iter().any(|f| f.contains("secret")));
+        assert!(!changed.iter().any(|f| f.starts_with("backupSync")));
+        assert!(changed_settings_fields(&before, &before).is_empty());
+
+        let many: Vec<String> = (0..40).map(|i| format!("field{i}.name")).collect();
+        let text = audit_fields(&many);
+        assert!(text.chars().count() <= justdns_audit::MAX_FIELD_CHARS);
+        assert!(text.ends_with(char::is_numeric), "{text}");
     }
 
     #[tokio::test]
@@ -10288,6 +11469,246 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn applying_peer_settings_is_audited_with_the_changed_fields() {
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let node_a = test_state(store_a);
+        node_a.config.update(|s| s.phishing.enabled = true).unwrap();
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let node_b = test_state(store_b);
+
+        let cols_a = ha_collections(&node_a);
+        ha_apply(&node_b, &cols_a).unwrap();
+        let entry = node_b
+            .audit
+            .recent(10)
+            .into_iter()
+            .find(|e| e.action == "settings.sync")
+            .expect("a taken-over settings change is audited");
+        assert_eq!(entry.actor, "ha:cluster");
+        assert!(entry.detail.unwrap().contains("phishing.enabled=true"));
+
+        // The same state again changes nothing and adds no entry.
+        let before = node_b.audit.len();
+        ha_apply(&node_b, &cols_a).unwrap();
+        assert_eq!(node_b.audit.len(), before);
+    }
+
+    #[tokio::test]
+    async fn primary_that_lost_its_designation_relearns_it_from_follower() {
+        // Primary "a" has no designation locally (lost), follower "b" still names "a".
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let node_a = test_state(store_a);
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let node_b = test_state(store_b);
+        let mut b = node_b.config.get();
+        b.cluster.primary_node_id = "a".into();
+        b.cluster.primary_set_at_ms = 500;
+        node_b.config.set(b).unwrap();
+
+        let snap_a = snap_at("a", &ha_collections(&node_a), 900);
+        let snap_b = snap_at("b", &ha_collections(&node_b), 100);
+
+        let from_a = merge_config(&snap_a, &snap_b);
+        assert_eq!(
+            from_a.collections["cluster"]["cluster"]["primaryNodeId"],
+            "a"
+        );
+        let from_b = merge_config(&snap_b, &snap_a);
+        assert_eq!(
+            from_b.collections["cluster"]["cluster"]["primaryNodeId"], "a",
+            "the follower keeps the designation instead of mirroring the empty one"
+        );
+    }
+
+    #[tokio::test]
+    async fn unreadable_entities_pass_through_instead_of_being_deleted() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut merged = ha_collections(&state);
+        merged
+            .entry("futureThing".into())
+            .or_default()
+            .insert("x".into(), serde_json::json!({"v": 1}));
+        merged.entry("rewrite".into()).or_default().insert(
+            "bad".into(),
+            serde_json::json!({"names": "not-a-list", "unexpected": true}),
+        );
+        let (readable, foreign) = ha_split_foreign(&merged);
+        assert!(
+            foreign["futureThing"].contains_key("x"),
+            "unknown collection kept aside"
+        );
+        assert!(
+            foreign["rewrite"].contains_key("bad"),
+            "unparseable entity kept aside"
+        );
+        assert!(!readable.contains_key("futureThing"));
+        assert!(
+            readable.contains_key("settings"),
+            "readable config still applies"
+        );
+
+        state.ha.set_foreign(foreign);
+        let exported = ha_collections(&state);
+        assert_eq!(exported["futureThing"]["x"], serde_json::json!({"v": 1}));
+        let ledger = ha::restamp(&exported, &ha::Ledger::new(), "me", 5);
+        assert!(
+            !ledger["futureThing/x"].deleted,
+            "the next refresh does not turn it into a deletion"
+        );
+    }
+
+    #[tokio::test]
+    async fn every_synced_collection_is_known_and_readable() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state.config.pause_blocking(60);
+        for (name, entities) in ha_collections(&state) {
+            assert!(
+                HA_KNOWN_COLLECTIONS.contains(&name.as_str()),
+                "{name} is synced but missing from HA_KNOWN_COLLECTIONS"
+            );
+            for (id, value) in entities {
+                assert!(
+                    ha_entity_readable(&name, &value),
+                    "{name}/{id} does not read back"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_one_node_backs_up_without_a_main_node() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.ha.set_enabled(true);
+        let me = state.ha.node_id();
+        state.ha.push_test_peer("0000-lowest", "http://low");
+        assert!(
+            !runs_cluster_backup(&state),
+            "a lower id elsewhere backs up"
+        );
+        state.ha.disconnect("0000-lowest");
+        state.ha.push_test_peer(&format!("{me}-z"), "http://high");
+        assert!(runs_cluster_backup(&state), "this node has the lowest id");
+    }
+
+    #[test]
+    fn equal_designation_stamps_resolve_the_same_way_on_both_sides() {
+        let a = Cluster {
+            primary_node_id: "a".into(),
+            primary_set_at_ms: 7,
+        };
+        let b = Cluster {
+            primary_node_id: "b".into(),
+            primary_set_at_ms: 7,
+        };
+        assert_ne!(
+            remote_designation_wins(&a, &b),
+            remote_designation_wins(&b, &a),
+            "both nodes must pick the same winner instead of swapping every cycle"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_removed_primary_frees_the_remaining_nodes() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "gone".into();
+        settings.cluster.primary_set_at_ms = 10;
+        state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
+        state.ha.push_test_peer("gone", "http://gone");
+        state.ha.push_test_peer("other", "http://other");
+        assert!(
+            !cluster_role(&state).is_primary,
+            "follower while the primary is a member"
+        );
+
+        state.ha.disconnect("gone");
+        assert!(
+            cluster_role(&state).is_primary,
+            "a tombstoned primary cannot lock the rest"
+        );
+        ha_clear_removed_primary(&state);
+        let cluster = state.config.get().cluster;
+        assert!(cluster.primary_node_id.is_empty());
+        assert!(
+            cluster.primary_set_at_ms > 10,
+            "the clearing is newer, so it spreads"
+        );
+    }
+
+    #[tokio::test]
+    async fn follower_side_writes_survive_the_mirror() {
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let primary = test_state(store_a);
+        primary
+            .users
+            .create_admin("admin", "primary-password")
+            .unwrap();
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let follower = test_state(store_b);
+        follower
+            .users
+            .create_admin("admin", "follower-password")
+            .unwrap();
+        for node in [&primary, &follower] {
+            let mut settings = node.config.get();
+            settings.cluster.primary_node_id = "a".into();
+            settings.cluster.primary_set_at_ms = 5;
+            node.config.set(settings).unwrap();
+        }
+
+        let with_codes = |cols: &mut BTreeMap<String, ha::Collection>, codes: &[&str]| {
+            cols.get_mut("user").unwrap().get_mut("admin").unwrap()["mfa"] =
+                serde_json::json!({"secret": "s", "confirmed": true, "recovery": codes});
+        };
+        let mut cols_a = ha_collections(&primary);
+        with_codes(&mut cols_a, &["h1", "h2", "h3"]);
+        let mut cols_b = ha_collections(&follower);
+        with_codes(&mut cols_b, &["h1", "h3"]); // h2 used on the follower
+        cols_b.entry("accessRequest".into()).or_default().insert(
+            "req1".into(),
+            serde_json::json!({"id": "req1", "domain": "x.example", "clientIp": "10.0.0.7"}),
+        );
+        let snap_a = snap_at("a", &cols_a, 100);
+        let snap_b = snap_at("b", &cols_b, 900);
+
+        let on_follower = merge_config(&snap_b, &snap_a);
+        assert!(
+            on_follower.collections["accessRequest"].contains_key("req1"),
+            "an access request raised on the follower is kept"
+        );
+        let admin = &on_follower.collections["user"]["admin"];
+        assert_eq!(
+            admin["password_hash"], cols_a["user"]["admin"]["password_hash"],
+            "the account itself still follows the main node"
+        );
+        assert_eq!(
+            admin["mfa"]["recovery"],
+            serde_json::json!(["h1", "h3"]),
+            "a recovery code used on the follower stays used"
+        );
+        let on_primary = merge_config(&snap_a, &snap_b);
+        assert!(
+            on_primary.collections["accessRequest"].contains_key("req1"),
+            "and it reaches the primary"
+        );
+        assert_eq!(
+            on_primary.collections["user"]["admin"]["mfa"]["recovery"],
+            serde_json::json!(["h1", "h3"]),
+            "the used code is gone on the main node too"
+        );
+        assert_eq!(
+            on_follower.collections["settings"], snap_a.collections["settings"],
+            "admin config still mirrors the primary"
+        );
+    }
+
+    #[tokio::test]
     async fn no_primary_still_last_writer_wins() {
         // Without a designated primary the cluster stays writable everywhere and syncs
         // by last-writer-wins, exactly as before a primary is chosen. This is why
@@ -10513,6 +11934,323 @@ mod tests {
             body.contains("\"client\":\"10.0.0.2\",\"count\":1"),
             "{body}"
         );
+    }
+
+    /// Local rows at `at_ms` plus peer rows, flushed to the durable log.
+    fn seed_dashboard_log(store: &Store, at_ms: i64) {
+        let at = |client, name, source, ms| {
+            let mut event = sample(client, name, source);
+            event.at_ms = at_ms;
+            event.duration_ms = ms;
+            event
+        };
+        store.record(at(
+            Ipv4Addr::new(10, 0, 0, 1),
+            "a.example",
+            QuerySource::Upstream,
+            10,
+        ));
+        store.record(at(
+            Ipv4Addr::new(10, 0, 0, 1),
+            "ad.doubleclick.net",
+            QuerySource::Blocked,
+            0,
+        ));
+        store.record(at(
+            Ipv4Addr::new(10, 0, 0, 2),
+            "b.example",
+            QuerySource::Cache,
+            2,
+        ));
+        store.ingest_remote(
+            "peer-x",
+            &[at(
+                Ipv4Addr::new(10, 0, 0, 9),
+                "c.example",
+                QuerySource::Cache,
+                4,
+            )],
+        );
+        store.flush_blocking();
+    }
+
+    async fn json_of(app: &Router, cookie: &str, path: &str) -> serde_json::Value {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        serde_json::from_str(&body_of(res).await).unwrap()
+    }
+
+    fn slot_sum(body: &serde_json::Value, field: &str) -> u64 {
+        body["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slot| slot[field].as_u64().unwrap())
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn stats_clock_returns_96_quarter_slots_per_node_scope() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let now = now_ms() as i64;
+        seed_dashboard_log(&store, now);
+        let (app, cookie) = app_and_cookie(store.clone());
+
+        let all = json_of(&app, &cookie, "/api/stats/clock").await;
+        let slots = all["slots"].as_array().unwrap();
+        assert_eq!(slots.len(), 96);
+        let first = slots[0]["slotMs"].as_i64().unwrap();
+        let last = slots[95]["slotMs"].as_i64().unwrap();
+        assert_eq!(last - first, 95 * 900_000);
+        assert_eq!(first % 900_000, 0);
+        assert!(last <= now && now < last + 900_000, "current quarter last");
+        assert_eq!(all["nodeScope"], "all");
+        assert_eq!(all["firstDataMs"].as_i64(), Some(now));
+        assert!(all["generatedMs"].as_i64().unwrap() >= now);
+        assert_eq!(slot_sum(&all, "total"), 4);
+        assert_eq!(slot_sum(&all, "blocked"), 1);
+        assert_eq!(slot_sum(&all, "cached"), 2);
+
+        let local = json_of(&app, &cookie, "/api/stats/clock?node=local").await;
+        assert_eq!(local["nodeScope"], "local");
+        assert_eq!(slot_sum(&local, "total"), 3);
+        let peer = json_of(&app, &cookie, "/api/stats/clock?node=peer-x").await;
+        assert_eq!(peer["nodeScope"], "peer-x");
+        assert_eq!(slot_sum(&peer, "total"), 1);
+        // Unknown node ids are refused, never cached.
+        for bad in ["ghost", "local2"] {
+            let res = send(
+                &app,
+                Request::get(format!("/api/stats/clock?node={bad}"))
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+
+        // Served from the short cache: a new row is not seen yet.
+        let mut extra = sample(
+            Ipv4Addr::new(10, 0, 0, 3),
+            "d.example",
+            QuerySource::Upstream,
+        );
+        extra.at_ms = now;
+        store.record(extra);
+        store.flush_blocking();
+        let again = json_of(&app, &cookie, "/api/stats/clock").await;
+        assert_eq!(slot_sum(&again, "total"), 4);
+    }
+
+    #[tokio::test]
+    async fn stats_range_reports_window_totals_median_and_tops() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        // Minute aligned: windows below differ in their cache key.
+        let at = 1_700_000_040_000_i64;
+        seed_dashboard_log(&store, at);
+        let (app, cookie) = app_and_cookie(store);
+
+        let path = format!("/api/stats/range?from={at}&to={}", at + 1);
+        let all = json_of(&app, &cookie, &path).await;
+        assert_eq!(all["total"], 4);
+        assert_eq!(all["blocked"], 1);
+        assert_eq!(all["cached"], 2);
+        assert_eq!(all["upstream"], 1);
+        assert_eq!(all["activeClients"], 3);
+        // Durations 10, 0, 2, 4.
+        assert_eq!(all["medianMs"].as_f64(), Some(3.0));
+        assert_eq!(all["topClients"][0]["client"], "10.0.0.1");
+        assert_eq!(all["topClients"][0]["count"], 2);
+        assert_eq!(all["topClients"][0]["blocked"], 1);
+        assert_eq!(all["topBlocked"][0]["name"], "ad.doubleclick.net");
+        assert_eq!(all["topBlocked"][0]["count"], 1);
+
+        let local = json_of(&app, &cookie, &format!("{path}&node=local")).await;
+        assert_eq!(local["total"], 3);
+        assert_eq!(local["activeClients"], 2);
+
+        // `to` is exclusive.
+        let before = json_of(
+            &app,
+            &cookie,
+            &format!("/api/stats/range?from={}&to={at}", at - 1000),
+        )
+        .await;
+        assert_eq!(before["total"], 0);
+        assert!(before["medianMs"].is_null());
+
+        // Longer than 24 h is clamped to the last 24 h before `to`.
+        let to = at + 1;
+        let wide = json_of(&app, &cookie, &format!("/api/stats/range?from=0&to={to}")).await;
+        assert_eq!(wide["fromMs"].as_i64(), Some(to - 86_400_000));
+        assert_eq!(wide["total"], 4);
+    }
+
+    #[tokio::test]
+    async fn cluster_stats_lists_only_own_node_while_ha_is_off() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let at = 1_700_000_000_000_i64;
+        seed_dashboard_log(&store, at);
+        let (app, cookie) = app_and_cookie(store);
+
+        let path = format!("/api/cluster/stats?from={}&to={}", at - 1000, at + 1);
+        let body = json_of(&app, &cookie, &path).await;
+        assert_eq!(body["haEnabled"], false);
+        let nodes = body["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1, "{body}");
+        let own = &nodes[0];
+        assert_eq!(own["isSelf"], true);
+        assert!(!own["nodeId"].as_str().unwrap().is_empty());
+        assert_eq!(own["total"], 3);
+        assert_eq!(own["blocked"], 1);
+        assert_eq!(own["cached"], 1);
+        assert_eq!(own["upstream"], 1);
+        assert_eq!(own["activeClients"], 2);
+        assert_eq!(own["medianMs"].as_f64(), Some(2.0));
+        assert_eq!(own["share"].as_f64(), Some(1.0));
+        assert_eq!(own["lastRowMs"].as_i64(), Some(at));
+        assert!(own.get("role").is_none());
+        let hourly = own["hourly"].as_array().unwrap();
+        assert_eq!(hourly.len(), 24);
+        assert_eq!(
+            hourly
+                .iter()
+                .map(|h| h["total"].as_u64().unwrap())
+                .sum::<u64>(),
+            3
+        );
+        assert_eq!(hourly[23]["total"], 3);
+        assert_eq!(body["total"], 3);
+
+        // A window without rows still names the node, with its newest row.
+        let empty = json_of(&app, &cookie, "/api/cluster/stats?from=0&to=1000").await;
+        assert_eq!(empty["nodes"][0]["total"], 0);
+        assert_eq!(empty["nodes"][0]["lastRowMs"].as_i64(), Some(at));
+        assert_eq!(empty["nodes"][0]["share"].as_f64(), Some(0.0));
+
+        // Full day not hour aligned: 25 buckets, head hour included.
+        let from = at - 10;
+        assert_ne!(from % 3_600_000, 0);
+        let path = format!("/api/cluster/stats?from={from}&to={}", from + 86_400_000);
+        let day = json_of(&app, &cookie, &path).await;
+        let own = &day["nodes"][0];
+        let hourly = own["hourly"].as_array().unwrap();
+        assert_eq!(hourly.len(), 25);
+        assert_eq!(hourly[0]["hourMs"].as_i64(), Some(from - from % 3_600_000));
+        let sum: u64 = hourly.iter().map(|h| h["total"].as_u64().unwrap()).sum();
+        assert_eq!(sum, own["total"].as_u64().unwrap());
+        assert_eq!(sum, 3);
+    }
+
+    #[tokio::test]
+    async fn cluster_stats_lists_peers_roles_and_shares_with_ha_on() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let at = 1_700_000_000_000_i64;
+        seed_dashboard_log(&store, at);
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "peer-x".to_owned();
+        state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
+        state.ha.push_test_peer("peer-x", "http://10.0.0.9:8080");
+        state.ha.push_test_peer("peer-y", "http://10.0.0.8:8080/");
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let viewer = cookie_for(&state, "bob");
+        let app = router(state);
+
+        let path = format!("/api/cluster/stats?from={}&to={}", at - 1000, at + 1);
+        let body = json_of(&app, &cookie, &path).await;
+        assert_eq!(body["haEnabled"], true);
+        assert_eq!(body["total"], 4);
+        let nodes = body["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3, "{body}");
+        let own = &nodes[0];
+        assert_eq!(own["isSelf"], true);
+        assert_eq!(own["role"], "follower");
+        assert_eq!(own["share"].as_f64(), Some(0.75));
+        let x = &nodes[1];
+        assert_eq!(x["nodeId"], "peer-x");
+        assert_eq!(x["name"], "10.0.0.9:8080");
+        assert_eq!(x["role"], "primary");
+        assert_eq!(x["isSelf"], false);
+        assert_eq!(x["total"], 1);
+        assert_eq!(x["share"].as_f64(), Some(0.25));
+        assert_eq!(x["lastRowMs"].as_i64(), Some(at));
+        assert!(x["lastSyncMs"].as_u64().is_some());
+        let y = &nodes[2];
+        assert_eq!(y["nodeId"], "peer-y");
+        assert_eq!(y["name"], "10.0.0.8:8080");
+        assert_eq!(y["total"], 0);
+        assert!(y["lastRowMs"].is_null());
+        assert!(y["medianMs"].is_null());
+        assert_eq!(y["hourly"].as_array().unwrap().len(), 24);
+        assert_eq!(x["url"], "http://10.0.0.9:8080");
+
+        // Viewers: peer url and sync time hidden, names and own version kept.
+        let seen = json_of(&app, &viewer, &path).await;
+        let own = &seen["nodes"][0];
+        assert!(own["version"].is_string());
+        for peer in &seen["nodes"].as_array().unwrap()[1..] {
+            assert!(peer.get("url").is_none(), "{peer}");
+            assert!(peer.get("version").is_none(), "{peer}");
+            assert!(peer.get("lastSyncMs").is_none(), "{peer}");
+        }
+        assert_eq!(seen["nodes"][1]["name"], "10.0.0.9:8080");
+
+        // A known peer without rows is a valid scope.
+        let peer = json_of(&app, &cookie, "/api/stats/clock?node=peer-y").await;
+        assert_eq!(peer["nodeScope"], "peer-y");
+        assert!(peer["firstDataMs"].is_null());
+    }
+
+    #[tokio::test]
+    async fn dashboard_aggregates_are_readable_by_viewers_not_anonymous() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let cookie = cookie_for(&state, "bob");
+        let app = router(state);
+        for path in [
+            "/api/stats/clock",
+            "/api/stats/range?from=0&to=1000",
+            "/api/cluster/stats",
+        ] {
+            let bare = path.split('?').next().unwrap();
+            assert!(
+                matches!(required_role(&Method::GET, bare), Role::Viewer),
+                "{path}"
+            );
+            let res = send(
+                &app,
+                Request::get(path)
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            let res = send(&app, Request::get(path).body(Body::empty()).unwrap()).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
     }
 
     #[tokio::test]
@@ -11258,6 +12996,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn backup_sync_reports_and_enforces_nfs_availability() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/backup/sync")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        let expected = format!("\"nfsAvailable\":{}", backup_sync::NFS_AVAILABLE);
+        assert!(body.contains(&expected), "flag reported: {body}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::put("/api/backup/sync")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(
+                        r#"{"enabled":false,"protocol":"nfs","host":"nas","share":"/b","intervalHours":24,"keep":7}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let expected = if backup_sync::NFS_AVAILABLE {
+            StatusCode::OK
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        assert_eq!(res.status(), expected);
+    }
+
+    #[tokio::test]
     async fn backup_exports_and_restores_into_a_fresh_instance() {
         // Instance A: set a custom block entry (with a note), a rewrite and a
         // couple of settings, then export a backup.
@@ -11487,6 +13266,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn pre_update_backup_without_password_restores_only_on_its_node() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let json = serde_json::to_vec(&build_backup(&state)).unwrap();
+        let sealed = state.sealer.seal(UPDATE_BACKUP_PURPOSE, &json);
+        assert!(!String::from_utf8_lossy(&sealed).contains("\"app\""));
+        let body = serde_json::json!({
+            "file": base64::engine::general_purpose::STANDARD.encode(&sealed),
+        })
+        .to_string();
+
+        let res = send(
+            &router(state.clone()),
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // Other node, other key.
+        let (store_b, _writer_b) = Store::in_memory(100).unwrap();
+        let state_b = test_state(store_b);
+        state_b
+            .users
+            .create_admin("admin", "hunter2hunter2")
+            .unwrap();
+        let cookie_b = cookie_for(&state_b, "admin");
+        let res = send(
+            &router(state_b),
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie_b)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(body_of(res).await.contains("another node"));
+    }
+
+    #[tokio::test]
+    async fn update_without_password_is_not_refused_for_the_password() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state);
+        let res = send(
+            &app,
+            Request::post("/api/ha/cluster-update")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        // No sidecar in tests: refused for that, not for a missing password.
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        assert!(!body_of(res).await.contains("password"));
     }
 
     #[tokio::test]
@@ -12295,5 +14141,1109 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    // ---- Auth hardening -----------------------------------------------------
+
+    fn login_req(user: &str, pass: &str, ip: Option<[u8; 4]>) -> Request<Body> {
+        let mut req = Request::post("/api/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "username": user, "password": pass }).to_string(),
+            ))
+            .unwrap();
+        if let Some(ip) = ip {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(SocketAddr::from((ip, 40000))));
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn cross_site_writes_are_refused_but_scripts_and_same_origin_pass() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let app = router(state);
+        let body = r#"{"username":"admin","password":"hunter2hunter2"}"#;
+        let post = |extra: &[(&str, &str)]| {
+            let mut b = Request::post("/api/auth/login")
+                .header("content-type", "application/json")
+                .header("host", "dns.local:8080");
+            for (k, v) in extra {
+                b = b.header(*k, *v);
+            }
+            b.body(Body::from(body)).unwrap()
+        };
+
+        let res = send(&app, post(&[("sec-fetch-site", "cross-site")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, post(&[("origin", "https://evil.example")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, post(&[("origin", "null")])).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = send(&app, post(&[("sec-fetch-site", "same-origin")])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = send(&app, post(&[("origin", "http://dns.local:8080")])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // Rewritten Host behind a proxy: X-Forwarded-Host still matches.
+        let res = send(
+            &app,
+            post(&[
+                ("origin", "https://dns.example"),
+                ("x-forwarded-host", "dns.example"),
+            ]),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // curl / scripts: no browser headers at all.
+        let res = send(&app, post(&[])).await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // A peer call (no browser headers, key header) is never hit by the guard.
+        let res = send(
+            &app,
+            Request::post("/api/ha/depart")
+                .header("x-ha-auth", "whatever")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_ne!(res.status(), StatusCode::FORBIDDEN);
+        // Reads are never blocked.
+        let res = send(
+            &app,
+            Request::get("/api/auth/state")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn api_responses_are_not_cached() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let app = router(test_state(store));
+        let res = send(
+            &app,
+            Request::get("/api/auth/state").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(
+            res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+    }
+
+    #[tokio::test]
+    async fn setup_through_a_reverse_proxy_is_refused() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let users = state.users.clone();
+        let app = router(state);
+        for header_name in ["x-forwarded-for", "forwarded", "x-real-ip"] {
+            let res = send(
+                &app,
+                Request::post("/api/auth/setup")
+                    .header("content-type", "application/json")
+                    .header(header_name, "203.0.113.9")
+                    .body(Body::from(
+                        r#"{"username":"admin","password":"hunter2hunter2"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{header_name}");
+        }
+        assert!(!users.is_configured());
+    }
+
+    #[tokio::test]
+    async fn oversized_login_input_is_refused_before_hashing() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let audit = state.audit.clone();
+        let app = router(state);
+        let long_name = "a".repeat(MAX_USERNAME_BYTES + 1);
+        let res = send(&app, login_req(&long_name, "x", None)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let long_pass = "p".repeat(MAX_PASSWORD_BYTES + 1);
+        let res = send(&app, login_req("admin", &long_pass, None)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(audit.is_empty(), "nothing logged for junk input");
+    }
+
+    #[tokio::test]
+    async fn lockout_is_per_user_and_address_and_logged_once() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let audit = state.audit.clone();
+        let app = router(state);
+        let attacker = Some([198, 51, 100, 7]);
+        for _ in 0..MAX_LOGIN_ATTEMPTS {
+            let res = send(&app, login_req("admin", "wrongpass1", attacker)).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+        for _ in 0..5 {
+            let res = send(&app, login_req("admin", "hunter2hunter2", attacker)).await;
+            assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        let throttled = audit
+            .recent(100)
+            .into_iter()
+            .filter(|e| e.action == "login.throttled")
+            .count();
+        assert_eq!(throttled, 1, "one audit entry per lock window");
+        assert!(
+            audit
+                .recent(100)
+                .iter()
+                .filter(|e| e.action.starts_with("login."))
+                .all(|e| e.actor == "system")
+        );
+
+        // The real admin on another address is not locked out.
+        let res = send(
+            &app,
+            login_req("admin", "hunter2hunter2", Some([10, 0, 0, 2])),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn reservation_is_atomic_and_refundable() {
+        let throttle = LoginThrottle::with_limit(2);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        assert_eq!(throttle.try_reserve("k"), Reserve::Locked { first: true });
+        assert_eq!(throttle.try_reserve("k"), Reserve::Locked { first: false });
+        throttle.refund("k");
+        assert_eq!(throttle.try_reserve("k"), Reserve::Counted);
+        // Long keys are clipped, so variants past the cap share one slot.
+        let long_a = format!("{}a", "x".repeat(MAX_THROTTLE_KEY_BYTES));
+        let long_b = format!("{}b", "x".repeat(MAX_THROTTLE_KEY_BYTES));
+        throttle.note_failure(&long_a);
+        throttle.note_failure(&long_b);
+        assert!(throttle.is_locked(&long_a));
+    }
+
+    #[tokio::test]
+    async fn revealing_the_sync_key_needs_the_password() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state);
+        let reveal = |body: &str| {
+            Request::post("/api/ha/key/reveal")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        let res = send(
+            &app,
+            Request::get("/api/ha/key/reveal")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let res = send(&app, reveal("{}")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, reveal(r#"{"password":"wrongpass1"}"#)).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, reveal(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.contains("\"key\""));
+    }
+
+    #[tokio::test]
+    async fn new_mfa_enrolment_over_active_mfa_needs_reauth_and_keeps_it() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let secret = justdns_auth::mfa::generate_secret();
+        let codes = justdns_auth::mfa::generate_recovery_codes();
+        state.users.begin_mfa("admin", &secret, &codes).unwrap();
+        state.users.confirm_mfa("admin").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let users = state.users.clone();
+        let app = router(state);
+        let begin = |body: &'static str| {
+            Request::post("/api/account/mfa/begin")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let res = send(&app, begin("")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(&app, begin(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        // The confirmed factor is still in force.
+        assert!(users.mfa_enabled("admin"));
+        assert!(users.consume_recovery("admin", &codes[0]));
+    }
+
+    #[tokio::test]
+    async fn restore_keeps_live_secrets_the_backup_left_blank() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let mut live = state.config.get();
+        live.notifications.webhook_url = "https://hooks.example/secret".into();
+        live.metrics_token = "metrics-secret-token".into();
+        live.backup_sync.password = "share-pass".into();
+        state.config.set(live).unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let config = state.config.clone();
+        let app = router(state);
+
+        let backup = bytes_of(
+            send(
+                &app,
+                Request::post("/api/backup")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"password":"backup-pass-123"}"#))
+                    .unwrap(),
+            )
+            .await,
+        )
+        .await;
+        let body = serde_json::json!({
+            "file": base64::engine::general_purpose::STANDARD.encode(&backup),
+            "password": "backup-pass-123",
+        })
+        .to_string();
+        let res = send(
+            &app,
+            Request::post("/api/backup/restore")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let after = config.get();
+        assert_eq!(
+            after.notifications.webhook_url,
+            "https://hooks.example/secret"
+        );
+        assert_eq!(after.metrics_token, "metrics-secret-token");
+        assert_eq!(after.backup_sync.password, "share-pass");
+    }
+
+    mod home_api {
+        use super::*;
+        use justdns_dns::blockpage::{PortalHandler, PortalRequest};
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("cookie", cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        const PORTAL: &str = r#"{"name":"Familie","host":"Home","access":"public","users":[],"sections":[{"id":"","title":"Alltag","entries":[{"id":"","title":"Jellyfin","url":"http://jellyfin.lan:8096","description":"Filme","icon":{"kind":"symbol","name":"film","value":"","color":"rose"},"check":true}]}]}"#;
+
+        fn admin_state() -> (AppState, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state, cookie)
+        }
+
+        fn portal_request(
+            host: &str,
+            method: &str,
+            path: &str,
+            cookie: Option<&str>,
+            body: &str,
+        ) -> PortalRequest {
+            PortalRequest {
+                method: method.to_owned(),
+                path: path.to_owned(),
+                query: String::new(),
+                host: host.to_owned(),
+                cookie: cookie.map(str::to_owned),
+                accept_language: Some("de".to_owned()),
+                body: axum::body::Bytes::from(body.to_owned()),
+                client: "192.168.1.20".parse().unwrap(),
+                https: false,
+            }
+        }
+
+        #[tokio::test]
+        async fn empty_host_gets_an_automatic_address_that_survives_renames() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let bare = PORTAL.replace("\"host\":\"Home\"", "\"host\":\"\"");
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, &bare),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let first: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(first["host"], "home.justdns");
+            let second = bare.replace("Familie", "Für Admins");
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, &second),
+            )
+            .await;
+            let second: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(second["host"], "fuer-admins.justdns");
+
+            let id = first["id"].as_str().unwrap();
+            let renamed = bare.replace("Familie", "Zuhause");
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    &format!("/api/home/portals/{id}"),
+                    &cookie,
+                    &renamed,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().home.portals[0].host, "home.justdns");
+        }
+
+        #[tokio::test]
+        async fn create_update_delete_and_settings_save_keeps_portals() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert_eq!(created["host"], "home.justdns");
+            assert!(
+                created["sections"][0]["entries"][0]["id"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("entry-")
+            );
+
+            // Same host twice is refused.
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+            let edited = PORTAL.replace("Familie", "Kinder");
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    &format!("/api/home/portals/{id}"),
+                    &cookie,
+                    &edited,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().home.portals[0].name, "Kinder");
+            assert_eq!(state.config.get().home.portals[0].id, id);
+
+            // A plain settings save with a stale home block changes nothing.
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/settings",
+                    &cookie,
+                    r#"{"home":{"portals":[]},"instanceName":"X"}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().home.portals.len(), 1);
+
+            let res = send(&app, get_req("/api/home", &cookie)).await;
+            let view: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(view["available"], true);
+            assert_eq!(view["enabled"], false);
+            assert_eq!(view["portals"][0]["id"], id.as_str());
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/home/portals/{id}"),
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.config.get().home.portals.is_empty());
+        }
+
+        #[tokio::test]
+        async fn only_admins_change_portals() {
+            let (state, _) = admin_state();
+            state
+                .users
+                .add_user("ed", "editorpass12", Role::Editor, false)
+                .unwrap();
+            let editor = cookie_for(&state, "ed");
+            let app = router(state.clone());
+            assert_eq!(
+                send(&app, get_req("/api/home", &editor)).await.status(),
+                StatusCode::OK
+            );
+            assert_eq!(
+                send(&app, get_req("/api/home/icons", &editor))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &editor, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn designer_is_for_admins_only() {
+            let (state, cookie) = admin_state();
+            state
+                .users
+                .add_user("ed", "editorpass12", Role::Editor, false)
+                .unwrap();
+            let editor = cookie_for(&state, "ed");
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let path = format!(
+                "/api/home/portals/{}/designer",
+                created["id"].as_str().unwrap()
+            );
+            let res = send(&app, get_req(&path, &cookie)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let page = body_of(res).await;
+            assert!(page.contains("\"mode\":\"edit\""));
+            assert!(page.contains("<script src=\"/api/home/glass.js\">"));
+            assert_eq!(
+                send(&app, get_req(&path, &editor)).await.status(),
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                send(&app, get_req("/api/home/portals/nope/designer", &cookie))
+                    .await
+                    .status(),
+                StatusCode::NOT_FOUND
+            );
+            let res = send(&app, get_req("/api/home/glass.js", &cookie)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(
+                send(&app, get_req("/api/home/fonts/hanken-latin.woff2", &cookie))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+        }
+
+        #[tokio::test]
+        async fn portal_accounts_never_reach_the_dashboard() {
+            let (state, _) = admin_state();
+            state
+                .users
+                .add_user("kid", "portalpass12", Role::Portal, false)
+                .unwrap();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                Request::post("/api/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"username":"kid","password":"portalpass12"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert!(body_of(res).await.contains("portal"));
+            let kid = cookie_for(&state, "kid");
+            assert_eq!(
+                send(&app, get_req("/api/home", &kid)).await.status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+
+        #[tokio::test]
+        async fn serves_public_and_login_portals() {
+            let (state, cookie) = admin_state();
+            state
+                .users
+                .add_user("kid", "portalpass12", Role::Portal, false)
+                .unwrap();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, PORTAL),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let private = PORTAL
+                .replace("\"host\":\"Home\"", "\"host\":\"admin\"")
+                .replace(
+                    r#""access":"public","users":[]"#,
+                    r#""access":"login","users":["kid"]"#,
+                );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, &private),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+
+            let home = state.home.clone();
+            assert!(!home.claims("home.justdns"), "module still off");
+            state
+                .config
+                .update(|s| {
+                    s.modules.just_home.enabled = true;
+                    s.block_page.server_ipv4 = "192.168.1.5".to_owned();
+                })
+                .unwrap();
+            assert!(home.refresh(&state.config.get()));
+            assert!(home.claims("home.justdns") && home.claims("admin.justdns"));
+            assert!(!home.claims("other.justdns"));
+
+            let page = home
+                .serve(portal_request("home.justdns", "GET", "/", None, ""))
+                .await;
+            assert_eq!(page.status, 200);
+            assert!(String::from_utf8_lossy(&page.body).contains("Jellyfin"));
+
+            let page = home
+                .serve(portal_request("admin.justdns", "GET", "/", None, ""))
+                .await;
+            assert_eq!(page.status, 303);
+
+            // A user not on the list is refused.
+            let res = home
+                .serve(portal_request(
+                    "admin.justdns",
+                    "POST",
+                    "/login",
+                    None,
+                    "username=bob&password=viewerpass12",
+                ))
+                .await;
+            assert_eq!(res.status, 403);
+            let res = home
+                .serve(portal_request(
+                    "admin.justdns",
+                    "POST",
+                    "/login",
+                    None,
+                    "username=kid&password=wrongwrong1",
+                ))
+                .await;
+            assert_eq!(res.status, 401);
+            let res = home
+                .serve(portal_request(
+                    "admin.justdns",
+                    "POST",
+                    "/login",
+                    None,
+                    "username=kid&password=portalpass12",
+                ))
+                .await;
+            assert_eq!(res.status, 303);
+            let set_cookie = res
+                .headers
+                .iter()
+                .find(|(n, _)| *n == "set-cookie")
+                .unwrap()
+                .1
+                .clone();
+            let session = set_cookie.split(';').next().unwrap().to_owned();
+            let page = home
+                .serve(portal_request(
+                    "admin.justdns",
+                    "GET",
+                    "/",
+                    Some(&session),
+                    "",
+                ))
+                .await;
+            assert_eq!(page.status, 200);
+            assert!(String::from_utf8_lossy(&page.body).contains("kid"));
+        }
+    }
+
+    mod forwarding_api {
+        use super::*;
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("cookie", cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        const RULE: &str = r#"{"name":"Fritz","kind":"domain","zone":"Fritz.Box","targets":[{"protocol":"plain","address":"192.168.178.1"}]}"#;
+
+        fn admin_state() -> (AppState, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state, cookie)
+        }
+
+        #[tokio::test]
+        async fn create_update_delete_round_trip_with_audit() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let created: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert!(id.starts_with("fwd-"), "server assigns the id");
+            assert_eq!(created["zone"], "fritz.box", "normalised");
+            assert_eq!(created["filter"], true);
+
+            let res = send(&app, get_req("/api/forwarding", &cookie)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let view: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            assert_eq!(view["enabled"], false);
+            assert_eq!(view["rules"][0]["id"], id.as_str());
+
+            let edited = RULE
+                .replace("Fritz.Box", "box.lan")
+                .replace("\"name\":\"Fritz\",", "\"id\":\"ignored\",");
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    &format!("/api/forwarding/rules/{id}"),
+                    &cookie,
+                    &edited,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let rules = state.config.get().forwarding.rules;
+            assert_eq!(rules.len(), 1);
+            assert_eq!(rules[0].id, id, "id stays");
+            assert_eq!(rules[0].zone, "box.lan");
+
+            let res = send(
+                &app,
+                json_req(Method::PUT, "/api/forwarding/rules/nope", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/forwarding/rules/{id}"),
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.config.get().forwarding.rules.is_empty());
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/forwarding/rules/{id}"),
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            let actions: Vec<String> = state
+                .audit
+                .recent(20)
+                .into_iter()
+                .map(|e| e.action)
+                .collect();
+            for action in [
+                "forwarding.create",
+                "forwarding.update",
+                "forwarding.delete",
+            ] {
+                assert!(
+                    actions.iter().any(|a| a == action),
+                    "{action} audited: {actions:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn invalid_rules_are_422_with_an_error_object() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let bad = [
+                r#"{"kind":"domain","zone":"bad zone!","targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"domain","zone":"lan","targets":[]}"#,
+                r#"{"kind":"domain","zone":"lan","targets":[{"protocol":"dot","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"network","network":"10.0.0.0/7","targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"domain","zone":"lan","devices":["10.9.9.9"],"targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"domain","zone":"lan","groups":["ghost"],"targets":[{"protocol":"plain","address":"10.0.0.1"}]}"#,
+                r#"{"kind":"carrier-pigeon"}"#,
+            ];
+            for body in bad {
+                let res = send(
+                    &app,
+                    json_req(Method::POST, "/api/forwarding/rules", &cookie, body),
+                )
+                .await;
+                assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+                let err: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+                assert!(
+                    err["error"].as_str().is_some_and(|e| !e.is_empty()),
+                    "{body}"
+                );
+            }
+            assert!(state.config.get().forwarding.rules.is_empty());
+
+            // A known device and group are accepted.
+            state
+                .clients
+                .set("192.168.20.10", "Laptop", None, DeviceKind::Laptop)
+                .unwrap();
+            let group = state
+                .clients
+                .add_group("Kids", PolicyDelta::default())
+                .unwrap();
+            let body = format!(
+                r#"{{"kind":"domain","zone":"lan","devices":["192.168.20.10"],"groups":["{}"],"targets":[{{"protocol":"plain","address":"10.0.0.1"}}]}}"#,
+                group.id
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, &body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        #[tokio::test]
+        async fn viewer_reads_but_cannot_write_editor_can() {
+            let (state, _admin) = admin_state();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            state
+                .users
+                .add_user("ed", "editorpass12", Role::Editor, false)
+                .unwrap();
+            let viewer = cookie_for(&state, "bob");
+            let editor = cookie_for(&state, "ed");
+            let app = router(state.clone());
+            for path in ["/api/forwarding", "/api/forwarding/templates"] {
+                assert_eq!(
+                    send(&app, get_req(path, &viewer)).await.status(),
+                    StatusCode::OK
+                );
+            }
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &viewer, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &viewer, "{}"),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "viewers may test"
+            );
+            let unsaved = format!(r#"{{"rule":{RULE},"name":"nas.example"}}"#);
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &viewer, &unsaved),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::FORBIDDEN,
+                "a viewer may not test arbitrary unsaved targets"
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &editor, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        #[tokio::test]
+        async fn follower_refuses_forwarding_writes() {
+            let (state, cookie) = admin_state();
+            make_follower(&state);
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert!(body_of(res).await.contains("read-only follower"));
+            let res = send(
+                &app,
+                json_req(Method::DELETE, "/api/forwarding/rules/x", &cookie, ""),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                send(&app, get_req("/api/forwarding", &cookie))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &cookie, "{}"),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "test stays usable"
+            );
+        }
+
+        #[tokio::test]
+        async fn settings_put_never_touches_the_rules_but_toggles_the_module() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/rules", &cookie, RULE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/settings",
+                    &cookie,
+                    r#"{"forwarding":{"rules":[]},"modules":{"privacy":{"enabled":false,"chaffIntensity":15},"conditionalForwarding":{"enabled":true}}}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let saved = state.config.get();
+            assert_eq!(saved.forwarding.rules.len(), 1, "rules kept");
+            assert!(
+                saved.modules.conditional_forwarding.enabled,
+                "module toggled"
+            );
+
+            // A whole settings object (as an older UI sends it) keeps them too.
+            let mut full = saved.clone();
+            full.forwarding.rules.clear();
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/settings",
+                    &cookie,
+                    &serde_json::to_string(&full).unwrap(),
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.config.get().forwarding.rules.len(), 1);
+        }
+
+        #[tokio::test]
+        async fn templates_are_listed_with_bilingual_labels() {
+            let (state, cookie) = admin_state();
+            let app = router(state);
+            let res = send(&app, get_req("/api/forwarding/templates", &cookie)).await;
+            let list: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+            let fritz = &list[0];
+            assert_eq!(fritz["key"], "fritzbox");
+            assert!(fritz["label"]["de"].is_string() && fritz["label"]["en"].is_string());
+            assert!(fritz["description"]["de"].is_string());
+            assert_eq!(fritz["rules"][0]["zone"], "fritz.box");
+            assert_eq!(fritz["rules"][1]["network"], "192.168.178.0/24");
+            assert!(fritz["rules"][0].get("id").is_none());
+            assert_eq!(list.as_array().unwrap().len(), 6);
+        }
+
+        #[tokio::test]
+        async fn test_endpoint_validates_and_is_rate_limited_per_session() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let body = format!(r#"{{"rule":{RULE},"name":"nas.fritz.box","recordType":"MX"}}"#);
+            for _ in 0..10 {
+                let res = send(
+                    &app,
+                    json_req(Method::POST, "/api/forwarding/test", &cookie, &body),
+                )
+                .await;
+                assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            }
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &cookie, &body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+            let other = cookie_for(&state, "admin");
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/forwarding/test", &other, &body),
+            )
+            .await;
+            assert_eq!(
+                res.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "own budget per session"
+            );
+        }
+
+        #[tokio::test]
+        async fn query_rows_carry_a_ptr_name_field() {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let mut event = sample(
+                Ipv4Addr::new(192, 168, 20, 5),
+                "a.example",
+                QuerySource::Upstream,
+            );
+            event.resolver = Some("forward:Fritz".to_owned());
+            store.record(event);
+            let response = get(store, "/api/queries").await;
+            let rows: serde_json::Value = serde_json::from_str(&body_of(response).await).unwrap();
+            assert!(
+                rows[0].get("ptrName").is_some_and(|v| v.is_null()),
+                "{rows}"
+            );
+            assert_eq!(rows[0]["resolver"], "forward:Fritz", "{rows}");
+        }
+
+        fn with_rule(state: &AppState) {
+            state
+                .config
+                .update(|s| {
+                    s.forwarding.rules.push(justdns_config::ForwardRule {
+                        id: "fwd-1".into(),
+                        zone: "fritz.box".into(),
+                        ..Default::default()
+                    })
+                })
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn ha_merge_keeps_rules_and_an_old_peer_cannot_erase_them_on_the_main_node() {
+            let (store_a, _wa) = Store::in_memory(100).unwrap();
+            let primary = test_state(store_a);
+            let (store_b, _wb) = Store::in_memory(100).unwrap();
+            let follower = test_state(store_b);
+            for node in [&primary, &follower] {
+                node.config
+                    .update(|s| {
+                        s.cluster.primary_node_id = "a".into();
+                        s.cluster.primary_set_at_ms = 5;
+                    })
+                    .unwrap();
+            }
+            with_rule(&primary);
+            let cols_a = ha_collections(&primary);
+            // An old follower: its settings blob has no forwarding field at all.
+            let mut cols_b = ha_collections(&follower);
+            cols_b
+                .get_mut("settings")
+                .unwrap()
+                .get_mut("settings")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("forwarding");
+            let snap_a = snap_at("a", &cols_a, 100);
+            let snap_b = snap_at("b", &cols_b, 999); // newer, still loses
+
+            let on_primary = merge_config(&snap_a, &snap_b);
+            assert_eq!(
+                on_primary.collections["settings"]["settings"]["forwarding"]["rules"][0]["id"],
+                "fwd-1",
+                "the main node keeps its rules"
+            );
+            let on_follower = merge_config(&snap_b, &snap_a);
+            assert_eq!(
+                on_follower.collections["settings"]["settings"]["forwarding"]["rules"][0]["zone"],
+                "fritz.box",
+                "followers mirror the main node's rules"
+            );
+            ha_apply(&follower, &on_follower.collections).unwrap();
+            assert_eq!(follower.config.get().forwarding.rules.len(), 1);
+        }
     }
 }

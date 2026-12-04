@@ -49,12 +49,13 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{CONTENT_TYPE, HOST, HeaderMap, HeaderValue, LOCATION};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto;
+use hyper_util::rt::TokioIo;
 use rustls::ServerConfig;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tracing::debug;
+
+use crate::net::{self, IdleTimeout};
 
 /// The most a `POST /request-access` body may be, in bytes. The form carries only
 /// a domain and a short reason, so anything larger is refused unread.
@@ -77,6 +78,52 @@ pub trait AccessRequestSink: Send + Sync {
 /// The access-request sink shared with the serving tasks, if one is wired. `None`
 /// leaves the block page read-only (the request button reports it is unavailable).
 pub type SharedSink = Option<Arc<dyn AccessRequestSink>>;
+
+/// A request handed to a [`PortalHandler`]: the parts a portal needs, already
+/// read (the body is capped at [`MAX_PORTAL_BODY`]).
+#[derive(Clone, Debug)]
+pub struct PortalRequest {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    /// The host the request named, lowercased, port dropped.
+    pub host: String,
+    pub cookie: Option<String>,
+    pub accept_language: Option<String>,
+    pub body: Bytes,
+    pub client: IpAddr,
+    /// Whether the request came in over TLS.
+    pub https: bool,
+}
+
+/// A portal's answer.
+#[derive(Clone, Debug)]
+pub struct PortalResponse {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Bytes,
+}
+
+/// The most a portal request body may be, in bytes (a login form).
+pub const MAX_PORTAL_BODY: usize = 4096;
+
+/// Serves pages for hostnames it claims (JustHome). Checked before the block
+/// page, so a claimed host never sees the block page.
+pub trait PortalHandler: Send + Sync {
+    /// Whether `host` (lowercased, no port) is served by this handler.
+    fn claims(&self, host: &str) -> bool;
+    /// Answer one request for a claimed host.
+    fn serve(
+        &self,
+        request: PortalRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PortalResponse> + Send + '_>>;
+    /// Whether the shared HTTP listener is up (it also serves the block page).
+    fn set_listening(&self, _up: bool) {}
+}
+
+/// The portal handler shared with the serving tasks, if one is wired.
+pub type SharedPortal = Option<Arc<dyn PortalHandler>>;
 
 /// The operator-set text and routing for the block page.
 #[derive(Clone, Debug)]
@@ -157,19 +204,27 @@ pub async fn serve_http(
     addr: SocketAddr,
     content: SharedContent,
     sink: SharedSink,
+    portal: SharedPortal,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
-    let builder = Arc::new(auto::Builder::new(TokioExecutor::new()));
+    let builder = Arc::new(net::http_builder());
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let content = content.clone();
         let sink = sink.clone();
+        let portal = portal.clone();
         let builder = builder.clone();
         tokio::spawn(async move {
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
             let service = service_fn(move |req| {
                 let content = content.clone();
                 let sink = sink.clone();
-                async move { Ok::<_, Infallible>(handle(req, &content, &sink, peer).await) }
+                let portal = portal.clone();
+                async move {
+                    Ok::<_, Infallible>(handle(req, &content, &sink, &portal, peer, false).await)
+                }
             });
             if let Err(error) = builder
                 .serve_connection(TokioIo::new(stream), service)
@@ -188,28 +243,41 @@ pub async fn serve_https(
     content: SharedContent,
     tls: SharedTls,
     sink: SharedSink,
+    portal: SharedPortal,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
-    let builder = Arc::new(auto::Builder::new(TokioExecutor::new()));
+    let builder = Arc::new(net::http_builder());
+    let limit = net::connection_limit();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer, permit) = net::accept(&listener, &limit).await;
         let acceptor = TlsAcceptor::from(tls.load_full());
         let content = content.clone();
         let sink = sink.clone();
+        let portal = portal.clone();
         let builder = builder.clone();
         tokio::spawn(async move {
-            let stream = match acceptor.accept(stream).await {
-                Ok(stream) => stream,
-                Err(error) => {
+            let _permit = permit;
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
+            let stream =
+                match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                    Ok(Ok(stream)) => stream,
                     // A client aborting at the certificate warning is routine.
-                    debug!(%peer, %error, "block-page TLS handshake failed");
-                    return;
-                }
-            };
+                    Ok(Err(error)) => {
+                        debug!(%peer, %error, "block-page TLS handshake failed");
+                        return;
+                    }
+                    Err(_) => {
+                        debug!(%peer, "block-page TLS handshake timed out");
+                        return;
+                    }
+                };
             let service = service_fn(move |req| {
                 let content = content.clone();
                 let sink = sink.clone();
-                async move { Ok::<_, Infallible>(handle(req, &content, &sink, peer).await) }
+                let portal = portal.clone();
+                async move {
+                    Ok::<_, Infallible>(handle(req, &content, &sink, &portal, peer, true).await)
+                }
             });
             if let Err(error) = builder
                 .serve_connection(TokioIo::new(stream), service)
@@ -231,9 +299,21 @@ async fn handle(
     req: Request<hyper::body::Incoming>,
     content: &SharedContent,
     sink: &SharedSink,
+    portal: &SharedPortal,
     peer: SocketAddr,
+    https: bool,
 ) -> Response<Full<Bytes>> {
     let content = content.load();
+    if let Some(portal) = portal {
+        let host = bare_host(&effective_host(
+            req.headers(),
+            req.uri(),
+            content.trust_forwarded,
+        ));
+        if portal.claims(&host) {
+            return handle_portal(req, portal.as_ref(), host, &content, peer, https).await;
+        }
+    }
     if req.method() == Method::POST && req.uri().path() == "/request-access" {
         return handle_request_access(req, &content, sink, peer).await;
     }
@@ -241,6 +321,84 @@ async fn handle(
     let query = req.uri().query().unwrap_or("").to_owned();
     let labels = page_lang(req.headers());
     build_response(&host, &query, &content, labels)
+}
+
+/// Hand a request for a claimed host to the portal handler.
+async fn handle_portal(
+    req: Request<hyper::body::Incoming>,
+    portal: &dyn PortalHandler,
+    host: String,
+    content: &BlockContent,
+    peer: SocketAddr,
+    https: bool,
+) -> Response<Full<Bytes>> {
+    let header = |name: &str| {
+        req.headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let cookie = header("cookie");
+    let accept_language = header("accept-language");
+    let forwarded_https = content.trust_forwarded
+        && header("x-forwarded-proto").is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+    let client = forwarded_client_ip(req.headers(), peer, content.trust_forwarded);
+    let method = req.method().as_str().to_owned();
+    let path = req.uri().path().to_owned();
+    let query = req.uri().query().unwrap_or("").to_owned();
+    let body = if req.method() == Method::POST {
+        match Limited::new(req.into_body(), MAX_PORTAL_BODY)
+            .collect()
+            .await
+        {
+            Ok(collected) => collected.to_bytes(),
+            Err(_) => {
+                return Response::builder()
+                    .status(StatusCode::PAYLOAD_TOO_LARGE)
+                    .body(Full::new(Bytes::new()))
+                    .unwrap_or_else(|_| error_response());
+            }
+        }
+    } else {
+        Bytes::new()
+    };
+    let answer = portal
+        .serve(PortalRequest {
+            method,
+            path,
+            query,
+            host,
+            cookie,
+            accept_language,
+            body,
+            client,
+            https: https || forwarded_https,
+        })
+        .await;
+    let mut builder = Response::builder()
+        .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK))
+        .header(CONTENT_TYPE, answer.content_type);
+    for (name, value) in &answer.headers {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            builder = builder.header(*name, value);
+        }
+    }
+    builder
+        .body(Full::new(answer.body))
+        .unwrap_or_else(|_| error_response())
+}
+
+/// `host` lowercased with any port and trailing dot dropped.
+fn bare_host(host: &str) -> String {
+    let host = host.trim();
+    let host = if let Some(rest) = host.strip_prefix('[') {
+        rest.split_once(']').map_or(rest, |(inner, _)| inner)
+    } else {
+        host.rsplit_once(':')
+            .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(host, |(name, _)| name)
+    };
+    host.trim_end_matches('.').to_ascii_lowercase()
 }
 
 /// Handle `POST /request-access`: read the small form body, work out the client
@@ -671,7 +829,11 @@ letter-spacing:.14em}}\
 <body><main><span class=\"dot\"></span><h1>{title}</h1><p>{message}</p>{host_block}\
 {request_block}\
 <p class=\"brand\">{brand} <b>JustDNS</b></p></main>{script}</body></html>",
-        lang_attr = if std::ptr::eq(labels, &EN) { "en" } else { "de" },
+        lang_attr = if std::ptr::eq(labels, &EN) {
+            "en"
+        } else {
+            "de"
+        },
         title = title,
         message = message,
         host_block = host_block,
@@ -698,6 +860,16 @@ fn escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bare_host_drops_port_case_and_dot() {
+        use super::bare_host;
+        assert_eq!(bare_host("Home.LAN:8080"), "home.lan");
+        assert_eq!(bare_host("home.lan."), "home.lan");
+        assert_eq!(bare_host("[::1]:443"), "::1");
+        assert_eq!(bare_host("192.168.1.5"), "192.168.1.5");
+        assert_eq!(bare_host(""), "");
+    }
+
     use super::*;
 
     fn content(landing: Option<Landing>) -> BlockContent {
@@ -904,7 +1076,10 @@ mod tests {
         let page = render_page("ads.example.com", "Gesperrt", "Blockiert.", labels);
         assert!(page.contains("Ask to unblock this page"));
         assert!(page.contains("<html lang=\"en\">"));
-        assert!(page.contains("<h1>Gesperrt</h1>"), "the operator text is shared");
+        assert!(
+            page.contains("<h1>Gesperrt</h1>"),
+            "the operator text is shared"
+        );
 
         // A language the page does not carry, with no English fallback in the
         // list, keeps the German default.

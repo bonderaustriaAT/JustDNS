@@ -1,0 +1,262 @@
+/* "Alle Bereiche" command palette: large search, grouped rows,
+   arrow-key selection. Lives in the Modal palette variant. */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px 6px 20px;
+  border-block-end: 1px solid var(--line);
+  color: var(--text-faint);
+}
+
+.searchIcon {
+  display: inline-flex;
+  flex: none;
+}
+
+.searchIcon svg {
+  inline-size: 20px;
+  block-size: 20px;
+  stroke-width: 1.6;
+}
+
+.search {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 56px;
+  padding: 0;
+  font: 400 1.133rem var(--font-body);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  outline: 2px solid transparent;
+}
+
+.search::placeholder {
+  color: var(--text-faint);
+}
+
+.search::-webkit-search-cancel-button {
+  display: none;
+}
+
+.kbdButton,
+.footer kbd,
+.enter {
+  font: 500 0.733rem/1.5 var(--font-body);
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.kbdButton {
+  flex: none;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.kbdButton:hover {
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+
+.kbdButton:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.hits {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  max-block-size: min(52vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 36px 8px;
+}
+
+.group {
+  padding: 12px 12px 4px;
+  font: 600 0.8rem var(--font-body);
+  color: var(--text-faint);
+}
+
+.hits > li:first-child .group {
+  padding-block-start: 6px;
+}
+
+.hit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.hit[aria-selected="true"] {
+  background: var(--signal-soft);
+}
+
+.hitIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-faint);
+  transition: color 0.15s;
+}
+
+.hitIcon svg {
+  inline-size: 18px;
+  block-size: 18px;
+  stroke-width: 1.6;
+}
+
+.hit[aria-selected="true"] .hitIcon {
+  color: var(--signal-strong);
+}
+
+.hitText {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.hitTitle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.newBadge {
+  font: 600 0.733rem/1.5 var(--font-body);
+  color: var(--signal-ink);
+  background: var(--signal);
+  border-radius: var(--radius-pill);
+  padding: 0 8px;
+}
+
+.hitDesc {
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--text-faint);
+  font-size: 0.867rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hit[aria-selected="true"] .hitDesc {
+  color: var(--text-muted);
+}
+
+.guideLink {
+  flex: none;
+  font: 600 0.8rem var(--font-body);
+  color: var(--signal-strong);
+  border-radius: 6px;
+  visibility: hidden;
+}
+
+.hit[aria-selected="true"] .guideLink,
+.guideLink:focus-visible {
+  visibility: visible;
+}
+
+.guideLink:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.enter {
+  flex: none;
+  visibility: hidden;
+}
+
+.hit[aria-selected="true"] .enter {
+  visibility: visible;
+}
+
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 34px 24px 30px;
+  text-align: center;
+}
+
+.emptyArt {
+  inline-size: 96px;
+  block-size: 48px;
+  margin-block-end: 6px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.emptyTitle {
+  font: 600 1.133rem var(--font-display);
+}
+
+.emptyHint {
+  color: var(--text-muted);
+  font-size: 0.933rem;
+  max-inline-size: 30em;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 20px;
+  border-block-start: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 0.8rem;
+}
+
+.footer kbd {
+  margin-inline-end: 3px;
+}
+
+.footerShortcut {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 600px) {
+  .hitText {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .hitDesc {
+    inline-size: 100%;
+  }
+
+  .enter,
+  .footer {
+    display: none;
+  }
+
+  .hits {
+    max-block-size: 64dvh;
+  }
+}

@@ -2,8 +2,10 @@
 # SPDX-FileCopyrightText: 2026 JustDNS contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Build the web UI so its bundle can be embedded into the binary.
-FROM node:20-slim AS ui
+# Build the web UI so its bundle can be embedded into the binary. The bundle is
+# architecture-neutral, so this stage always runs on the build host's platform,
+# never under emulation, even when the image targets another architecture.
+FROM --platform=$BUILDPLATFORM node:20-slim AS ui
 WORKDIR /ui
 # The release version (git tag) is baked into the bundle so the UI can show it.
 # Defaults to "dev" for a plain `docker build`; the image workflow passes the tag.
@@ -18,9 +20,11 @@ RUN npm run build
 # so rust-embed can embed it. cargo-chef splits dependency compilation — the slow
 # part, including DuckDB's bundled C++ sources — into its own layer that stays
 # cached until Cargo.toml/Cargo.lock change. A source change then recompiles only
-# the workspace crates. The CI build persists these layers across runs through the
-# GitHub Actions cache (see .github/workflows/image.yml), turning the cold ~20 min
-# build into a couple of minutes once the cache is warm.
+# the workspace crates. sccache additionally caches the compiled .rlib/.rmeta of
+# every crate (dependencies AND workspace crates) through the GitHub Actions
+# cache backend, so even a code change reuses every unchanged crate from the
+# previous build: a release that touches three of fourteen workspace crates
+# rebuilds exactly those three, the rest come from the cache.
 FROM rust:1-slim-bookworm AS chef
 # g++ builds DuckDB's bundled C++ during the dependency cook below; mold is a much
 # faster linker, which shortens the final link of the large DuckDB-backed binary —
@@ -29,10 +33,25 @@ FROM rust:1-slim-bookworm AS chef
 # (libnfs-sys runs bindgen against libnfs's headers and links libnfs). The
 # matching libnfs.so is copied into the runtime stage below.
 RUN apt-get update && apt-get install -y g++ mold clang libnfs-dev && rm -rf /var/lib/apt/lists/*
-RUN cargo install cargo-chef --locked
+RUN cargo install cargo-chef@0.1.78 sccache@0.20.1 --locked
 # Link with mold instead of GNU ld. Set after cargo-chef is installed (so its own,
 # already-built binary is unaffected); the planner and build stages inherit it.
 ENV RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
+# Route every compilation through sccache with the GitHub Actions cache backend,
+# so compiled artifacts survive between image builds. The two ACTIONS_* build args
+# are injected by the workflow from the runner environment. The GHA backend is
+# off by default: a local build uses the local sccache directory only.
+ARG SCCACHE_GHA_ENABLED=false
+ARG ACTIONS_CACHE_URL
+ARG ACTIONS_RESULTS_URL
+ARG ACTIONS_CACHE_SERVICE_V2
+ARG ACTIONS_RUNTIME_TOKEN
+ENV RUSTC_WRAPPER=sccache \
+    SCCACHE_DIR=/sccache \
+    SCCACHE_GHA_ENABLED=${SCCACHE_GHA_ENABLED} \
+    ACTIONS_CACHE_URL=${ACTIONS_CACHE_URL} \
+    ACTIONS_RESULTS_URL=${ACTIONS_RESULTS_URL} \
+    ACTIONS_RUNTIME_TOKEN=${ACTIONS_RUNTIME_TOKEN}
 WORKDIR /src
 
 # Distil the workspace down to a dependency recipe (just the manifests).
@@ -43,18 +62,31 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS build
 # Compile only the dependencies from the recipe. This layer is reused as long as
 # the dependency set is unchanged, so it does not rebuild on an ordinary code or
-# release-version change.
+# release-version change. sccache additionally puts every compiled .rlib into
+# the GHA cache, so the workspace build below finds unchanged dependency crates
+# already compiled and skips them.
 COPY --from=planner /src/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 # Now the real sources and the prebuilt UI bundle; from here only our own crates
 # recompile. (APP_VERSION is a runtime env set in the runtime stage, not needed
 # to compile, so it is deliberately absent here and does not invalidate caches.)
+# sccache finds every crate whose source hash matches a previous build in the
+# GHA cache and reuses the .rlib — a release touching three crates rebuilds
+# those three, the other eleven come from the cache.
 COPY . .
 COPY --from=ui /ui/dist crates/justdns-web/ui/dist
 # `--features nfs` compiles the in-process NFS backup transport (libnfs); the
-# SMB transport shells out to smbclient and needs no build feature.
-RUN cargo build --release --locked --features nfs --bin justdns \
+# SMB transport shells out to smbclient and needs no build feature. amd64 only:
+# the libnfs crate does not compile on arm64 (c_char is unsigned there), so the
+# arm64 build leaves NFS out and reports it as unavailable; SMB works on both.
+ARG TARGETARCH
+RUN features=""; [ "$TARGETARCH" = "arm64" ] || features="--features nfs"; \
+    cargo build --release --locked $features --bin justdns \
     && cp target/release/justdns /usr/local/bin/justdns
+# Stage libnfs for the runtime. Its directory depends on the architecture
+# (x86_64-linux-gnu, aarch64-linux-gnu), gcc names the right one.
+RUN mkdir -p /out/lib \
+    && cp -a "/usr/lib/$(gcc -print-multiarch)"/libnfs.so.13* /out/lib/
 
 # Fetch the offline GeoIP databases (DB-IP Lite, CC BY 4.0) so the dashboard can
 # show the country and network each answer resolves into out of the box, with no
@@ -65,7 +97,8 @@ RUN cargo build --release --locked --features nfs --bin justdns \
 # building the image. An operator can override these at runtime with their own
 # MaxMind GeoLite2 files via JUSTDNS_GEOIP_COUNTRY_DB / JUSTDNS_GEOIP_ASN_DB; see
 # docs/guides/geoip.md for attribution and the bring-your-own setup.
-FROM debian:13.7-slim AS geoip
+# Plain downloads, architecture-neutral: runs on the build host's platform.
+FROM --platform=$BUILDPLATFORM debian:13.7-slim AS geoip
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -106,7 +139,8 @@ COPY --from=build /usr/local/bin/justdns /usr/local/bin/justdns
 # SONAME), so we carry the exact shared object the binary was linked against from
 # the build stage rather than apt-installing a mismatched one. libnfs13 depends
 # only on libc6, which is forward-compatible, so it loads cleanly here.
-COPY --from=build /usr/lib/x86_64-linux-gnu/libnfs.so.13* /usr/lib/x86_64-linux-gnu/
+# /usr/local/lib is on the default linker path for every architecture.
+COPY --from=build /out/lib/ /usr/local/lib/
 RUN ldconfig
 # The bundled offline GeoIP databases; the binary's defaults point here. Copied
 # as a directory so a download that failed above (leaving one or both files out)
@@ -122,6 +156,7 @@ ENV APP_VERSION=$APP_VERSION
 ENV JUSTDNS_LISTEN=0.0.0.0:53 \
     JUSTDNS_WEB_LISTEN=0.0.0.0:8080 \
     JUSTDNS_IPV6=false \
+    JUSTDNS_DATA_DIR=/data \
     JUSTDNS_DB_PATH=/data/queries.duckdb \
     JUSTDNS_CONFIG_PATH=/data/config.json \
     JUSTDNS_AUTH_PATH=/data/auth.json \
@@ -129,6 +164,10 @@ ENV JUSTDNS_LISTEN=0.0.0.0:53 \
     JUSTDNS_LISTS_CACHE=/data/lists-cache \
     JUSTDNS_REWRITES_PATH=/data/rewrites.json \
     JUSTDNS_ACCESS_PATH=/data/access-requests.json \
+    JUSTDNS_CLIENTS_PATH=/data/clients.json \
+    JUSTDNS_SCHEDULES_PATH=/data/schedules.json \
+    JUSTDNS_AUDIT_PATH=/data/audit.log \
+    JUSTDNS_REPORTS_PATH=/data/reports.json \
     JUSTDNS_DOT_LISTEN=0.0.0.0:853 \
     JUSTDNS_DOH_LISTEN=0.0.0.0:8443 \
     JUSTDNS_TLS_DIR=/data/tls \
@@ -148,19 +187,8 @@ VOLUME /data
 # unreadable.
 VOLUME /keys
 
-EXPOSE 53/udp
-EXPOSE 53/tcp
-EXPOSE 8080/tcp
-# Encrypted client DNS: DNS-over-TLS (853) and DNS-over-HTTPS (8443). Both are
-# off until enabled in the dashboard, but the ports are declared so a deploy can
-# map them up front.
-EXPOSE 853/tcp
-EXPOSE 8443/tcp
-
-# Liveness: the unauthenticated health endpoint reports 200 once the web server
-# is serving. The DNS listeners come up alongside it, so a healthy web endpoint
-# is a good proxy for "the process is up and answering".
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
+    CMD port="${JUSTDNS_WEB_LISTEN##*:}"; curl -fs "http://localhost:${port:-8080}/api/health" || exit 1
 
+EXPOSE 53/udp 53/tcp 80/tcp 443/tcp 8080/tcp 853/tcp 8443/tcp
 ENTRYPOINT ["/usr/local/bin/justdns"]

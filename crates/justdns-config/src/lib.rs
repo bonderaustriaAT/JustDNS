@@ -16,7 +16,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use justdns_secret::{Sealer, is_sealed};
 use serde::{Deserialize, Serialize};
@@ -554,6 +554,246 @@ impl Default for BackupSync {
 pub struct Modules {
     /// The privacy module: cross-device tracking graph and DNS chaff.
     pub privacy: PrivacyModule,
+    /// Conditional Forwarding: send chosen zones to a local resolver.
+    pub conditional_forwarding: ConditionalForwardingModule,
+    /// JustHome: homelab start pages served by this node.
+    pub just_home: JustHomeModule,
+}
+
+/// The JustHome module switch. Off by default; while off no portal is served
+/// and no portal name resolves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustHomeModule {
+    pub enabled: bool,
+}
+
+/// The JustHome portals. Changed only through the JustHome endpoints, never by
+/// a plain settings save.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Home {
+    pub portals: Vec<HomePortal>,
+}
+
+/// Who may open a portal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeAccess {
+    /// Anyone in the network.
+    #[default]
+    Public,
+    /// Only signed-in JustDNS users (optionally a chosen few).
+    Login,
+}
+
+/// One start page, served on its own hostname.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomePortal {
+    pub id: String,
+    pub name: String,
+    /// The hostname the portal answers on, e.g. `home.lan`.
+    pub host: String,
+    pub access: HomeAccess,
+    /// Usernames allowed in with [`HomeAccess::Login`]; empty allows every user.
+    pub users: Vec<String>,
+    pub sections: Vec<HomeSection>,
+    /// Entry ids shown in the dock, in order (at most 6).
+    pub dock: Vec<String>,
+    pub style: HomeStyle,
+}
+
+/// Look of a portal page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeStyle {
+    /// `berge`, `see`, `duenen`, `wald`, `ruhig` or `foto`.
+    pub background: String,
+    /// Own background photo as JPEG/PNG/WebP data URL (with `foto`).
+    pub photo: String,
+    /// Glass blur in px.
+    pub blur: u8,
+    /// Glass opacity in percent.
+    pub opacity: u8,
+    /// `auto`, `zeit`, `light` or `dark`.
+    pub theme: String,
+}
+
+impl Default for HomeStyle {
+    fn default() -> Self {
+        Self {
+            background: "berge".to_owned(),
+            photo: String::new(),
+            blur: 28,
+            opacity: 56,
+            theme: "auto".to_owned(),
+        }
+    }
+}
+
+/// Tile size on a portal page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeTileSize {
+    S,
+    #[default]
+    M,
+    L,
+}
+
+/// A titled group of tiles on a portal.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeSection {
+    pub id: String,
+    pub title: String,
+    pub entries: Vec<HomeEntry>,
+}
+
+/// One link tile.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeEntry {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub description: String,
+    pub icon: HomeIcon,
+    /// Probe the target's port and show whether it is reachable.
+    pub check: bool,
+    pub size: HomeTileSize,
+}
+
+impl Default for HomeEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            url: String::new(),
+            description: String::new(),
+            icon: HomeIcon::default(),
+            check: true,
+            size: HomeTileSize::M,
+        }
+    }
+}
+
+/// A tile icon. `kind` picks how `name`/`value` are read: `symbol` (built-in
+/// set, by `name`), `brand` (SVG path in `value`), `emoji`, `letter` or
+/// `image` (PNG/JPEG/WebP data URL in `value`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeIcon {
+    pub kind: String,
+    pub name: String,
+    pub value: String,
+    pub color: String,
+}
+
+impl Default for HomeIcon {
+    fn default() -> Self {
+        Self {
+            kind: "symbol".to_owned(),
+            name: "globe".to_owned(),
+            value: String::new(),
+            color: "slate".to_owned(),
+        }
+    }
+}
+
+/// The Conditional Forwarding module switch. Off by default; while off no rule
+/// in [`Forwarding`] matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConditionalForwardingModule {
+    pub enabled: bool,
+}
+
+/// The Conditional Forwarding rules. Changed only through the dedicated
+/// forwarding endpoints, never by a plain settings save.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Forwarding {
+    pub rules: Vec<ForwardRule>,
+}
+
+/// Transport to one forwarding target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardProtocol {
+    #[default]
+    Plain,
+    Dot,
+    Doh,
+}
+
+/// One resolver a rule forwards to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ForwardTarget {
+    pub protocol: ForwardProtocol,
+    /// `ip`, `ip:port` or `[v6]:port`; the port defaults per protocol.
+    pub address: String,
+    /// TLS name, required for DoT/DoH.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_name: Option<String>,
+    /// DoH path, default `/dns-query`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// What a rule matches on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardKind {
+    #[default]
+    Domain,
+    Network,
+}
+
+/// One Conditional Forwarding rule: a zone (or a network whose reverse zones are
+/// derived) that is answered by its own targets instead of the normal upstreams.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ForwardRule {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub kind: ForwardKind,
+    pub zone: String,
+    pub network: String,
+    pub targets: Vec<ForwardTarget>,
+    /// Device ids (normalised client targets).
+    pub devices: Vec<String>,
+    /// Group ids.
+    pub groups: Vec<String>,
+    /// Keep blocklists, phishing and schedules for this zone.
+    pub filter: bool,
+    pub dnssec: bool,
+    /// Network rules only: use this rule for client PTR names.
+    pub names_in_log: bool,
+    pub note: String,
+}
+
+impl Default for ForwardRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            kind: ForwardKind::Domain,
+            zone: String::new(),
+            network: String::new(),
+            targets: Vec::new(),
+            devices: Vec::new(),
+            groups: Vec::new(),
+            filter: true,
+            dnssec: false,
+            names_in_log: true,
+            note: String::new(),
+        }
+    }
 }
 
 /// The privacy module. Off by default. When on, two in-process workers run: the
@@ -685,6 +925,14 @@ pub struct Settings {
     /// runs no worker and costs nothing.
     #[serde(default)]
     pub modules: Modules,
+    /// Conditional Forwarding rules. Kept by a settings save; changed only
+    /// through the forwarding endpoints.
+    #[serde(default)]
+    pub forwarding: Forwarding,
+    /// JustHome portals. Kept by a settings save; changed only through the
+    /// JustHome endpoints.
+    #[serde(default)]
+    pub home: Home,
 }
 
 impl Default for Settings {
@@ -719,6 +967,8 @@ impl Default for Settings {
             phishing: Phishing::default(),
             backup_sync: BackupSync::default(),
             modules: Modules::default(),
+            forwarding: Forwarding::default(),
+            home: Home::default(),
         }
     }
 }
@@ -784,6 +1034,8 @@ struct Inner {
     /// Run after each change to apply settings the engine owns (router, cache)
     /// that cannot be expressed as a simple atomic flag here.
     on_change: RwLock<Option<OnChange>>,
+    /// Serialises read-modify-persist so concurrent writers never lose updates.
+    write: Mutex<()>,
 }
 
 /// A cheap, cloneable handle to the persistent configuration.
@@ -846,6 +1098,7 @@ impl ConfigStore {
                 query_log: Arc::new(AtomicBool::new(settings.query_log)),
                 blocking_pause_until: Arc::new(AtomicU64::new(0)),
                 on_change: RwLock::new(None),
+                write: Mutex::new(()),
                 settings: RwLock::new(settings),
             }),
         };
@@ -890,6 +1143,27 @@ impl ConfigStore {
     /// instance reflects the request; the error is returned so the caller can
     /// report that it was not saved durably.
     pub fn set(&self, settings: Settings) -> Result<(), ConfigError> {
+        self.update(move |current| *current = settings)
+    }
+
+    /// Read-modify-write under one lock: `change` edits the latest settings, then
+    /// they are published, the callback runs and the file is written before any
+    /// other writer starts. Use instead of `get` + `set`, which can drop a
+    /// concurrent change. The callback must not write the config itself.
+    pub fn update<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> Result<R, ConfigError> {
+        let _write = self
+            .inner
+            .write
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut settings = self.get();
+        let out = change(&mut settings);
+        self.apply(settings)?;
+        Ok(out)
+    }
+
+    /// Publish flags, run the callback, persist. Caller holds the write lock.
+    fn apply(&self, settings: Settings) -> Result<(), ConfigError> {
         self.inner.ipv6.store(settings.ipv6, Ordering::Relaxed);
         self.inner
             .block_ads_trackers
@@ -1078,13 +1352,37 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
         }
     }
 
-    let tmp = path.with_extension("json.tmp");
-    write_and_sync(&tmp, bytes).map_err(|source| ConfigError::Io {
-        path: tmp.clone(),
-        source,
-    })?;
-    std::fs::rename(&tmp, path).map_err(io_err)?;
+    // Unique per writer (pid + counter), so two writes never share a temp file.
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
+    if let Err(source) = write_and_sync(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(ConfigError::Io { path: tmp, source });
+    }
+    if let Err(source) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_err(source));
+    }
+    sync_parent_dir(path);
     Ok(())
+}
+
+/// fsync the parent directory so the rename survives a power loss. Best-effort,
+/// Unix only (directories cannot be opened for sync on Windows).
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Write `bytes` to `path` and flush to disk, leaving the rename to the caller.
@@ -1580,6 +1878,35 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_updates_never_lose_a_change() {
+        let (_dir, path) = temp_path();
+        let store = ConfigStore::load(&path, Settings::default(), sealer()).unwrap();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..25 {
+                        store.update(|s| s.backup_sync.last_run_ms += 1).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(store.get().backup_sync.last_run_ms, 200);
+        // Disk matches memory and no temp files are left behind.
+        let reloaded = ConfigStore::load(&path, Settings::default(), sealer()).unwrap();
+        assert_eq!(reloaded.get().backup_sync.last_run_ms, 200);
+        let leftovers = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
     fn set_runs_the_on_change_callback_with_the_new_settings() {
         use std::sync::atomic::AtomicU8;
 
@@ -1687,6 +2014,7 @@ mod tests {
                     enabled: true,
                     chaff_intensity: 40,
                 },
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -1754,5 +2082,35 @@ mod tests {
         let phishing = store.get().phishing;
         assert!(!phishing.enabled && !phishing.nrd_enabled && !phishing.online_check);
         assert!(!store.get().notifications.on_phishing);
+    }
+
+    #[test]
+    fn older_config_without_forwarding_loads_with_defaults() {
+        // A v0.52 file: modules carry only privacy, no forwarding block at all.
+        let json = r#"{"blockAdsTrackers":true,"modules":{"privacy":{"enabled":true,"chaffIntensity":15}}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(settings.modules.privacy.enabled);
+        assert!(!settings.modules.conditional_forwarding.enabled);
+        assert!(settings.forwarding.rules.is_empty());
+    }
+
+    #[test]
+    fn forward_rule_round_trips_in_camel_case_with_defaults() {
+        let json = r#"{"forwarding":{"rules":[{"id":"r1","kind":"network","network":"192.168.20.0/24","targets":[{"protocol":"dot","address":"10.0.0.53","serverName":"dns.lan"}]}]},"modules":{"conditionalForwarding":{"enabled":true}}}"#;
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert!(settings.modules.conditional_forwarding.enabled);
+        let rule = &settings.forwarding.rules[0];
+        assert_eq!(rule.kind, ForwardKind::Network);
+        assert!(rule.enabled && rule.filter && rule.names_in_log && !rule.dnssec);
+        assert_eq!(rule.targets[0].protocol, ForwardProtocol::Dot);
+        assert_eq!(rule.targets[0].server_name.as_deref(), Some("dns.lan"));
+        let out = serde_json::to_string(&settings).unwrap();
+        assert!(out.contains("\"namesInLog\":true"), "{out}");
+        assert!(
+            out.contains("\"conditionalForwarding\":{\"enabled\":true}"),
+            "{out}"
+        );
+        let back: Settings = serde_json::from_str(&out).unwrap();
+        assert_eq!(back, settings);
     }
 }

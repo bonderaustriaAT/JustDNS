@@ -18,7 +18,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Mutex;
 
-use maxminddb::{Reader, geoip2};
+use maxminddb::{Mmap, Reader, geoip2};
 use serde::Serialize;
 
 /// The country and network a resolved address belongs to. Every field is
@@ -57,9 +57,51 @@ const CACHE_CAP: usize = 50_000;
 /// database — queried offline. Either may be absent. Cheap to share behind an
 /// `Arc`; the in-memory lookup cache is internally synchronised.
 pub struct GeoDb {
-    country: Option<Reader<Vec<u8>>>,
-    asn: Option<Reader<Vec<u8>>>,
+    country: Option<Db>,
+    asn: Option<Db>,
     cache: Mutex<HashMap<IpAddr, GeoInfo>>,
+}
+
+/// One opened database: memory-mapped (pages stay file-backed and reclaimable)
+/// or, when mapping fails, read into memory.
+enum Db {
+    Mapped(Reader<Mmap>),
+    Loaded(Reader<Vec<u8>>),
+}
+
+impl Db {
+    fn country(&self, ip: IpAddr) -> Option<String> {
+        match self {
+            Db::Mapped(reader) => country_of(reader, ip),
+            Db::Loaded(reader) => country_of(reader, ip),
+        }
+    }
+
+    fn asn(&self, ip: IpAddr) -> (Option<u32>, Option<String>) {
+        match self {
+            Db::Mapped(reader) => asn_of(reader, ip),
+            Db::Loaded(reader) => asn_of(reader, ip),
+        }
+    }
+}
+
+fn country_of<S: AsRef<[u8]>>(reader: &Reader<S>, ip: IpAddr) -> Option<String> {
+    let result = reader.lookup(ip).ok()?;
+    let country = result.decode::<geoip2::Country>().ok()??;
+    country.country.iso_code.map(str::to_owned)
+}
+
+fn asn_of<S: AsRef<[u8]>>(reader: &Reader<S>, ip: IpAddr) -> (Option<u32>, Option<String>) {
+    let Ok(result) = reader.lookup(ip) else {
+        return (None, None);
+    };
+    match result.decode::<geoip2::Asn>() {
+        Ok(Some(asn)) => (
+            asn.autonomous_system_number,
+            asn.autonomous_system_organization.map(str::to_owned),
+        ),
+        _ => (None, None),
+    }
 }
 
 impl GeoDb {
@@ -84,6 +126,8 @@ impl GeoDb {
     /// and so on) never reach the databases and return `None` — the UI shows those
     /// as "local". A global address with no database entry also returns `None`.
     pub fn lookup(&self, ip: IpAddr) -> Option<GeoInfo> {
+        // `::ffff:a.b.c.d` is looked up (and cached) as the IPv4 address.
+        let ip = ip.to_canonical();
         if !is_global(ip) {
             return None;
         }
@@ -108,20 +152,11 @@ impl GeoDb {
     /// one and a miss in the other is fine.
     fn query(&self, ip: IpAddr) -> GeoInfo {
         let mut info = GeoInfo::default();
-        if let Some(reader) = &self.country {
-            if let Ok(result) = reader.lookup(ip) {
-                if let Ok(Some(country)) = result.decode::<geoip2::Country>() {
-                    info.country = country.country.iso_code.map(str::to_owned);
-                }
-            }
+        if let Some(db) = &self.country {
+            info.country = db.country(ip);
         }
-        if let Some(reader) = &self.asn {
-            if let Ok(result) = reader.lookup(ip) {
-                if let Ok(Some(asn)) = result.decode::<geoip2::Asn>() {
-                    info.asn = asn.autonomous_system_number;
-                    info.org = asn.autonomous_system_organization.map(str::to_owned);
-                }
-            }
+        if let Some(db) = &self.asn {
+            (info.asn, info.org) = db.asn(ip);
         }
         info
     }
@@ -134,9 +169,16 @@ fn non_empty(info: GeoInfo) -> Option<GeoInfo> {
 
 /// Open one database, turning any error into `None` with a warning — a missing
 /// database must never stop the dashboard from starting.
-fn open_reader(path: &Path, which: &str) -> Option<Reader<Vec<u8>>> {
+fn open_reader(path: &Path, which: &str) -> Option<Db> {
+    // SAFETY: the databases are read-only files shipped with the image (or
+    // supplied by the operator) and are not modified while JustDNS runs; an
+    // update replaces the file (new inode), which leaves this mapping intact.
+    match unsafe { Reader::open_mmap(path) } {
+        Ok(reader) => return Some(Db::Mapped(reader)),
+        Err(error) => tracing::debug!(which, %error, "geoip mmap failed; reading into memory"),
+    }
     match Reader::open_readfile(path) {
-        Ok(reader) => Some(reader),
+        Ok(reader) => Some(Db::Loaded(reader)),
         Err(error) => {
             tracing::warn!(
                 which,
@@ -155,7 +197,8 @@ fn open_reader(path: &Path, which: &str) -> Option<Reader<Vec<u8>>> {
 /// public so callers can label a non-global destination as "local" without a
 /// database.
 pub fn is_global(ip: IpAddr) -> bool {
-    match ip {
+    // An IPv4-mapped IPv6 address is judged as the IPv4 address it carries.
+    match ip.to_canonical() {
         IpAddr::V4(v4) => {
             let [a, b, _, _] = v4.octets();
             !(v4.is_private()
@@ -201,6 +244,13 @@ mod tests {
         assert!(!is_global(Ipv6Addr::LOCALHOST.into()));
         assert!(!is_global(v6("fd00::1")));
         assert!(!is_global(v6("fe80::1")));
+    }
+
+    #[test]
+    fn ipv4_mapped_addresses_are_judged_as_ipv4() {
+        assert!(!is_global(v6("::ffff:192.168.1.1")));
+        assert!(!is_global(v6("::ffff:127.0.0.1")));
+        assert!(is_global(v6("::ffff:1.1.1.1")));
     }
 
     #[test]

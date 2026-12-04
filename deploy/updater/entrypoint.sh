@@ -17,6 +17,10 @@ SERVICE="${JUSTDNS_SERVICE:-justdns}"
 COMPOSE_FILE="${JUSTDNS_COMPOSE_FILE:-/project/docker-compose.yml}"
 ENV_FILE="${JUSTDNS_ENV_FILE:-/project/.env}"
 INTERVAL="${JUSTDNS_UPDATE_POLL:-10}"
+# Seconds to wait for the new container to report healthy before rolling back.
+HEALTH_TIMEOUT="${JUSTDNS_UPDATE_HEALTH_TIMEOUT:-120}"
+# Upper bound for one image pull.
+PULL_TIMEOUT="${JUSTDNS_UPDATE_PULL_TIMEOUT:-600}"
 # An override file we may drop next to the compose file to publish the block
 # page's web ports (80/443) without the operator editing their own compose.
 # See ensure_blockpage_ports.
@@ -125,22 +129,79 @@ process_request() {
   # update; everything older than it is pruned automatically.
   prev_ref=$(docker inspect --format '{{.Config.Image}}' "$SERVICE" 2>/dev/null || echo "")
   prev_tag=${prev_ref##*:}
+  # Tag pinned in .env before the update, restored on failure (may be empty).
+  prev_env_tag=$(get_tag)
 
   write_status pulling "pulling $IMAGE:$version" "$version"
-  if ! docker pull "$IMAGE:$version"; then
+  if ! timeout "$PULL_TIMEOUT" docker pull "$IMAGE:$version"; then
     write_status failed "pull failed" "$version"
     return 0
   fi
   set_tag "$version"
   ensure_blockpage_ports || true
   write_status recreating "recreating $SERVICE" "$version"
-  if compose up -d "$SERVICE"; then
+  if compose up -d "$SERVICE" && wait_healthy; then
     # Keep only the new version and its predecessor; drop anything older.
     prune_old "$version" "$prev_tag"
     write_status done "updated to $version" "$version"
+    return 0
+  fi
+
+  # Recreate failed or the new container never got healthy: back to the old tag.
+  restore_tag "$prev_env_tag"
+  if [ -n "$prev_env_tag$prev_tag" ] && compose up -d "$SERVICE"; then
+    write_status rolled_back "update to $version failed, rolled back to ${prev_env_tag:-$prev_tag}" "$version"
   else
     write_status failed "recreate failed" "$version"
   fi
+}
+
+# Current JUSTDNS_TAG in the env file, empty when unset.
+get_tag() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n 's/^JUSTDNS_TAG=//p' "$ENV_FILE" | tail -n 1
+}
+
+# Put the pre-update tag back; drop the line when there was none.
+restore_tag() {
+  if [ -n "$1" ]; then
+    set_tag "$1"
+  elif [ -f "$ENV_FILE" ]; then
+    if [ -n "$prev_tag" ] && [ "$prev_tag" != "$prev_ref" ]; then
+      set_tag "$prev_tag"
+    else
+      sed -i '/^JUSTDNS_TAG=/d' "$ENV_FILE"
+    fi
+  fi
+}
+
+# Poll the recreated container until healthy. No healthcheck: running counts.
+# Fails on unhealthy, exited/dead or timeout.
+wait_healthy() {
+  waited=0
+  while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
+    cid=$(compose ps -q "$SERVICE" 2>/dev/null | head -n 1)
+    if [ -n "$cid" ]; then
+      state=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || echo "missing missing")
+      run=${state%% *}
+      health=${state#* }
+      case "$run" in
+        exited|dead) return 1 ;;
+      esac
+      case "$health" in
+        healthy) return 0 ;;
+        unhealthy) return 1 ;;
+        none)
+          if [ "$run" = running ] && [ "$waited" -ge 15 ]; then
+            return 0
+          fi
+          ;;
+      esac
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  return 1
 }
 
 # Features this updater understands, advertised in every heartbeat so the app can

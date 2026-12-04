@@ -4,6 +4,310 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc1] - 2026-12-04 (Beta)
+
+- Neu: komplett neues Dashboard **Horizont**. Neue Schriften (lokal mitgeliefert, keine Google Fonts mehr), helles
+  und dunkles Design mit Umschalter oben, Navigation als Leiste mit sechs Bereichen, Unterseiten als Reiter,
+  "Alle Bereiche" mit `Strg K`. Am Handy schwebende Tab-Leiste unten.
+- Übersicht: **Tagesuhr** der letzten 24 Stunden. Strahlen je Stunde oder Viertelstunde, innen geblockt, außen
+  durchgelassen. Überfahren zeigt einen Zeitraum in der Uhrmitte (Anfragen, geblockt, Cache, Median), Klicken hält ihn
+  fest, Ziehen wählt mehrere. Aktivste Geräte und meistgeblockte Domains folgen dem Zeitraum. Tastatur und Touch.
+- Übersicht: im Cluster zeigt die Uhr standardmäßig alle Nodes, umschaltbar auf einzelne Nodes.
+- Übersicht: "Gerade eben", "Zuletzt geblockt" mit Freigeben, Schutz, Cluster und Resolver auf einen Blick.
+- Hochverfügbarkeit: neue Ansicht **Last je Node**. Je Node beantwortet, geblockt, Cache, Upstream, Median, Geräte,
+  Anteil und Verlauf über 24 Stunden, Zeitraum 1, 6 oder 24 Stunden.
+- Protokoll: jede Zeile erklärt ihre Entscheidung, Weg der Anfrage als Stationen, Detail rechts oder als Sheet am
+  Handy, Filter in einem Panel, `?q=` in der Adresse füllt die Suche vor.
+- Listen, Geräte, Schutz, Einstellungen und Systemseiten im neuen Stil, alle Funktionen bleiben.
+- Einstellungen: Speichern-Leiste mit Verwerfen, Upstream-Test je Server.
+- Neue Schnittstellen: `/api/stats/clock`, `/api/stats/range`, `/api/cluster/stats` (nur lesend, aus dem
+  Protokoll).
+- Sicherheit: Content-Security-Policy erlaubt keine Google-Fonts-Hosts mehr.
+
+## [0.55.0] - 2026-12-04
+
+Alles aus den Betas 0.54.0-rc1 bis 0.55.0-rc6 in einer stabilen Version.
+
+- Neu: Modul **JustHome** (standardmäßig aus, unter Einstellungen > Module). Startseiten fürs Heimnetz, jede unter
+  eigener Adresse wie `home.justdns`. JustDNS beantwortet den Namen selbst und liefert die Seite auf Port 80/443 aus,
+  ohne Rewrite und ohne zusätzlichen Webserver. Im HA-Cluster liefert jeder Node die Portale selbst aus.
+- JustHome: Portal-Seite „Glas und Tiefe“ mit Uhr, Gruß, Milchglas-Gruppen über einer Landschaft oder eigenem Foto,
+  Kacheln in drei Größen, Dock für bis zu 6 Lieblingsdienste, Suche mit `/`.
+- JustHome: gestaltet wird direkt auf der Seite („Bearbeiten“ an der Portal-Karte, nur Admins): Wackelmodus, halten und
+  ziehen, Kachel-Menü, Galerie mit Diensten aus deinen DNS-Rewrites, Hintergrund, Glas, hell oder dunkel. Der alte
+  Baukasten ist weg; Name, Adresse und Zugriff stehen unter „Einstellungen“ an der Portal-Karte.
+- JustHome: Erreichbarkeit pro Kachel (Port-Prüfung jede Minute) ist der einzige Live-Wert: online oder offline mit
+  Antwortzeit. Portale offen im Heimnetz oder nur mit Login, neue Rolle **Nur JustHome**.
+- Neu: **Raspberry Pi (64-Bit)**. Images für `linux/amd64` und `linux/arm64`, Ein-Klick-Update und Cluster-Update auch
+  auf dem Pi. Automatische Sicherung auf arm64 nur über Samba, nicht NFS. Neue Anleitung für den Pi.
+- Update: kein Passwort mehr nötig. Die Sicherung vor dem Update verschlüsselt der Server selbst mit dem Node-Schlüssel.
+  Ein Passwort braucht nur der freiwillige Download der Wiederherstellungsdatei.
+- Update: eine neue Version wird erst angeboten, wenn ihr Image in der Registry fertig ist.
+- RAM: ausgeschaltete Blocklisten fliegen aus dem Speicher, freigegebener Speicher geht ans System zurück. Der
+  Speicher der Abfrage-Datenbank richtet sich ohne Container-Limit nach dem RAM des Hosts.
+
+## [0.55.0-rc6] - 2026-12-03 (Beta)
+
+- Update: Eine neue Version wird erst angeboten, wenn ihr Image in der Registry fertig ist. Bisher erschien sie schon
+  direkt nach dem Tag auf GitHub, und das Update schlug beim Herunterladen fehl. Ist die Registry nicht erreichbar,
+  bleibt es beim bisherigen Verhalten.
+- JustHome: neue Portal-Seite „Glas und Tiefe“. Uhr und Gruß, Gruppen aus Milchglas über einer Landschaft (Berge, See,
+  Dünen, Wald, Ruhig oder eigenes Foto), tagsüber hell, nachts mit Sternen. Suche mit `/`, Enter, Esc.
+- JustHome: Kacheln in drei Größen (klein, mittel, groß) und ein Dock für bis zu 6 Lieblingsdienste.
+- JustHome: einziger Live-Wert ist die Erreichbarkeit, pro Kachel schaltbar: online oder offline mit Antwortzeit.
+  Kacheln ohne Prüfung zeigen kein Statuszeichen.
+- JustHome: neuer Konfigurator direkt auf der Seite („Gestalten“ an der Portal-Karte, nur Admins). Wackelmodus: Kacheln,
+  Gruppen und Dock halten und ziehen, Kachel antippen für Größe, Name, Adresse, Symbol, Farbe, Prüfung und Dock. Galerie
+  mit im Netz gefundenen Diensten, eigener Adresse, Hintergrund, Glas-Unschärfe und Deckkraft, hell oder dunkel (Gerät,
+  Uhrzeit, fest). Rückgängig nach Entfernen, Vorschau, Abbrechen mit Rückfrage.
+- JustHome: Hintergrundfoto wird im Browser verkleinert (max 600 KB pro Portal, 2 MB gesamt).
+
+## [0.55.0-rc5] - 2026-12-03 (Beta)
+
+- Update: kein Passwort mehr nötig. Die Sicherung vor dem Update verschlüsselt der Server selbst mit dem Schlüssel
+  der Node (gilt auch für Node- und Cluster-Update). Ein Passwort fragt nur noch der aufklappbare, freiwillige
+  Download der Wiederherstellungsdatei ab.
+- Wiederherstellen: Sicherungen vor dem Update ohne Passwort lassen sich auf derselben Node ohne Passwort einspielen.
+
+## [0.55.0-rc4] - 2026-12-03 (Beta)
+
+- JustHome: Portal-Adressen enden jetzt fest auf `.justdns` (z. B. `home.justdns`). Den Teil davor kann man im
+  Baukasten ändern. Bestehende Adressen wie `home.lan` werden beim Update automatisch umgestellt.
+- JustHome: Links im Portal öffnen sich in einem neuen Tab.
+- JustHome: neue Portal-Seite im Stil eines Klingelbretts. Links das Hausschild mit Name, Gruß, einem Satz zum Zustand
+  (nennt den ausgefallenen Dienst beim Namen) und Suche, rechts die Dienste als Namensschilder mit Klingel: grün mit
+  Antwortzeit, rot „aus“ mit „Antwortet seit … nicht“, „?“ für ungeprüft. Suche per Tastatur (Pfeiltasten, Enter),
+  Hell- und Dunkel-Modus nach System, neue Login-Seite.
+- JustHome: Schriften (Bricolage Grotesque, Hanken Grotesk, IBM Plex Mono) werden lokal mitgeliefert, keine externen
+  Anfragen.
+
+## [0.55.0-rc3] - 2026-12-03 (Beta)
+
+- JustHome: Erreichbarkeits-Prüfung nutzt zuerst die eigenen DNS-Rewrites. Bisher lief sie im Container über die
+  öffentliche Adresse und meldete Dienste hinter einem Reverse Proxy fälschlich als nicht erreichbar.
+- JustHome: Der Fertig-Dialog beim ersten Portal prüft kurz nach, ob Port 80 läuft, statt fälschlich „sobald Port
+  80 aktiv ist" zu melden.
+
+## [0.55.0-rc2] - 2026-12-03 (Beta)
+
+- JustHome: keine Eingaben mehr für IP oder Adresse. Die eigene IP wird erkannt, die Portal-Adresse automatisch
+  vergeben (`home.lan`, weitere `<name>.home.lan`), bleibt beim Umbenennen gleich, weicht eigenen Rewrites aus.
+- JustHome: Dienst-Adressen ohne `http://` werden ergänzt (z. B. `nas.lan:5000`).
+- JustHome: Falsche Warnung „Portal-Webserver läuft nicht" behoben. Die Portale laufen im JustDNS-Dienst auf Port
+  80/443 mit, die Warnung kommt nur noch, wenn dieser Port wirklich nicht aktiv ist.
+- JustHome: überarbeitete Oberfläche und Texte.
+- Anleitung JustHome: automatische Adresse, Abschnitt zum HA-Cluster (jeder Node liefert die Portale selbst aus).
+
+## [0.55.0-rc1] - 2026-12-03 (Beta)
+
+- Neu, nur in Beta-Versionen: Modul **JustHome**. Startseiten fürs Heimnetz, jede unter eigener Adresse
+  (z. B. `home.lan`). JustDNS legt den DNS-Eintrag selbst an und liefert die Seite über den Webserver der
+  Block-Seite (Port 80/443) aus, auch wenn die Block-Seite aus ist.
+- JustHome: Baukasten mit Drag and Drop, Abschnitten und Icon pro Eintrag (Symbol, Dienst-Logo, Emoji,
+  Buchstabe, eigenes Bild), Vorschläge aus den DNS-Rewrites.
+- JustHome: Portale öffentlich im Heimnetz oder nur mit Login, optional auf bestimmte Benutzer beschränkt.
+  Neue Rolle **Nur JustHome**: darf Portale öffnen, aber nicht ins Dashboard.
+- JustHome: Erreichbarkeit pro Eintrag (Port-Prüfung jede Minute), grün/rot auf der Portal-Seite.
+- Neue Anleitung **JustHome**.
+
+## [0.54.0-rc3] - 2026-12-02 (Beta)
+
+- RAM: Eine abgeschaltete Blockliste wird jetzt aus dem Speicher geworfen, außer eine Gruppe, ein Gerät oder ein
+  gerade aktiver Zeitplan schaltet sie ein. Bisher blieb sie bis zum Neustart geladen. Beim Wieder-Einschalten wird
+  sie einmal neu eingelesen.
+- RAM: Frei gewordener Speicher geht nach dem Umbau der Listen ans System zurück (`malloc_trim`), statt im Prozess
+  zu bleiben.
+
+## [0.54.0-rc2] - 2026-12-02 (Beta)
+
+- Automatisches Backup auf dem Raspberry Pi (arm64): NFS wird nicht mehr angeboten, nur noch Samba. Ein
+  Hinweis in der Karte erklärt warum. Ist noch NFS eingestellt (z. B. aus einem Cluster), weist die Karte darauf
+  hin, und das Speichern mit NFS wird mit einer klaren Meldung abgelehnt.
+- Pi-Anleitung und Backup-Anleitung: deutlicher Hinweis, dass auf dem Pi keine Backups per NFS möglich sind.
+
+## [0.54.0-rc1] - 2026-12-02 (Beta)
+
+- Neu: **Raspberry Pi (64-bit).** Images für `linux/amd64` und `linux/arm64`, Docker zieht die passende Variante
+  selbst. Update per Klick und „Ganzen Cluster aktualisieren" funktionieren auch auf dem Pi und in gemischten
+  Clustern. Unterstützt: Pi 5, Pi 4, Pi 400, CM4/CM5, knapp auch Pi 3 B/B+ (1 GB). Nicht unterstützt: Pi Zero 2 W
+  (512 MB RAM) und 32-bit-Systeme.
+- Auf arm64 ist das automatische Backup per NFS nicht enthalten, Samba/SMB funktioniert.
+- Neu: Anleitung **JustDNS auf dem Raspberry Pi**, vom leeren Pi bis zum laufenden Filter.
+- Protokoll-Datenbank: Ohne Speicherlimit für den Container richtet sich ihr Speicher jetzt nach dem RAM des Hosts
+  (ein Viertel, 128 bis 512 MB). Hosts ab 2 GB RAM bleiben bei 512 MB.
+
+## [0.53.1] - 2026-11-30
+
+- Audit-Log: Eine Änderung der Einstellungen nennt jetzt die geänderten Felder (bei Schaltern mit neuem Wert,
+  nie Secrets). Übernimmt eine Node Einstellungen aus dem Cluster, steht das ebenfalls im Log, als „Einstellungen
+  aus dem Cluster übernommen".
+
+## [0.53.0] - 2026-11-30
+
+- Neu: **Modul Conditional Forwarding.** Ausgewählte Zonen oder Netze an eigene DNS-Server schicken: lokale
+  Gerätenamen an den Router (z. B. `fritz.box`), Rückwärts-Auflösung für das LAN, Firmen-/VPN-/Active-Directory-
+  Domains oder Tailscale. Jede Regel hat ein bis vier Ziel-Server, die der Reihe nach probiert werden (DNS, DoT
+  oder DoH), gilt für alle Clients oder für ausgewählte Geräte und Gruppen und legt fest, ob Filter und
+  DNSSEC-Prüfung greifen. Vorlagen (FRITZ!Box, OPNsense/pfSense, UniFi, Tailscale, Active Directory, Router), ein
+  Test-Dialog und eine kurze Anleitung helfen beim Einrichten. Einschalten unter Einstellungen, Module.
+- Neu: **Gerätenamen aus der Rückwärts-Auflösung.** Mit einer Netz-Regel zeigt das Protokoll für Clients ohne
+  eigenen Namen den Namen, markiert mit PTR. Abgefragt werden nur private Adressen, gespeichert wird nichts
+  dauerhaft.
+- Das Modul ist standardmäßig aus; ohne Einschalten ändert sich nichts. Die Regeln synchronisieren von der
+  Hauptnode auf alle Nodes.
+
+## [0.52.1] - 2026-11-29
+
+- Behoben: **Alarme für beobachtete Netze kommen einmal.** Im Cluster alarmierte jede Node auch für die
+  Anfragen, die sie von den anderen Nodes übernommen hatte, derselbe Kontakt wurde mehrfach gemeldet.
+  Jede Node prüft jetzt nur ihre eigenen Anfragen.
+- Behoben: **Entscheidung einer anderen Node.** Ein Protokolleintrag, den eine andere Node beantwortet hat,
+  zeigte "Kein Trace gespeichert (älterer Eintrag)". Jetzt steht dort, welche Node entschieden hat und dass
+  der Trace dort liegt.
+- Geändert: **Hilfetexte korrigiert** für Expertenmodus, DoT/DoH-Hostname, automatisches Backup, Zeitzone,
+  Listen-Vorlagen und Sperrseite, und der Button zum Blocken einer einzelnen Domain auf der
+  Privatsphäre-Seite ist richtig beschriftet. Das Image deklariert jetzt auch die Sperrseiten-Ports 80 und 443.
+- Doku: das gesamte Handbuch wurde gegen den aktuellen Stand geprüft, einschließlich des
+  Hauptnode-Modells für die Hochverfügbarkeit.
+
+## [0.52.0] - 2026-11-29
+
+Grosses Fehler- und Stabilitaets-Release: der gesamte Code wurde bereichsweise geprueft und jeder Befund
+behoben. Alles migriert von selbst, von Hand ist nichts zu tun.
+
+- Behoben: **Speichern einer Einstellung schaltet keine anderen mehr ab.** Die Einstellungsseite schickte nur
+  einen Teil der Einstellungen, der Server setzte den Rest auf Standard; dadurch konnten Phishing-Schutz,
+  DoT/DoH, gesperrte Dienste, Geo-Watch und die Hauptnode zurueckspringen. Der Server aendert jetzt nur die
+  gesendeten Felder, und die Seite speichert immer auf dem neuesten gespeicherten Stand.
+- Behoben: **DNS bleibt unter Last und Angriff erreichbar.** Ein einzelner Verbindungsfehler stoppt den Server
+  nicht mehr; TCP, DoT und DoH haben Timeouts und Verbindungsgrenzen, DoH-Anfragen werden vor dem Lesen auf
+  Groesse geprueft, UDP-Arbeit ist begrenzt. Langsame Upstreams antworten nach 4 s mit SERVFAIL statt zu haengen.
+- Behoben: **Internationale Domains (Punycode) werden geblockt.** Regeln fuer `xn--`-Namen und mit Umlauten
+  eingetragene Regeln greifen jetzt. Das Query-Log zeigt Namen in ASCII-Form.
+- Behoben: **Login-Haertung.** Parallele Logins koennen den Speicher nicht mehr erschoepfen, Fremde koennen das
+  Audit-Log nicht fluten, ein Konto laesst sich nicht mehr von einer Stelle aus fuer alle sperren, Schreibzugriffe
+  von fremden Seiten werden abgelehnt, die Ersteinrichtung ueber einen Reverse Proxy nur noch ausdruecklich.
+- Behoben: **MFA.** MFA-Einrichtung starten schaltet ein aktives MFA nicht mehr ab; der HA-Sync-Schluessel wird
+  nur nach erneuter Passworteingabe angezeigt.
+- Behoben: **Zeitplaene und Gruppen.** Ein Zeitplan auf ein Geraet behaelt die Sperren seines Bereichs und seiner
+  Gruppe.
+- Behoben: **Listen.** Ein Feed, der ploetzlich nichts oder eine Fehlerseite liefert, behaelt seine letzte gute
+  Fassung, zu grosse Feeds schlagen fehl statt abgeschnitten zu werden, Hosts-Dateien mit mehreren Namen oder
+  Kommentaren pro Zeile werden vollstaendig gelesen, fehlgeschlagene Downloads werden nach Minuten wiederholt,
+  unveraenderte Feeds loesen keinen Neuaufbau mehr aus.
+- Behoben: **Speicher.** Listen-Refreshes halten nicht mehr alle Feeds doppelt, entfernte Feeds werden
+  freigegeben, der Query-Log-Puffer bleibt bei voller Platte begrenzt.
+- Behoben: **Backups.** Uploads laufen erst unter einem Zwischennamen, ein abgebrochener Transfer ersetzt nie ein
+  gutes Backup; fehlgeschlagene Backups werden frueher wiederholt, ein haengender Share bricht nach Timeout ab.
+- Behoben: **Updates.** Der Updater prueft, ob die neue Version gesund startet, und rollt sonst auf die vorige
+  zurueck. Der Healthcheck meldet jetzt einen haengenden Hintergrund-Task.
+- Behoben: **Hintergrund-Tasks** erholen sich von Fehlern, statt still stehen zu bleiben.
+- Behoben: **UI.** Downloads kommen zuverlaessig an, ein falsches Passwort auf der Konto-Seite meldet nicht mehr
+  ab, Editor-Seiten sind auf Followern schreibgeschuetzt, HA-Fehler werden angezeigt, nach einem Update laedt die
+  Seite in die neue Version.
+- Geaendert: eine beschaedigte Query-Log-Datei wird als `*.corrupt-<Zeit>` beiseitegelegt und neu begonnen,
+  statt dass der Server nicht startet.
+
+## [0.51.0] - 2026-11-29
+
+Grosses Stabilitaets-Release auf dem Weg zu 1.0: Hochverfuegbarkeit und Updates wurden durchgehend geprueft
+und gehaertet. Alles migriert beim ersten Start von selbst, von Hand ist nichts zu tun.
+
+- Behoben: **Daten ausserhalb des Volumes.** Geraete, Gruppen, Zeitplaene, Audit-Log und Berichte liegen jetzt
+  bei jeder Installation (`docker run`, Unraid, Portainer) in `/data`, nicht nur mit unserer Compose-Datei.
+  Vorher lagen sie im Container und gingen bei jedem Update verloren. Installationen ohne Docker verschieben
+  die alten Dateien beim ersten Start automatisch ins Datenverzeichnis.
+- Behoben: **Fehlender `/keys`-Mount.** Die `docker run`-Beispiele mounten jetzt `/keys`. Fehlt der Schluessel,
+  die Konfiguration ist aber schon verschluesselt, stoppt JustDNS mit klarer Meldung statt einen neuen
+  Schluessel zu erzeugen.
+- Behoben: **Unlesbare Zustandsdateien bleiben erhalten.** Eine beschaedigte `ha.json` oder `reports.json` wird
+  als `.bad-<Zeit>` aufbewahrt statt ueberschrieben; HA startet dann ausgeschaltet.
+- Behoben: **Beitritt einer frischen Node** ueberschreibt den Cluster nicht mehr mit ihren Standardwerten.
+- Behoben: **Entfernen und Wiederaufnehmen von Nodes.** Eine entfernte Node kann von beiden Seiten wieder
+  beitreten; eine ausgetretene Node wird nicht mehr still zurueckgeholt. Wird die Hauptnode entfernt, wird
+  die Eintragung geloescht, die anderen Nodes bleiben nicht schreibgeschuetzt. Eine Node, die einem anderen
+  Cluster beitritt, vergisst ihre alte Hauptnode.
+- Behoben: **Anfragen und Logins auf Followern.** Freigabe-Anfragen auf einem Follower kommen bei der Hauptnode
+  an, und ein dort benutzter Recovery-Code bleibt ueberall verbraucht.
+- Behoben: **Lange offline.** Eine Node, die ueber 30 Tage weg war, uebernimmt beim Zurueckkommen einmalig den
+  Stand des Clusters, damit zwischenzeitlich Geloeschtes nicht wiederkommt.
+- Behoben: **Aenderungen waehrend eines Syncs** gehen nicht mehr verloren, und ein Absturz mitten im Sync macht
+  den uebernommenen Stand nicht mehr zur lokalen Aenderung.
+- Behoben: **Updates im Cluster nacheinander.** Eine aeltere Node behaelt Daten einer neueren, die sie nicht
+  lesen kann, und reicht sie unveraendert weiter statt sie zu loeschen; unbekannte Listentypen einer neueren
+  Version verhindern den Start nicht mehr.
+- Behoben: **Backups im Cluster ohne Hauptnode** schreibt nur noch eine Node, damit der Verlauf auf dem Share
+  nicht verkuerzt wird.
+- Neu: **Uhrzeit-Abweichung wird benannt.** Weichen die Uhren zweier Nodes um mehr als 60 s ab, zeigt die
+  HA-Ansicht das statt eines Auth-Fehlers.
+- Neu: **Hinweis beim Beitritt.** Der Beitrittsschritt sagt, dass ein Cluster mit Hauptnode der neuen Node
+  immer seine Konfiguration gibt.
+- Neu: **Datenformat-Marker** (`/data/.justdns-format`), damit kuenftige Versionen einen schaedlichen Rollback
+  ablehnen koennen. Query-Log-Schreiben uebersteht jetzt einen Rollback auf diese oder eine neuere Version.
+- Rollback-Hinweis: unter v0.48.1 ist `ha.json` nicht lesbar, unter v0.47 keine IP-Listen. Im Cluster zuerst
+  die Follower, dann die Hauptnode aktualisieren.
+
+## [0.50.0] - 2026-11-29
+
+- Behoben: **Entfernte Node verlaesst den Cluster wirklich.** Wurde auf der Hauptnode eine Node entfernt,
+  fiel sie nur bei den uebrigen Nodes raus; die entfernte Node synchronisierte weiter und zeigte noch den
+  Cluster. Jetzt wird sie direkt benachrichtigt, und war sie offline, verlaesst sie den Cluster beim
+  naechsten Sync, sobald sie die Entfernung sieht. Eine Node ohne Peers bleibt bearbeitbar, statt als
+  Follower auf eine Hauptnode zu warten, die sie nicht mehr erreicht.
+- Neu: **HA-Schritte korrigieren.** Im HA-Assistenten oeffnen sich erledigte Schritte per Klick auf den
+  Titel wieder, vorausgefuellt, damit sich etwa ein Tippfehler in der Adresse ohne Neustart beheben laesst.
+- Geaendert: **Aufgeraeumter Erststart.** Der Einrichtungs-Start zeigt zwei klare Optionen mit Icon und
+  Kurztext, die Titel sind wieder lesbar, und das JustDNS-Ring-Logo ersetzt den Punkt (Login, Einrichtung,
+  Seitenleiste).
+- Doku: **Links zur Docker-Installation.** Der Schnellstart verlinkt die offiziellen Docker-Anleitungen
+  fuer Debian, Ubuntu und andere Linux-Distributionen.
+
+## [0.49.5] - 2026-11-29
+
+- Behoben: **Hauptnode verschwindet nicht mehr.** Hatte die Hauptnode selbst ihre Eintragung verloren,
+  synchronisierte sie weiter "keine Hauptnode", die anderen Nodes uebernahmen das und die Eintragung war
+  clusterweit weg. Jetzt gewinnt auf jeder Node immer die neueste ausdrueckliche Wahl, der Cluster heilt
+  sich beim naechsten Sync selbst.
+- Behoben: **Warnungen "could not persist HA state".** Zwei gleichzeitige Speichervorgaenge teilten sich
+  eine Temp-Datei; jetzt laufen sie nacheinander, kein HA-Zustand geht mehr verloren.
+- Behoben: **HA-Zustand ausserhalb des Volumes.** Das Image setzt jetzt `JUSTDNS_DATA_DIR=/data`, damit
+  Setups ohne unsere Compose-Datei (Unraid, `docker run`) `ha.json` und die Node-ID ueber Updates behalten.
+- Behoben: **GeoIP fehlte in 0.49.4.** Die mitgelieferten DB-IP-Datenbanken werden wieder geladen.
+
+## [0.49.4] - 2026-11-29
+
+- Behoben: **Release-Image baut wieder.** Das Image zu 0.49.3 wurde nie veroeffentlicht, weil der
+  Build-Cache nicht starten konnte; 0.49.4 enthaelt dieselben Aenderungen (kompakte Strg+K-Feature-Suche)
+  mit funktionierendem Build.
+
+## [0.49.3] - 2026-11-29
+
+- Geaendert: **Feature-Suche (Strg+K) als kompakte Befehlsliste.** Breitere Palette, eine Zeile pro Treffer
+  (Icon, Name, kurze Beschreibung), gruppiert nach Bereich, markierte Zeile hervorgehoben, Tastenhinweise
+  unten. Behebt Suchfeld und Liste, die aus dem Dialog ragten, und die helle Scrollleiste; am Handy laeuft
+  nichts mehr ueber den Rand.
+
+## [0.49.2] - 2026-11-28
+
+- Geaendert: **Update-Pruefung laeuft jetzt von selbst.** Die Hintergrund-Pruefung, die nach einer neueren
+  Version schaut, lief frueher alle sechs Stunden — viel zu selten, um sich darauf zu verlassen. Jetzt
+  prueft sie alle drei\u00DFig Minuten, und das Oeffnen der System-und-Diagnose-Seite loest ebenfalls immer
+  eine frische Pruefung aus (es sei denn, eine lief gerade erst — innerhalb von f\u00FCnf Minuten wird GitHub
+  nicht erneut angefragt). Ergebnis: Was die Seite zeigt, ist aktuell.
+
+## [0.49.1] - 2026-11-28
+
+- Neu: **Alles auf einen Griff: der Feature-F\u00FChrer.** Ein durchsuchbarer Katalog \u00FCber jedes Feature deiner
+  Box \u2014 \u00F6ffne ihn mit der Lupe in der Kopfzeile, dem Eintrag \u201EAlles entdecken\u201C in der Seitenleiste oder
+  Strg/Cmd+K von \u00FCberall. Tippe einen Namen oder ein Stichwort (\u201ETracker\u201C, \u201EBackup\u201C, \u201EZertifikate\u201C), sieh,
+  was JustDNS kann, springe direkt hin \u2014 und folge dem \u201EMehr dazu\u201C-Link in den passenden Leitfaden auf GitHub,
+  in deiner Sprache. Gefiltert auf das, was deine Rolle erreichen kann: ein Viewer wird nie auf eine Seite
+  geschickt, die ihm verschlossen ist.
+- Neu: **\u201ENeu in dieser Version\u201C nach jedem Update.** Bringt ein Release etwas Neues, nennt eine ruhige Karte
+  auf der \u00DCbersicht es, verlinkt direkt hin und merkt sich dein Ausblenden pro Version \u2014 sie kommt nie wieder
+  f\u00FCr eine Version, die du schon gesehen hast. Erstinstallationen sehen keine Karte: Dort ist alles neu, und
+  der F\u00FChrer deckt die Entdeckung ab.
+
 ## [0.49.0] - 2026-11-27
 
 - Neu: **15 weitere fertige Listen im Katalog.** Werbung: OISD Small, OISD Big,

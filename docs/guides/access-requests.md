@@ -16,12 +16,20 @@ button. Opening it reveals an optional reason box (why they need the site) and a
 account, no login, nothing to install. The visitor cannot release anything
 themselves; they are only asking.
 
-The button is shown whenever the block page knows which site was blocked (hosted and
-reverse-proxy modes, where the blocked hostname is carried on the request). It does
-nothing for a name that is not actually blocked, so it cannot be used to plant
-arbitrary entries. The queue keeps the newest **500** requests; past that, the oldest
-entries are dropped in favour of fresh ones, so a scripted flood cannot grow it
-without end.
+The button is shown whenever the block page knows which site was blocked: in local
+mode from the address the browser asked for, in hosted and reverse-proxy modes from
+the `?d=` value the redirect carries. Opened without a blocked domain (the bare
+landing address, say), the page shows no button. It does nothing for a name that is
+not actually blocked, so it cannot be used to plant arbitrary entries.
+
+Limits keep the public button from being abused:
+
+- The reason is kept up to **280** characters, the domain up to **253**.
+- One client may send at most **10** requests per minute.
+- Each client keeps at most **20** pending requests; a new one drops that client's
+  oldest, so one device cannot push everyone else out.
+- The queue as a whole keeps the newest **500** requests; past that, the oldest
+  entries are dropped in favour of fresh ones.
 
 ## What a request records
 
@@ -34,8 +42,8 @@ Each queue card shows:
 - **When** — how long ago the request was made.
 - **IP address** — the client address it came from.
 - **Blocked by** — *what* stopped the site: the custom list or feed that matched, or
-  the category (ads & trackers, malware, custom), with the exact matching rule when
-  it differs from the domain.
+  the category (*Ads & trackers*, *Malware*, *Custom list*), with the exact matching
+  rule when it differs from the domain.
 - **Reason** — the visitor's note, if they left one.
 
 ## Releasing a site
@@ -64,9 +72,10 @@ you do not want to open.
 ## In a cluster
 
 In a [high-availability](high-availability.md) cluster the queue is shared: a request
-made on whichever node answered the blocked query appears on every node within one
-sync interval, and a release or dismissal propagates the same way. Release once, on
-any node.
+made on whichever node answered the blocked query (a follower included) reaches the
+main node and appears on every node within one sync interval, and a release or
+dismissal propagates the same way. Release once: on the main node when one is
+designated (followers are read-only), otherwise on any node.
 
 ## For the technically curious
 

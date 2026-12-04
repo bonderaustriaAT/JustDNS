@@ -4,6 +4,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 import { api, ApiError, type Role, type UserInfo } from "../lib/api";
+import { useJustHomeAvailable } from "../lib/home";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
 import { WriteGuard } from "../components/WriteGuard";
@@ -16,7 +17,23 @@ const ROLES: Role[] = ["admin", "editor", "viewer"];
 const MIN_PASSWORD = 8;
 
 function roleLabelKey(role: Role) {
-  return role === "admin" ? "users.roleAdmin" : role === "editor" ? "users.roleEditor" : "users.roleViewer";
+  return role === "admin"
+    ? "users.roleAdmin"
+    : role === "editor"
+      ? "users.roleEditor"
+      : role === "portal"
+        ? "users.rolePortal"
+        : "users.roleViewer";
+}
+
+function roleHintKey(role: Role) {
+  return role === "admin"
+    ? "users.roleAdminHint"
+    : role === "editor"
+      ? "users.roleEditorHint"
+      : role === "portal"
+        ? "users.rolePortalHint"
+        : "users.roleViewerHint";
 }
 
 /** User management (administrators only): create accounts, change roles, require
@@ -27,6 +44,9 @@ export function Users() {
   const { username: me } = useAuth();
   const { settings, update } = useSettings();
   const globalMfa = settings.requireMfa;
+  // "portal" only exists while JustHome does.
+  const homeAvailable = useJustHomeAvailable() === true;
+  const roles: Role[] = homeAvailable ? [...ROLES, "portal"] : ROLES;
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -151,21 +171,22 @@ export function Users() {
   return (
     <WriteGuard>
     <div className={styles.page}>
-      <div className={styles.topRow}>
-        <header className={styles.header}>
+      <header className={styles.head}>
+        <div className={styles.headText}>
           <h1 className={styles.title}>{t("users.title")}</h1>
           <p className={styles.lead}>{t("users.lede")}</p>
-        </header>
-        <button type="button" className={styles.buttonPrimary} onClick={openAdd}>
-          {t("users.addButton")}
-        </button>
-      </div>
+        </div>
+        <div className={styles.headActions}>
+          <button type="button" className={styles.buttonPrimary} onClick={openAdd}>
+            {t("users.addButton")}
+          </button>
+        </div>
+      </header>
 
-      {/* Global two-factor requirement: the OR counterpart to each account's own
-          flag, so an admin can enforce it for everyone in one place. */}
+      {/* Global two-factor requirement: OR counterpart to each account's flag. */}
       <section className={styles.mfaBanner} data-on={globalMfa || undefined}>
         <span className={styles.mfaShield} aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
             <path d="M12 3l7 3v5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9V6l7-3z" />
             <path d="M9 12l2 2 4-4" strokeLinecap="round" />
           </svg>
@@ -190,91 +211,90 @@ export function Users() {
       )}
 
       {/* The account list. */}
-      <section className={styles.cardWide}>
-        <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th className={styles.th}>{t("users.username")}</th>
-                <th className={styles.th}>{t("users.role")}</th>
-                <th className={styles.th}>{t("users.mfaColumn")}</th>
-                <th className={styles.th}>{t("users.pflichtColumn")}</th>
-                <th className={styles.th} aria-label="actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((u) => (
-                <tr key={u.username}>
-                  <td className={styles.td}>
-                    <strong>{u.username}</strong>
-                    {u.username === me && <span className={styles.you}> · {t("users.you")}</span>}
-                  </td>
-                  <td className={styles.td}>
-                    <select
-                      className={styles.select}
-                      value={u.role}
-                      onChange={(e) => changeRole(u.username, e.target.value as Role)}
-                      aria-label={t("users.role")}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {t(roleLabelKey(r))}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className={styles.td}>
-                    <span className={u.mfaEnabled ? styles.badgeOn : styles.badge}>
-                      {u.mfaEnabled && <span className={styles.badgeDot} aria-hidden="true" />}
-                      {u.mfaEnabled ? t("users.mfaOn") : t("users.mfaOff")}
-                    </span>
-                  </td>
-                  <td className={styles.td}>
-                    {globalMfa ? (
-                      <span className={styles.enforcedBadge} title={t("users.enforcedGlobally")}>
-                        {t("users.enforced")}
-                      </span>
-                    ) : (
-                      <Toggle
-                        checked={u.mfaRequired}
-                        onChange={(on) => toggleRequired(u.username, on)}
-                        label={t("users.requireMfa")}
-                      />
-                    )}
-                  </td>
-                  <td className={styles.td}>
-                    <div className={styles.rowActions}>
-                      <button
-                        type="button"
-                        className={styles.button}
-                        onClick={() => resetPassword(u.username)}
-                      >
-                        {t("users.resetPassword")}
-                      </button>
-                      {u.mfaEnabled && (
-                        <button
-                          type="button"
-                          className={styles.button}
-                          onClick={() => resetMfa(u.username)}
-                        >
-                          {t("users.resetMfa")}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className={styles.buttonDanger}
-                        onClick={() => remove(u.username)}
-                        disabled={u.username === me}
-                      >
-                        {t("users.delete")}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <section className={`${styles.card} ${styles.userTable}`} aria-label={t("users.title")}>
+        <div className={styles.userHead} aria-hidden="true">
+          <span>{t("users.username")}</span>
+          <span>{t("users.role")}</span>
+          <span>{t("users.mfaColumn")}</span>
+          <span>{t("users.pflichtColumn")}</span>
+          <span />
         </div>
+        <ul className={styles.userList}>
+          {users.map((u) => (
+            <li key={u.username} className={styles.userRow}>
+              <div className={styles.who}>
+                <span className={styles.avatar} aria-hidden="true">
+                  {u.username.trim().charAt(0).toUpperCase() || "?"}
+                </span>
+                <span className={styles.whoName}>
+                  <strong>{u.username}</strong>
+                  {u.username === me && <span className={styles.you}>{t("users.you")}</span>}
+                </span>
+              </div>
+              <div className={styles.userRole}>
+                <select
+                  className={styles.select}
+                  value={u.role}
+                  onChange={(e) => changeRole(u.username, e.target.value as Role)}
+                  aria-label={`${t("users.role")}: ${u.username}`}
+                >
+                  {(roles.includes(u.role) ? roles : [...roles, u.role]).map((r) => (
+                    <option key={r} value={r}>
+                      {t(roleLabelKey(r))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className={styles.userMfa}>
+                <span className={styles.cellLabel}>{t("users.mfaColumn")}</span>
+                <span className={u.mfaEnabled ? styles.badgeOn : styles.badge}>
+                  {u.mfaEnabled && <span className={styles.badgeDot} aria-hidden="true" />}
+                  {u.mfaEnabled ? t("users.mfaOn") : t("users.mfaOff")}
+                </span>
+              </div>
+              <div className={styles.userReq}>
+                <span className={styles.cellLabel}>{t("users.pflichtColumn")}</span>
+                {globalMfa ? (
+                  <span className={styles.enforcedBadge} title={t("users.enforcedGlobally")}>
+                    {t("users.enforced")}
+                  </span>
+                ) : (
+                  <Toggle
+                    checked={u.mfaRequired}
+                    onChange={(on) => toggleRequired(u.username, on)}
+                    label={`${t("users.requireMfa")}: ${u.username}`}
+                  />
+                )}
+              </div>
+              <div className={styles.rowActions}>
+                <button
+                  type="button"
+                  className={styles.buttonSm}
+                  onClick={() => resetPassword(u.username)}
+                >
+                  {t("users.resetPassword")}
+                </button>
+                {u.mfaEnabled && (
+                  <button
+                    type="button"
+                    className={styles.buttonSm}
+                    onClick={() => resetMfa(u.username)}
+                  >
+                    {t("users.resetMfa")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.buttonDangerSm}
+                  onClick={() => remove(u.username)}
+                  disabled={u.username === me}
+                >
+                  {t("users.delete")}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
       </section>
 
       {/* Create a user. */}
@@ -315,25 +335,19 @@ export function Users() {
               value={role}
               onChange={(e) => setRole(e.target.value as Role)}
             >
-              {ROLES.map((r) => (
+              {roles.map((r) => (
                 <option key={r} value={r}>
                   {t(roleLabelKey(r))}
                 </option>
               ))}
             </select>
-            <span className={styles.hint}>
-              {t(
-                role === "admin"
-                  ? "users.roleAdminHint"
-                  : role === "editor"
-                    ? "users.roleEditorHint"
-                    : "users.roleViewerHint",
-              )}
-            </span>
+            <span className={styles.hint}>{t(roleHintKey(role))}</span>
           </label>
           <label className={styles.toggleField}>
+            <span>{t("users.requireMfa")}</span>
             <input
               type="checkbox"
+              role="switch"
               className={styles.toggleInput}
               checked={requireMfa}
               onChange={(e) => setRequireMfa(e.target.checked)}
@@ -341,14 +355,13 @@ export function Users() {
             <span className={styles.toggleTrack} aria-hidden="true">
               <span className={styles.toggleKnob} />
             </span>
-            {t("users.requireMfa")}
           </label>
-          <div className={styles.actions}>
-            <button className={styles.buttonPrimary} type="submit" disabled={adding}>
-              {adding ? t("users.creating") : t("users.create")}
-            </button>
+          <div className={styles.dialogActions}>
             <button type="button" className={styles.button} onClick={() => setAddOpen(false)}>
               {t("account.cancel")}
+            </button>
+            <button className={styles.buttonPrimary} type="submit" disabled={adding}>
+              {adding ? t("users.creating") : t("users.create")}
             </button>
           </div>
         </form>

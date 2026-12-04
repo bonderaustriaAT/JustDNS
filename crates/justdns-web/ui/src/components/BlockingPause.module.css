@@ -1,93 +1,95 @@
+/* Pause-all-blocking card. Paused state wears the warn tone,
+   matching the paused brand mark. */
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  gap: 14px;
+  padding: 22px;
+  color: var(--text);
   background: var(--surface);
-  max-inline-size: 44rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  max-inline-size: 46rem;
 }
 
-/* While paused, the card wears a danger edge so the off state reads at a glance. */
 .paused {
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
-  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--line));
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface);
 }
 
 .head {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 14px;
 }
 
 .icon {
   flex: none;
   display: grid;
   place-items: center;
-  inline-size: 36px;
-  block-size: 36px;
-  border-radius: var(--radius-sm);
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 12px;
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  background: var(--danger-soft);
 }
 
 .icon svg {
   inline-size: 20px;
   block-size: 20px;
+  stroke-width: 1.8;
 }
 
 .title {
-  font-size: var(--step-1);
-  font-weight: 600;
+  font: 600 1.133rem var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 .subtitle {
-  font-size: var(--step--2, 0.75rem);
-  color: var(--text-muted);
   margin-block-start: 1px;
+  font-size: 0.867rem;
+  color: var(--text-muted);
 }
 
 .intro {
-  font-size: var(--step--1);
-  color: var(--text-muted);
-  line-height: 1.5;
-  max-inline-size: var(--measure);
   margin: 0;
+  max-inline-size: 40em;
+  color: var(--text-muted);
+  font-size: 0.933rem;
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 
 .controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: 10px;
 }
 
-/* --- Duration picker ---------------------------------------------------- */
-
+/* Segment switch */
 .segmented {
   display: inline-flex;
-  align-self: start;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  max-inline-size: 100%;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
 }
 
 .segment {
-  font: inherit;
-  font-size: var(--step--1);
+  padding: 7px 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--text-muted);
-  background: none;
-  border: none;
+  font: 550 0.933rem var(--font-body);
+  white-space: nowrap;
   cursor: pointer;
-  padding: var(--space-2) var(--space-4);
-  transition:
-    color 0.15s ease,
-    background-color 0.15s ease;
-}
-
-.segment + .segment {
-  border-inline-start: 1px solid var(--line-strong);
+  transition: background 0.2s, color 0.2s;
 }
 
 .segment:hover {
@@ -95,96 +97,148 @@
 }
 
 .segment[data-active="true"] {
-  color: var(--bg);
-  background: var(--signal);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-theme="dark"] .segment[data-active="true"] {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .segment[data-active="true"] {
+    background: rgba(255, 255, 255, 0.11);
+  }
+}
+
+.segment:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
 .hours {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--step--1);
+  gap: 8px;
   color: var(--text-muted);
+  font-size: 0.933rem;
 }
 
 .hours input {
-  inline-size: 4rem;
+  inline-size: 5.5rem;
+  block-size: 44px;
+  padding: 0 16px;
   font: inherit;
-  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
   text-align: center;
   color: var(--text);
-  background: var(--surface-sunken);
+  background: var(--field);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2);
+  border-radius: var(--radius-pill);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.hours input:hover {
+  border-color: var(--text-faint);
 }
 
 .hours input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
 }
 
-/* --- Pause / resume actions --------------------------------------------- */
+/* Actions */
+.pause,
+.resume {
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  block-size: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  font: 600 1rem var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.18s var(--ease), background 0.2s, border-color 0.2s;
+}
 
 .pause {
-  font: inherit;
-  font-size: var(--step--1);
-  font-weight: 500;
-  align-self: start;
-  cursor: pointer;
-  color: #fff;
-  background: var(--danger);
-  border: 1px solid var(--danger);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-5);
+  color: var(--danger);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
 }
 
 .pause:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 88%, #000);
+  background: var(--danger-soft);
 }
 
-.pause:disabled {
+.resume {
+  margin-block-start: 4px;
+  color: var(--signal-ink);
+  background: var(--signal);
+  border: 0;
+}
+
+.resume:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.pause:active:not(:disabled),
+.resume:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.pause:disabled,
+.resume:disabled {
   opacity: 0.55;
   cursor: progress;
 }
 
 .pause:focus-visible,
 .resume:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
 }
 
-/* --- Paused view -------------------------------------------------------- */
+.resumeIcon {
+  inline-size: 14px;
+  block-size: 14px;
+}
 
+/* Paused view */
 .ringRow {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
   flex-wrap: wrap;
+  gap: 22px;
 }
 
 .ring {
   position: relative;
   flex: none;
-  inline-size: 80px;
-  block-size: 80px;
+  inline-size: 96px;
+  block-size: 96px;
 }
 
 .ring svg {
-  inline-size: 80px;
-  block-size: 80px;
+  inline-size: 96px;
+  block-size: 96px;
 }
 
 .ringTrack {
   fill: none;
-  stroke: var(--line);
-  stroke-width: 6;
+  stroke: color-mix(in srgb, var(--warn) 20%, transparent);
+  stroke-width: 5;
 }
 
 .ringFill {
   fill: none;
-  stroke: var(--danger);
-  stroke-width: 6;
+  stroke: var(--warn);
+  stroke-width: 5;
   stroke-linecap: round;
   transition: stroke-dashoffset 1s linear;
 }
@@ -196,74 +250,42 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
 }
 
 .ringTime {
-  font-size: var(--step-0);
-  font-weight: 600;
+  font: 600 1.2rem var(--font-display);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .ringUnit {
-  font-size: var(--step--2, 0.7rem);
+  font-size: 0.733rem;
   color: var(--text-muted);
 }
 
 .pausedBody {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 6px;
   min-inline-size: 0;
+  flex: 1 1 16rem;
 }
 
 .pausedTitle {
-  font-size: var(--step-1);
-  font-weight: 600;
-  color: var(--danger);
+  font: 600 1.467rem var(--font-display);
+  letter-spacing: -0.015em;
+  color: var(--text);
 }
 
 .pausedNote {
-  font-size: var(--step--1);
+  margin: 0;
+  max-inline-size: 36em;
   color: var(--text-muted);
   line-height: 1.5;
-  max-inline-size: var(--measure);
-  margin: 0;
-}
-
-.resume {
-  font: inherit;
-  font-size: var(--step--1);
-  font-weight: 500;
-  align-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  cursor: pointer;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-4);
-  margin-block-start: var(--space-1);
-}
-
-.resume:hover:not(:disabled) {
-  border-color: var(--text-muted);
-}
-
-.resume:disabled {
-  opacity: 0.55;
-  cursor: progress;
-}
-
-.resumeIcon {
-  inline-size: 14px;
-  block-size: 14px;
 }
 
 .error {
-  font-size: var(--step--1);
-  color: var(--danger);
   margin: 0;
+  color: var(--danger);
+  font-size: 0.867rem;
 }

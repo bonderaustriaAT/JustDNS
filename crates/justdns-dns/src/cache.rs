@@ -116,6 +116,9 @@ pub fn shared_tuning(tuning: CacheTuning) -> SharedTuning {
 pub struct CacheKey {
     pub name: Name,
     pub record_type: RecordType,
+    /// Answers from a forwarding rule are kept apart from the normal ones and
+    /// from every other rule's.
+    pub scope: Option<Arc<str>>,
 }
 
 impl CacheKey {
@@ -125,13 +128,23 @@ impl CacheKey {
         Self {
             name: name.to_lowercase(),
             record_type,
+            scope: None,
+        }
+    }
+
+    /// A key private to one forwarding rule (its cache scope).
+    pub fn scoped(name: &Name, record_type: RecordType, scope: Arc<str>) -> Self {
+        Self {
+            scope: Some(scope),
+            ..Self::new(name, record_type)
         }
     }
 }
 
 #[derive(Clone, Debug)]
 enum EntryKind {
-    Positive(Vec<Record>),
+    /// Records plus the upstream rcode (NXDOMAIN after a CNAME chain keeps it).
+    Positive(Vec<Record>, ResponseCode),
     Negative(ResponseCode),
 }
 
@@ -142,11 +155,11 @@ pub struct CachedEntry {
     created_at: Instant,
 }
 
-/// A cache hit: the stored records with their TTL counted down, or the cached
-/// negative response code.
+/// A cache hit: the stored records with their TTL counted down and the
+/// response code they came with, or the cached negative response code.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CachedResponse {
-    Positive(Vec<Record>),
+    Positive(Vec<Record>, ResponseCode),
     Negative(ResponseCode),
 }
 
@@ -161,7 +174,17 @@ pub struct CacheHit {
 
 impl CachedEntry {
     pub fn positive(records: Vec<Record>, ttl: Duration) -> Self {
-        Self::new(EntryKind::Positive(records), ttl)
+        Self::positive_with_code(records, ResponseCode::NoError, ttl)
+    }
+
+    /// A positive entry whose answer carried `response_code` (e.g. a CNAME
+    /// chain ending in NXDOMAIN).
+    pub fn positive_with_code(
+        records: Vec<Record>,
+        response_code: ResponseCode,
+        ttl: Duration,
+    ) -> Self {
+        Self::new(EntryKind::Positive(records, response_code), ttl)
     }
 
     pub fn negative(response_code: ResponseCode, ttl: Duration) -> Self {
@@ -179,7 +202,7 @@ impl CachedEntry {
     /// Render the stored answer with every record's TTL set to `ttl` seconds.
     fn render(&self, ttl: u32) -> CachedResponse {
         match &self.kind {
-            EntryKind::Positive(records) => {
+            EntryKind::Positive(records, code) => {
                 let records = records
                     .iter()
                     .cloned()
@@ -188,7 +211,7 @@ impl CachedEntry {
                         record
                     })
                     .collect();
-                CachedResponse::Positive(records)
+                CachedResponse::Positive(records, *code)
             }
             EntryKind::Negative(code) => CachedResponse::Negative(*code),
         }
@@ -267,7 +290,12 @@ impl DnsCache {
         }
     }
 
+    /// Store `entry`. A zero TTL means "do not cache", so it is never stored
+    /// (and so never served stale either).
     pub async fn insert(&self, key: CacheKey, entry: CachedEntry) {
+        if entry.ttl.is_zero() {
+            return;
+        }
         self.inner.insert(key, entry).await;
     }
 
@@ -328,7 +356,7 @@ mod tests {
 
         match entry.lookup(t0 + Duration::from_secs(100), &CacheTuning::balanced()) {
             Some(CacheHit {
-                response: CachedResponse::Positive(records),
+                response: CachedResponse::Positive(records, _),
                 needs_refresh,
             }) => {
                 assert_eq!(records[0].ttl, 200, "TTL counted down");
@@ -346,7 +374,7 @@ mod tests {
         // 25s left (< 30s lead): still fresh, but flagged for a background refresh.
         match entry.lookup(t0 + Duration::from_secs(275), &CacheTuning::balanced()) {
             Some(CacheHit {
-                response: CachedResponse::Positive(records),
+                response: CachedResponse::Positive(records, _),
                 needs_refresh,
             }) => {
                 assert_eq!(records[0].ttl, 25);
@@ -364,7 +392,7 @@ mod tests {
         // 10s past expiry, inside the 60s serve-stale window.
         match entry.lookup(t0 + Duration::from_secs(310), &CacheTuning::balanced()) {
             Some(CacheHit {
-                response: CachedResponse::Positive(records),
+                response: CachedResponse::Positive(records, _),
                 needs_refresh,
             }) => {
                 assert_eq!(records[0].ttl, STALE_TTL, "stale answer gets the short TTL");
@@ -474,7 +502,48 @@ mod tests {
         assert!(matches!(
             cache.get(&key()).await,
             Some(CacheHit {
-                response: CachedResponse::Positive(_),
+                response: CachedResponse::Positive(..),
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn zero_ttl_is_not_cached() {
+        let cache = DnsCache::new(100);
+        cache
+            .insert(
+                key(),
+                CachedEntry::positive(vec![a_record(0)], Duration::ZERO),
+            )
+            .await;
+        cache
+            .insert(
+                CacheKey::new(&Name::from_ascii("example.org.").unwrap(), RecordType::A),
+                CachedEntry::negative(ResponseCode::NXDomain, Duration::ZERO),
+            )
+            .await;
+        assert!(cache.get(&key()).await.is_none());
+        assert!(cache.is_empty());
+    }
+
+    #[tokio::test]
+    async fn positive_entry_keeps_its_response_code() {
+        let cache = DnsCache::new(100);
+        cache
+            .insert(
+                key(),
+                CachedEntry::positive_with_code(
+                    vec![a_record(300)],
+                    ResponseCode::NXDomain,
+                    Duration::from_secs(300),
+                ),
+            )
+            .await;
+        assert!(matches!(
+            cache.get(&key()).await,
+            Some(CacheHit {
+                response: CachedResponse::Positive(_, ResponseCode::NXDomain),
                 ..
             })
         ));

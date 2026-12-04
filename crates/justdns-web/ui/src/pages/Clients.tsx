@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
+import { WriteGuard } from "../components/WriteGuard";
+import { useAuth } from "../state/auth";
 import {
   EffectiveLists,
   PolicyDeltaEditor,
@@ -22,6 +25,7 @@ import {
   type ListObject,
   type PolicyDelta,
 } from "../lib/api";
+import { focusFirst, trapTab } from "../lib/focus";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import styles from "./Clients.module.css";
@@ -42,19 +46,118 @@ const KINDS: DeviceKind[] = [
   "other",
 ];
 
-/** A small glyph per device kind. */
-const KIND_GLYPH: Record<DeviceKind, string> = {
-  phone: "▯",
-  laptop: "▭",
-  desktop: "◻",
-  tablet: "▢",
-  tv: "⬛",
-  console: "◉",
-  iot: "◈",
-  server: "▤",
-  printer: "⎙",
-  router: "⇄",
-  other: "•",
+/** Line glyph per device kind. */
+const KIND_PATHS: Record<DeviceKind, ReactNode> = {
+  phone: (
+    <>
+      <rect x="7" y="3" width="10" height="18" rx="2.5" />
+      <path d="M11 18h2" />
+    </>
+  ),
+  laptop: (
+    <>
+      <rect x="4.5" y="5" width="15" height="10" rx="1.5" />
+      <path d="M2.5 19h19" />
+    </>
+  ),
+  desktop: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M9 20h6M12 16v4" />
+    </>
+  ),
+  tablet: (
+    <>
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M11 18h2" />
+    </>
+  ),
+  tv: (
+    <>
+      <rect x="2.5" y="5" width="19" height="12" rx="1.5" />
+      <path d="M8 21h8" />
+    </>
+  ),
+  console: (
+    <>
+      <path d="M7 8h10a4 4 0 0 1 4 4v1a3 3 0 0 1-5.2 2l-1-1.1h-5.6l-1 1.1A3 3 0 0 1 3 13v-1a4 4 0 0 1 4-4z" />
+      <path d="M8 11v2M7 12h2M15.5 12h.01" />
+    </>
+  ),
+  iot: (
+    <>
+      <path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" />
+      <path d="M9.5 15.5a3.5 3.5 0 0 1 5 0M11.9 18h.2" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="4" y="4" width="16" height="7" rx="1.5" />
+      <rect x="4" y="13" width="16" height="7" rx="1.5" />
+      <path d="M8 7.5h.01M8 16.5h.01" />
+    </>
+  ),
+  printer: (
+    <>
+      <path d="M7 9V4h10v5" />
+      <rect x="3.5" y="9" width="17" height="8" rx="1.5" />
+      <path d="M7 14h10v6H7z" />
+    </>
+  ),
+  router: (
+    <>
+      <rect x="3" y="13" width="18" height="7" rx="1.5" />
+      <path d="M7 16.5h.01M11 16.5h.01M15 13l2-7M9 13 7 6" />
+    </>
+  ),
+  other: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v.01M12 11v5" />
+    </>
+  ),
+};
+
+function KindIcon({ kind }: { kind: DeviceKind }) {
+  return (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      {KIND_PATHS[kind] ?? KIND_PATHS.other}
+    </svg>
+  );
+}
+
+function GroupIcon() {
+  return (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3 3 8l9 5 9-5z" />
+      <path d="m3 12.5 9 5 9-5" />
+      <path d="m3 17 9 5 9-5" />
+    </svg>
+  );
+}
+
+const ICON = {
+  plus: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  ),
+  search: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4 4" />
+    </svg>
+  ),
+  chevron: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  ),
+  close: (
+    <svg className={styles.ic} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  ),
 };
 
 function errorKey(error: unknown): MessageKey {
@@ -79,9 +182,87 @@ function lastSeen(ms: number | undefined, t: ReturnType<typeof useI18n>["t"]): s
   return hours === 1 ? t("time.oneHourAgo") : t("time.hoursAgo", { n: hours });
 }
 
+/** Translated sentence with its numbers set in bold. Placeholders arrive as
+ *  §0§, §1§ … and are swapped for the given nodes. */
+function rich(text: string, values: ReactNode[]): ReactNode[] {
+  return text.split(/§(\d)§/).map((part, i) =>
+    i % 2 === 1 ? <b key={i}>{values[Number(part)]}</b> : part,
+  );
+}
+
+/** Policy label of a known device: its group, own rules, or nothing. */
+function policyOf(row: ClientRow, groups: Group[], t: ReturnType<typeof useI18n>["t"]): string | null {
+  if (!row.known) return null;
+  if (row.group) return groups.find((g) => g.id === row.group)?.name ?? t("clients.groupGone");
+  if (row.policy && !isEmptyDelta(row.policy)) return t("clients.ownPolicy");
+  return null;
+}
+
+/** Right-hand drawer on desktop, bottom sheet on phones. Escape and the scrim
+ *  close it; Tab stays inside while open. `paused` hands keys to a dialog on top. */
+function SidePanel({
+  label,
+  onClose,
+  paused,
+  children,
+}: {
+  label: string;
+  onClose: () => void;
+  paused?: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+
+  useEffect(() => {
+    const node = ref.current;
+    const restore = document.activeElement as HTMLElement | null;
+    focusFirst(node);
+    function onKey(event: KeyboardEvent) {
+      if (pausedRef.current) return;
+      if (event.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (node && trapTab(node, event)) event.preventDefault();
+    }
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      restore?.focus();
+    };
+  }, []);
+
+  return createPortal(
+    <>
+      <div className={styles.scrim} onClick={onClose} aria-hidden="true" />
+      <div ref={ref} className={styles.panel} role="dialog" aria-modal="true" aria-label={label}>
+        <button
+          type="button"
+          className={styles.panelClose}
+          onClick={onClose}
+          aria-label={t("clients.panelClose")}
+        >
+          {ICON.close}
+        </button>
+        {children}
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+type Tab = "devices" | "groups";
 
 export function Clients() {
   const { t, locale } = useI18n();
+  const { canEdit } = useAuth();
   const nf = useRef(new Intl.NumberFormat(locale));
   nf.current = new Intl.NumberFormat(locale);
 
@@ -89,21 +270,21 @@ export function Clients() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set());
 
-  // The add/name form at the top.
+  const [tab, setTab] = useState<Tab>("devices");
+  const [query, setQuery] = useState("");
+
+  // The add/name composer at the top of the device card.
+  const [composerOpen, setComposerOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [name, setName] = useState("");
   const [kind, setKind] = useState<DeviceKind>("other");
   const [note, setNote] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const [editing, setEditing] = useState<string | null>(null);
+  // Device in the side panel, and whether it shows the editor.
+  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState<ClientRow | null>(null);
-  // Which row has its top-domains panel open, keyed by target. One at a time.
-  const [domainsFor, setDomainsFor] = useState<string | null>(null);
-
-  // The device list can grow long, so it collapses by default — the groups
-  // panel sits above it and stays reachable without scrolling past every device.
-  const [devicesOpen, setDevicesOpen] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -116,6 +297,10 @@ export function Clients() {
       });
     return () => controller.abort();
   }, [t]);
+
+  useEffect(() => {
+    if (composerOpen) nameRef.current?.focus();
+  }, [composerOpen]);
 
   function mark(key: string, on: boolean) {
     setPending((prev) => {
@@ -152,231 +337,361 @@ export function Clients() {
     if (target.trim() === "" || name.trim() === "") return;
     run("add", () => api.setClient(target.trim(), name.trim(), kind, note.trim() || undefined)).then(
       (ok) => {
-        if (ok) resetForm();
+        if (ok) {
+          resetForm();
+          setComposerOpen(false);
+        }
       },
     );
   }
 
-  /** Pre-fill the top form from an unnamed client's address and focus the name
+  /** Pre-fill the composer from an unnamed client's address and focus the name
    *  field, so naming a seen device is one click plus a word. */
   function startNaming(row: ClientRow) {
+    setSelected(null);
+    setEditing(false);
+    setTab("devices");
     setTarget(row.target);
     setName("");
     setKind("other");
     setNote("");
+    setComposerOpen(true);
+    window.requestAnimationFrame(() => {
+      nameRef.current?.focus();
+      nameRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+  }
+
+  function openNew() {
+    resetForm();
+    setTab("devices");
+    setComposerOpen(true);
     nameRef.current?.focus();
-    nameRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
   const activeMinutes = view ? Math.max(1, Math.round(view.activeWindowSecs / 60)) : 5;
+  const clients = view?.clients ?? [];
+  const knownCount = clients.filter((row) => row.known).length;
+  const activeCount = clients.filter((row) => row.active).length;
+  const maxCount = clients.reduce((max, row) => Math.max(max, row.count), 0);
+  const needle = query.trim().toLowerCase();
+  const shown = needle
+    ? clients.filter((row) =>
+        [row.name, row.target, row.note].some((v) => v?.toLowerCase().includes(needle)),
+      )
+    : clients;
+  const selectedRow = selected ? clients.find((row) => row.target === selected) : undefined;
 
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>
-          {t("clients.title")}
-          <InfoHint label={t("clients.title")} text={t("clients.hint")} />
-        </h1>
-        <p className={styles.lead}>{t("clients.lead")}</p>
-      </header>
-
-      {error && <p className={styles.banner}>{error}</p>}
-
-      {view && <GroupsSection view={view} run={run} pending={pending} />}
-
-      <section className={styles.devices}>
-        <h2 className={styles.sectionTitle}>
-          {t("clients.devicesTitle")}
-          <InfoHint label={t("clients.devicesTitle")} text={t("clients.hint")} />
-        </h2>
-
-        <form className={styles.addForm} onSubmit={submitAdd}>
-          <div className={styles.addRow}>
-            <input
-              className={styles.input}
-              value={target}
-              onChange={(event) => setTarget(event.target.value)}
-              placeholder={t("clients.targetPlaceholderAdd")}
-              aria-label={t("clients.targetAria")}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <input
-              ref={nameRef}
-              className={styles.input}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={t("clients.namePlaceholder")}
-              aria-label={t("clients.nameAria")}
-              autoComplete="off"
-            />
-            <select
-              className={styles.select}
-              value={kind}
-              onChange={(event) => setKind(event.target.value as DeviceKind)}
-              aria-label={t("clients.kindAria")}
-            >
-              {KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {t(`clients.kind.${k}` as MessageKey)}
-                </option>
-              ))}
-            </select>
-            <button className={styles.addButton} type="submit" disabled={pending.has("add")}>
-              {t("clients.add")}
+      <header className={styles.head}>
+        <div className={styles.headText}>
+          <h1 className={styles.title}>
+            {t("clients.title")}
+            <InfoHint label={t("clients.title")} text={t("clients.hint")} />
+          </h1>
+          <p className={styles.say}>
+            {view
+              ? rich(t(knownCount === 1 ? "clients.sentenceOne" : "clients.sentence", { known: "§0§", active: "§1§", seen: "§2§" }), [
+                  nf.current.format(knownCount),
+                  nf.current.format(activeCount),
+                  nf.current.format(clients.length),
+                ])
+              : t("clients.lead")}
+          </p>
+        </div>
+        {canEdit && view ? (
+          <div className={styles.headActions}>
+            <button type="button" className={styles.btn} onClick={openNew}>
+              {ICON.plus}
+              {t("clients.composerOpen")}
             </button>
           </div>
-          <input
-            className={styles.input}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder={t("clients.notePlaceholder")}
-            aria-label={t("clients.noteAria")}
-            autoComplete="off"
-          />
-        </form>
+        ) : null}
+      </header>
 
-        <p className={styles.windowHint}>
-          {t("clients.activeWindowHint", { minutes: activeMinutes })}
+      {error && (
+        <p className={styles.banner} role="alert">
+          {error}
         </p>
+      )}
 
-        {view === null ? (
-          <p className={styles.empty}>{t("clients.loadFailed")}</p>
-        ) : view.clients.length === 0 ? (
-          <p className={styles.empty}>{t("clients.empty")}</p>
-        ) : (
-          <>
-            <button
-              type="button"
-              className={styles.listToggle}
-              aria-expanded={devicesOpen}
-              aria-controls="device-list"
-              onClick={() => setDevicesOpen((open) => !open)}
-            >
-              <span className={styles.listChevron} aria-hidden="true">
-                {devicesOpen ? "▾" : "▸"}
-              </span>
-              <span className={styles.listToggleText}>{t("clients.listTitle")}</span>
-              <span className={styles.listCount}>{nf.current.format(view.clients.length)}</span>
+      {view ? (
+        <div className={styles.tools}>
+          <div className={styles.seg} role="group" aria-label={t("clients.title")}>
+            <button type="button" aria-pressed={tab === "devices"} onClick={() => setTab("devices")}>
+              {t("clients.devicesTitle")}
+              <span className={styles.ct}>{nf.current.format(clients.length)}</span>
             </button>
-            {devicesOpen && (
-              <ul id="device-list" className={styles.entries}>
-                {view.clients.map((row) => {
-            const key = row.target;
-            const isEditing = editing === key;
-            return (
-              <li key={key} className={styles.entry} data-editing={isEditing || undefined}>
-                {isEditing ? (
-                  <ClientEditor
-                    row={row}
-                    lists={view.lists}
-                    services={serviceObjects(view.services)}
-                    groups={view.groups}
-                    busy={pending.has(`edit:${key}`)}
-                    onCancel={() => setEditing(null)}
-                    onSave={(nextTarget, nextName, nextKind, nextNote, policy) =>
-                      run(`edit:${key}`, () =>
-                        api.editClient(key, nextTarget, nextName, nextKind, nextNote, policy),
-                      ).then((ok) => {
-                        if (ok) setEditing(null);
-                      })
-                    }
+            <button type="button" aria-pressed={tab === "groups"} onClick={() => setTab("groups")}>
+              {t("groups.title")}
+              <span className={styles.ct}>{nf.current.format(view.groups.length)}</span>
+            </button>
+          </div>
+          {tab === "devices" && clients.length > 0 ? (
+            <label className={styles.search}>
+              {ICON.search}
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("clients.searchPlaceholder")}
+                aria-label={t("clients.searchPlaceholder")}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+
+      {view && tab === "groups" ? (
+        <WriteGuard>
+          <GroupsSection view={view} run={run} pending={pending} />
+        </WriteGuard>
+      ) : null}
+
+      {tab === "devices" ? (
+        <section className={styles.card} aria-label={t("clients.devicesTitle")}>
+          {composerOpen ? (
+            <WriteGuard>
+              <form className={styles.composer} onSubmit={submitAdd}>
+                <div className={styles.composerHead}>
+                  <h2 className={styles.composerTitle}>{t("clients.composerTitle")}</h2>
+                  <p className={styles.composerSub}>{t("clients.composerSub")}</p>
+                </div>
+                <div className={styles.composerRow}>
+                  <input
+                    className={`${styles.inp} ${styles.mono}`}
+                    value={target}
+                    onChange={(event) => setTarget(event.target.value)}
+                    placeholder={t("clients.targetPlaceholderAdd")}
+                    aria-label={t("clients.targetAria")}
+                    autoComplete="off"
+                    spellCheck={false}
                   />
-                ) : (
-                  <>
-                    <span
-                      className={styles.dot}
-                      data-on={row.active || undefined}
-                      title={row.active ? t("clients.active") : undefined}
-                      aria-hidden="true"
-                    />
-                    <span className={styles.glyph} aria-hidden="true">
-                      {KIND_GLYPH[row.kind]}
-                    </span>
-                    <span className={styles.identity}>
-                      {row.known ? (
-                        <span className={styles.name}>{row.name}</span>
-                      ) : (
-                        <span className={styles.unnamed}>{t("clients.unnamed")}</span>
-                      )}
-                      <span className={styles.target}>{row.target}</span>
-                      {row.note ? <span className={styles.note}>{row.note}</span> : null}
-                      {row.known && (row.group || (row.policy && !isEmptyDelta(row.policy))) ? (
-                        <span className={styles.policyBadge}>
-                          {row.group
-                            ? (view.groups.find((g) => g.id === row.group)?.name ??
-                              t("clients.groupGone"))
-                            : t("clients.ownPolicy")}
+                  <input
+                    ref={nameRef}
+                    className={styles.inp}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder={t("clients.namePlaceholder")}
+                    aria-label={t("clients.nameAria")}
+                    autoComplete="off"
+                  />
+                  <select
+                    className={styles.select}
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value as DeviceKind)}
+                    aria-label={t("clients.kindAria")}
+                  >
+                    {KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {t(`clients.kind.${k}` as MessageKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className={styles.composerRow}>
+                  <input
+                    className={styles.inp}
+                    value={note}
+                    onChange={(event) => setNote(event.target.value)}
+                    placeholder={t("clients.notePlaceholder")}
+                    aria-label={t("clients.noteAria")}
+                    autoComplete="off"
+                  />
+                  <div className={styles.composerActions}>
+                    <button
+                      type="button"
+                      className={styles.btnGhost}
+                      onClick={() => {
+                        resetForm();
+                        setComposerOpen(false);
+                      }}
+                    >
+                      {t("clients.cancel")}
+                    </button>
+                    <button
+                      className={styles.btn}
+                      type="submit"
+                      disabled={pending.has("add") || target.trim() === "" || name.trim() === ""}
+                      data-busy={pending.has("add") || undefined}
+                    >
+                      {t("clients.add")}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </WriteGuard>
+          ) : null}
+
+          {view === null ? (
+            error ? null : (
+              <div className={styles.skeleton} aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </div>
+            )
+          ) : clients.length === 0 ? (
+            <div className={styles.empty}>
+              <svg className={styles.art} viewBox="0 0 120 60" aria-hidden="true">
+                <rect x="14" y="14" width="40" height="26" rx="3" />
+                <path d="M26 48h16M34 40v8" />
+                <rect x="70" y="10" width="20" height="36" rx="4" />
+                <path d="M78 41h4" />
+                <path d="M96 30h10M101 25v10" />
+              </svg>
+              <h3>{t("clients.emptyTitle")}</h3>
+              <p>{t("clients.empty")}</p>
+              {canEdit && !composerOpen ? (
+                <button type="button" className={styles.btn} onClick={openNew}>
+                  {ICON.plus}
+                  {t("clients.composerOpen")}
+                </button>
+              ) : null}
+            </div>
+          ) : shown.length === 0 ? (
+            <div className={styles.empty} data-size="sm">
+              <h3>{t("clients.noMatchTitle")}</h3>
+              <p>{t("clients.noMatch", { q: query.trim() })}</p>
+              <button type="button" className={styles.btnGhost} onClick={() => setQuery("")}>
+                {t("clients.clearSearch")}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className={styles.thead} aria-hidden="true">
+                <span />
+                <span>{t("clients.colDevice")}</span>
+                <span>{t("clients.colQueries")}</span>
+                <span>{t("clients.colPolicy")}</span>
+                <span className={styles.right}>{t("clients.colSeen")}</span>
+                <span />
+              </div>
+              <ul className={styles.rows}>
+                {shown.map((row) => {
+                  const policy = policyOf(row, view.groups, t);
+                  const share = maxCount > 0 ? row.count / maxCount : 0;
+                  return (
+                    <li key={row.target} className={styles.rowItem}>
+                      <button
+                        type="button"
+                        className={styles.row}
+                        aria-pressed={selected === row.target}
+                        aria-label={`${row.name ?? t("clients.unnamed")}, ${row.target}`}
+                        onClick={() => {
+                          setSelected(row.target);
+                          setEditing(false);
+                        }}
+                      >
+                        <span className={styles.glyph} data-known={row.known || undefined}>
+                          <KindIcon kind={row.kind} />
+                          {row.active ? (
+                            <span className={styles.live} title={t("clients.active")} />
+                          ) : null}
                         </span>
-                      ) : null}
-                    </span>
-                    <span className={styles.activity}>
-                      <span className={styles.seen}>{lastSeen(row.lastSeenMs, t)}</span>
-                      <span className={styles.count}>
-                        {t("clients.queries", { n: nf.current.format(row.count) })}
-                      </span>
-                    </span>
-                    <span className={styles.actions}>
-                      {!row.isRange && (
-                        <button
-                          type="button"
-                          className={styles.action}
-                          aria-expanded={domainsFor === key}
-                          onClick={() =>
-                            setDomainsFor((cur) => (cur === key ? null : key))
-                          }
-                          title={t("clients.topDomainsTitle")}
-                          aria-label={t("clients.topDomainsAria", {
-                            name: row.name ?? row.target,
-                          })}
-                        >
-                          {t("clients.topDomains")}
-                        </button>
-                      )}
-                      {row.known ? (
-                        <>
-                          <button
-                            type="button"
-                            className={styles.action}
-                            onClick={() => setEditing(key)}
-                            title={t("clients.editTitle")}
-                            aria-label={t("clients.editAria", { name: row.name ?? row.target })}
-                          >
-                            {t("clients.editTitle")}
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.action}
-                            onClick={() => setConfirming(row)}
-                            title={t("clients.removeTitle")}
-                            aria-label={t("clients.removeAria", { name: row.name ?? row.target })}
-                          >
-                            {t("clients.removeTitle")}
-                          </button>
-                        </>
-                      ) : (
+                        <span className={styles.who}>
+                          {row.known ? (
+                            <b className={styles.name}>{row.name}</b>
+                          ) : (
+                            <b className={styles.unnamed}>{t("clients.unnamed")}</b>
+                          )}
+                          <span className={styles.sub}>
+                            <span className={styles.mono}>{row.target}</span>
+                            {row.note ? <span className={styles.note}>{row.note}</span> : null}
+                          </span>
+                        </span>
+                        <span className={styles.load}>
+                          <span className={styles.num}>
+                            {t("clients.queries", { n: nf.current.format(row.count) })}
+                          </span>
+                          <span className={styles.share} aria-hidden="true">
+                            <i style={{ transform: `scaleX(${share})` }} />
+                          </span>
+                        </span>
+                        <span className={styles.policyCell}>
+                          {policy ? (
+                            <span className={styles.chip} data-tone={row.group ? "group" : "own"}>
+                              {policy}
+                            </span>
+                          ) : (
+                            <span className={styles.faint}>
+                              {row.known ? t("clients.policyDefault") : " "}
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.seen} data-active={row.active || undefined}>
+                          {row.active ? t("clients.activeNow") : lastSeen(row.lastSeenMs, t)}
+                        </span>
+                        <span className={styles.chev} aria-hidden="true">
+                          {ICON.chevron}
+                        </span>
+                      </button>
+                      {!row.known && canEdit ? (
                         <button
                           type="button"
                           className={styles.nameButton}
                           onClick={() => startNaming(row)}
+                          aria-label={`${t("clients.nameThis")}: ${row.target}`}
                         >
                           {t("clients.nameThis")}
                         </button>
-                      )}
-                    </span>
-                    {domainsFor === key ? (
-                      <ClientTopDomains client={row.target} />
-                    ) : null}
-                  </>
-                )}
-              </li>
-            );
+                      ) : null}
+                    </li>
+                  );
                 })}
               </ul>
-            )}
-          </>
-        )}
-      </section>
+            </>
+          )}
+        </section>
+      ) : null}
+
+      {tab === "devices" && view ? (
+        <p className={styles.foot}>{t("clients.activeWindowHint", { minutes: activeMinutes })}</p>
+      ) : null}
+
+      {selectedRow && view ? (
+        <SidePanel
+          label={selectedRow.name ?? selectedRow.target}
+          paused={confirming !== null}
+          onClose={() => {
+            setSelected(null);
+            setEditing(false);
+          }}
+        >
+          {editing && selectedRow.known && canEdit ? (
+            <ClientEditor
+              row={selectedRow}
+              lists={view.lists}
+              services={serviceObjects(view.services)}
+              groups={view.groups}
+              busy={pending.has(`edit:${selectedRow.target}`)}
+              onCancel={() => setEditing(false)}
+              onSave={(nextTarget, nextName, nextKind, nextNote, policy) =>
+                run(`edit:${selectedRow.target}`, () =>
+                  api.editClient(selectedRow.target, nextTarget, nextName, nextKind, nextNote, policy),
+                ).then((ok) => {
+                  if (!ok) return;
+                  setEditing(false);
+                  setSelected(nextTarget);
+                })
+              }
+            />
+          ) : (
+            <ClientDetail
+              row={selectedRow}
+              policy={policyOf(selectedRow, view.groups, t)}
+              canEdit={canEdit}
+              count={nf.current.format(selectedRow.count)}
+              onEdit={() => setEditing(true)}
+              onRemove={() => setConfirming(selectedRow)}
+              onName={() => startNaming(selectedRow)}
+            />
+          )}
+        </SidePanel>
+      ) : null}
 
       {confirming && (
         <ConfirmDialog
@@ -388,7 +703,9 @@ export function Clients() {
           onConfirm={() =>
             run(`remove:${confirming.target}`, () => api.removeClient(confirming.target)).then(
               (ok) => {
-                if (ok) setConfirming(null);
+                if (!ok) return;
+                setConfirming(null);
+                setSelected(null);
               },
             )
           }
@@ -399,10 +716,84 @@ export function Clients() {
   );
 }
 
-/** The domains a single client looked up most over the last 24 hours, shown
- *  inline under its row. Fetched when the panel opens; a never-seen client shows
- *  an empty note. The stored name is fully qualified (trailing dot), trimmed for
- *  display here. */
+/** Panel content for one device: who it is, what it did, what applies. */
+function ClientDetail({
+  row,
+  policy,
+  canEdit,
+  count,
+  onEdit,
+  onRemove,
+  onName,
+}: {
+  row: ClientRow;
+  policy: string | null;
+  canEdit: boolean;
+  count: string;
+  onEdit: () => void;
+  onRemove: () => void;
+  onName: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.panelBody}>
+      <div className={styles.panelHead}>
+        <span className={styles.glyph} data-size="lg" data-known={row.known || undefined}>
+          <KindIcon kind={row.kind} />
+          {row.active ? <span className={styles.live} /> : null}
+        </span>
+        <div className={styles.panelIdent}>
+          <h2 className={styles.panelTitle}>{row.known ? row.name : t("clients.unnamed")}</h2>
+          <p className={styles.panelAddr}>{row.target}</p>
+        </div>
+      </div>
+
+      <p className={styles.panelSay}>
+        {row.active
+          ? t(row.count === 1 ? "clients.detailActiveOne" : "clients.detailActive", { n: count })
+          : t(row.count === 1 ? "clients.detailSeenOne" : "clients.detailSeen", { n: count, when: lastSeen(row.lastSeenMs, t) })}
+      </p>
+
+      <div className={styles.panelActions}>
+        {!canEdit ? null : row.known ? (
+          <>
+            <button type="button" className={styles.btn} onClick={onEdit}>
+              {t("clients.editTitle")}
+            </button>
+            <button type="button" className={styles.btnDanger} onClick={onRemove}>
+              {t("clients.removeTitle")}
+            </button>
+          </>
+        ) : (
+          <button type="button" className={styles.btn} onClick={onName}>
+            {t("clients.nameThis")}
+          </button>
+        )}
+      </div>
+
+      <dl className={styles.meta}>
+        <dt>{t("clients.kindAria")}</dt>
+        <dd>{t(`clients.kind.${row.kind}` as MessageKey)}</dd>
+        <dt>{t("clients.colPolicy")}</dt>
+        <dd>{policy ?? (row.known ? t("clients.policyDefault") : t("clients.policyUnnamed"))}</dd>
+        <dt>{t("clients.colSeen")}</dt>
+        <dd>{row.active ? t("clients.activeNow") : lastSeen(row.lastSeenMs, t)}</dd>
+        {row.note ? (
+          <>
+            <dt>{t("clients.noteAria")}</dt>
+            <dd>{row.note}</dd>
+          </>
+        ) : null}
+      </dl>
+
+      {!row.isRange ? <ClientTopDomains client={row.target} /> : null}
+    </div>
+  );
+}
+
+/** The domains a single client looked up most over the last 24 hours. Fetched
+ *  when the panel opens; a never-seen client shows an empty note. The stored name
+ *  is fully qualified (trailing dot), trimmed for display here. */
 function ClientTopDomains({ client }: { client: string }) {
   const { t, locale } = useI18n();
   const nf = useRef(new Intl.NumberFormat(locale));
@@ -423,33 +814,38 @@ function ClientTopDomains({ client }: { client: string }) {
     return () => controller.abort();
   }, [client]);
 
+  const top = rows?.reduce((max, row) => Math.max(max, row.count), 0) ?? 0;
+
   return (
-    <div className={styles.topDomains}>
-      <span className={styles.topDomainsHead}>{t("clients.topDomainsTitle")}</span>
+    <section className={styles.topDomains} aria-label={t("clients.topDomainsTitle")}>
+      <h3 className={styles.panelSection}>{t("clients.topDomainsTitle")}</h3>
       {failed ? (
-        <p className={styles.topDomainsEmpty}>{t("clients.topDomainsFailed")}</p>
+        <p className={styles.faintLine}>{t("clients.topDomainsFailed")}</p>
       ) : rows === null ? (
-        <p className={styles.topDomainsEmpty}>{t("common.loading")}</p>
+        <p className={styles.faintLine}>{t("common.loading")}</p>
       ) : rows.length === 0 ? (
-        <p className={styles.topDomainsEmpty}>{t("clients.topDomainsEmpty")}</p>
+        <p className={styles.faintLine}>{t("clients.topDomainsEmpty")}</p>
       ) : (
-        <ol className={styles.topDomainsList}>
+        <ol className={styles.rank}>
           {rows.map((row) => (
-            <li key={row.domain} className={styles.topDomainsRow}>
-              <span className={styles.topDomainsName}>{row.domain.replace(/\.$/, "")}</span>
-              <span className={styles.topDomainsCount}>
-                {t("clients.queries", { n: nf.current.format(row.count) })}
+            <li key={row.domain}>
+              <span className={styles.rankLine}>
+                <span className={styles.rankName}>{row.domain.replace(/\.$/, "")}</span>
+                <span className={styles.rankCount}>{nf.current.format(row.count)}</span>
+              </span>
+              <span className={styles.share} data-wide aria-hidden="true">
+                <i style={{ transform: `scaleX(${top > 0 ? row.count / top : 0})` }} />
               </span>
             </li>
           ))}
         </ol>
       )}
-    </div>
+    </section>
   );
 }
 
-/** The inline editor shown in place of a known device's row: identity, group
- *  and the device's own filtering policy. */
+/** The device editor in the side panel: identity, group and the device's own
+ *  filtering policy. */
 function ClientEditor({
   row,
   lists,
@@ -497,67 +893,81 @@ function ClientEditor({
   }
 
   return (
-    <form className={styles.rowEdit} onSubmit={submit}>
-      <div className={styles.rowEditInputs}>
-        <input
-          className={styles.rowEditInput}
-          value={target}
-          onChange={(event) => setTarget(event.target.value)}
-          aria-label={t("clients.targetAria")}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <input
-          className={styles.rowEditInput}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          aria-label={t("clients.nameAria")}
-          autoComplete="off"
-          autoFocus
-        />
-        <select
-          className={styles.select}
-          value={kind}
-          onChange={(event) => setKind(event.target.value as DeviceKind)}
-          aria-label={t("clients.kindAria")}
-        >
-          {KINDS.map((k) => (
-            <option key={k} value={k}>
-              {t(`clients.kind.${k}` as MessageKey)}
-            </option>
-          ))}
-        </select>
-        <button className={styles.rowSave} type="submit" disabled={busy}>
-          {t("clients.update")}
-        </button>
-        <button className={styles.rowCancel} type="button" onClick={onCancel} disabled={busy}>
-          {t("clients.cancel")}
-        </button>
+    <form className={styles.editor} onSubmit={submit}>
+      <div className={styles.panelHead}>
+        <span className={styles.glyph} data-size="lg" data-known>
+          <KindIcon kind={kind} />
+        </span>
+        <div className={styles.panelIdent}>
+          <h2 className={styles.panelTitle}>{name.trim() || t("clients.unnamed")}</h2>
+          <p className={styles.panelAddr}>{t("clients.editTitle")}</p>
+        </div>
       </div>
-      <input
-        className={styles.rowEditInput}
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-        placeholder={t("clients.notePlaceholder")}
-        aria-label={t("clients.noteAria")}
-        autoComplete="off"
-      />
-      <label className={styles.groupField}>
-        <span className={styles.policyLabel}>{t("clients.groupLabel")}</span>
-        <select
-          className={styles.select}
-          value={group ?? ""}
-          onChange={(event) => setGroup(event.target.value || null)}
-          aria-label={t("clients.groupLabel")}
-        >
-          <option value="">{t("clients.groupNone")}</option>
-          {groups.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </select>
-      </label>
+
+      <div className={styles.fields}>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("clients.nameAria")}</span>
+          <input
+            className={styles.inp}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="off"
+            autoFocus
+          />
+        </label>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("clients.targetAria")}</span>
+          <input
+            className={`${styles.inp} ${styles.mono}`}
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <div className={styles.fieldPair}>
+          <label className={styles.field}>
+            <span className={styles.label}>{t("clients.kindAria")}</span>
+            <select
+              className={styles.select}
+              value={kind}
+              onChange={(event) => setKind(event.target.value as DeviceKind)}
+            >
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`clients.kind.${k}` as MessageKey)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span className={styles.label}>{t("clients.groupLabel")}</span>
+            <select
+              className={styles.select}
+              value={group ?? ""}
+              onChange={(event) => setGroup(event.target.value || null)}
+            >
+              <option value="">{t("clients.groupNone")}</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("clients.noteAria")}</span>
+          <input
+            className={styles.inp}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder={t("clients.notePlaceholder")}
+            autoComplete="off"
+          />
+        </label>
+      </div>
+
       <PolicyDeltaEditor
         lists={lists}
         services={services}
@@ -566,13 +976,22 @@ function ClientEditor({
         onChange={setDelta}
       />
       <EffectiveLists lists={catalogue} active={active} />
+
+      <div className={styles.panelFoot}>
+        <button className={styles.btnGhost} type="button" onClick={onCancel} disabled={busy}>
+          {t("clients.cancel")}
+        </button>
+        <button className={styles.btn} type="submit" disabled={busy} data-busy={busy || undefined}>
+          {t("clients.update")}
+        </button>
+      </div>
     </form>
   );
 }
 
-
-/** The groups panel: create groups and edit each group's policy. A group's
- *  delta layers on the global default and is inherited by every device in it. */
+/** The groups card: create groups and edit each group's policy in the side
+ *  panel. A group's delta layers on the global default and is inherited by every
+ *  device in it. */
 function GroupsSection({
   view,
   run,
@@ -583,6 +1002,7 @@ function GroupsSection({
   pending: Set<string>;
 }) {
   const { t } = useI18n();
+  const { canEdit } = useAuth();
   const [newName, setNewName] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Group | null>(null);
@@ -601,85 +1021,114 @@ function GroupsSection({
     });
   }
 
-  return (
-    <section className={styles.groups}>
-      <h2 className={styles.groupsTitle}>
-        {t("groups.title")}
-        <InfoHint label={t("groups.title")} text={t("groups.hint")} />
-      </h2>
-      <p className={styles.lead}>{t("groups.lead")}</p>
+  const editingGroup = editing ? view.groups.find((g) => g.id === editing) : undefined;
 
-      <form className={styles.groupAdd} onSubmit={submitAdd}>
-        <input
-          className={styles.input}
-          value={newName}
-          onChange={(event) => setNewName(event.target.value)}
-          placeholder={t("groups.namePlaceholder")}
-          aria-label={t("groups.namePlaceholder")}
-          autoComplete="off"
-        />
-        <button className={styles.addButton} type="submit" disabled={pending.has("group:add")}>
-          {t("groups.add")}
-        </button>
+  return (
+    <section className={styles.card} aria-label={t("groups.title")}>
+      <form className={styles.composer} data-quiet onSubmit={submitAdd}>
+        <div className={styles.composerHead}>
+          <h2 className={styles.composerTitle}>
+            {t("groups.title")}
+            <InfoHint label={t("groups.title")} text={t("groups.hint")} />
+          </h2>
+          <p className={styles.composerSub}>{t("groups.lead")}</p>
+        </div>
+        <div className={styles.composerRow}>
+          <input
+            className={styles.inp}
+            value={newName}
+            onChange={(event) => setNewName(event.target.value)}
+            placeholder={t("groups.namePlaceholder")}
+            aria-label={t("groups.namePlaceholder")}
+            autoComplete="off"
+          />
+          <button
+            className={styles.btn}
+            type="submit"
+            disabled={pending.has("group:add") || newName.trim() === ""}
+            data-busy={pending.has("group:add") || undefined}
+          >
+            {ICON.plus}
+            {t("groups.add")}
+          </button>
+        </div>
       </form>
 
       {view.groups.length === 0 ? (
-        <p className={styles.empty}>{t("groups.empty")}</p>
+        <div className={styles.empty} data-size="sm">
+          <svg className={styles.art} viewBox="0 0 120 60" aria-hidden="true">
+            <path d="M60 8 34 22l26 14 26-14z" />
+            <path d="m34 32 26 14 26-14" />
+            <path d="m34 41 26 14 26-14" />
+          </svg>
+          <h3>{t("groups.emptyTitle")}</h3>
+          <p>{t("groups.empty")}</p>
+        </div>
       ) : (
-        <ul className={styles.entries}>
+        <ul className={styles.rows}>
           {view.groups.map((group) => {
-            const isEditing = editing === group.id;
+            const n = counts.get(group.id) ?? 0;
+            const own = group.policy && !isEmptyDelta(group.policy);
             return (
-              <li key={group.id} className={styles.entry} data-editing={isEditing || undefined}>
-                {isEditing ? (
-                  <GroupEditor
-                    group={group}
-                    lists={view.lists}
-                    services={serviceObjects(view.services)}
-                    busy={pending.has(`group:edit:${group.id}`)}
-                    onCancel={() => setEditing(null)}
-                    onSave={(name, delta) =>
-                      run(`group:edit:${group.id}`, () =>
-                        api.editGroup(group.id, name, delta),
-                      ).then((ok) => {
-                        if (ok) setEditing(null);
-                      })
-                    }
-                  />
-                ) : (
-                  <>
-                    <span className={styles.glyph} aria-hidden="true">
-                      ◇
-                    </span>
-                    <span className={styles.identity}>
-                      <span className={styles.name}>{group.name}</span>
-                      <span className={styles.target}>
-                        {t("groups.deviceCount", { n: counts.get(group.id) ?? 0 })}
+              <li key={group.id} className={styles.rowItem}>
+                <button
+                  type="button"
+                  className={styles.row}
+                  data-kind="group"
+                  aria-pressed={editing === group.id}
+                  onClick={() => setEditing(group.id)}
+                  disabled={!canEdit}
+                >
+                  <span className={styles.glyph} data-known>
+                    <GroupIcon />
+                  </span>
+                  <span className={styles.who}>
+                    <b className={styles.name}>{group.name}</b>
+                    <span className={styles.sub}>{t("groups.deviceCount", { n })}</span>
+                  </span>
+                  <span className={styles.policyCell}>
+                    {own ? (
+                      <span className={styles.chip} data-tone="own">
+                        {t("clients.ownPolicy")}
                       </span>
-                    </span>
-                    <span className={styles.actions}>
-                      <button
-                        type="button"
-                        className={styles.action}
-                        onClick={() => setEditing(group.id)}
-                      >
-                        {t("clients.editTitle")}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.action}
-                        onClick={() => setConfirming(group)}
-                      >
-                        {t("clients.removeTitle")}
-                      </button>
-                    </span>
-                  </>
-                )}
+                    ) : (
+                      <span className={styles.faint}>{t("clients.policyDefault")}</span>
+                    )}
+                  </span>
+                  <span className={styles.chev} aria-hidden="true">
+                    {ICON.chevron}
+                  </span>
+                </button>
               </li>
             );
           })}
         </ul>
       )}
+
+      {editingGroup ? (
+        <SidePanel
+          label={editingGroup.name}
+          paused={confirming !== null}
+          onClose={() => setEditing(null)}
+        >
+          <GroupEditor
+            group={editingGroup}
+            count={counts.get(editingGroup.id) ?? 0}
+            lists={view.lists}
+            services={serviceObjects(view.services)}
+            busy={pending.has(`group:edit:${editingGroup.id}`)}
+            onCancel={() => setEditing(null)}
+            onRemove={() => setConfirming(editingGroup)}
+            onSave={(name, delta) =>
+              run(`group:edit:${editingGroup.id}`, () =>
+                api.editGroup(editingGroup.id, name, delta),
+              ).then((ok) => {
+                if (ok) setEditing(null);
+              })
+            }
+          />
+        </SidePanel>
+      ) : null}
 
       {confirming && (
         <ConfirmDialog
@@ -690,7 +1139,9 @@ function GroupsSection({
           busy={pending.has(`group:remove:${confirming.id}`)}
           onConfirm={() =>
             run(`group:remove:${confirming.id}`, () => api.removeGroup(confirming.id)).then((ok) => {
-              if (ok) setConfirming(null);
+              if (!ok) return;
+              setConfirming(null);
+              setEditing(null);
             })
           }
           onCancel={() => setConfirming(null)}
@@ -700,22 +1151,26 @@ function GroupsSection({
   );
 }
 
-/** The inline editor for one group: its name and its policy delta, shown against
- *  the global default it inherits. */
+/** The editor for one group: its name and its policy delta, shown against the
+ *  global default it inherits. */
 function GroupEditor({
   group,
+  count,
   lists,
   services,
   busy,
   onSave,
   onCancel,
+  onRemove,
 }: {
   group: Group;
+  count: number;
   lists: ListObject[];
   services: ListObject[];
   busy: boolean;
   onSave: (name: string, delta: PolicyDelta) => void;
   onCancel: () => void;
+  onRemove: () => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = useState(group.name);
@@ -732,23 +1187,30 @@ function GroupEditor({
   }
 
   return (
-    <form className={styles.rowEdit} onSubmit={submit}>
-      <div className={styles.rowEditInputs}>
-        <input
-          className={styles.rowEditInput}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          aria-label={t("groups.namePlaceholder")}
-          autoComplete="off"
-          autoFocus
-        />
-        <button className={styles.rowSave} type="submit" disabled={busy}>
-          {t("clients.update")}
-        </button>
-        <button className={styles.rowCancel} type="button" onClick={onCancel} disabled={busy}>
-          {t("clients.cancel")}
-        </button>
+    <form className={styles.editor} onSubmit={submit}>
+      <div className={styles.panelHead}>
+        <span className={styles.glyph} data-size="lg" data-known>
+          <GroupIcon />
+        </span>
+        <div className={styles.panelIdent}>
+          <h2 className={styles.panelTitle}>{name.trim() || group.name}</h2>
+          <p className={styles.panelAddr}>{t("groups.deviceCount", { n: count })}</p>
+        </div>
       </div>
+
+      <div className={styles.fields}>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("groups.namePlaceholder")}</span>
+          <input
+            className={styles.inp}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="off"
+            autoFocus
+          />
+        </label>
+      </div>
+
       <PolicyDeltaEditor
         lists={lists}
         services={services}
@@ -757,6 +1219,24 @@ function GroupEditor({
         onChange={setDelta}
       />
       <EffectiveLists lists={catalogue} active={active} />
+
+      <div className={styles.panelFoot}>
+        <button
+          className={styles.btnDanger}
+          type="button"
+          onClick={onRemove}
+          disabled={busy}
+          data-push
+        >
+          {t("clients.removeTitle")}
+        </button>
+        <button className={styles.btnGhost} type="button" onClick={onCancel} disabled={busy}>
+          {t("clients.cancel")}
+        </button>
+        <button className={styles.btn} type="submit" disabled={busy} data-busy={busy || undefined}>
+          {t("clients.update")}
+        </button>
+      </div>
     </form>
   );
 }

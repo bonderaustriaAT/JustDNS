@@ -234,7 +234,7 @@ fn split_key(key: &str) -> Option<(&str, &str)> {
 }
 
 /// Join a collection name and entity id into a ledger key.
-fn entity_key(collection: &str, id: &str) -> String {
+pub(crate) fn entity_key(collection: &str, id: &str) -> String {
     format!("{collection}/{id}")
 }
 
@@ -509,6 +509,15 @@ struct Persisted {
     /// after it (re-pulling the boundary millisecond, which the store dedups).
     #[serde(default)]
     query_watermarks: BTreeMap<String, i64>,
+    /// Entities from the cluster this build cannot read (a newer release's
+    /// collection or field). Passed through unchanged in our snapshot, so they are
+    /// neither applied nor turned into deletions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    foreign: BTreeMap<String, Collection>,
+    /// The merged ledger of a sync whose apply had not finished. A crash in that
+    /// window then keeps the merge's stamps instead of claiming it as a local edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_ledger: Option<Ledger>,
     /// Legacy single-peer field from before multi-node support. Read from an older
     /// `ha.json` and folded into `peers` on load; never written back.
     #[serde(default, rename = "peer", skip_serializing)]
@@ -516,6 +525,22 @@ struct Persisted {
     /// The sync ledger: entity key → metadata, tombstones included.
     #[serde(default)]
     ledger: Ledger,
+    /// Set after leaving or being removed: no passive re-mesh until an explicit
+    /// connect, so a peer that missed the departure cannot pull us back in.
+    #[serde(default)]
+    detached: bool,
+    /// When this node last joined explicitly (an Adopt or Win connect). The proof
+    /// of a rejoin: only a join newer than a removal undoes it, an address edit
+    /// does not.
+    #[serde(default)]
+    joined_at_ms: u64,
+    /// Last time the sync loop ran on this node. A gap beyond the tombstone window
+    /// means we were down long enough that peers pruned deletions we never saw.
+    #[serde(default)]
+    last_alive_ms: u64,
+    /// Down past the tombstone window: adopt the cluster on the next merge.
+    #[serde(skip)]
+    adopt_pending: bool,
 }
 
 /// A read-only view of HA state for the status API — never carries the key.
@@ -572,6 +597,8 @@ struct AuthClaim {
     node_id: String,
     #[serde(default)]
     self_url: Option<String>,
+    #[serde(default)]
+    self_at_ms: u64,
 }
 
 /// A peer's authenticated identity, from a verified `X-Ha-Auth` token. Holding one
@@ -579,6 +606,8 @@ struct AuthClaim {
 pub struct PeerAuth {
     pub node_id: String,
     pub self_url: Option<String>,
+    /// When the caller last joined explicitly; 0 from an older peer.
+    pub self_at_ms: u64,
 }
 
 /// Owns this node's HA identity, pairing state and ledger, and speaks to the peer.
@@ -596,6 +625,9 @@ pub struct Ha {
     /// sit on the data volume in the clear.
     sealer: Sealer,
     state: RwLock<Persisted>,
+    /// Serialises `save`: concurrent saves shared one temp file, so one rename
+    /// failed with ENOENT and its write was lost.
+    save_lock: std::sync::Mutex<()>,
 }
 
 impl Ha {
@@ -636,6 +668,7 @@ impl Ha {
             version: version.to_owned(),
             sealer,
             state: RwLock::new(state),
+            save_lock: std::sync::Mutex::new(()),
         };
         // Persist so a freshly minted node id (or env override) survives a restart
         // — and so a legacy plaintext state file is re-sealed on the first start
@@ -651,6 +684,11 @@ impl Ha {
     /// Persist the current state atomically (sealed at rest), so a crash never
     /// leaves a half file and a copied volume never yields the sync key.
     fn save(&self) {
+        let _guard = self
+            .save_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Snapshot under the lock, so the last writer always persists the newest state.
         let state = self.state.read().expect("ha state not poisoned").clone();
         if let Err(error) = write_state(&Self::state_path(&self.data_dir), &state, &self.sealer) {
             warn!(%error, "could not persist HA state");
@@ -717,14 +755,19 @@ impl Ha {
     /// token that proves this node holds the shared key and carries its id and address
     /// (so a node that only pulls still becomes known). The key itself never travels.
     fn peer_auth_header(&self) -> Option<String> {
-        let (node_id, self_url) = {
+        let (node_id, self_url, self_at_ms) = {
             let state = self.state.read().expect("ha state not poisoned");
-            (state.node_id.clone(), state.self_url.clone())
+            (
+                state.node_id.clone(),
+                state.self_url.clone(),
+                state.joined_at_ms,
+            )
         };
         let blob = serde_json::json!({
             "tsMs": now_ms(),
             "nodeId": node_id,
             "selfUrl": self_url,
+            "selfAtMs": self_at_ms,
         })
         .to_string();
         let sealed = self.seal_for_peer(blob.as_bytes())?;
@@ -746,7 +789,20 @@ impl Ha {
         Some(PeerAuth {
             node_id: claim.node_id,
             self_url: claim.self_url,
+            self_at_ms: claim.self_at_ms,
         })
+    }
+
+    /// For a token that is sealed under our key but too old or too new: the clock
+    /// difference in ms. `None` for a valid or a foreign token.
+    pub fn peer_auth_skew_ms(&self, header: &str) -> Option<i64> {
+        let sealed = base64::engine::general_purpose::STANDARD
+            .decode(header.trim())
+            .ok()?;
+        let plaintext = self.open_from_peer(&sealed)?;
+        let claim: AuthClaim = serde_json::from_slice(&plaintext).ok()?;
+        let diff = claim.ts_ms as i64 - now_ms() as i64;
+        (diff.unsigned_abs() > PEER_AUTH_MAX_SKEW_MS).then_some(diff)
     }
 
     /// Whether HA is switched on.
@@ -762,7 +818,7 @@ impl Ha {
     /// has a peer, so requiring one here would make pairing impossible.
     pub fn peer_api_open(&self) -> bool {
         let state = self.state.read().expect("ha state not poisoned");
-        state.enabled && self.effective_key().is_some()
+        state.enabled && !state.detached && self.effective_key().is_some()
     }
 
     /// Switch HA on or off. Turning it off leaves the pairing and ledger intact, so
@@ -789,18 +845,69 @@ impl Ha {
         self.env_key.is_some()
     }
 
-    /// The current ledger.
-    pub fn ledger(&self) -> Ledger {
+    /// Replace the ledger (after a merge) and persist.
+    pub fn set_ledger(&self, ledger: Ledger) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        state.ledger = ledger;
+        state.pending_ledger = None;
+        drop(state);
+        self.save();
+    }
+
+    /// Persist the merged ledger before applying it (see `pending_ledger`).
+    pub fn set_pending_ledger(&self, ledger: Option<Ledger>) {
+        self.state
+            .write()
+            .expect("ha state not poisoned")
+            .pending_ledger = ledger;
+        self.save();
+    }
+
+    /// The ledger to restamp `collections` against. Normally the committed one.
+    /// After a crash mid-apply a pending (merged) ledger is left over: its entry is
+    /// taken only where the live content already matches it (that part was
+    /// applied), everything else keeps the committed entry, so neither half is
+    /// mistaken for a local edit. Used once, then cleared.
+    pub fn ledger_for_refresh(&self, collections: &BTreeMap<String, Collection>) -> Ledger {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        let mut prev = state.ledger.clone();
+        let Some(pending) = state.pending_ledger.take() else {
+            return prev;
+        };
+        drop(state);
+        for (key, entry) in pending {
+            let live = split_key(&key).and_then(|(collection, id)| {
+                collections
+                    .get(collection)
+                    .and_then(|entities| entities.get(id))
+            });
+            let applied = match live {
+                Some(value) => !entry.deleted && hash_entity(value) == entry.hash,
+                None => entry.deleted,
+            };
+            if applied {
+                prev.insert(key, entry);
+            }
+        }
+        prev
+    }
+
+    /// Entities this build cannot read, passed through as they are.
+    pub fn foreign(&self) -> BTreeMap<String, Collection> {
         self.state
             .read()
             .expect("ha state not poisoned")
-            .ledger
+            .foreign
             .clone()
     }
 
-    /// Replace the ledger (after a merge) and persist.
-    pub fn set_ledger(&self, ledger: Ledger) {
-        self.state.write().expect("ha state not poisoned").ledger = ledger;
+    pub fn set_foreign(&self, foreign: BTreeMap<String, Collection>) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if state.foreign == foreign {
+            return;
+        }
+        state.foreign = foreign;
+        drop(state);
         self.save();
     }
 
@@ -854,26 +961,30 @@ impl Ha {
     ) -> BTreeMap<String, RosterMember> {
         let mut state = self.state.write().expect("ha state not poisoned");
         let self_id = state.node_id.clone();
-        let mut merged = merge_roster(&state.roster, remote);
-        // We are authoritative for our own liveness: never let a peer's stale
-        // tombstone of us stand. Restore our own live entry (or drop a bogus one), so
-        // a node that was removed and genuinely rejoins re-advertises itself alive.
-        if merged.get(&self_id).is_some_and(|member| member.deleted) {
-            match state.self_url.clone() {
-                Some(url) => {
-                    merged.insert(
-                        self_id.clone(),
-                        RosterMember {
-                            url,
-                            at_ms: now_ms(),
-                            deleted: false,
-                        },
-                    );
-                }
-                None => {
-                    merged.remove(&self_id);
-                }
+        let merged = merge_roster(&state.roster, remote);
+        // A tombstone of us at or after our own entry means another member removed
+        // us: leave instead of resurrecting. A rejoin goes through `connect`, which
+        // restamps our own entry, so an older tombstone loses there.
+        let removed = merged
+            .get(&self_id)
+            .is_some_and(|member| member.deleted && member.at_ms >= state.joined_at_ms);
+        if removed {
+            let own = state
+                .roster
+                .get(&self_id)
+                .filter(|member| !member.deleted)
+                .cloned();
+            state.peers.clear();
+            state.roster.retain(|node_id, _| node_id == &self_id);
+            state.detached = true;
+            state.foreign.clear();
+            if let Some(own) = own {
+                state.roster.insert(self_id.clone(), own);
             }
+            let roster = state.roster.clone();
+            drop(state);
+            self.save();
+            return roster;
         }
         // A tombstone learned from the gossip also drops the live peer, so the mesh
         // stops trying to sync with a node another member has removed.
@@ -891,23 +1002,37 @@ impl Ha {
     /// Record a node that announced itself to us (via a pull's headers), so a new
     /// joiner we have never pulled becomes visible and we mesh back to it. Ignores
     /// our own id and an announcement no newer than what we already hold.
-    pub fn note_announced(&self, node_id: &str, url: &str) {
+    pub fn note_announced(&self, node_id: &str, url: &str, self_at_ms: u64) {
         let url = url.trim().trim_end_matches('/');
         if url.is_empty() || node_id.trim().is_empty() {
             return;
         }
         let mut state = self.state.write().expect("ha state not poisoned");
-        if node_id == state.node_id {
+        if node_id == state.node_id || state.detached {
             return;
         }
-        // A passive announce never un-removes a node: one that was deliberately
-        // removed rejoins only through an explicit `connect`, not because a stray
-        // pull arrived from it. This stops a removal from flapping back as a corpse.
-        if state
+        // A removed node comes back only when it rejoined explicitly since: its own
+        // entry (restamped by `connect`) is newer than our tombstone. A stray pull
+        // from a removed node carries an older stamp and stays refused.
+        if let Some(tombstone_at) = state
             .roster
             .get(node_id)
-            .is_some_and(|existing| existing.deleted)
+            .filter(|member| member.deleted)
+            .map(|member| member.at_ms)
         {
+            if self_at_ms <= tombstone_at {
+                return;
+            }
+            state.roster.insert(
+                node_id.to_owned(),
+                RosterMember {
+                    url: url.to_owned(),
+                    at_ms: self_at_ms,
+                    deleted: false,
+                },
+            );
+            drop(state);
+            self.save();
             return;
         }
         let now = now_ms();
@@ -1147,6 +1272,23 @@ impl Ha {
                 last_error: None,
             });
         }
+        // An explicit join restamps our own entry, so a tombstone from an earlier
+        // removal loses, and ends a detached state. The auto-mesh never does this.
+        if mode != JoinMode::Join {
+            if let Some(url) = state.self_url.clone() {
+                let node = state.node_id.clone();
+                state.roster.insert(
+                    node,
+                    RosterMember {
+                        url,
+                        at_ms: now,
+                        deleted: false,
+                    },
+                );
+            }
+            state.joined_at_ms = now;
+            state.detached = false;
+        }
         // Learn the peer's address into the roster too, so it propagates onward.
         state.roster.insert(
             hello.node_id.clone(),
@@ -1166,6 +1308,9 @@ impl Ha {
     /// node never stops us connecting to the others. Returns how many new peers
     /// were added. Called by the sync loop after merging a peer's roster.
     pub fn auto_mesh(&self) -> usize {
+        if self.detached() {
+            return 0;
+        }
         let self_id = self.node_id();
         let roster = self.roster();
         let mut added = 0;
@@ -1238,6 +1383,43 @@ impl Ha {
         self.save();
     }
 
+    /// Test helper: record a peer without a network handshake.
+    #[cfg(test)]
+    pub(crate) fn push_test_peer(&self, node_id: &str, url: &str) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        state.peers.push(Peer {
+            url: url.to_owned(),
+            added_at_ms: now_ms(),
+            peer_node_id: Some(node_id.to_owned()),
+            peer_version: None,
+            last_sync_ms: Some(now_ms()),
+            last_error: None,
+        });
+        state.roster.insert(
+            node_id.to_owned(),
+            RosterMember {
+                url: url.to_owned(),
+                at_ms: now_ms(),
+                deleted: false,
+            },
+        );
+    }
+
+    /// Another member removed us (a `depart` naming our own id): leave, unless our
+    /// own entry is newer than the removal (we rejoined since).
+    pub fn removed_by_peer(&self, at_ms: u64) {
+        let state = self.state.read().expect("ha state not poisoned");
+        let rejoined = state.joined_at_ms > at_ms
+            || state
+                .roster
+                .get(&state.node_id)
+                .is_some_and(|own| !own.deleted && own.at_ms > at_ms);
+        drop(state);
+        if !rejoined {
+            self.leave();
+        }
+    }
+
     /// Leave the cluster entirely: forget every peer and the whole roster except
     /// our own entry. The ledger is kept (it converges again if we later rejoin).
     pub fn leave(&self) {
@@ -1245,6 +1427,49 @@ impl Ha {
         state.peers.clear();
         let self_id = state.node_id.clone();
         state.roster.retain(|node_id, _| node_id == &self_id);
+        state.detached = true;
+        state.foreign.clear();
+        drop(state);
+        self.save();
+    }
+
+    /// Whether this node left or was removed and has not explicitly rejoined.
+    pub fn detached(&self) -> bool {
+        self.state.read().expect("ha state not poisoned").detached
+    }
+
+    /// Record that the sync loop ran now; persisted with the next save. A gap past
+    /// the tombstone window since the previous run (a restart after long downtime,
+    /// or HA switched off for weeks) arms a one-time adopt.
+    pub fn mark_alive(&self) {
+        let now = now_ms();
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if state.last_alive_ms > 0
+            && !state.peers.is_empty()
+            && now.saturating_sub(state.last_alive_ms) > TOMBSTONE_RETAIN_MS
+        {
+            state.adopt_pending = true;
+        }
+        state.last_alive_ms = now;
+    }
+
+    /// Take the "down past the tombstone window" flag: true once, then cleared.
+    pub fn take_adopt_pending(&self) -> bool {
+        std::mem::take(
+            &mut self
+                .state
+                .write()
+                .expect("ha state not poisoned")
+                .adopt_pending,
+        )
+    }
+
+    /// Restamp the whole local ledger to the oldest stamp, so every collision on
+    /// the next merge goes to the cluster (an Adopt join, applied after the fact).
+    pub fn restamp_ledger_for_adopt(&self) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        let node = state.node_id.clone();
+        state.ledger = restamp_all(&state.ledger, 1, &node);
         drop(state);
         self.save();
     }
@@ -1392,17 +1617,46 @@ fn fold_legacy_peer(state: &mut Persisted) {
 /// plaintext file from an older version still parses, and is re-sealed by the
 /// next save.
 fn load_state(path: &Path, sealer: &Sealer) -> Option<Persisted> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            set_aside_unreadable(path, &error.to_string());
+            return None;
+        }
+    };
     let plain = if is_sealed(&bytes) {
-        sealer.open(HA_STATE_PURPOSE, &bytes)?
+        match sealer.open(HA_STATE_PURPOSE, &bytes) {
+            Some(plain) => plain,
+            None => {
+                set_aside_unreadable(path, "cannot unseal (master key changed?)");
+                return None;
+            }
+        }
     } else {
         bytes
     };
     match serde_json::from_slice(&plain) {
         Ok(state) => Some(state),
         Err(error) => {
-            warn!(%error, "ignoring unreadable ha.json");
+            set_aside_unreadable(path, &error.to_string());
             None
+        }
+    }
+}
+
+/// Keep an unreadable state file as `ha.json.bad-<ms>` instead of overwriting it,
+/// so the node id, key and ledger can still be recovered by hand. HA starts off.
+fn set_aside_unreadable(path: &Path, reason: &str) {
+    let aside = path.with_extension(format!("json.bad-{}", now_ms()));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => tracing::error!(
+            reason,
+            kept = %aside.display(),
+            "ha.json unreadable; kept a copy and starting HA switched off"
+        ),
+        Err(error) => {
+            tracing::error!(reason, %error, "ha.json unreadable and could not be set aside")
         }
     }
 }
@@ -1698,6 +1952,7 @@ mod tests {
             version: "v0.0.0".to_owned(),
             sealer: Sealer::ephemeral(),
             state: RwLock::new(state),
+            save_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -1908,6 +2163,97 @@ mod tests {
     }
 
     #[test]
+    fn a_skewed_but_genuine_token_is_told_apart() {
+        let node = keyed_node("n", "http://n:8080", "cluster-key");
+        let skewed = serde_json::json!({
+            "tsMs": now_ms() - 120_000,
+            "nodeId": "n",
+        })
+        .to_string();
+        let sealed = node.seal_for_peer(skewed.as_bytes()).expect("sealed");
+        let header = base64::engine::general_purpose::STANDARD.encode(sealed);
+        let skew = node.peer_auth_skew_ms(&header).expect("skew detected");
+        assert!(skew < -60_000);
+        let fresh = node.peer_auth_header().expect("header");
+        assert!(
+            node.peer_auth_skew_ms(&fresh).is_none(),
+            "a valid token is no skew"
+        );
+        let stranger = keyed_node("s", "http://s:8080", "other-key");
+        assert!(
+            stranger.peer_auth_skew_ms(&header).is_none(),
+            "foreign key is no skew"
+        );
+    }
+
+    #[test]
+    fn a_pending_ledger_counts_only_where_it_was_applied() {
+        let ha = me_with_peer();
+        let entry = |hash: u64, at_ms: u64, node: &str| LedgerEntry {
+            hash,
+            at_ms,
+            node: node.to_owned(),
+            deleted: false,
+        };
+        let applied = serde_json::json!({"v": "new"});
+        let not_applied = serde_json::json!({"v": "old"});
+        let mut committed = Ledger::new();
+        committed.insert("rewrite/a".into(), entry(1, 10, "me"));
+        committed.insert(
+            "rewrite/b".into(),
+            entry(hash_entity(&not_applied), 10, "me"),
+        );
+        ha.set_ledger(committed);
+        let mut pending = Ledger::new();
+        pending.insert("rewrite/a".into(), entry(hash_entity(&applied), 50, "peer"));
+        pending.insert("rewrite/b".into(), entry(99, 50, "peer"));
+        ha.set_pending_ledger(Some(pending));
+
+        let mut live: BTreeMap<String, Collection> = BTreeMap::new();
+        let rewrites = live.entry("rewrite".into()).or_default();
+        rewrites.insert("a".into(), applied);
+        rewrites.insert("b".into(), not_applied);
+        let prev = ha.ledger_for_refresh(&live);
+        assert_eq!(
+            prev["rewrite/a"].node, "peer",
+            "applied half keeps the merge's stamp"
+        );
+        assert_eq!(
+            prev["rewrite/b"].node, "me",
+            "unapplied half keeps the committed stamp"
+        );
+        let again = ha.ledger_for_refresh(&live);
+        assert_eq!(again["rewrite/a"].hash, 1, "used once");
+    }
+
+    #[test]
+    fn a_legacy_plaintext_state_file_upgrades_in_place() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        // v0.48.0 shape: plaintext, single legacy `peer`, no roster fields.
+        let legacy = serde_json::json!({
+            "nodeId": "legacy-node-1",
+            "enabled": true,
+            "syncKey": "old-cluster-key",
+            "peer": {"url": "http://10.0.0.2:8080", "addedAtMs": 5, "peerNodeId": "p2"},
+            "ledger": {"rewrite/nas.home": {"hash": 1, "atMs": 9, "node": "legacy-node-1", "deleted": false}}
+        });
+        std::fs::write(Ha::state_path(&dir), legacy.to_string()).unwrap();
+        let sealer = Sealer::ephemeral();
+        let ha = Ha::from_env_at(&dir, "v0.0.0", sealer.clone());
+        assert_eq!(ha.node_id(), "legacy-node-1", "node id survives");
+        assert_eq!(ha.peers().len(), 1, "legacy peer folded in");
+        assert!(ha.status().key_set);
+        assert!(ha.enabled());
+        let raw = std::fs::read(Ha::state_path(&dir)).unwrap();
+        assert!(is_sealed(&raw), "re-sealed on first start");
+        drop(ha);
+        let again = Ha::from_env_at(&dir, "v0.0.0", sealer);
+        assert_eq!(again.node_id(), "legacy-node-1");
+        assert_eq!(again.peers()[0].url, "http://10.0.0.2:8080");
+    }
+
+    #[test]
     fn peer_api_opens_at_enabled_plus_key_so_pairing_can_start() {
         let dir = temp_dir();
         let ha = ha_with(
@@ -1956,6 +2302,7 @@ mod tests {
                     node_id: "node-xyz".to_owned(),
                     ..Default::default()
                 }),
+                save_lock: std::sync::Mutex::new(()),
             };
             ha.set_enabled(true);
             ha.set_key(Some("shared".to_owned()));
@@ -2010,6 +2357,7 @@ mod tests {
                 sync_key: Some("wizard-secret-key".to_owned()),
                 ..Default::default()
             }),
+            save_lock: std::sync::Mutex::new(()),
         };
         ha.save();
 
@@ -2019,11 +2367,24 @@ mod tests {
             !String::from_utf8_lossy(&raw).contains("wizard-secret-key"),
             "the sync key is not in the file in the clear"
         );
-        // A different machine key cannot open it.
+        // A different machine key cannot open it, and the file is kept aside
+        // instead of being overwritten.
         assert!(
             load_state(&Ha::state_path(&dir), &Sealer::ephemeral()).is_none(),
             "a wrong key fails closed"
         );
+        let aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.to_string_lossy().contains("ha.json.bad-"))
+            .expect("unreadable state set aside");
+        assert_eq!(
+            std::fs::read(&aside).unwrap(),
+            raw,
+            "the original bytes survive"
+        );
+        std::fs::rename(&aside, Ha::state_path(&dir)).unwrap();
         // The right key still reads it back.
         let state = load_state(&Ha::state_path(&dir), &sealer).expect("own key opens it");
         assert_eq!(state.sync_key.as_deref(), Some("wizard-secret-key"));
@@ -2140,8 +2501,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        ha.note_announced("me", "http://me"); // ignored: that is us
-        ha.note_announced("other", "http://other:8080/");
+        ha.note_announced("me", "http://me", 0); // ignored: that is us
+        ha.note_announced("other", "http://other:8080/", 0);
         let roster = ha.roster();
         assert!(!roster.contains_key("me"), "never learns itself this way");
         assert_eq!(roster["other"].url, "http://other:8080");
@@ -2158,7 +2519,7 @@ mod tests {
             },
         );
         ha.set_self_url(Some("http://me".to_owned()));
-        ha.note_announced("other", "http://other");
+        ha.note_announced("other", "http://other", 0);
         ha.state.write().unwrap().peers.push(Peer {
             url: "http://other".to_owned(),
             peer_node_id: Some("other".to_owned()),
@@ -2182,8 +2543,7 @@ mod tests {
             r#"{"nodeId":"old","enabled":true,"peer":{"url":"http://p","addedAtMs":5,"peerNodeId":"p"}}"#,
         )
         .unwrap();
-        let mut state =
-            load_state(&path, &Sealer::ephemeral()).expect("legacy state parses");
+        let mut state = load_state(&path, &Sealer::ephemeral()).expect("legacy state parses");
         assert!(state.peers.is_empty(), "no peers vec in the old file");
         assert!(state.legacy_peer.is_some(), "the old `peer` field is read");
 
@@ -2232,7 +2592,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        ha.note_announced("gone", "http://gone");
+        ha.note_announced("gone", "http://gone", 0);
         ha.state.write().unwrap().peers.push(Peer {
             url: "http://gone".to_owned(),
             peer_node_id: Some("gone".to_owned()),
@@ -2257,7 +2617,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        ha.note_announced("gone", "http://gone");
+        ha.note_announced("gone", "http://gone", 0);
         ha.state.write().unwrap().peers.push(Peer {
             url: "http://gone".to_owned(),
             peer_node_id: Some("gone".to_owned()),
@@ -2278,8 +2638,7 @@ mod tests {
         assert!(ha.roster()["gone"].deleted);
     }
 
-    #[test]
-    fn merge_roster_in_never_lets_a_peer_tombstone_us() {
+    fn me_with_peer() -> Ha {
         let ha = ha_with(
             temp_dir(),
             None,
@@ -2289,15 +2648,111 @@ mod tests {
             },
         );
         ha.set_self_url(Some("http://me".to_owned()));
+        ha.push_test_peer("p1", "http://p1");
+        ha
+    }
 
+    #[test]
+    fn a_newer_tombstone_of_us_makes_us_leave() {
+        let ha = me_with_peer();
         let mut remote = BTreeMap::new();
         remote.insert("me".to_owned(), tombstone("http://me", now_ms() + 10_000));
+        let roster = ha.merge_roster_in(&remote);
+
+        assert!(ha.peers().is_empty(), "a removed node drops every peer");
+        assert_eq!(roster.len(), 1);
+        assert!(!ha.roster()["me"].deleted, "our own entry stays live");
+    }
+
+    #[test]
+    fn an_older_tombstone_of_us_is_ignored() {
+        let ha = me_with_peer();
+        let mut remote = BTreeMap::new();
+        remote.insert("me".to_owned(), tombstone("http://me", 1));
         ha.merge_roster_in(&remote);
 
-        assert!(
-            !ha.roster()["me"].deleted,
-            "we are authoritative for our own liveness — a peer cannot remove us"
+        assert_eq!(
+            ha.peers().len(),
+            1,
+            "a stale removal from before a rejoin does not count"
         );
+        assert!(!ha.roster()["me"].deleted);
+    }
+
+    #[test]
+    fn a_depart_naming_us_makes_us_leave_unless_we_rejoined_since() {
+        let ha = me_with_peer();
+        ha.removed_by_peer(1);
+        assert_eq!(ha.peers().len(), 1, "our entry is newer than that removal");
+
+        ha.removed_by_peer(now_ms() + 10_000);
+        assert!(ha.peers().is_empty());
+        assert_eq!(ha.roster().len(), 1);
+    }
+
+    #[test]
+    fn a_removed_node_that_rejoined_is_accepted_again() {
+        let ha = me_with_peer();
+        ha.tombstone_node("back", 5_000);
+        ha.note_announced("back", "http://back", 4_000);
+        assert!(
+            ha.roster()["back"].deleted,
+            "an older own stamp is a stray pull"
+        );
+        ha.note_announced("back", "http://back", 6_000);
+        let member = &ha.roster()["back"];
+        assert!(
+            !member.deleted,
+            "a rejoin newer than the removal is accepted"
+        );
+        assert_eq!(member.at_ms, 6_000);
+    }
+
+    #[test]
+    fn a_detached_node_does_not_re_mesh_passively() {
+        let ha = me_with_peer();
+        ha.set_enabled(true);
+        ha.set_key(Some("k".to_owned()));
+        assert!(ha.peer_api_open());
+        ha.leave();
+        assert!(ha.detached());
+        assert!(!ha.peer_api_open(), "a node that left stops serving peers");
+        ha.note_announced("stray", "http://stray", now_ms());
+        assert!(!ha.roster().contains_key("stray"), "no passive re-mesh");
+        assert_eq!(ha.auto_mesh(), 0);
+    }
+
+    #[test]
+    fn a_node_down_past_the_tombstone_window_adopts_once() {
+        let dir = temp_dir();
+        let sealer = Sealer::ephemeral();
+        {
+            let ha = Ha {
+                data_dir: dir.clone(),
+                env_key: None,
+                interval: Duration::from_secs(30),
+                version: "v0.0.0".to_owned(),
+                sealer: sealer.clone(),
+                state: RwLock::new(Persisted {
+                    node_id: "me".to_owned(),
+                    last_alive_ms: now_ms() - TOMBSTONE_RETAIN_MS - 1_000,
+                    ..Default::default()
+                }),
+                save_lock: std::sync::Mutex::new(()),
+            };
+            ha.push_test_peer("p1", "http://p1");
+            ha.save();
+        }
+        let ha = Ha::from_env_at(&dir, "v0.0.0", sealer);
+        assert!(
+            !ha.take_adopt_pending(),
+            "armed by the sync loop, not by loading"
+        );
+        ha.mark_alive();
+        assert!(ha.take_adopt_pending());
+        assert!(!ha.take_adopt_pending(), "only once");
+        ha.mark_alive();
+        assert!(!ha.take_adopt_pending(), "no gap on the next cycle");
     }
 
     #[test]
@@ -2312,7 +2767,7 @@ mod tests {
         );
         ha.disconnect("gone");
         // A stray pull arriving from the removed node must not bring it back.
-        ha.note_announced("gone", "http://gone");
+        ha.note_announced("gone", "http://gone", 0);
         assert!(
             ha.roster()["gone"].deleted,
             "the tombstone stands; only an explicit connect rejoins"

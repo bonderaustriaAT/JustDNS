@@ -160,9 +160,35 @@ impl Schedule {
 }
 
 /// Parse an IANA time-zone name (e.g. `"Europe/Vienna"`) into a [`Tz`], falling
-/// back to UTC for an empty or unknown name so evaluation never fails.
+/// back to UTC for an empty or unknown name so evaluation never fails. An
+/// unknown name is logged once (per distinct name).
 pub fn parse_tz(name: &str) -> Tz {
-    name.trim().parse().unwrap_or(chrono_tz::UTC)
+    match validate_tz(name) {
+        Ok(tz) => tz,
+        Err(error) => {
+            static WARNED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+            let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+            if warned.as_deref() != Some(name) {
+                tracing::warn!(%error, "falling back to UTC for schedules");
+                *warned = Some(name.to_owned());
+            }
+            chrono_tz::UTC
+        }
+    }
+}
+
+/// An unknown time-zone name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown time zone '{0}' (expected an IANA name like Europe/Vienna)")]
+pub struct UnknownTimeZone(pub String);
+
+/// Strict time-zone check for saving settings: an IANA name, or empty for UTC.
+pub fn validate_tz(name: &str) -> Result<Tz, UnknownTimeZone> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(chrono_tz::UTC);
+    }
+    name.parse().map_err(|_| UnknownTimeZone(name.to_owned()))
 }
 
 /// The schedules that are open right now, evaluated in `tz`. The DNS policy
@@ -309,6 +335,20 @@ mod tests {
         assert_eq!(parse_tz("Europe/Vienna"), chrono_tz::Europe::Vienna);
         assert_eq!(parse_tz("not-a-zone"), chrono_tz::UTC);
         assert_eq!(parse_tz(""), chrono_tz::UTC);
+    }
+
+    #[test]
+    fn validate_tz_rejects_unknown_names() {
+        assert_eq!(
+            validate_tz(" Europe/Vienna "),
+            Ok(chrono_tz::Europe::Vienna)
+        );
+        assert_eq!(validate_tz(""), Ok(chrono_tz::UTC));
+        assert_eq!(validate_tz("UTC"), Ok(chrono_tz::UTC));
+        assert_eq!(
+            validate_tz("Europe/Wien"),
+            Err(UnknownTimeZone("Europe/Wien".to_owned()))
+        );
     }
 
     #[test]

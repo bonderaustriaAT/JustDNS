@@ -2,7 +2,7 @@
 
 *A German version of this guide is in [query-log.de.md](query-log.de.md).*
 
-The **Query log** (the *Protokoll* page) is the detailed record of every DNS lookup:
+The **DNS log** (the **Log** page in the menu) is the detailed record of every DNS lookup:
 what was asked, by which device, when, how it was answered, and what it resolved to.
 It is how you answer "why is this site not loading?" or "what is this smart TV
 talking to?".
@@ -14,7 +14,9 @@ Each entry shows:
 - **Time** of the lookup.
 - **Device / client** — the device name if you have [named it](devices.md), otherwise
   the IP address.
-- **Name** that was looked up.
+- **Name** that was looked up, shown in lowercase ASCII form. An internationalised
+  name (with umlauts or other non-ASCII letters) appears in its punycode form
+  (`xn--...`), the way it travels over DNS.
 - **How it was answered** — marked by a **coloured dot** at the start of the row, one of:
   - **Cache** — served from the local cache.
   - **Upstream** — looked up at your resolvers.
@@ -32,9 +34,12 @@ Each entry shows:
 
 ## Search
 
-Type in the search box to filter the log. It matches on the **name** and on the
-**device** — including the device's friendly name, so searching *"tablet"* finds
-everything the device you named "Kids' tablet" asked for.
+Type in the search box to filter the log by **domain or IP**. It matches any part of the
+**name** and of the **client address**, ignoring case. A search counts as a filter: it
+reads the full stored history (see below), so a name looked up a while ago still turns
+up. To narrow to one device by its friendly name, use the **Device / group** filter
+instead. Only while a **Country / network** filter is set does the search stay on the
+live feed, and there it also matches the device's friendly name.
 
 ## Filtering and the full history
 
@@ -62,16 +67,27 @@ Behind **More filters** are the rarer ones:
   soon as another filter switches the view to history.
 - **From / To** — a time range.
 
-As soon as you set any filter (other than Country / network), the page switches from the live tail to the **full
+As soon as you set any filter or type a search (other than Country / network), the page switches from the live tail to the **full
 stored history**: it reads straight from the durable log on disk, so you are no longer
 limited to the most recent entries kept in memory. Because this view spans several days,
 the **Time** column here also shows the **date**. Live updating pauses while you filter
 (there is nothing to tail when you are looking at the past). Use **Load older** at the
 bottom to page further back through the history, and **Reset filters** to clear
-everything and return to the live view.
+the filters (an entered search stays in the search box until you clear it) and return
+to the live view.
 
 The search box works alongside the filters, so you can, for example, show every
 **blocked** lookup for *"doubleclick"* over a chosen afternoon.
+
+## Opening a row
+
+Click a row to expand it. The detail lists the record (domain, client, type, response
+code, source, answers, resolved addresses, duration and the full time) and the
+[decision trace](decision-trace.md). For a blocked entry it also names the **list** and
+the **rule** that matches the name today. Admins and editors get a one-click fix right
+there: **Add to allow list** for a blocked name, **Add to block list** for one that got
+through. It acts on exactly the name of that row. On a cluster follower the button is
+hidden, because changes are made on the main node.
 
 ## Turning it on or off
 
@@ -79,8 +95,9 @@ The log depends on **Query log** being enabled under [Settings](settings.md). It
 real switch on the recording itself: turn it off and this node stops writing any new
 rows, so the live tail, the explorer and the dashboard statistics all stop gaining
 entries (what is already stored stays until retention drops it). Turn it back on and
-recording resumes on the next query — no restart. There you also set **how many days**
-of history to keep; older entries are dropped automatically.
+recording resumes on the next query, no restart. There you also set the
+**Retention**: how many days of history to keep (1 to 365, default 7). Older entries
+are dropped automatically, checked once an hour.
 
 ## Live view vs. the whole cluster
 
@@ -96,8 +113,12 @@ queries appear, badged with their node.
 
 ## For the technically curious
 
-Entries are written to a DuckDB store on the `/data` volume. Retention is enforced by
-dropping entries older than the configured window. A "blocked" entry records the
+Entries are written to a DuckDB store on the `/data` volume (`queries.duckdb`, or the
+path set in `JUSTDNS_DB_PATH`). Retention is enforced by an hourly pass that drops
+entries older than the configured window, in small time slices so it never stalls the
+writer. If the log file is damaged and cannot be opened at start, it is set aside as
+`queries.duckdb.corrupt-<ms>` (a Unix time in milliseconds, its `.wal` alongside) and a fresh log is started, so
+the node keeps answering DNS; nothing is deleted. A "blocked" entry records the
 category and the specific list or rule that matched (the same precedence the
 [policy engine](policies.md) applies: allow first, then malware, your own block list,
 group and device ad-hoc blocks, your feeds, then ads — first match wins). Because
@@ -113,9 +134,18 @@ DuckDB store, which holds the whole retained history, not just the ring. Those a
 genuinely different sources, which is why setting a filter turns the live tail off: the
 ring cannot answer "every blocked AAAA lookup last Tuesday", and the store is up to a
 couple of seconds behind the very latest events (the writer batches rows and flushes on
-a short interval), so it is the wrong source for an instant tail. The filtered reads use
+a short interval), so it is the wrong source for an instant tail. A text search alone
+also uses the store, matching the name or the client address; the live tail with a geo
+filter is the only path that also matches device names. The filtered reads use
 a second, read-only database connection cloned off the writer's, so a long scan never
 blocks the stream of new events.
+
+**Cluster merge.** Each node pulls only its peers' **own** rows (never rows they
+pulled from someone else), starting at a per-peer watermark and never reaching further
+back than the retention window, up to 5,000 rows per sync cycle. Pulled rows are stored
+with the peer's node id as their origin, and a row that is already present is not
+written twice. The full decision trace stays on the node that answered (see
+[decision trace](decision-trace.md#in-a-cluster)).
 
 **The server badge** resolves the row's origin — the node id the cluster sync tags each
 pulled entry with — to a hostname at display time, using the HA roster (node id → each

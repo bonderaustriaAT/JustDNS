@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   api,
@@ -46,6 +46,41 @@ const CATEGORY_LABEL: Record<string, MessageKey> = {
 
 /** What the detail pane is focused on: one device, or one company. */
 type Selection = { kind: "device"; id: string } | { kind: "company"; id: string };
+
+/** Fill `{name}` slots of a template with bold values. */
+function rich(template: string, vars: Record<string, ReactNode>): ReactNode[] {
+  return template
+    .split(/\{(\w+)\}/g)
+    .map((part, i) => (i % 2 === 1 ? <b key={i}>{vars[part] ?? part}</b> : part));
+}
+
+/** Line chevrons for drill-in rows and the back link. */
+const CHEVRON = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M9 6l6 6-6 6" />
+  </svg>
+);
+const BACK = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M15 6l-6 6 6 6" />
+  </svg>
+);
 
 function readWindow(): TrackerWindow {
   try {
@@ -231,7 +266,8 @@ function DeviceDetail({
   return (
     <section className={styles.card}>
       <button type="button" className={styles.back} onClick={onBack}>
-        <span aria-hidden="true">‹</span> {t("privacy.allDevices")}
+        {BACK}
+        {t("privacy.allDevices")}
       </button>
       <h2 className={styles.sectionTitle}>{t("privacy.deviceCompanies", { device: label })}</h2>
       {device.name && <p className={styles.deviceAddr}>{device.client}</p>}
@@ -299,7 +335,7 @@ function DomainRow({
           aria-label={t("privacy.blockDomainLabel", { name: domain.name })}
           onClick={onBlock}
         >
-          {t("privacy.block")}
+          {t("privacy.blockDomain")}
         </button>
       )}
     </li>
@@ -361,7 +397,8 @@ function CompanyDetail({
   return (
     <section className={styles.card}>
       <button type="button" className={styles.back} onClick={onBack}>
-        <span aria-hidden="true">‹</span> {t("privacy.allCompanies")}
+        {BACK}
+        {t("privacy.allCompanies")}
       </button>
       <div className={styles.companyHead}>
         <h2 className={styles.sectionTitle}>
@@ -420,7 +457,10 @@ function CompanyDetail({
                 canEdit={canEdit}
                 busy={busy !== null}
                 onBlock={() =>
-                  runBlock(`domain:${domain.name}`, { domain: domain.name, note: company.org })
+                  runBlock(`domain:${domain.name}`, {
+                    domain: domain.name,
+                    note: company.org,
+                  })
                 }
                 t={t}
                 nf={nf}
@@ -507,8 +547,14 @@ function NetworksSection({
       const code = net.country.toLowerCase();
       totals.set(code, (totals.get(code) ?? 0) + net.contacts);
     }
-    const countries = Array.from(totals, ([code, contacts]) => ({ code, contacts }));
-    return { mapCountries: countries, mapMax: countries.reduce((peak, c) => Math.max(peak, c.contacts), 0) };
+    const countries = Array.from(totals, ([code, contacts]) => ({
+      code,
+      contacts,
+    }));
+    return {
+      mapCountries: countries,
+      mapMax: countries.reduce((peak, c) => Math.max(peak, c.contacts), 0),
+    };
   }, [report]);
 
   if (!available || !report || report.totalContacts === 0 || report.networks.length === 0) {
@@ -540,7 +586,7 @@ function NetworksSection({
     setSettings(updated);
     setSaving(true);
     api
-      .saveSettings(updated)
+      .patchSettings((current) => ({ ...current, geoWatch: next }))
       .then((saved) => setSettings(saved))
       .catch(() => setSettings(previous))
       .finally(() => setSaving(false));
@@ -563,76 +609,93 @@ function NetworksSection({
     <section className={styles.card}>
       <h2 className={styles.sectionTitle}>{t("privacy.networksTitle")}</h2>
       <p className={styles.captionHint}>
-        {t("privacy.networksHint", { window: t(`privacy.window.${window}`) })}
+        {t("privacy.networksLead", { window: t(`privacy.window.${window}`) })}
       </p>
-      {mapCountries.length > 0 && (
-        <WorldMap
-          countries={mapCountries}
-          max={mapMax}
-          selected={country}
-          onSelect={setCountry}
-          locale={locale}
-          t={t}
-          nf={nf}
-        />
-      )}
-      {country && (
-        <div className={styles.mapFilter}>
-          <span className={styles.mapFilterName}>{selectedLabel}</span>
-          {showWatch && (
-            <span className={styles.watchControl}>
-              <Toggle
-                checked={watchedCountries.has(country)}
-                onChange={() => toggleCountry(country)}
-                label={t("privacy.watchCountryLabel", { country: selectedLabel })}
-                disabled={saving}
-              />
-              <span className={styles.watchText}>{t("privacy.watchCountry")}</span>
-            </span>
-          )}
-          <button type="button" className={styles.mapFilterClear} onClick={() => setCountry(null)}>
-            {t("privacy.mapClear")}
-          </button>
-        </div>
-      )}
-      <ul className={styles.companyList}>
-        {shownNetworks.map((net, i) => {
-          const width = max === 0 ? 0 : (net.contacts / max) * 100;
-          const flag = flagEmoji(net.country);
-          const land = countryName(net.country, locale);
-          const primary = net.org ?? land ?? t("privacy.networkUnknown");
-          return (
-            <li key={i} className={styles.companyRow}>
-              <span className={styles.companyName}>
-                <span className={styles.companyOrg}>
-                  {flag ? `${flag} ` : ""}
-                  {primary || t("privacy.networkUnknown")}
+      <div className={styles.mapLayout} data-map={mapCountries.length > 0 || undefined}>
+        {mapCountries.length > 0 && (
+          <div className={styles.mapPane}>
+            <WorldMap
+              countries={mapCountries}
+              max={mapMax}
+              selected={country}
+              onSelect={setCountry}
+              locale={locale}
+              t={t}
+              nf={nf}
+            />
+            <p className={styles.mapCredit}>{t("privacy.mapCredit")}</p>
+          </div>
+        )}
+        <div className={styles.listPane}>
+          {country && (
+            <div className={styles.mapFilter}>
+              <span className={styles.mapFilterName}>{selectedLabel}</span>
+              {showWatch && (
+                <span className={styles.watchControl}>
+                  <Toggle
+                    checked={watchedCountries.has(country)}
+                    onChange={() => toggleCountry(country)}
+                    label={t("privacy.watchCountryLabel", {
+                      country: selectedLabel,
+                    })}
+                    disabled={saving}
+                  />
+                  <span className={styles.watchText}>{t("privacy.watchCountry")}</span>
                 </span>
-                {net.asn != null && <span className={styles.companyCat}>AS{net.asn}</span>}
-                {net.org && land && <span className={styles.companyCat}>{land}</span>}
-              </span>
-              <span className={styles.bar} aria-hidden="true">
-                <span className={styles.barTrack} style={{ inlineSize: `${Math.max(width, 3)}%` }} />
-              </span>
-              <span className={styles.companyMeta}>
-                {showWatch && country && net.asn != null && (
-                  <span className={styles.watchControl}>
-                    <Toggle
-                      checked={watchedAsns.has(net.asn)}
-                      onChange={() => toggleAsn(net.asn!)}
-                      label={t("privacy.watchAsnLabel", { asn: `AS${net.asn}` })}
-                      disabled={saving}
-                    />
-                    <span className={styles.watchText}>{t("privacy.watchAsn")}</span>
+              )}
+              <button
+                type="button"
+                className={styles.mapFilterClear}
+                onClick={() => setCountry(null)}
+              >
+                {t("privacy.mapClear")}
+              </button>
+            </div>
+          )}
+          <ul className={styles.companyList}>
+            {shownNetworks.map((net, i) => {
+              const width = max === 0 ? 0 : (net.contacts / max) * 100;
+              const flag = flagEmoji(net.country);
+              const land = countryName(net.country, locale);
+              const primary = net.org ?? land ?? t("privacy.networkUnknown");
+              return (
+                <li key={i} className={styles.companyRow}>
+                  <span className={styles.companyName}>
+                    <span className={styles.companyOrg}>
+                      {flag ? `${flag} ` : ""}
+                      {primary || t("privacy.networkUnknown")}
+                    </span>
+                    {net.asn != null && <span className={styles.companyCat}>AS{net.asn}</span>}
+                    {net.org && land && <span className={styles.companyCat}>{land}</span>}
                   </span>
-                )}
-                <span className={styles.companyContacts}>{nf.format(net.contacts)}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      {mapCountries.length > 0 && <p className={styles.mapCredit}>{t("privacy.mapCredit")}</p>}
+                  <span className={styles.bar} aria-hidden="true">
+                    <span
+                      className={styles.barTrack}
+                      style={{ inlineSize: `${Math.max(width, 3)}%` }}
+                    />
+                  </span>
+                  <span className={styles.companyMeta}>
+                    {showWatch && country && net.asn != null && (
+                      <span className={styles.watchControl}>
+                        <Toggle
+                          checked={watchedAsns.has(net.asn)}
+                          onChange={() => toggleAsn(net.asn!)}
+                          label={t("privacy.watchAsnLabel", {
+                            asn: `AS${net.asn}`,
+                          })}
+                          disabled={saving}
+                        />
+                        <span className={styles.watchText}>{t("privacy.watchAsn")}</span>
+                      </span>
+                    )}
+                    <span className={styles.companyContacts}>{nf.format(net.contacts)}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
     </section>
   );
 }
@@ -745,7 +808,12 @@ function SurveillanceGraphView({
     if (!graph) return [];
     return graph.nodes
       .filter((n) => n.kind === "company")
-      .map((n) => ({ id: n.id, label: n.label, category: n.category, contacts: n.contacts }))
+      .map((n) => ({
+        id: n.id,
+        label: n.label,
+        category: n.category,
+        contacts: n.contacts,
+      }))
       .sort((a, b) => b.contacts - a.contacts || a.label.localeCompare(b.label));
   }, [graph]);
 
@@ -762,7 +830,10 @@ function SurveillanceGraphView({
     const m = new Map<string, { contacts: number; blocked: number }>();
     if (graph) {
       for (const l of graph.links) {
-        m.set(`${l.source}|${l.target}`, { contacts: l.contacts, blocked: l.blocked });
+        m.set(`${l.source}|${l.target}`, {
+          contacts: l.contacts,
+          blocked: l.blocked,
+        });
       }
     }
     return m;
@@ -800,9 +871,7 @@ function SurveillanceGraphView({
       api
         .privacyBlock({ org, client })
         .then((r) => setBlockNote(t("privacy.module.graph.decoupled", { n: r.added })))
-        .catch((err: unknown) =>
-          setBlockNote(err instanceof Error ? err.message : String(err)),
-        )
+        .catch((err: unknown) => setBlockNote(err instanceof Error ? err.message : String(err)))
         .finally(() => setBlockBusy(false));
     },
     [t],
@@ -951,7 +1020,9 @@ function SurveillanceGraphView({
             <span className={styles.graphDetailMeta}>
               {t(`privacy.cat.${focusCompany.category}` as MessageKey)}
               {" · "}
-              {t("privacy.module.graph.contacts", { n: nf.format(focusCompany.contacts) })}
+              {t("privacy.module.graph.contacts", {
+                n: nf.format(focusCompany.contacts),
+              })}
             </span>
           </div>
           {focusDevices.length > 0 ? (
@@ -1070,7 +1141,12 @@ function ChaffLogView({
 }) {
   const [status, setStatus] = useState<ChaffStatus | null>(null);
   const tf = useMemo(
-    () => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
     [locale],
   );
 
@@ -1189,13 +1265,28 @@ export function Privacy() {
     </div>
   );
 
+  const trackerView = !moduleOn || moduleTab === "tracker";
+  const say: ReactNode = error
+    ? t("privacy.unreachable", { error })
+    : !report
+      ? t("privacy.loading")
+      : report.totalContacts === 0
+        ? t("privacy.empty")
+        : rich(t("privacy.say"), {
+            total: nf.format(report.totalContacts),
+            pct: `${blockedPercent(report.totalContacts, report.totalBlocked)} %`,
+          });
+
   const header = (
     <header className={styles.head}>
-      <div>
+      <div className={styles.headText}>
         <h1 className={styles.title}>{t("privacy.title")}</h1>
-        <p className={styles.intro}>{t("privacy.intro")}</p>
+        <p className={styles.say} aria-live="polite">
+          {trackerView ? say : t("privacy.sayModule")}
+        </p>
+        {trackerView && <p className={styles.intro}>{t("privacy.intro")}</p>}
       </div>
-      {moduleTab === "tracker" ? windowSwitch : null}
+      {trackerView ? windowSwitch : null}
     </header>
   );
 
@@ -1226,9 +1317,7 @@ export function Privacy() {
       <div className={styles.page}>
         {header}
         {tabBar}
-        {moduleTab === "graph" && (
-          <SurveillanceGraphView t={t} nf={nf} canEdit={canEdit} />
-        )}
+        {moduleTab === "graph" && <SurveillanceGraphView t={t} nf={nf} canEdit={canEdit} />}
         {moduleTab === "chaff" && <ChaffView t={t} nf={nf} />}
         {moduleTab === "chafflog" && <ChaffLogView t={t} locale={locale} />}
       </div>
@@ -1240,16 +1329,37 @@ export function Privacy() {
       <div className={styles.page}>
         {header}
         {tabBar}
-        <p className={styles.caption}>
-          {error
-            ? t("privacy.unreachable", { error })
-            : loading
-              ? t("privacy.loading")
-              : t("privacy.empty")}
-        </p>
-        {!loading && !error && report && (
-          <p className={styles.captionHint}>{t("privacy.emptyHint")}</p>
-        )}
+        {!loading && !error && report ? (
+          <section className={`${styles.card} ${styles.empty}`}>
+            <svg
+              className={styles.emptyArt}
+              viewBox="0 0 64 64"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 32s10-16 28-16 28 16 28 16-10 16-28 16S4 32 4 32z" />
+              <circle cx="32" cy="32" r="7" />
+              <path d="M10 54L54 10" />
+            </svg>
+            <h2 className={styles.emptyTitle}>{t("privacy.emptyTitle")}</h2>
+            <p className={styles.emptyHint}>{t("privacy.emptyHint")}</p>
+            {window !== "month" && (
+              <button
+                type="button"
+                className={styles.ghost}
+                onClick={() => setWindow(window === "day" ? "week" : "month")}
+              >
+                {t("privacy.widen", {
+                  window: t(`privacy.window.${window === "day" ? "week" : "month"}`),
+                })}
+              </button>
+            )}
+          </section>
+        ) : null}
       </div>
     );
   }
@@ -1276,26 +1386,23 @@ export function Privacy() {
       {header}
       {tabBar}
 
-      <div className={styles.tiles}>
-        <section className={`${styles.tile} ${styles.tileHero}`}>
-          <span className={styles.tileLabel}>{t("privacy.totalContacts")}</span>
-          <strong className={styles.tileFigure}>{nf.format(report.totalContacts)}</strong>
-          <span className={styles.tileHint}>{t("privacy.totalContactsHint")}</span>
-        </section>
-        <section className={styles.tile}>
-          <span className={styles.tileLabel}>{t("privacy.blocked")}</span>
-          <strong className={styles.tileFigure} data-tone="blocked">
-            {nf.format(report.totalBlocked)}
-          </strong>
-          <span className={styles.tileHint}>{t("privacy.blockedShare", { n: blockedShare })}</span>
-        </section>
-        <section className={styles.tile}>
-          <span className={styles.tileLabel}>{t("privacy.allowed")}</span>
-          <strong className={styles.tileFigure} data-tone="allowed">
-            {nf.format(report.totalAllowed)}
-          </strong>
-          <span className={styles.tileHint}>{t("privacy.allowedHint")}</span>
-        </section>
+      <div className={styles.split} title={t("privacy.totalContactsHint")}>
+        <div className={styles.splitBar} aria-hidden="true">
+          <span className={styles.splitBlocked} style={{ flexGrow: report.totalBlocked }} />
+          <span className={styles.splitAllowed} style={{ flexGrow: report.totalAllowed }} />
+        </div>
+        <p className={styles.splitLegend}>
+          <span className={styles.legendKey} data-tone="blocked">
+            {t("privacy.blocked")} <b>{nf.format(report.totalBlocked)}</b>
+            <span className={styles.legendSub}>
+              {t("privacy.blockedShare", { n: blockedShare })}
+            </span>
+          </span>
+          <span className={styles.legendKey} data-tone="allowed">
+            {t("privacy.allowed")} <b>{nf.format(report.totalAllowed)}</b>
+            <span className={styles.legendSub}>{t("privacy.allowedHint")}</span>
+          </span>
+        </p>
       </div>
 
       {selectedCompany ? (
@@ -1304,123 +1411,135 @@ export function Privacy() {
         <DeviceDetail device={selectedDevice} onBack={() => setSelected(null)} t={t} nf={nf} />
       ) : (
         <>
-        <div className={styles.columns}>
-          <section className={styles.card}>
-            <h2 className={styles.sectionTitle}>{t("privacy.topCompanies")}</h2>
-            <p className={styles.captionHint}>
-              {t("privacy.companiesHint", { window: t(`privacy.window.${window}`) })}
-            </p>
-            <ul id="privacy-companies" className={styles.companyList}>
-              {shownCompanies.map((company) => {
-                const width = companyMax === 0 ? 0 : (company.contacts / companyMax) * 100;
-                const blockedWidth =
-                  company.contacts === 0 ? 0 : (company.blocked / company.contacts) * 100;
-                return (
-                  <li key={company.org}>
-                    <button
-                      type="button"
-                      className={styles.companyButton}
-                      onClick={() => setSelected({ kind: "company", id: company.org })}
-                    >
-                      <span className={styles.companyName}>
-                        <span className={styles.dot} data-cat={company.category} aria-hidden="true" />
-                        <span className={styles.companyOrg}>{company.org}</span>
-                        <span className={styles.companyCat}>
-                          {categoryLabel(company.category, t)}
-                        </span>
-                      </span>
-                      <span className={styles.bar} aria-hidden="true">
-                        <span
-                          className={styles.barTrack}
-                          style={{ inlineSize: `${Math.max(width, 3)}%` }}
-                        >
+          <div className={styles.columns}>
+            <section className={styles.card}>
+              <h2 className={styles.sectionTitle}>{t("privacy.topCompanies")}</h2>
+              <p className={styles.captionHint}>
+                {t("privacy.companiesHint", {
+                  window: t(`privacy.window.${window}`),
+                })}
+              </p>
+              <ul id="privacy-companies" className={styles.companyList}>
+                {shownCompanies.map((company) => {
+                  const width = companyMax === 0 ? 0 : (company.contacts / companyMax) * 100;
+                  const blockedWidth =
+                    company.contacts === 0 ? 0 : (company.blocked / company.contacts) * 100;
+                  return (
+                    <li key={company.org}>
+                      <button
+                        type="button"
+                        className={styles.companyButton}
+                        onClick={() => setSelected({ kind: "company", id: company.org })}
+                      >
+                        <span className={styles.companyName}>
                           <span
-                            className={styles.barBlocked}
-                            style={{ inlineSize: `${blockedWidth}%` }}
+                            className={styles.dot}
+                            data-cat={company.category}
+                            aria-hidden="true"
                           />
-                        </span>
-                      </span>
-                      <span className={styles.companyMeta}>
-                        <span className={styles.companyContacts}>{nf.format(company.contacts)}</span>
-                        <span className={styles.companyShare}>
-                          {t("privacy.contactsOf", {
-                            blocked: nf.format(company.blocked),
-                            total: nf.format(company.contacts),
-                          })}
-                        </span>
-                      </span>
-                      <span className={styles.chevron} aria-hidden="true">
-                        ›
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <ShowMoreToggle
-              total={report.companies.length}
-              expanded={companiesShown}
-              onToggle={() => setCompaniesShown((shown) => !shown)}
-              controls="privacy-companies"
-              t={t}
-            />
-          </section>
-
-          <section className={styles.card}>
-            <h2 className={styles.sectionTitle}>{t("privacy.devices")}</h2>
-            <p className={styles.captionHint}>{t("privacy.devicesHint")}</p>
-            <ul id="privacy-devices" className={styles.deviceList}>
-              {shownDevices.map((device) => {
-                const label = device.name ?? device.client;
-                const share = blockedPercent(device.contacts, device.blocked);
-                const top = device.companies[0];
-                return (
-                  <li key={device.client}>
-                    <button
-                      type="button"
-                      className={styles.deviceRow}
-                      onClick={() => setSelected({ kind: "device", id: device.client })}
-                    >
-                      <span className={styles.deviceMain}>
-                        <span
-                          className={styles.deviceName}
-                          title={device.name ? device.client : undefined}
-                        >
-                          {label}
-                        </span>
-                        {top && (
-                          <span className={styles.devicePreview}>
-                            <span className={styles.dot} data-cat={top.category} aria-hidden="true" />
-                            <span className={styles.devicePreviewOrg}>{top.org}</span>
+                          <span className={styles.companyOrg}>{company.org}</span>
+                          <span className={styles.companyCat}>
+                            {categoryLabel(company.category, t)}
                           </span>
-                        )}
-                      </span>
-                      <span className={styles.deviceMeta}>
-                        <span className={styles.deviceContacts}>
-                          {nf.format(device.contacts)} {t("privacy.contacts")}
                         </span>
-                        <span className={styles.deviceShare}>
-                          {t("privacy.blockedShare", { n: share })}
+                        <span className={styles.bar} aria-hidden="true">
+                          <span
+                            className={styles.barTrack}
+                            style={{ inlineSize: `${Math.max(width, 3)}%` }}
+                          >
+                            <span
+                              className={styles.barBlocked}
+                              style={{ inlineSize: `${blockedWidth}%` }}
+                            />
+                          </span>
                         </span>
-                      </span>
-                      <span className={styles.chevron} aria-hidden="true">
-                        ›
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <ShowMoreToggle
-              total={report.devices.length}
-              expanded={devicesShown}
-              onToggle={() => setDevicesShown((shown) => !shown)}
-              controls="privacy-devices"
-              t={t}
-            />
-          </section>
-        </div>
-        <NetworksSection window={window} t={t} locale={locale} nf={nf} canWrite={canWriteGeo} />
+                        <span className={styles.companyMeta}>
+                          <span className={styles.companyContacts}>
+                            {nf.format(company.contacts)}
+                          </span>
+                          <span className={styles.companyShare}>
+                            {t("privacy.contactsOf", {
+                              blocked: nf.format(company.blocked),
+                              total: nf.format(company.contacts),
+                            })}
+                          </span>
+                        </span>
+                        <span className={styles.chevron} aria-hidden="true">
+                          {CHEVRON}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <ShowMoreToggle
+                total={report.companies.length}
+                expanded={companiesShown}
+                onToggle={() => setCompaniesShown((shown) => !shown)}
+                controls="privacy-companies"
+                t={t}
+              />
+            </section>
+
+            <section className={styles.card}>
+              <h2 className={styles.sectionTitle}>{t("privacy.devices")}</h2>
+              <p className={styles.captionHint}>{t("privacy.devicesHint")}</p>
+              <ul id="privacy-devices" className={styles.deviceList}>
+                {shownDevices.map((device) => {
+                  const label = device.name ?? device.client;
+                  const share = blockedPercent(device.contacts, device.blocked);
+                  const top = device.companies[0];
+                  return (
+                    <li key={device.client}>
+                      <button
+                        type="button"
+                        className={styles.deviceRow}
+                        onClick={() => setSelected({ kind: "device", id: device.client })}
+                      >
+                        <span className={styles.deviceMain}>
+                          <span
+                            className={styles.deviceName}
+                            title={device.name ? device.client : undefined}
+                          >
+                            {label}
+                          </span>
+                          {top && (
+                            <span className={styles.devicePreview}>
+                              <span
+                                className={styles.dot}
+                                data-cat={top.category}
+                                aria-hidden="true"
+                              />
+                              <span className={styles.devicePreviewOrg}>{top.org}</span>
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.deviceMeta}>
+                          <span className={styles.deviceContacts}>
+                            {nf.format(device.contacts)} {t("privacy.contacts")}
+                          </span>
+                          <span className={styles.deviceShare}>
+                            {t("privacy.blockedShare", { n: share })}
+                          </span>
+                        </span>
+                        <span className={styles.chevron} aria-hidden="true">
+                          {CHEVRON}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <ShowMoreToggle
+                total={report.devices.length}
+                expanded={devicesShown}
+                onToggle={() => setDevicesShown((shown) => !shown)}
+                controls="privacy-devices"
+                t={t}
+              />
+            </section>
+          </div>
+          <NetworksSection window={window} t={t} locale={locale} nf={nf} canWrite={canWriteGeo} />
         </>
       )}
 

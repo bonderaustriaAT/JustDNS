@@ -7,8 +7,11 @@ import { AuditLog } from "./pages/AuditLog";
 import { BlockedServices } from "./pages/BlockedServices";
 import { Certificates } from "./pages/Certificates";
 import { Clients } from "./pages/Clients";
+import { ConditionalForwarding } from "./pages/ConditionalForwarding";
 import { Dnssec } from "./pages/Dnssec";
 import { HighAvailability } from "./pages/HighAvailability";
+import { JustHome } from "./pages/JustHome";
+import { JustHomeSettings } from "./pages/JustHomeSettings";
 import { Lists } from "./pages/Lists";
 import { Login } from "./pages/Login";
 import { Logs } from "./pages/Logs";
@@ -63,6 +66,9 @@ export function App() {
           />
           <Route path="/zeitplaene" element={<Zeitplaene />} />
           <Route path="/rewrites" element={<Rewrites />} />
+          <Route path="/conditional-forwarding" element={<ConditionalForwarding />} />
+          <Route path="/justhome" element={<JustHome />} />
+          <Route path="/justhome/:id" element={<JustHomeSettings />} />
           <Route path="/einstellungen" element={<Settings />} />
           <Route
             path="/zertifikate"

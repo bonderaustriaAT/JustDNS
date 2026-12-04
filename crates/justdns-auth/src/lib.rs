@@ -17,4 +17,4 @@ mod store;
 
 pub use role::Role;
 pub use session::{DEFAULT_SESSION_TTL, SessionState, SessionStore};
-pub use store::{AuthError, Mfa, User, UserInfo, UserStore};
+pub use store::{AuthError, Mfa, PendingMfa, User, UserInfo, UserStore};

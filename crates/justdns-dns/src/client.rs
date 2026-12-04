@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use hickory_proto::ProtoError;
 use hickory_proto::op::{
@@ -55,8 +56,20 @@ pub struct UpstreamClient {
 /// flap the state.
 const UNHEALTHY_AFTER: usize = 3;
 
+/// Per-attempt upstream deadline; the router adds the overall one.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+
 impl UpstreamClient {
     pub fn new(upstream: &Upstream, validate: Arc<AtomicBool>) -> Self {
+        Self::with_doh_path(upstream, validate, None)
+    }
+
+    /// Like [`new`](Self::new), with a custom DoH query path (default `/dns-query`).
+    pub fn with_doh_path(
+        upstream: &Upstream,
+        validate: Arc<AtomicBool>,
+        doh_path: Option<&str>,
+    ) -> Self {
         // `trust_negative_responses` only matters when a pool spreads a query
         // across several servers; each client holds one upstream, so it has no
         // effect here and we leave it at the config defaults.
@@ -66,9 +79,11 @@ impl UpstreamClient {
             Transport::Dot { server_name } => {
                 NameServerConfig::tls(ip, Arc::from(server_name.as_str()))
             }
-            Transport::Doh { server_name } => {
-                NameServerConfig::https(ip, Arc::from(server_name.as_str()), None)
-            }
+            Transport::Doh { server_name } => NameServerConfig::https(
+                ip,
+                Arc::from(server_name.as_str()),
+                doh_path.map(Arc::from),
+            ),
         };
         // The transport constructors default to each protocol's standard port;
         // apply the upstream's configured port to every connection so a custom
@@ -77,8 +92,11 @@ impl UpstreamClient {
             connection.port = upstream.port;
         }
 
+        let mut opts = ResolverOpts::default();
+        opts.timeout = QUERY_TIMEOUT;
+        opts.attempts = 1;
         let context = Arc::new(PoolContext::new(
-            ResolverOpts::default(),
+            opts,
             // Building the default client TLS config (ring provider + webpki
             // roots) is deterministic; it only fails if the crypto provider is
             // missing, which the `tls-ring` feature compiles in, so a failure
@@ -101,6 +119,11 @@ impl UpstreamClient {
     /// the query log can attribute it.
     pub(crate) fn label(&self) -> Arc<str> {
         self.label.clone()
+    }
+
+    /// Whether the upstream answered recently (see [`UNHEALTHY_AFTER`]).
+    pub fn is_healthy(&self) -> bool {
+        self.healthy.load(Ordering::Relaxed)
     }
 
     /// Note that the upstream answered: reset the failure streak and, if it was

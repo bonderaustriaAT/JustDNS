@@ -1,43 +1,68 @@
+/* Horizont: light values on :root, dark via system preference or data-theme. */
 :root {
-  /* Core palette: a calm status-panel world, not a marketing page. */
-  --ink: #0f2b2a;
-  --paper: #f4f6f5;
-  --signal: #1c8c66;
-  --signal-strong: #156b4e;
-  --amber: #e6a532;
-  --slate: #5b6b6a;
+  color-scheme: light;
 
-  /* Surfaces and text, derived so light and dark stay coherent. */
-  --bg: var(--paper);
+  /* Base palette */
+  --bg0: #e3ece7;
+  --bg1: #f3f6f3;
   --surface: #ffffff;
-  --surface-sunken: #ebeeed;
-  --text: var(--ink);
-  --text-muted: var(--slate);
-  --line: color-mix(in srgb, var(--ink) 11%, transparent);
-  --line-strong: color-mix(in srgb, var(--ink) 20%, transparent);
+  --surface-sunken: #e8eeea;
+  --text: #0d1f1c;
+  --text-muted: #40524b;
+  --text-faint: #566660;
+  --line: rgba(13, 31, 28, 0.1);
+  --line-strong: rgba(13, 31, 28, 0.2);
+  --toggle-off: #8a9993;
   --field: #ffffff;
-  --focus: color-mix(in srgb, var(--signal) 55%, transparent);
 
-  --danger: #c2473f;
-  --warn: #9a6a12;
-  /* A calm blue, set apart from the green "signal" family, to mark a local
-     rewrite in the log. */
+  --signal: #177a59;
+  --signal-strong: #14704f;
+  --signal-ink: #ffffff;
+  --signal-soft: rgba(28, 140, 102, 0.12);
+  --danger: #a8271f;
+  --danger-fill: #b3261e;
+  --danger-soft: rgba(179, 38, 30, 0.09);
+  --warn: #8a6508;
+  --warn-soft: rgba(176, 128, 10, 0.12);
   --rewrite: #2f6fb0;
-  /* A muted violet for the phishing reason category, distinct from the red
-     block and blue threat-ip tags. */
   --violet: #7a5bc2;
 
-  --font-display: "Space Grotesk", system-ui, sans-serif;
-  --font-body: "Hanken Grotesk", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* Decision colors (log, clock, bars) */
+  --s-ok: #23936c;
+  --s-cache: #a8820a;
+  --s-rw: #2f6fb0;
+  --s-block: #b3261e;
 
-  /* Type scale (1.25 minor third), expressed in rem. */
+  /* Glass and depth */
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-strong: rgba(255, 255, 255, 0.94);
+  --glass-line: rgba(255, 255, 255, 0.8);
+  --glow: rgba(120, 200, 170, 0.26);
+  --cell0: rgba(13, 31, 28, 0.07);
+  --shadow: 0 1px 1px rgba(20, 50, 45, 0.05), 0 20px 44px -22px rgba(20, 50, 45, 0.35);
+  --shadow-strong: 0 2px 6px rgba(20, 50, 45, 0.08), 0 30px 60px -20px rgba(20, 50, 45, 0.4);
+  --focus: #177a59;
+  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #177a59;
+
+  /* Legacy aliases kept for older modules */
+  --ink: var(--text);
+  --paper: var(--bg1);
+  --amber: #e6a532;
+  --slate: var(--text-muted);
+  --bg: var(--bg1);
+
+  /* Type */
+  --font-display: "Bricolage Grotesque", "Hanken Grotesk", system-ui, sans-serif;
+  --font-body: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+
   --step--1: 0.8rem;
   --step-0: 1rem;
-  --step-1: 1.25rem;
-  --step-2: 1.6rem;
-  --step-3: 2.1rem;
-  --step-hero: clamp(3rem, 2rem + 4vw, 4.6rem);
+  --step-1: 1.2rem;
+  --step-2: 1.5rem;
+  --step-3: 2rem;
+  --step-4: 2.667rem;
+  --step-hero: clamp(2.6rem, 1.6rem + 3.6vw, 4.267rem);
 
   --space-1: 0.35rem;
   --space-2: 0.65rem;
@@ -46,45 +71,95 @@
   --space-5: 2.25rem;
   --space-6: 3.5rem;
 
-  --radius: 10px;
-  --radius-sm: 7px;
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
   --measure: 66ch;
+  --page-pad: clamp(20px, 4vw, 56px);
+  --page-max: 1320px;
+
+  /* Motion */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.34, 1.45, 0.5, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0b1f1e;
-    --surface: #10302e;
-    --surface-sunken: #0d2726;
-    --text: #e7ece9;
-    --text-muted: #9fb2ad;
-    --line: color-mix(in srgb, #e7ece9 13%, transparent);
-    --line-strong: color-mix(in srgb, #e7ece9 24%, transparent);
-    --field: #0c2423;
+    color-scheme: dark;
+    --bg0: #071513;
+    --bg1: #0b1e1c;
+    --surface: #102826;
+    --surface-sunken: #091a18;
+    --text: #ecf2ef;
+    --text-muted: #abbbb5;
+    --text-faint: #8b9d97;
+    --line: rgba(236, 242, 239, 0.09);
+    --line-strong: rgba(236, 242, 239, 0.17);
+    --toggle-off: #5d716b;
+    --field: rgba(255, 255, 255, 0.05);
     --signal: #37a97e;
     --signal-strong: #4cc193;
-    --focus: color-mix(in srgb, #37a97e 60%, transparent);
-    --danger: #e0695f;
-    --warn: #e6a532;
-    --rewrite: #6bb0ea;
+    --signal-ink: #04170f;
+    --signal-soft: rgba(76, 193, 147, 0.13);
+    --danger: #f18b82;
+    --danger-fill: #c23f3a;
+    --danger-soft: rgba(210, 74, 69, 0.16);
+    --warn: #e2b04a;
+    --warn-soft: rgba(226, 176, 74, 0.14);
+    --rewrite: #5b95dc;
     --violet: #a890e6;
+    --s-ok: #40b486;
+    --s-cache: #bf962a;
+    --s-rw: #5b95dc;
+    --s-block: #d24a45;
+    --glass: rgba(17, 38, 36, 0.6);
+    --glass-strong: rgba(15, 34, 32, 0.93);
+    --glass-line: rgba(255, 255, 255, 0.09);
+    --glow: rgba(55, 169, 126, 0.14);
+    --cell0: rgba(255, 255, 255, 0.055);
+    --shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 22px 48px -22px rgba(0, 0, 0, 0.75);
+    --shadow-strong: 0 2px 6px rgba(0, 0, 0, 0.35), 0 32px 64px -20px rgba(0, 0, 0, 0.85);
+    --focus: #4cc193;
+    --focus-ring: 0 0 0 2px #071513, 0 0 0 4px #4cc193;
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #0b1f1e;
-  --surface: #10302e;
-  --surface-sunken: #0d2726;
-  --text: #e7ece9;
-  --text-muted: #9fb2ad;
-  --line: color-mix(in srgb, #e7ece9 13%, transparent);
-  --line-strong: color-mix(in srgb, #e7ece9 24%, transparent);
-  --field: #0c2423;
+  color-scheme: dark;
+  --bg0: #071513;
+  --bg1: #0b1e1c;
+  --surface: #102826;
+  --surface-sunken: #091a18;
+  --text: #ecf2ef;
+  --text-muted: #abbbb5;
+  --text-faint: #8b9d97;
+  --line: rgba(236, 242, 239, 0.09);
+  --line-strong: rgba(236, 242, 239, 0.17);
+  --toggle-off: #5d716b;
+  --field: rgba(255, 255, 255, 0.05);
   --signal: #37a97e;
   --signal-strong: #4cc193;
-  --focus: color-mix(in srgb, #37a97e 60%, transparent);
-  --danger: #e0695f;
-  --warn: #e6a532;
-  --rewrite: #6bb0ea;
+  --signal-ink: #04170f;
+  --signal-soft: rgba(76, 193, 147, 0.13);
+  --danger: #f18b82;
+  --danger-fill: #c23f3a;
+  --danger-soft: rgba(210, 74, 69, 0.16);
+  --warn: #e2b04a;
+  --warn-soft: rgba(226, 176, 74, 0.14);
+  --rewrite: #5b95dc;
   --violet: #a890e6;
+  --s-ok: #40b486;
+  --s-cache: #bf962a;
+  --s-rw: #5b95dc;
+  --s-block: #d24a45;
+  --glass: rgba(17, 38, 36, 0.6);
+  --glass-strong: rgba(15, 34, 32, 0.93);
+  --glass-line: rgba(255, 255, 255, 0.09);
+  --glow: rgba(55, 169, 126, 0.14);
+  --cell0: rgba(255, 255, 255, 0.055);
+  --shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 22px 48px -22px rgba(0, 0, 0, 0.75);
+  --shadow-strong: 0 2px 6px rgba(0, 0, 0, 0.35), 0 32px 64px -20px rgba(0, 0, 0, 0.85);
+  --focus: #4cc193;
+  --focus-ring: 0 0 0 2px #071513, 0 0 0 4px #4cc193;
 }

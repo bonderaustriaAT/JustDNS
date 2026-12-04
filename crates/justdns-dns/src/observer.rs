@@ -101,6 +101,19 @@ pub struct QueryRecord {
     /// Whether the troubleshooting pause was in effect, so the protective stages
     /// were skipped for this query. Recorded so the trace can show it.
     pub paused: bool,
+    /// Set when a Conditional Forwarding rule handled the query.
+    pub forward: Option<ForwardTrace>,
+}
+
+/// Which forwarding rule answered, for the decision trace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardTrace {
+    /// Rule name, or its zone/network.
+    pub rule: String,
+    /// The target that answered; `None` for a cache hit or a failure.
+    pub via: Option<String>,
+    /// Whether blocklists and phishing still applied.
+    pub filtered: bool,
 }
 
 /// Something that records handled queries. Implementations must not block for

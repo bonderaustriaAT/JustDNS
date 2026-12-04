@@ -187,13 +187,24 @@ struct Inner {
 }
 
 impl ReportStore {
-    /// Load the stored reports, or start empty when the file is absent or
-    /// unreadable (a report is derived data, so a lost file is not fatal).
+    /// Load the stored reports, or start empty when the file is absent. An
+    /// unreadable file is moved aside to `<name>.bad-<unix_ms>` first, so the
+    /// next save does not overwrite it (it may come from a newer release).
     pub fn load(path: &Path) -> Self {
-        let reports = std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<Report>>(&bytes).ok())
-            .unwrap_or_default();
+        let reports = match std::fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice::<Vec<Report>>(&bytes) {
+                Ok(reports) => reports,
+                Err(error) => {
+                    set_aside(path, &error.to_string());
+                    Vec::new()
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                set_aside(path, &error.to_string());
+                Vec::new()
+            }
+        };
         Self {
             inner: Arc::new(Inner {
                 path: path.to_path_buf(),
@@ -280,6 +291,27 @@ fn write_reports(path: &Path, reports: &[Report]) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, &json)?;
     std::fs::rename(tmp, path)
+}
+
+/// Rename an unreadable reports file to `<name>.bad-<unix_ms>`.
+fn set_aside(path: &Path, reason: &str) {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".bad-{}", now_ms()));
+    let target = path.with_file_name(name);
+    match std::fs::rename(path, &target) {
+        Ok(()) => warn!(
+            path = %path.display(),
+            moved_to = %target.display(),
+            %reason,
+            "reports file unreadable, moved aside, starting empty"
+        ),
+        Err(error) => warn!(
+            path = %path.display(),
+            %reason,
+            %error,
+            "reports file unreadable and could not be moved aside, starting empty"
+        ),
+    }
 }
 
 /// Milliseconds since the Unix epoch.
@@ -527,8 +559,12 @@ pub fn to_html(report: &Report, instance_name: &str, tz: Tz, lang: RenderLang) -
         ReportPeriod::Weekly => l.weekly,
     };
     let window = format!(
-        "{} – {}",
+        "{} {} {}",
         fmt_ts(report.from_ms, tz),
+        match lang {
+            RenderLang::De => "bis",
+            RenderLang::En => "to",
+        },
         fmt_ts(report.to_ms, tz)
     );
 
@@ -865,5 +901,27 @@ mod tests {
         // Reload from disk keeps the capped set.
         let reloaded = ReportStore::load(&path);
         assert_eq!(reloaded.list().len(), KEEP_DAILY);
+    }
+
+    #[test]
+    fn unreadable_file_is_moved_aside_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reports.json");
+        std::fs::write(&path, b"{not json").unwrap();
+        let store = ReportStore::load(&path);
+        assert!(store.list().is_empty());
+        assert!(!path.exists());
+        let moved: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("reports.json.bad-")
+            })
+            .collect();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(std::fs::read(moved[0].path()).unwrap(), b"{not json");
     }
 }

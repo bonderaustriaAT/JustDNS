@@ -16,12 +16,21 @@ und ein Knopf **Anfrage senden**. Nach dem Senden bestätigt die Seite mit *Anfr
 gesendet* — kein Konto, kein Login, nichts zu installieren. Freigeben kann der Besucher
 nichts selbst; er fragt nur an.
 
-Der Knopf erscheint, sobald die Block-Seite weiß, welche Seite gesperrt wurde (Hosted-
-und Reverse-Proxy-Modus, wo der geblockte Hostname mitgeführt wird). Für einen Namen,
-der gar nicht gesperrt ist, tut er nichts — so lassen sich keine beliebigen Einträge
-unterschieben. Die Warteschlange behält die neuesten **500** Anfragen; darüber hinaus
-fallen die ältesten Einträge zugunsten frischer, damit eine skriptierte Flut sie nicht
-endlos wachsen lässt.
+Der Knopf erscheint, sobald die Block-Seite weiß, welche Seite gesperrt wurde: im
+lokalen Modus aus der Adresse, die der Browser aufgerufen hat, im Hosted- und
+Reverse-Proxy-Modus aus dem `?d=`-Wert, den die Weiterleitung mitführt. Ohne gesperrte
+Domain geöffnet (etwa die bloße Landing-Adresse) zeigt die Seite keinen Knopf. Für
+einen Namen, der gar nicht gesperrt ist, tut er nichts, so lassen sich keine
+beliebigen Einträge unterschieben.
+
+Grenzen schützen den öffentlichen Knopf vor Missbrauch:
+
+- Die Begründung wird bis **280** Zeichen behalten, die Domain bis **253**.
+- Ein Client darf höchstens **10** Anfragen pro Minute senden.
+- Je Client bleiben höchstens **20** offene Anfragen; eine neue verdrängt die älteste
+  dieses Clients, damit ein Gerät nicht alle anderen hinausdrängt.
+- Die Warteschlange insgesamt behält die neuesten **500** Anfragen; darüber hinaus
+  fallen die ältesten Einträge zugunsten frischer.
 
 ## Was eine Anfrage festhält
 
@@ -34,8 +43,8 @@ Jede Karte in der Warteschlange zeigt:
 - **Wann** — wie lange die Anfrage her ist.
 - **IP-Adresse** — die Client-Adresse, von der sie kam.
 - **Blockiert durch** — *wodurch* die Seite gestoppt wurde: die passende eigene Liste
-  bzw. das Feed, oder die Kategorie (Werbung & Tracker, Schadsoftware, eigene Liste),
-  mit der genauen Trefferregel, wenn sie von der Domain abweicht.
+  bzw. das Feed, oder die Kategorie (*Werbung & Tracker*, *Schadsoftware*, *Eigene
+  Liste*), mit der genauen Trefferregel, wenn sie von der Domain abweicht.
 - **Begründung** — die Notiz des Besuchers, falls er eine hinterlassen hat.
 
 ## Eine Seite freigeben
@@ -66,8 +75,10 @@ Seite, die du nicht öffnen willst.
 
 In einem [Hochverfügbarkeits-Cluster](high-availability.de.md) ist die Warteschlange
 geteilt: Eine Anfrage, die auf der Node gestellt wurde, die die geblockte Anfrage
-beantwortet hat, erscheint innerhalb eines Sync-Intervalls auf jeder Node, und eine
-Freigabe oder Ablehnung propagiert genauso. Einmal freigeben, auf einer beliebigen Node.
+beantwortet hat (auch auf einem Follower), erreicht die Hauptnode und erscheint
+innerhalb eines Sync-Intervalls auf jeder Node, und eine Freigabe oder Ablehnung
+propagiert genauso. Einmal freigeben: auf der Hauptnode, wenn eine festgelegt ist
+(Follower sind schreibgeschützt), sonst auf einer beliebigen Node.
 
 ## Für die technisch Neugierigen
 
