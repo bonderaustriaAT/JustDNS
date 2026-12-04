@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc10] - 2026-12-04 (Beta)
+
+- Cluster: eine Node, die den Cluster verlassen hat oder entfernt wurde, lässt sich wieder von der anderen Seite
+  aufnehmen. Hochverfügbarkeit dort erneut einschalten oder den Cluster-Schlüssel speichern öffnet ihre Cluster-API
+  wieder (vorher half nur ein Beitritt, der auf dieser Node selbst gestartet wurde, alles andere endete mit HTTP 404).
+  Wird im Audit-Log festgehalten.
+- Audit-Log: Hochverfügbarkeit ein- und ausschalten mit lesbaren Namen.
+
 ## [0.56.0-rc9] - 2026-12-04 (Beta)
 
 - Cluster-Beitritt: klarer Hinweis bei HTTP 404 statt des rohen Fehlers. Nennt die Ursachen: Hochverfügbarkeit aus

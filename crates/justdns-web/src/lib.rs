@@ -5636,8 +5636,11 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<ha_diag::Observation, 
 
 /// A peer error as the status view shows it: a clock skew refusal (412) is named,
 /// everything else passes as it is.
+/// Audit detail: a node that had left opened its cluster API again.
+const HA_REOPENED: &str = "node had left the cluster, cluster API open again for a join";
+
 /// 404 from the other side: cluster API closed or wrong address.
-const HA_PEER_NOT_FOUND: &str = "the other node answered 404: high availability is not enabled there, no cluster key is set, or that node was removed from the cluster (then start the join on that node), or the address does not reach JustDNS (with macvlan use the container's own IP, not the host IP)";
+const HA_PEER_NOT_FOUND: &str = "the other node answered 404: high availability is not enabled there, no cluster key is set, or that node left or was removed from the cluster (then switch high availability on there again, or start the join on that node), or the address does not reach JustDNS (with macvlan use the container's own IP, not the host IP)";
 
 fn ha_friendly_error(error: &str) -> String {
     if error.contains("status: 412") || error.contains("status code 412") {
@@ -7024,17 +7027,19 @@ async fn ha_enable(
     Json(request): Json<HaEnableRequest>,
 ) -> StatusCode {
     state.ha.set_enabled(request.enabled);
-    record(
-        &state,
-        AuditEntry::success(
-            &identity.username,
-            if request.enabled {
-                "ha.enable"
-            } else {
-                "ha.disable"
-            },
-        ),
+    let reopened = request.enabled && state.ha.reopen();
+    let mut entry = AuditEntry::success(
+        &identity.username,
+        if request.enabled {
+            "ha.enable"
+        } else {
+            "ha.disable"
+        },
     );
+    if reopened {
+        entry = entry.detail(HA_REOPENED);
+    }
+    record(&state, entry);
     StatusCode::NO_CONTENT
 }
 
@@ -7072,8 +7077,16 @@ async fn ha_set_key(
             ));
         }
     }
+    let has_key = request
+        .key
+        .as_deref()
+        .is_some_and(|key| !key.trim().is_empty());
     state.ha.set_key(request.key);
-    record(&state, AuditEntry::success(&identity.username, "ha.key"));
+    let mut entry = AuditEntry::success(&identity.username, "ha.key");
+    if has_key && state.ha.reopen() {
+        entry = entry.detail(HA_REOPENED);
+    }
+    record(&state, entry);
     Ok(StatusCode::NO_CONTENT)
 }
 
