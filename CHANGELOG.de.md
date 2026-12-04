@@ -4,6 +4,28 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc6] - 2026-12-04 (Beta)
+
+- Hochverfügbarkeit: Seite in Tabs Nodes, Verlauf & Diagnose, Werkzeuge, Cluster-Update. Glas-Look wie das übrige UI.
+- Diagnose: Urteil mit Prüfpunkten aus vorhandenen Daten (Nodes erreichbar, Abgleich pünktlich, gleiche Version,
+  Uhrzeit, Konfiguration gleich, Updater, Ausfallschutz). Hinweis bei ungleichen Versionen im Cluster.
+- Node-Karten: Laufzeit und Updater-Status je Node.
+- Verlauf des Abgleichs je Node im 15-Minuten-Raster (7 Tage) plus Ereignis-Log (Abgleich fehlgeschlagen/wieder
+  da, Versionswechsel, Uhr-Abweichung, Node hinzugefügt/entfernt, Ausfallprobe). Gespeichert in `ha-history.json`
+  im Datenordner.
+- Verbindungstabelle: Dauer des Abgleichs, Uhr-Abweichung, Laufzeit, Updater je Node.
+- Konfigurationsvergleich: Prüfsumme und Anzahl Einträge je Bereich (Einstellungen, Listen, Regeln, Geräte,
+  Zeitpläne, Benutzer, Zertifikate).
+- Ausfallschutz: welche Geräte welche Node fragen, Geräte mit nur einer Node zuerst.
+- Werkzeuge: "Verbindung testen" (Adresse, DNS, Port, JustDNS, Schlüssel, Uhrzeit) mit dem Schritt, der hakt.
+- Werkzeuge: "Ausfall proben" nimmt eine Node 15 bis 300 Sekunden aus dem DNS und zeigt danach, welche Geräte
+  ausgewichen sind. Nur wenn eine andere Node gesund ist, nur eine Probe gleichzeitig im Cluster, nicht auf Nodes
+  mit älterer Version. Nicht gespeichert, ein Neustart beendet die Probe. Von beiden Seiten abbrechbar.
+- Werkzeuge: Diagnose-Paket aller Nodes als eine Datei (Status, Verlauf, Ereignisse, Logs; ohne Passwörter und
+  Schlüssel).
+- Benachrichtigungen: neue Meldung, wenn der Abgleich mit einer Node länger ausfällt (Standard 15 Minuten), und
+  wenn er wieder läuft.
+
 ## [0.56.0-rc5] - 2026-12-04 (Beta)
 
 - Wartung: Image-Build auf Node 24 (Node 20 hat keinen Support mehr), Debian 13.8, aktuelle GitHub Actions.

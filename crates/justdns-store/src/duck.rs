@@ -1369,6 +1369,30 @@ impl DuckReader {
         Ok(rows)
     }
 
+    /// Anfragen je Gerät und Node in `[start_ms, end_ms)`.
+    pub fn client_origin_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<Vec<ClientOrigin>, StoreError> {
+        if end_ms <= start_ms {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT client, origin, COUNT(*) FROM queries              WHERE at_ms >= ? AND at_ms < ? GROUP BY client, origin ORDER BY client, origin",
+        )?;
+        let rows = stmt
+            .query_map(params![start_ms, end_ms], |row| {
+                Ok(ClientOrigin {
+                    client: row.get(0)?,
+                    origin: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    queries: row.get::<_, i64>(2)?.max(0) as u64,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Oldest and newest `at_ms` per origin over the whole log, ordered by
     /// origin (`''` = this node first). One grouped scan.
     pub fn origin_edges(&self) -> Result<Vec<OriginEdge>, StoreError> {
@@ -1540,6 +1564,15 @@ pub struct OriginSummary {
     pub totals: WindowTotals,
     /// Newest row of this origin inside the window.
     pub last_row_ms: Option<i64>,
+}
+
+/// Anfragen eines Geräts an einen Node, aus [`DuckReader::client_origin_counts`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientOrigin {
+    pub client: String,
+    /// `''` für diesen Node, sonst die Peer-Node-ID.
+    pub origin: String,
+    pub queries: u64,
 }
 
 /// One origin's oldest and newest row, from [`DuckReader::origin_edges`].
@@ -3052,6 +3085,23 @@ mod tests {
         assert_eq!(reader.client_tallies(1_000, 1_500, 1).unwrap().len(), 1);
         assert!(reader.client_tallies(1_501, 2_000, 10).unwrap().is_empty());
         assert!(reader.client_tallies(2_000, 1_000, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn client_origin_counts_group_per_device_and_node() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let rows = reader.client_origin_counts(0, 10_000).unwrap();
+        assert!(!rows.is_empty());
+        let total: u64 = rows.iter().map(|r| r.queries).sum();
+        let all: u64 = reader
+            .origin_summaries(0, 10_000)
+            .unwrap()
+            .iter()
+            .map(|s| s.totals.total)
+            .sum();
+        assert_eq!(total, all);
+        assert!(reader.client_origin_counts(5, 5).unwrap().is_empty());
     }
 
     #[test]

@@ -119,6 +119,23 @@ pub struct SyncSnapshot {
     /// them automatically. Absent from an older peer that predates the mesh.
     #[serde(default)]
     pub roster: BTreeMap<String, RosterMember>,
+    /// Laufzeitwerte des Absenders. Fehlt bei älteren Nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<NodeMeta>,
+}
+
+/// Laufzeitwerte, die ein Node mit dem Snapshot mitschickt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeMeta {
+    /// Uhrzeit beim Absender, für die Uhr-Abweichung.
+    pub now_ms: u64,
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updater: Option<HelloUpdater>,
+    /// Ausfallprobe aktiv bis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draining_until_ms: Option<u64>,
 }
 
 /// One cluster member as the roster records it: the base URL to reach it, when
@@ -590,6 +607,9 @@ pub struct Hello {
     /// Auto-update readiness. Missing from older nodes (unknown).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updater: Option<HelloUpdater>,
+    /// Uhrzeit beim Absender. Fehlt bei älteren Nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_ms: Option<u64>,
 }
 
 /// Updater sidecar state a node reports in its hello.
@@ -641,6 +661,8 @@ pub struct Ha {
     /// Serialises `save`: concurrent saves shared one temp file, so one rename
     /// failed with ENOENT and its write was lost.
     save_lock: std::sync::Mutex<()>,
+    /// Abgleich-Verlauf und Ereignisse.
+    diag: crate::ha_diag::HaDiag,
 }
 
 impl Ha {
@@ -682,6 +704,7 @@ impl Ha {
             sealer,
             state: RwLock::new(state),
             save_lock: std::sync::Mutex::new(()),
+            diag: crate::ha_diag::HaDiag::load(data_dir),
         };
         // Persist so a freshly minted node id (or env override) survives a restart
         // — and so a legacy plaintext state file is re-sealed on the first start
@@ -1287,6 +1310,8 @@ impl Ha {
                 last_sync_ms: None,
                 last_error: None,
             });
+            self.diag
+                .event(&hello.node_id, "nodeAdded", host_label(&url), None);
         }
         // An explicit join restamps our own entry, so a tombstone from an earlier
         // removal loses, and ends a detached state. The auto-mesh never does this.
@@ -1392,11 +1417,17 @@ impl Ha {
                 },
             );
         }
+        let before = state.peers.len();
         state
             .peers
             .retain(|peer| peer.peer_node_id.as_deref() != Some(node_id));
+        let removed = state.peers.len() < before;
         drop(state);
         self.save();
+        if removed {
+            self.diag.event(node_id, "nodeRemoved", String::new(), None);
+            self.diag.forget(node_id);
+        }
     }
 
     /// Test helper: record a peer without a network handshake.
@@ -1592,6 +1623,98 @@ impl Ha {
     pub fn get_sealed_json(&self, peer_url: &str, path: &str) -> Result<Value, String> {
         self.get_announced(&endpoint(peer_url, path))
     }
+
+    pub fn diag(&self) -> &crate::ha_diag::HaDiag {
+        &self.diag
+    }
+
+    /// Prüfsummen der eigenen Konfiguration je Bereich.
+    pub fn local_checksums(&self) -> BTreeMap<String, crate::ha_diag::Checksum> {
+        checksums(&self.state.read().expect("ha state not poisoned").ledger)
+    }
+
+    /// Hello mit Statuscode statt Fehlertext, für den Verbindungstest.
+    pub fn probe_hello(&self, url: &str) -> Result<Probe, ProbeError> {
+        let auth = self.peer_auth_header().ok_or(ProbeError::NoKey)?;
+        let url = endpoint(url.trim().trim_end_matches('/'), "api/ha/hello");
+        let sent = now_ms();
+        let started = std::time::Instant::now();
+        let response = ureq::get(&url)
+            .config()
+            .timeout_global(Some(PEER_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .header("X-Ha-Auth", &auth)
+            .header("User-Agent", &format!("justdns/{}", self.version))
+            .call()
+            .map_err(|error| ProbeError::Transport(error.to_string()))?;
+        let rtt_ms = started.elapsed().as_millis() as u64;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(ProbeError::Status(status));
+        }
+        let mut sealed = Vec::new();
+        response
+            .into_body()
+            .into_reader()
+            .take(MAX_PEER_BYTES)
+            .read_to_end(&mut sealed)
+            .map_err(|error| ProbeError::Transport(error.to_string()))?;
+        let body = self.open_from_peer(&sealed).ok_or(ProbeError::Sealed)?;
+        let hello: Hello = serde_json::from_slice(&body).map_err(|_| ProbeError::Sealed)?;
+        let clock_skew_ms = hello
+            .now_ms
+            .map(|peer_now| peer_now as i64 - (sent + rtt_ms / 2) as i64);
+        Ok(Probe {
+            hello,
+            rtt_ms,
+            clock_skew_ms,
+        })
+    }
+}
+
+/// Antwort des Verbindungstests.
+pub struct Probe {
+    pub hello: Hello,
+    pub rtt_ms: u64,
+    pub clock_skew_ms: Option<i64>,
+}
+
+#[derive(Debug)]
+pub enum ProbeError {
+    NoKey,
+    Status(u16),
+    Sealed,
+    Transport(String),
+}
+
+/// Prüfsummen je Bereich aus den Ledger-Hashes der lebenden Einträge.
+pub fn checksums(ledger: &Ledger) -> BTreeMap<String, crate::ha_diag::Checksum> {
+    let mut acc: BTreeMap<&'static str, (u64, usize)> = BTreeMap::new();
+    for (key, entry) in ledger {
+        if entry.deleted {
+            continue;
+        }
+        let Some(area) = split_key(key).and_then(|(name, _)| crate::ha_diag::area_of(name)) else {
+            continue;
+        };
+        let slot = acc.entry(area).or_insert((0xcbf2_9ce4_8422_2325, 0));
+        let mut bytes = key.as_bytes().to_vec();
+        bytes.extend_from_slice(&entry.hash.to_le_bytes());
+        slot.0 = fnv1a(&[slot.0.to_le_bytes().as_slice(), &bytes].concat());
+        slot.1 += 1;
+    }
+    acc.into_iter()
+        .map(|(area, (hash, count))| {
+            (
+                area.to_owned(),
+                crate::ha_diag::Checksum {
+                    hash: format!("{hash:016x}"),
+                    count,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Cap for a peer's error body.
@@ -1602,6 +1725,9 @@ const PEER_ERROR_BODY_LIMIT: u64 = 2048;
 const PEER_KNOWN_REASONS: &[&str] = &[
     "the updater sidecar is not running",
     "updater sidecar is too old for pre-release (-rc) versions",
+    "no other node is reachable",
+    "a drill is already running",
+    "node runs an older version without this feature",
 ];
 
 /// "http status N", plus a known cause if the peer's body names one.
@@ -1762,6 +1888,47 @@ mod tests {
     }
 
     #[test]
+    fn checksums_group_by_area_and_skip_tombstones() {
+        let live = |hash| LedgerEntry {
+            hash,
+            at_ms: 1,
+            node: "a".into(),
+            deleted: false,
+        };
+        let mut a = Ledger::new();
+        a.insert("block/x.example".into(), live(1));
+        a.insert("allow/y.example".into(), live(2));
+        a.insert("device/10.0.0.2".into(), live(3));
+        a.insert("accessRequest/r1".into(), live(4));
+        let mut b = a.clone();
+        b.insert(
+            "block/gone.example".into(),
+            LedgerEntry {
+                deleted: true,
+                ..live(9)
+            },
+        );
+        let sums_a = checksums(&a);
+        assert_eq!(sums_a, checksums(&b));
+        assert_eq!(sums_a["rules"].count, 2);
+        assert_eq!(sums_a["devices"].count, 1);
+        assert!(!sums_a.contains_key("accessRequest"));
+        b.insert("block/x.example".into(), live(7));
+        let sums_b = checksums(&b);
+        assert_ne!(sums_a["rules"], sums_b["rules"]);
+        assert_eq!(sums_a["devices"], sums_b["devices"]);
+    }
+
+    #[test]
+    fn snapshot_without_meta_still_parses() {
+        let json = r#"{"nodeId":"n","collections":{},"ledger":{}}"#;
+        let snap: SyncSnapshot = serde_json::from_str(json).unwrap();
+        assert!(snap.meta.is_none());
+        let hello: Hello = serde_json::from_str(r#"{"nodeId":"n","version":"v1"}"#).unwrap();
+        assert!(hello.now_ms.is_none());
+    }
+
+    #[test]
     fn hello_from_older_node_has_no_updater_state() {
         let hello: Hello = serde_json::from_str(r#"{"nodeId":"n2","version":"v0.55.0"}"#).unwrap();
         assert_eq!(hello.updater, None);
@@ -1799,6 +1966,7 @@ mod tests {
             ledger,
             version: String::new(),
             roster: BTreeMap::new(),
+            meta: None,
         }
     }
 
@@ -1899,6 +2067,7 @@ mod tests {
             ledger: ab.ledger.clone(),
             version: String::new(),
             roster: BTreeMap::new(),
+            meta: None,
         };
         let again = merge(&merged_snap, &b);
         assert_eq!(again.collections, ab.collections, "idempotent collections");
@@ -1989,6 +2158,7 @@ mod tests {
             ledger: restamp_all(&a0.ledger, t0, "a"),
             version: String::new(),
             roster: BTreeMap::new(),
+            meta: None,
         };
 
         let merged = merge(&a, &b);
@@ -2033,6 +2203,7 @@ mod tests {
             sealer: Sealer::ephemeral(),
             state: RwLock::new(state),
             save_lock: std::sync::Mutex::new(()),
+            diag: crate::ha_diag::HaDiag::in_memory(),
         }
     }
 
@@ -2383,6 +2554,7 @@ mod tests {
                     ..Default::default()
                 }),
                 save_lock: std::sync::Mutex::new(()),
+                diag: crate::ha_diag::HaDiag::in_memory(),
             };
             ha.set_enabled(true);
             ha.set_key(Some("shared".to_owned()));
@@ -2438,6 +2610,7 @@ mod tests {
                 ..Default::default()
             }),
             save_lock: std::sync::Mutex::new(()),
+            diag: crate::ha_diag::HaDiag::in_memory(),
         };
         ha.save();
 
@@ -2819,6 +2992,7 @@ mod tests {
                     ..Default::default()
                 }),
                 save_lock: std::sync::Mutex::new(()),
+                diag: crate::ha_diag::HaDiag::in_memory(),
             };
             ha.push_test_peer("p1", "http://p1");
             ha.save();

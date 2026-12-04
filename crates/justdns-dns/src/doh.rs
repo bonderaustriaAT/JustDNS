@@ -104,6 +104,9 @@ where
     if req.uri().path() != DNS_QUERY_PATH {
         return status(StatusCode::NOT_FOUND);
     }
+    if pipeline.draining() {
+        return status(StatusCode::SERVICE_UNAVAILABLE);
+    }
 
     let query = match *req.method() {
         Method::GET => match dns_param(req.uri().query()) {

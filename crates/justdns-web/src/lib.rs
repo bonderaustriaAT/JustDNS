@@ -61,6 +61,8 @@ mod forwarding;
 mod geo_watch;
 mod ha;
 mod ha_crypto;
+mod ha_diag;
+mod ha_tools;
 pub mod home;
 pub mod liveness;
 mod metrics;
@@ -1029,6 +1031,15 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/address", put(ha_set_address))
         .route("/api/ha/peers", post(ha_connect).delete(ha_disconnect))
         .route("/api/ha/sync", post(ha_sync_now))
+        // Verlauf, Ausfallschutz, Werkzeuge.
+        .route("/api/ha/insights", get(ha_tools::insights))
+        .route("/api/ha/coverage", get(ha_tools::coverage))
+        .route("/api/ha/test", post(ha_tools::test_connection))
+        .route(
+            "/api/ha/drill",
+            post(ha_tools::drill_start).delete(ha_tools::drill_stop),
+        )
+        .route("/api/ha/diagnostics", get(ha_tools::diagnostics))
         // Designate (or take over as) the primary managing node.
         .route("/api/ha/primary", post(ha_set_primary))
         // Read or set a node's own identity fields (name, DoT/DoH hostname,
@@ -1075,6 +1086,8 @@ fn router(state: AppState) -> Router {
             get(ha_node_config_local).post(ha_node_config_apply),
         )
         .route("/api/ha/update", post(ha_remote_update))
+        .route("/api/ha/drain", post(ha_tools::peer_drain))
+        .route("/api/ha/peer-diag", get(ha_tools::peer_diag))
         .route("/api/auth/state", get(auth_state))
         .route("/api/auth/setup", post(auth_setup))
         .route("/api/auth/login", post(auth_login))
@@ -5381,6 +5394,7 @@ fn merge_node_side_writes(
             .collect(),
         version: String::new(),
         roster: BTreeMap::new(),
+        meta: None,
     };
     let (local_part, remote_part) = (only(local), only(remote));
     let mut part = ha::merge(&local_part, &remote_part);
@@ -5574,21 +5588,34 @@ fn ha_apply(
 /// when it changed anything. Returns an error string on any failure so the caller
 /// can record it against that peer for the status view. The first-join winner bump
 /// is not here — it is applied once at connect time (see [`ha::Ha::connect`]).
-fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<(), String> {
+fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<ha_diag::Observation, String> {
+    let sent = now_ms();
     let remote = state.ha.fetch_snapshot(&peer.url)?;
+    let received = now_ms();
+    let observation = ha_diag::Observation {
+        version: remote.version.clone(),
+        clock_skew_ms: remote
+            .meta
+            .map(|meta| meta.now_ms as i64 - (sent / 2 + received / 2) as i64),
+        skew_slack_ms: received.saturating_sub(sent) / 2,
+        started_ms: remote.meta.map(|meta| meta.started_ms),
+        updater: remote.meta.and_then(|meta| meta.updater),
+        checksums: ha::checksums(&remote.ledger),
+        draining_until_ms: remote.meta.and_then(|meta| meta.draining_until_ms),
+    };
 
     // Everything from the local refresh to the apply runs under the sync lock and
     // after the fetch, so an edit made while the fetch was in flight is part of the
     // local side instead of being reverted by a stale capture.
     if !sync_peer_config(state, &remote)? {
-        return Ok(());
+        return Ok(observation);
     }
 
     // Stage C: pull this peer's own query-log events and union them into our
     // durable log, incrementally by a per-peer watermark. Best-effort — a failed
     // or partial pull just resumes next cycle — so it never fails the config sync.
     sync_peer_queries(state, &remote.node_id, &peer.url);
-    Ok(())
+    Ok(observation)
 }
 
 /// A peer error as the status view shows it: a clock skew refusal (412) is named,
@@ -5665,6 +5692,7 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
         ledger: local_ledger,
         version: state.ha.version(),
         roster: state.ha.roster(),
+        meta: None,
     };
     let merged = merge_config(&local, remote);
 
@@ -5734,9 +5762,36 @@ fn sync_mesh(state: &AppState) {
         let Some(node_id) = peer.peer_node_id.clone() else {
             continue;
         };
+        let started = Instant::now();
         let result = sync_peer(state, &peer).map_err(|error| ha_friendly_error(&error));
-        state.ha.record_sync(&node_id, result);
+        let duration_ms = started.elapsed().as_millis() as u64;
+        // Während des Abgleichs entfernt: nichts verbuchen
+        let still_member = state
+            .ha
+            .peers()
+            .iter()
+            .any(|p| p.peer_node_id.as_deref() == Some(node_id.as_str()));
+        if !still_member {
+            continue;
+        }
+        match result {
+            Ok(observation) => {
+                state
+                    .ha
+                    .diag()
+                    .record(&node_id, Ok(observation), duration_ms, now_ms());
+                state.ha.record_sync(&node_id, Ok(()));
+            }
+            Err(error) => {
+                state
+                    .ha
+                    .diag()
+                    .record(&node_id, Err(&error), duration_ms, now_ms());
+                state.ha.record_sync(&node_id, Err(error));
+            }
+        }
     }
+    ha_tools::settle_drills(state);
     // New members discovered via any peer's roster this cycle (or earlier) get
     // meshed now. Each connection is isolated; an unreachable member is retried
     // next cycle. New peers are synced on the following cycle.
@@ -5839,6 +5894,7 @@ async fn ha_hello(State(state): State<AppState>, headers: HeaderMap) -> Response
                 present: state.update.updater_present(),
                 rc: state.update.updater_supports_rc(),
             }),
+            now_ms: Some(now_ms()),
         },
     )
 }
@@ -5864,8 +5920,23 @@ async fn ha_snapshot(State(state): State<AppState>, headers: HeaderMap) -> Respo
             ledger,
             version: state.ha.version(),
             roster: state.ha.roster(),
+            meta: Some(ha_node_meta(&state)),
         },
     )
+}
+
+/// Laufzeitwerte dieses Nodes für Snapshot und Diagnose.
+fn ha_node_meta(state: &AppState) -> ha::NodeMeta {
+    let now = now_ms();
+    ha::NodeMeta {
+        now_ms: now,
+        started_ms: now.saturating_sub(state.status.uptime_secs() * 1000),
+        updater: Some(ha::HelloUpdater {
+            present: state.update.updater_present(),
+            rc: state.update.updater_supports_rc(),
+        }),
+        draining_until_ms: state.config.drain_until_ms(),
+    }
 }
 
 /// A node telling us it has left the cluster — sent by a node that is leaving (its
@@ -11084,6 +11155,7 @@ mod tests {
             ledger: ha::restamp(&cols_a, &ha::Ledger::new(), "a", 100),
             version: String::new(),
             roster: std::collections::BTreeMap::new(),
+            meta: None,
         };
         let snap_b = ha::SyncSnapshot {
             node_id: "b".into(),
@@ -11091,6 +11163,7 @@ mod tests {
             ledger: ha::restamp(&cols_b, &ha::Ledger::new(), "b", 200),
             version: String::new(),
             roster: std::collections::BTreeMap::new(),
+            meta: None,
         };
 
         let raw = ha::merge(&snap_a, &snap_b);
@@ -11441,6 +11514,7 @@ mod tests {
             ledger: ha::restamp(cols, &ha::Ledger::new(), node_id, stamp),
             version: String::new(),
             roster: std::collections::BTreeMap::new(),
+            meta: None,
         }
     }
 
@@ -12133,6 +12207,68 @@ mod tests {
         let wide = json_of(&app, &cookie, &format!("/api/stats/range?from=0&to={to}")).await;
         assert_eq!(wide["fromMs"].as_i64(), Some(to - 86_400_000));
         assert_eq!(wide["total"], 4);
+    }
+
+    #[tokio::test]
+    async fn ha_insights_and_tools_answer_without_a_cluster() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let at = now_ms() as i64 - 60_000;
+        seed_dashboard_log(&store, at);
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state.clone());
+
+        let body = json_of(&app, &cookie, "/api/ha/insights").await;
+        assert_eq!(body["own"]["nodeId"], state.ha.node_id());
+        assert_eq!(body["slotMs"], 900_000);
+        assert!(body.get("drill").is_none());
+
+        let coverage = json_of(&app, &cookie, "/api/ha/coverage").await;
+        assert_eq!(coverage["total"], 3, "{coverage}");
+        assert_eq!(coverage["protected"], 0);
+        let first = &coverage["devices"][0];
+        assert!(first["nodes"][state.ha.node_id()].as_u64().is_some());
+
+        let res = send(
+            &app,
+            Request::post("/api/ha/drill")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(r#"{"nodeId":"x","seconds":60}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        assert!(state.config.drain_until_ms().is_none());
+
+        let res = send(
+            &app,
+            Request::post("/api/ha/test")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(r#"{"url":"not a url"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let test: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+        assert_eq!(test["steps"][0]["state"], "fail");
+        assert_eq!(test["steps"][0]["code"], "badUrl");
+        assert_eq!(test["steps"].as_array().unwrap().len(), 6);
+
+        let res = send(
+            &app,
+            Request::post("/api/ha/drain")
+                .body(Body::from("x"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            res.status(),
+            StatusCode::NOT_FOUND,
+            "peer API closed while HA is off"
+        );
     }
 
     #[tokio::test]

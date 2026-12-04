@@ -93,6 +93,9 @@ pub struct PipelineOptions {
     /// to the same absolute deadline), but runtime-only and never persisted to
     /// disk, so a full restart still clears it.
     pub pause_until: Arc<AtomicU64>,
+    /// Ausfallprobe: bis zu dieser Frist (Unix-ms) beantworten die Listener
+    /// nichts. `0` = aus. Nur Laufzeit.
+    pub drain_until: Arc<AtomicU64>,
     /// The response-IP block set: IPv4 addresses and CIDR ranges that must not
     /// appear in an answer. When an upstream or cached answer resolves to one of
     /// them the whole answer is refused with the configured block response, like a
@@ -132,6 +135,7 @@ impl PipelineOptions {
             block_page: Arc::new(ArcSwapOption::empty()),
             dnssec_validate: Arc::new(AtomicBool::new(false)),
             pause_until: Arc::new(AtomicU64::new(0)),
+            drain_until: Arc::new(AtomicU64::new(0)),
             ip_block: None,
             ip_allow: None,
         }
@@ -667,6 +671,12 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 
     /// Whether the troubleshooting pause is in force right now: armed (a non-zero
     /// deadline) and the deadline has not yet passed. Read once per query.
+    /// Ausfallprobe läuft: Listener verwerfen Anfragen.
+    pub fn draining(&self) -> bool {
+        let until = self.options.drain_until.load(Ordering::Relaxed);
+        until != 0 && now_ms() < until
+    }
+
     fn blocking_paused(&self) -> bool {
         let until = self.options.pause_until.load(Ordering::Relaxed);
         until != 0 && now_ms() < until

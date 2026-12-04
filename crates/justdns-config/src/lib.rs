@@ -300,6 +300,10 @@ pub struct Notifications {
     /// domain or a newly registered one). Off by default; follows whatever
     /// [`Settings::phishing`] decides, warn or block.
     pub on_phishing: bool,
+    /// Alarm, wenn der Abgleich mit einem Node länger als
+    /// `sync_outage_minutes` ausfällt (und wenn er wieder läuft).
+    pub on_sync_outage: bool,
+    pub sync_outage_minutes: u32,
     /// How many days before a certificate's expiry to start warning.
     pub cert_expiry_days: u32,
     /// How many blocked lookups from one device within `spike_window_mins` count
@@ -322,6 +326,8 @@ impl Default for Notifications {
             on_device_spike: false,
             on_watched_geo: false,
             on_phishing: false,
+            on_sync_outage: true,
+            sync_outage_minutes: 15,
             cert_expiry_days: 14,
             spike_blocked_threshold: 100,
             spike_window_mins: 10,
@@ -1031,6 +1037,9 @@ struct Inner {
     /// the deadline is mirrored to the other nodes (see the `blockingPause` HA
     /// entry) so a pause covers every node, not just the one it was armed on.
     blocking_pause_until: Arc<AtomicU64>,
+    /// Ausfallprobe: bis hier verwirft der DNS-Server Anfragen (`0` = aus).
+    /// Nur Laufzeit, nie gespeichert, nie synchronisiert.
+    drain_until: Arc<AtomicU64>,
     /// Run after each change to apply settings the engine owns (router, cache)
     /// that cannot be expressed as a simple atomic flag here.
     on_change: RwLock<Option<OnChange>>,
@@ -1097,6 +1106,7 @@ impl ConfigStore {
                 ))),
                 query_log: Arc::new(AtomicBool::new(settings.query_log)),
                 blocking_pause_until: Arc::new(AtomicU64::new(0)),
+                drain_until: Arc::new(AtomicU64::new(0)),
                 on_change: RwLock::new(None),
                 write: Mutex::new(()),
                 settings: RwLock::new(settings),
@@ -1255,6 +1265,28 @@ impl ConfigStore {
     /// persisted and cleared by a restart.
     pub fn blocking_pause_flag(&self) -> Arc<AtomicU64> {
         self.inner.blocking_pause_until.clone()
+    }
+
+    /// Ausfallprobe-Frist für den DNS-Server.
+    pub fn drain_flag(&self) -> Arc<AtomicU64> {
+        self.inner.drain_until.clone()
+    }
+
+    /// Ausfallprobe für `secs` Sekunden, `0` beendet sie.
+    pub fn drain_for(&self, secs: u64) -> u64 {
+        let until = if secs == 0 {
+            0
+        } else {
+            now_ms().saturating_add(secs.saturating_mul(1000))
+        };
+        self.inner.drain_until.store(until, Ordering::Relaxed);
+        until
+    }
+
+    /// Laufende Ausfallprobe bis, sonst `None`.
+    pub fn drain_until_ms(&self) -> Option<u64> {
+        let until = self.inner.drain_until.load(Ordering::Relaxed);
+        (until != 0 && now_ms() < until).then_some(until)
     }
 
     /// Arm the troubleshooting pause for `secs` seconds from now, disabling all
@@ -1757,6 +1789,8 @@ mod tests {
                 on_device_spike: true,
                 on_watched_geo: false,
                 on_phishing: false,
+                on_sync_outage: false,
+                sync_outage_minutes: 30,
                 cert_expiry_days: 7,
                 spike_blocked_threshold: 250,
                 spike_window_mins: 5,

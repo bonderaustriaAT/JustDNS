@@ -10,9 +10,9 @@ mod recorder;
 mod store;
 
 pub use duck::{
-    AddressCountRow, ClientTally, Cursor, DuckReader, DuckStore, HistoryRow, OriginEdge,
-    OriginScope, OriginSummary, PeriodReport, PhishingFilter, QueryFilter, SlotCount, StoreError,
-    TrackerScanRow, WindowSummary, WindowTotals, natural_key,
+    AddressCountRow, ClientOrigin, ClientTally, Cursor, DuckReader, DuckStore, HistoryRow,
+    OriginEdge, OriginScope, OriginSummary, PeriodReport, PhishingFilter, QueryFilter, SlotCount,
+    StoreError, TrackerScanRow, WindowSummary, WindowTotals, natural_key,
 };
 pub use event::{
     DnssecStatus, PhishingFlag, PhishingKind, QueryEvent, QuerySource, QueryTrace, ReasonCategory,

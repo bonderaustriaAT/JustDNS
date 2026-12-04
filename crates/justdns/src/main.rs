@@ -421,6 +421,7 @@ async fn main() -> ExitCode {
             block_page: block_page_target.clone(),
             dnssec_validate: dnssec_validate.clone(),
             pause_until: config_store.blocking_pause_flag(),
+            drain_until: config_store.drain_flag(),
             ip_block: Some(ip_blocker.clone()),
             ip_allow: Some(ip_allower.clone()),
         },
