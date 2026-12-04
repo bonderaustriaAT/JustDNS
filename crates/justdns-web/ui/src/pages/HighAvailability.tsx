@@ -32,6 +32,9 @@ import {
 } from "../lib/useClusterUpdate";
 import { ClusterUpdateFocus } from "../components/ClusterUpdateFocus";
 import { RestoreDownload } from "../components/RestoreDownload";
+
+/** Server text for a 404 from the other node. */
+const PEER_NOT_FOUND = "the other node answered 404";
 import styles from "./HighAvailability.module.css";
 
 /** How often the status refreshes while the page is open, so a sync that runs on
@@ -398,7 +401,11 @@ function ConnectStep({ reload }: { reload: () => Promise<void> }) {
       await reload();
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
-      setError(t("ha.connect.failed", { error: message }));
+      setError(
+        message.includes(PEER_NOT_FOUND)
+          ? t("ha.connect.notFound")
+          : t("ha.connect.failed", { error: message }),
+      );
     } finally {
       setBusy(false);
     }

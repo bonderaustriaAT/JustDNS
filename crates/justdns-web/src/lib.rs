@@ -5636,10 +5636,18 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<ha_diag::Observation, 
 
 /// A peer error as the status view shows it: a clock skew refusal (412) is named,
 /// everything else passes as it is.
+/// 404 from the other side: cluster API closed or wrong address.
+const HA_PEER_NOT_FOUND: &str = "the other node answered 404: high availability is not enabled there, no cluster key is set, or that node was removed from the cluster (then start the join on that node), or the address does not reach JustDNS (with macvlan use the container's own IP, not the host IP)";
+
 fn ha_friendly_error(error: &str) -> String {
     if error.contains("status: 412") || error.contains("status code 412") {
         "clock skew over 60 s between this node and the peer; check NTP/time sync on both"
             .to_owned()
+    } else if error.contains("status: 404")
+        || error.contains("status code 404")
+        || error.contains("http status 404")
+    {
+        HA_PEER_NOT_FOUND.to_owned()
     } else {
         error.to_owned()
     }
@@ -5869,11 +5877,43 @@ fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAu
 fn ha_note_caller(state: &AppState, caller: &ha::PeerAuth) {
     if let Some(url) = &caller.self_url {
         if !caller.node_id.is_empty() && !url.is_empty() {
+            let known = ha_knows_peer(state, &caller.node_id);
             state
                 .ha
                 .note_announced(&caller.node_id, url, caller.self_at_ms);
+            if !known && ha_knows_peer(state, &caller.node_id) {
+                record(
+                    state,
+                    AuditEntry::success(format!("peer:{}", caller.node_id), "ha.peer.joined")
+                        .target(audit_url(url)),
+                );
+            }
         }
     }
+}
+
+fn ha_knows_peer(state: &AppState, node_id: &str) -> bool {
+    state
+        .ha
+        .peers()
+        .iter()
+        .any(|peer| peer.peer_node_id.as_deref() == Some(node_id))
+}
+
+/// Peer address for the audit trail: trimmed, no credentials, bounded.
+fn audit_url(url: &str) -> String {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let clean = if scheme.is_empty() {
+        format!("{host}{path}")
+    } else {
+        format!("{scheme}://{host}{path}")
+    };
+    clean.chars().take(200).collect()
 }
 
 /// Seal a JSON response body under the cluster key, so a peer payload (which carries
@@ -7159,13 +7199,32 @@ async fn ha_connect(
         // been refreshed, and the join restamp only acts on what the ledger holds.
         ha_refresh(&state);
     }
-    let hello = state
-        .ha
-        .connect(&request.url, mode)
-        .map_err(|error| (StatusCode::BAD_GATEWAY, ha_friendly_error(&error)))?;
+    let mode_label = match mode {
+        ha::JoinMode::Win => "this node wins",
+        ha::JoinMode::Adopt => "cluster wins",
+        ha::JoinMode::Join => "join",
+    };
+    let hello = match state.ha.connect(&request.url, mode) {
+        Ok(hello) => hello,
+        Err(error) => {
+            let message = ha_friendly_error(&error);
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "ha.connect")
+                    .target(audit_url(&request.url))
+                    .detail(message.chars().take(300).collect::<String>()),
+            );
+            return Err((StatusCode::BAD_GATEWAY, message));
+        }
+    };
     record(
         &state,
-        AuditEntry::success(&identity.username, "ha.connect"),
+        AuditEntry::success(&identity.username, "ha.connect")
+            .target(audit_url(&request.url))
+            .detail(format!(
+                "node {}, {}, {mode_label}",
+                hello.node_id, hello.version
+            )),
     );
     Ok(Json(hello))
 }
@@ -14016,6 +14075,26 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn audit_url_drops_credentials() {
+        assert_eq!(
+            audit_url(" https://a:b@10.0.0.5:8443/ "),
+            "https://10.0.0.5:8443/"
+        );
+        assert_eq!(audit_url("http://10.0.0.5:8080"), "http://10.0.0.5:8080");
+        assert_eq!(audit_url(&"x".repeat(300)).len(), 200);
+    }
+
+    #[test]
+    fn ha_join_404_gets_a_hint() {
+        assert_eq!(ha_friendly_error("http status: 404"), HA_PEER_NOT_FOUND);
+        assert_eq!(ha_friendly_error("http status 404"), HA_PEER_NOT_FOUND);
+        assert_eq!(
+            ha_friendly_error("connection refused"),
+            "connection refused"
+        );
     }
 
     #[test]

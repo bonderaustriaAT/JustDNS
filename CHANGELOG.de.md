@@ -4,6 +4,15 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc9] - 2026-12-04 (Beta)
+
+- Cluster-Beitritt: klarer Hinweis bei HTTP 404 statt des rohen Fehlers. Nennt die Ursachen: Hochverfügbarkeit aus
+  oder kein Cluster-Schlüssel auf der anderen Node, die Node wurde aus dem Cluster entfernt (dann den Beitritt auf
+  dieser Node starten), oder die Adresse trifft JustDNS nicht (bei macvlan die Container-IP, nicht die Host-IP).
+- Audit-Log: Cluster-Beitritt mit Adresse und Ergebnis, fehlgeschlagene Beitritte mit Grund. Neuer Eintrag, wenn
+  sich eine andere Node mit dieser verbindet. Alle Aktionen zu Hochverfügbarkeit und Seitenanalyse mit lesbaren
+  Namen.
+
 ## [0.56.0-rc8] - 2026-12-04 (Beta)
 
 - Seitenanalyse (System & Diagnose): ein Gerät bis zu zwei Minuten aufnehmen und sehen, was eine Seite alles
