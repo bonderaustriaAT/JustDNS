@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc11] - 2026-12-04 (Beta)
+
+- Übersicht: der Sync-Status zählt nur aktuelle Cluster-Mitglieder. Eine Node, die den Cluster verlassen hat oder
+  entfernt wurde, erscheint nicht mehr als „1 von 2 Nodes synchron“, solange ihre Anfragen noch im 24-Stunden-Fenster
+  liegen.
+
 ## [0.56.0-rc10] - 2026-12-04 (Beta)
 
 - Cluster: eine Node, die den Cluster verlassen hat oder entfernt wurde, lässt sich wieder von der anderen Seite
