@@ -3,6 +3,14 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc9] - 2026-12-04 (Beta)
+
+- Cluster join: clear hint on HTTP 404 instead of the raw error. Names the causes: high availability off or no
+  cluster key on the other node, the node was removed from the cluster (then start the join on that node), or the
+  address does not reach JustDNS (with macvlan use the container IP, not the host IP).
+- Audit log: cluster join logged with address and result, failed joins with the reason. New entry when another
+  node connects to this one. All high availability and page analysis actions now with readable names.
+
 ## [0.56.0-rc8] - 2026-12-04 (Beta)
 
 - Page analysis (System & diagnostics): record one device for up to two minutes and see everything a page loads,
