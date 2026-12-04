@@ -5,7 +5,7 @@
 # Build the web UI so its bundle can be embedded into the binary. The bundle is
 # architecture-neutral, so this stage always runs on the build host's platform,
 # never under emulation, even when the image targets another architecture.
-FROM --platform=$BUILDPLATFORM node:20-slim AS ui
+FROM --platform=$BUILDPLATFORM node:24-slim AS ui
 WORKDIR /ui
 # The release version (git tag) is baked into the bundle so the UI can show it.
 # Defaults to "dev" for a plain `docker build`; the image workflow passes the tag.
@@ -25,6 +25,8 @@ RUN npm run build
 # cache backend, so even a code change reuses every unchanged crate from the
 # previous build: a release that touches three of fourteen workspace crates
 # rebuilds exactly those three, the rest come from the cache.
+# Stays on Debian 12: libnfs-sys binds libnfs 5 (libnfs.so.13); Debian 13 ships
+# libnfs 6 with a changed API.
 FROM rust:1-slim-bookworm AS chef
 # g++ builds DuckDB's bundled C++ during the dependency cook below; mold is a much
 # faster linker, which shortens the final link of the large DuckDB-backed binary —
@@ -98,7 +100,7 @@ RUN mkdir -p /out/lib \
 # MaxMind GeoLite2 files via JUSTDNS_GEOIP_COUNTRY_DB / JUSTDNS_GEOIP_ASN_DB; see
 # docs/guides/geoip.md for attribution and the bring-your-own setup.
 # Plain downloads, architecture-neutral: runs on the build host's platform.
-FROM --platform=$BUILDPLATFORM debian:13.7-slim AS geoip
+FROM --platform=$BUILDPLATFORM debian:13.8-slim AS geoip
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -127,7 +129,7 @@ RUN set -eu; \
 # Runtime: just the binary. TLS roots are compiled in (webpki-roots), so no
 # system certificate store is needed for DoT/DoH upstreams. curl is added only
 # so the container HEALTHCHECK below can probe the web endpoint.
-FROM debian:13.7-slim AS runtime
+FROM debian:13.8-slim AS runtime
 # curl for the container healthcheck; smbclient for the scheduled off-box backup,
 # which uploads to a Samba/SMB share via the smbclient CLI (no mount needed).
 RUN apt-get update \

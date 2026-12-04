@@ -3,7 +3,7 @@
 
 # Prebuilt CI image for the Gitea runners. It bakes in the toolchain the CI
 # jobs need — Rust (with rustfmt and clippy), g++ for DuckDB's bundled C++
-# sources, Node 20 for the web UI, and git — so the runners no longer download
+# sources, Node 24 for the web UI, and git — so the runners no longer download
 # and install them on every run. Build it and load it onto each runner (or push
 # it to the registry); `.gitea/workflows/ci.yml` runs its jobs in this image.
 FROM rust:1-bookworm
@@ -16,7 +16,7 @@ RUN set -eux; \
     mkdir -p /etc/apt/keyrings; \
     curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
         | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; \
-    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" \
+    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
         > /etc/apt/sources.list.d/nodesource.list; \
     apt-get update; \
     apt-get install -y --no-install-recommends nodejs; \

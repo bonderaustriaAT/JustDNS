@@ -10,7 +10,7 @@ runners stop reinstalling Rust, g++ and Node on every run. It contains:
 
 - Rust (stable) with `rustfmt` and `clippy`
 - `g++` — DuckDB's bundled C++ sources are compiled from source
-- Node 20 and npm — for the web UI build
+- Node 24 and npm — for the web UI build
 - `git` — for `actions/checkout`
 
 `.gitea/workflows/ci.yml` runs both the `test` and `ui` jobs in this image via

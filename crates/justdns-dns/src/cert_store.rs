@@ -661,6 +661,7 @@ pub(crate) fn build_config(
     key: PrivateKeyDer<'static>,
     alpn: &[&[u8]],
 ) -> Result<ServerConfig, rustls::Error> {
+    #[allow(deprecated)]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let mut config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?

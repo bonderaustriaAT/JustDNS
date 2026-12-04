@@ -66,14 +66,14 @@ jobs:
             cache: buildcache-arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Log in to ghcr.io
         # Creating a brand-new package under an organization is denied for the
         # built-in GITHUB_TOKEN, so we log in with a classic PAT (scope
         # write:packages) kept as the repo secret GHCR_PAT. The username is the
         # token owner, i.e. whoever pushed the tag.
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -82,12 +82,12 @@ jobs:
       - name: Set up Buildx
         # A persistent BuildKit builder, so layers (above all the cargo-chef
         # dependency layer) can be exported to and restored from the cache.
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Expose GitHub Actions cache runtime for sccache
         # ACTIONS_CACHE_URL / ACTIONS_RESULTS_URL / ACTIONS_RUNTIME_TOKEN exist only
         # for actions, not in the job env; this step exports them.
-        uses: crazy-max/ghaction-github-runtime@v3
+        uses: crazy-max/ghaction-github-runtime@v4
 
       - name: Build and push JustDNS (by digest)
         # Layer cache makes repeat builds fast: the heavy dependency layer (DuckDB's
@@ -100,7 +100,7 @@ jobs:
         # The image is pushed untagged (by digest); the merge job tags it. A
         # manual run only warms the caches (push is off).
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
@@ -125,7 +125,7 @@ jobs:
 
       - name: Upload digest
         if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
@@ -140,14 +140,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-*
           merge-multiple: true
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -162,14 +162,14 @@ jobs:
         # access token with Read & Write scope is kept as the secret
         # DOCKERHUB_TOKEN.
         if: ${{ vars.DOCKERHUB_NAMESPACE != '' }}
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_NAMESPACE }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Work out the image tags
         # A normal release tag publishes :latest and :vX.Y.Z (the stable channel).
@@ -219,10 +219,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -231,10 +231,10 @@ jobs:
       - name: Set up QEMU
         # The updater is a Docker CLI plus a shell script, nothing to compile, so
         # emulating arm64 costs seconds.
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Work out the updater tags
         # Every release tag publishes :vX.Y.Z(-rcN) so a sidecar can be pinned;
@@ -254,7 +254,7 @@ jobs:
 
       - name: Build and push the updater sidecar
         # Multi-arch like the app: the sidecar runs next to it on every host.
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: deploy/updater
           platforms: linux/amd64,linux/arm64
@@ -269,7 +269,7 @@ jobs:
         # version-neutral (always :latest) and publishes under the same tag rule.
         # amd64 only: it compiles Rust, which under emulation takes long, and it
         # is not part of a Raspberry Pi install.
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: crates/justdns-harvester/Dockerfile
