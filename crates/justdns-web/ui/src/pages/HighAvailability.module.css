@@ -1251,3 +1251,20 @@
   max-inline-size: 46em;
   color: var(--text-muted);
 }
+
+/* Reiter, Hinweise */
+
+.tabs {
+  align-self: flex-start;
+  max-inline-size: 100%;
+}
+
+.warnBanner {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: 0.933rem;
+  line-height: 1.45;
+}

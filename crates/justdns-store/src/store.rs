@@ -531,6 +531,15 @@ impl Store {
         self.reader().origin_summaries(start_ms, end_ms)
     }
 
+    /// Anfragen je Gerät und Node, siehe [`DuckReader::client_origin_counts`].
+    pub fn client_origin_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<Vec<crate::ClientOrigin>, StoreError> {
+        self.reader().client_origin_counts(start_ms, end_ms)
+    }
+
     /// Oldest and newest row per origin, see [`DuckReader::origin_edges`]. Blocking read.
     pub fn origin_edges(&self) -> Result<Vec<crate::OriginEdge>, StoreError> {
         self.reader().origin_edges()

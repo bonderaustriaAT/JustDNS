@@ -3,6 +3,25 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc6] - 2026-12-04 (Beta)
+
+- High availability: page split into tabs Nodes, History & diagnostics, Tools, Cluster update. Glass look like the
+  rest of the UI.
+- Diagnostics: verdict with checkpoints from existing data (nodes reachable, sync on time, same version, clock,
+  config equal, updater, failover). Hint banner when nodes run different versions.
+- Node cards: uptime and updater state per node.
+- Sync history per node in 15 minute slots (7 days) plus event log (sync failed/restored, version change, clock
+  skew, node added/removed, drill). Stored in `ha-history.json` in the data folder.
+- Connections table: sync duration, clock skew, uptime, updater per node.
+- Config compare: checksum and entry count per area (settings, lists, rules, devices, schedules, users, certs).
+- Failover coverage: which devices ask which node, devices that only ask one node listed first.
+- Tools: "Test connection" (address, DNS, port, JustDNS, key, clock) with the step that fails.
+- Tools: "Drill failover" takes a node out of DNS for 15 to 300 seconds, then shows which devices moved to another
+  node. Only when another node is healthy, only one drill in the cluster at a time, not on nodes with an older
+  version. Not saved, a restart ends it. Can be stopped from both sides.
+- Tools: diagnostics bundle of all nodes as one file (status, history, events, logs; no passwords or keys).
+- Notifications: new alert when sync with a node fails for longer (default 15 minutes) and when it runs again.
+
 ## [0.56.0-rc5] - 2026-12-04 (Beta)
 
 - Maintenance: image build on Node 24 (Node 20 is out of support), Debian 13.8, current GitHub Actions.

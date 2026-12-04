@@ -275,6 +275,45 @@ function Card({ children }: { children: ReactNode }) {
 }
 
 /** One option line: title, explanation, control. `wide` stacks a field below. */
+/** Zahl frei tippen, Grenzen erst beim Verlassen. */
+function ClampedNumber({
+  value,
+  min,
+  max,
+  label,
+  onCommit,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  label: string;
+  onCommit: (value: number) => void;
+}) {
+  const [raw, setRaw] = useState(String(value));
+  useEffect(() => setRaw(String(value)), [value]);
+  const commit = () => {
+    const next = Math.max(min, Math.min(max, Math.floor(Number(raw)) || min));
+    setRaw(String(next));
+    if (next !== value) onCommit(next);
+  };
+  return (
+    <input
+      className={styles.input}
+      data-num
+      type="number"
+      min={min}
+      max={max}
+      aria-label={label}
+      value={raw}
+      onChange={(e) => setRaw(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+      }}
+    />
+  );
+}
+
 function Row({
   label,
   description,
@@ -2196,6 +2235,32 @@ function NotificationsSection() {
                 }
               />
               <Row
+                label={t("settings.notifications.onSyncOutageLabel")}
+                description={t("settings.notifications.onSyncOutageDesc")}
+                control={
+                  <Toggle
+                    label={t("settings.notifications.onSyncOutageLabel")}
+                    checked={n.onSyncOutage ?? true}
+                    onChange={(v) => set("onSyncOutage", v)}
+                  />
+                }
+              />
+              {(n.onSyncOutage ?? true) ? (
+                <Row
+                  label={t("settings.notifications.syncOutageMinutesLabel")}
+                  description={t("settings.notifications.syncOutageMinutesDesc")}
+                  control={
+                    <ClampedNumber
+                      min={1}
+                      max={1440}
+                      label={t("settings.notifications.syncOutageMinutesLabel")}
+                      value={n.syncOutageMinutes ?? 15}
+                      onCommit={(v) => set("syncOutageMinutes", v)}
+                    />
+                  }
+                />
+              ) : null}
+              <Row
                 label={t("settings.notifications.onUpdateLabel")}
                 description={t("settings.notifications.onUpdateDesc")}
                 control={
@@ -2650,7 +2715,23 @@ export function Settings() {
   const { t } = useI18n();
   const store = useSettings();
   const storeUpdate = store.update;
-  const [selected, setSelected] = useState("schutz");
+  const [selected, setSelected] = useState(
+    () => window.location.hash.replace(/^#/, "") || "schutz",
+  );
+  // Kategorie und URL-Hash im Gleichschritt
+  useEffect(() => {
+    const current = window.location.hash.replace(/^#/, "");
+    if (current === selected || (!current && selected === "schutz")) return;
+    window.history.replaceState(window.history.state, "", `#${selected}`);
+  }, [selected]);
+  useEffect(() => {
+    const onHash = () => {
+      const next = window.location.hash.replace(/^#/, "");
+      if (next) setSelected(next);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [query, setQuery] = useState("");
   const [nodes, setNodes] = useState<number | null>(null);
   const { username } = useAuth();

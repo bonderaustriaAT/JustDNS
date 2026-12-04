@@ -134,7 +134,7 @@ where
         }
     };
     // Never answer a response (reflection loop between resolvers).
-    if request.message_type == MessageType::Response {
+    if request.message_type == MessageType::Response || pipeline.draining() {
         return None;
     }
 
@@ -234,7 +234,7 @@ where
                 return Ok(());
             }
         };
-        if request.message_type == MessageType::Response {
+        if request.message_type == MessageType::Response || pipeline.draining() {
             return Ok(());
         }
 
@@ -317,6 +317,30 @@ mod tests {
         assert_eq!(decoded.id, 1234);
         assert_eq!(decoded.answers.len(), 1);
         assert!(!decoded.truncation);
+    }
+
+    #[tokio::test]
+    async fn draining_drops_queries_until_the_deadline() {
+        let options = crate::pipeline::PipelineOptions::default();
+        let drain = options.drain_until.clone();
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![Mock { answers: 1 }]));
+        let pipe = Pipeline::new(DnsCache::new(100), router, options);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        drain.store(now + 60_000, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            handle_datagram(&pipe, &request_bytes(RecordType::A), CLIENT)
+                .await
+                .is_none()
+        );
+        drain.store(now - 1, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            handle_datagram(&pipe, &request_bytes(RecordType::A), CLIENT)
+                .await
+                .is_some()
+        );
     }
 
     #[tokio::test]

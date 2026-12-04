@@ -223,6 +223,8 @@ struct AlertState {
     /// `"<root>|<kind>|<mode>|<client>"` → last phishing alert time (ms), for a
     /// per-device, per-registrable-domain cooldown.
     phishing_last_ms: HashMap<String, i64>,
+    /// Peer-ids mit gemeldetem Abgleich-Ausfall → Ausfall seit.
+    outage_peers: HashMap<String, u64>,
 }
 
 /// Watches the alert conditions and posts to the webhook. Reads the live config
@@ -286,6 +288,11 @@ impl AlertEvaluator {
         if cfg.on_node_down {
             self.collect_nodes(&mut state, &mut out);
         }
+        if cfg.on_sync_outage {
+            self.collect_sync_outage(cfg, &mut state, &mut out);
+        } else {
+            state.outage_peers.clear();
+        }
         if cfg.on_update {
             self.collect_update(&mut state, &mut out);
         }
@@ -342,6 +349,58 @@ impl AlertEvaluator {
             ));
         }
         state.down_peers = down_now;
+    }
+
+    fn collect_sync_outage(
+        &self,
+        cfg: &Notifications,
+        state: &mut AlertState,
+        out: &mut Vec<(String, String)>,
+    ) {
+        if !self.ha.enabled() {
+            state.outage_peers.clear();
+            return;
+        }
+        let now = now_ms() as u64;
+        let limit = u64::from(cfg.sync_outage_minutes.max(1)) * 60_000;
+        let peers = self.ha.status().peers;
+        let mut seen: HashSet<String> = HashSet::new();
+        for peer in &peers {
+            let Some(id) = peer.peer_node_id.clone() else {
+                continue;
+            };
+            seen.insert(id.clone());
+            let label = ha::host_label(&peer.url);
+            match self.ha.diag().failing_since(&id) {
+                Some(since) if now.saturating_sub(since) >= limit => {
+                    if state.outage_peers.contains_key(&id) {
+                        continue;
+                    }
+                    state.outage_peers.insert(id, since);
+                    let minutes = now.saturating_sub(since) / 60_000;
+                    let reason = peer.last_error.clone().unwrap_or_default();
+                    out.push((
+                        "JustDNS: cluster sync failing".to_owned(),
+                        format!(
+                            "Sync with node {label} has been failing for {minutes} min. {reason}"
+                        )
+                        .trim_end()
+                        .to_owned(),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    if let Some(since) = state.outage_peers.remove(&id) {
+                        let minutes = now.saturating_sub(since) / 60_000;
+                        out.push((
+                            "JustDNS: cluster sync restored".to_owned(),
+                            format!("Sync with node {label} works again after {minutes} min."),
+                        ));
+                    }
+                }
+            }
+        }
+        state.outage_peers.retain(|id, _| seen.contains(id));
     }
 
     fn collect_update(&self, state: &mut AlertState, out: &mut Vec<(String, String)>) {

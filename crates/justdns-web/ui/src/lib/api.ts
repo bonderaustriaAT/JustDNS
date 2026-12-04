@@ -884,6 +884,9 @@ export interface NotificationSettings {
   /// Alert when the phishing detector warns or blocks a query. Off by default.
   /// Optional on the wire (an older server omits it).
   onPhishing?: boolean;
+  /// Alarm bei längerem Abgleich-Ausfall. Fehlt bei älteren Servern.
+  onSyncOutage?: boolean;
+  syncOutageMinutes?: number;
   certExpiryDays: number;
   spikeBlockedThreshold: number;
   spikeWindowMins: number;
@@ -903,6 +906,8 @@ export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
   onDeviceSpike: false,
   onWatchedGeo: false,
   onPhishing: false,
+  onSyncOutage: true,
+  syncOutageMinutes: 15,
   certExpiryDays: 14,
   spikeBlockedThreshold: 100,
   spikeWindowMins: 10,
@@ -1692,6 +1697,123 @@ export interface HaStatus {
   primaryUrl?: string;
 }
 
+export interface HaUpdaterState {
+  present: boolean;
+  rc: boolean;
+}
+
+export interface HaChecksum {
+  hash: string;
+  count: number;
+}
+
+export type HaChecksums = Record<string, HaChecksum>;
+
+/** Live-Werte eines Peers aus dem letzten Abgleich. */
+export interface HaPeerLive {
+  durationMs?: number;
+  clockSkewMs?: number;
+  startedMs?: number;
+  updater?: HaUpdaterState;
+  checksums?: HaChecksums;
+  failingSinceMs?: number;
+}
+
+export interface HaSlot {
+  startMs: number;
+  ok: number;
+  fail: number;
+  maxMs: number;
+}
+
+export type HaEventKind =
+  | "syncFailed"
+  | "syncRestored"
+  | "versionChanged"
+  | "clockSkew"
+  | "nodeAdded"
+  | "nodeRemoved"
+  | "drillStarted"
+  | "drillEnded";
+
+export interface HaEvent {
+  atMs: number;
+  nodeId: string;
+  kind: HaEventKind;
+  detail?: string;
+  valueMs?: number;
+}
+
+export interface HaDeviceRef {
+  client: string;
+  name?: string;
+}
+
+export interface HaDrill {
+  nodeId: string;
+  startedMs: number;
+  untilMs: number;
+  stoppedMs?: number;
+  active: boolean;
+  result?: {
+    before: number;
+    moved: HaDeviceRef[];
+    silent: HaDeviceRef[];
+    complete: boolean;
+  };
+}
+
+export interface HaInsights {
+  nowMs: number;
+  slotMs: number;
+  intervalSecs: number;
+  own: {
+    nodeId: string;
+    version: string;
+    startedMs: number;
+    updater: HaUpdaterState;
+    checksums: HaChecksums;
+    drainingUntilMs?: number;
+  };
+  peers: Record<string, HaPeerLive>;
+  slots: Record<string, HaSlot[]>;
+  events: HaEvent[];
+  drill?: HaDrill;
+}
+
+export interface HaCoverageDevice {
+  client: string;
+  name?: string;
+  total: number;
+  nodes: Record<string, number>;
+}
+
+export interface HaCoverage {
+  fromMs: number;
+  toMs: number;
+  total: number;
+  protected: number;
+  devices: HaCoverageDevice[];
+}
+
+export type HaTestStepId = "address" | "dns" | "tcp" | "http" | "auth" | "clock";
+
+export interface HaTestStep {
+  id: HaTestStepId;
+  state: "ok" | "warn" | "fail" | "skip";
+  ms?: number;
+  code?: string;
+  detail?: string;
+}
+
+export interface HaTestResult {
+  url: string;
+  steps: HaTestStep[];
+  version?: string;
+  nodeId?: string;
+  clockSkewMs?: number;
+}
+
 /** A node's own identity fields — the per-node settings that never sync, managed
  *  from the primary. Matches the Rust `NodeConfig`. */
 export interface NodeConfig {
@@ -2364,6 +2486,19 @@ export const api = {
     ),
   /** Run a mesh sync immediately (the "Sync now" button). */
   haSyncNow: () => sendJson<void>("POST", "/api/ha/sync"),
+  /** Verlauf, Live-Werte, Ereignisse, Ausfallprobe. */
+  haInsights: (signal?: AbortSignal) => getJson<HaInsights>("/api/ha/insights", signal),
+  /** Welche Geräte welche Nodes fragen. */
+  haCoverage: (hours = 24, signal?: AbortSignal) =>
+    getJson<HaCoverage>(`/api/ha/coverage?hours=${hours}`, signal),
+  /** Verbindungstest zu einer Adresse oder einem Node. */
+  haTest: (target: { url?: string; nodeId?: string }) =>
+    sendJson<HaTestResult>("POST", "/api/ha/test", target),
+  /** Ausfallprobe starten. */
+  haDrillStart: (nodeId: string, seconds: number) =>
+    sendJson<void>("POST", "/api/ha/drill", { nodeId, seconds }),
+  /** Ausfallprobe vorzeitig beenden. */
+  haDrillStop: () => sendJson<void>("DELETE", "/api/ha/drill"),
   /** Designate the primary (managing) node, or take over as primary. An empty id
    *  clears the designation (every node writable again). */
   haSetPrimary: (nodeId: string) => sendJson<void>("POST", "/api/ha/primary", { nodeId }),
