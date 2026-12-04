@@ -712,7 +712,7 @@ const MULTI_LABEL_SUFFIXES: &[&str] = &[
 /// re-resolves many sub-hosts raises a single alert. Uses a short list of common
 /// two-label public suffixes; otherwise the last two labels, which is correct for
 /// the single-label TLDs (`.ch`, `.de`, `.at`, …) this sees in practice.
-fn registrable_root(host: &str) -> String {
+pub(crate) fn registrable_root(host: &str) -> String {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty()).collect();
     if labels.len() <= 2 {

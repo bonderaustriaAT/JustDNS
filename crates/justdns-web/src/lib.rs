@@ -65,8 +65,10 @@ mod ha_diag;
 mod ha_tools;
 pub mod home;
 pub mod liveness;
+pub use page_capture::global as page_capture;
 mod metrics;
 mod notify;
+mod page_capture;
 mod privacy_module;
 mod reports;
 mod syslog;
@@ -852,6 +854,9 @@ fn cross_site_rejection(request: &Request) -> Option<Response> {
     })
 }
 
+/// Seitenanalyse: runtime only, so writable on followers too.
+const PAGE_CAPTURE_PATH: &str = "/api/diag/page-capture";
+
 /// Read-only forwarding test: open to viewers and on followers.
 const FORWARD_TEST_PATH: &str = "/api/forwarding/test";
 
@@ -1014,6 +1019,13 @@ fn router(state: AppState) -> Router {
         // Raise or lower the live log verbosity (temporary; not persisted).
         .route("/api/logs/level", get(get_log_level).put(set_log_level))
         .route("/api/diag", get(diag))
+        // Seitenanalyse: one device, max two minutes, memory only.
+        .route(
+            "/api/diag/page-capture",
+            get(page_capture::get)
+                .post(page_capture::start)
+                .delete(page_capture::stop),
+        )
         // In-app update: check GitHub, trigger a one-click update via the sidecar,
         // and poll progress. The sidecar prunes old images on its own (it keeps
         // the new version and its predecessor), so there is no cleanup endpoint.
@@ -1149,6 +1161,7 @@ fn required_role(method: &Method, path: &str) -> Role {
         || path.starts_with("/api/backup")
         || path.starts_with("/api/logs/")
         || path == "/api/diag"
+        || path.starts_with("/api/diag/")
         || path.starts_with("/api/update")
         || path.starts_with("/api/ha")
         || path.starts_with("/api/reports")
@@ -1220,7 +1233,10 @@ async fn require_auth(
     // just set). Account changes must be made on the primary; reads are never
     // blocked — a follower is a full, viewable dashboard.
     let is_write = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let exempt = path == "/api/ha" || path.starts_with("/api/ha/") || path == FORWARD_TEST_PATH;
+    let exempt = path == "/api/ha"
+        || path.starts_with("/api/ha/")
+        || path == FORWARD_TEST_PATH
+        || path == PAGE_CAPTURE_PATH;
     if is_write && !exempt {
         let role = cluster_role(&state);
         if !role.is_primary {
@@ -14000,6 +14016,16 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn page_capture_is_admin_only() {
+        for method in [Method::GET, Method::POST, Method::DELETE] {
+            assert!(matches!(
+                required_role(&method, PAGE_CAPTURE_PATH),
+                Role::Admin
+            ));
+        }
     }
 
     #[tokio::test]

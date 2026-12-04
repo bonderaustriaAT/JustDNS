@@ -1,7 +1,7 @@
 import { useI18n } from "../lib/i18n";
 import styles from "./DiscordLink.module.css";
 
-export const DISCORD_URL = "https://discord.gg/QmACEGTCh2";
+export const DISCORD_URL = "https://discord.gg/nbGQkjyz8B";
 
 /** Einladung in die Discord-Community. */
 export function DiscordLink({ pill }: { pill?: boolean }) {

@@ -24,6 +24,7 @@ import { Rewrites } from "./pages/Rewrites";
 import { Settings } from "./pages/Settings";
 import { SetupWizard } from "./pages/SetupWizard";
 import { SystemLogs } from "./pages/SystemLogs";
+import { PageAnalysis } from "./pages/PageAnalysis";
 import { Users } from "./pages/Users";
 import { Zeitplaene } from "./pages/Zeitplaene";
 import { useAuth } from "./state/auth";
@@ -80,6 +81,7 @@ export function App() {
           <Route path="/benutzer" element={isAdmin ? <Users /> : <NoAccess />} />
           <Route path="/audit" element={isAdmin ? <AuditLog /> : <NoAccess />} />
           <Route path="/system" element={isAdmin ? <SystemLogs /> : <NoAccess />} />
+          <Route path="/system/page-analysis" element={isAdmin ? <PageAnalysis /> : <NoAccess />} />
           <Route path="/berichte" element={isAdmin ? <Reports /> : <NoAccess />} />
           <Route path="/ha" element={isAdmin ? <HighAvailability /> : <NoAccess />} />
           <Route path="*" element={<Navigate to="/" replace />} />

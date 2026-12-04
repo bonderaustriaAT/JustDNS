@@ -1617,6 +1617,45 @@ export interface LogLevelInfo {
   level: string;
 }
 
+/** One domain in a Seitenanalyse capture. Matches the Rust `DomainRow`. */
+export interface CaptureDomain {
+  name: string;
+  /** Offset of the first query from the capture's first query. */
+  startMs: number;
+  lastMs: number;
+  count: number;
+  status: "ok" | "cache" | "blocked" | "local";
+  stage?: "name" | "phishing" | "cname" | "responseIp";
+  list?: string;
+  durationMs: number;
+  company: string;
+  tracker: boolean;
+  category?: string;
+  country?: string;
+  network?: string;
+  needed: boolean;
+  background: boolean;
+  nxdomain: boolean;
+}
+
+/** Seitenanalyse state. Matches the Rust `CaptureView`. */
+export interface PageCapture {
+  state: "idle" | "running" | "done";
+  nowMs: number;
+  client?: string;
+  device?: string;
+  startedMs?: number;
+  untilMs?: number;
+  endedMs?: number;
+  firstMs?: number;
+  queries: number;
+  dropped: number;
+  addresses: string[];
+  site?: string;
+  siteCompany?: string;
+  domains: CaptureDomain[];
+}
+
 /** Progress the updater sidecar reports during a one-click update. Mirrors the
  *  Rust `UpdateProgress`; every field past `phase` is optional on the wire. */
 export interface UpdateProgress {
@@ -1625,6 +1664,9 @@ export interface UpdateProgress {
   message?: string;
   targetVersion?: string;
   updatedAtMs?: number;
+  /** macvlan/ipvlan addresses ("net=ip"), only set when the update changed them. */
+  ipBefore?: string;
+  ipAfter?: string;
 }
 
 /** What `/api/update` reports (admin only): the running and latest versions,
@@ -2441,6 +2483,11 @@ export const api = {
   /** The runtime diagnostics snapshot: version, uptime, listeners, last feed
    *  refresh, cache and list sizes, active clients. */
   diag: (signal?: AbortSignal) => getJson<DiagInfo>("/api/diag", signal),
+  /** Seitenanalyse: state and rows of this node's capture. */
+  pageCapture: (signal?: AbortSignal) => getJson<PageCapture>("/api/diag/page-capture", signal),
+  startPageCapture: (client: string, seconds?: number) =>
+    sendJson<PageCapture>("POST", "/api/diag/page-capture", { client, seconds }),
+  stopPageCapture: () => sendJson<PageCapture>("DELETE", "/api/diag/page-capture"),
   /** The active log verbosity. */
   logLevel: (signal?: AbortSignal) => getJson<LogLevelInfo>("/api/logs/level", signal),
   /** Raise or lower the live log verbosity. Temporary — a restart returns to the
