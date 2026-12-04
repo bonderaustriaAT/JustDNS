@@ -1734,6 +1734,8 @@ export interface ClusterUpdateNode {
   isPrimary: boolean;
   phase: ClusterNodePhase;
   error?: string;
+  /** Known cause: no updater sidecar, or one too old for -rc. */
+  hint?: "noUpdater" | "updaterNoRc";
 }
 
 /** Live progress of a cluster-wide rolling update, matches the Rust `ClusterUpdate`. */

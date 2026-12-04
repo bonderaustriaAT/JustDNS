@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ClusterNodePhase, UpdateChannel } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { reloadToNewVersion } from "../lib/swUpdate";
-import { CLUSTER_NODE_PHASE_KEY, type ClusterUpdate } from "../lib/useClusterUpdate";
+import { CLUSTER_NODE_PHASE_KEY, clusterNodeErrorText, type ClusterUpdate } from "../lib/useClusterUpdate";
 import { FocusBox, FocusNodes, UpdateFocus, type SegmentState } from "./UpdateFocus";
 
 const NODE_STATE: Record<ClusterNodePhase, SegmentState> = {
@@ -73,7 +73,7 @@ export function ClusterUpdateFocus({
   const statusOf = (node: (typeof state.nodes)[number]): string => {
     if (handedOff && node.isPrimary && node.phase !== "failed") return t("ha.cluster.node.restarting");
     const label = aborted && stateOf(node) === "failed" ? t("ha.cluster.node.failed") : t(CLUSTER_NODE_PHASE_KEY[node.phase]);
-    return node.error ? `${label}: ${node.error}` : label;
+    return node.hint ? label : node.error ? `${label}: ${node.error}` : label;
   };
 
   // Primary last, as the rollout runs.
@@ -93,7 +93,8 @@ export function ClusterUpdateFocus({
   const outcome = aborted
     ? ({
         kind: "failed",
-        message: state.message ?? failed?.error ?? t("ha.cluster.phase.aborted"),
+        message:
+          (failed && clusterNodeErrorText(failed, t)) ?? state.message ?? t("ha.cluster.phase.aborted"),
       } as const)
     : ({ kind: "running" } as const);
 

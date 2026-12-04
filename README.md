@@ -165,6 +165,9 @@ cp .env.example .env     # optional: pin a version, set a metrics token
 docker compose up -d
 ```
 
+The `docker-compose.yml` in the repository root is the same file (with the updater), so
+`docker compose up -d` works there too. Use only one of the two, both are named `justdns`.
+
 No checkout? Grab the two files straight from GitHub and start them anywhere:
 
 ```bash

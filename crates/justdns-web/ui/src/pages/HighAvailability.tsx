@@ -16,6 +16,7 @@ import { useAuth } from "../state/auth";
 import {
   CLUSTER_NODE_PHASE_KEY,
   CLUSTER_PHASE_KEY,
+  clusterNodeErrorText,
   useClusterUpdate,
 } from "../lib/useClusterUpdate";
 import { ClusterUpdateFocus } from "../components/ClusterUpdateFocus";
@@ -667,6 +668,8 @@ function ClusterUpdatePanel() {
     setDialogOpen(false);
   }
 
+  const hinted = !!state?.nodes.some((node) => node.hint);
+
   async function confirmStart() {
     if (await cu.start()) closeDialog();
   }
@@ -697,7 +700,7 @@ function ClusterUpdatePanel() {
             {t(CLUSTER_PHASE_KEY[state.phase])}
             {state.target ? ` → ${state.target}` : ""}
           </p>
-          {state.message && <p className={styles.fieldError}>{state.message}</p>}
+          {state.message && !hinted && <p className={styles.fieldError}>{state.message}</p>}
           <ul className={styles.clusterUpdateNodes}>
             {state.nodes.map((node) => (
               <li key={node.nodeId} className={styles.clusterUpdateNode}>
@@ -708,7 +711,9 @@ function ClusterUpdatePanel() {
                 <span className={styles.clusterNodePhase} data-phase={node.phase}>
                   {t(CLUSTER_NODE_PHASE_KEY[node.phase])}
                 </span>
-                {node.error && <span className={styles.clusterNodeError}>{node.error}</span>}
+                {(node.hint || node.error) && (
+                  <span className={styles.clusterNodeError}>{clusterNodeErrorText(node, t)}</span>
+                )}
               </li>
             ))}
           </ul>
