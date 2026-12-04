@@ -1934,7 +1934,7 @@ const de = {
   "cf.editor.notePlaceholder": "Wofür ist die Regel?",
   "cf.editor.saveMany": "{n} Regeln speichern",
 
-  // JustHome module (beta).
+  // JustHome module.
   "nav.justhome": "JustHome",
   "nav.sectionServices": "Dienste",
   "settings.module.home.name": "JustHome",
@@ -2006,7 +2006,6 @@ const de = {
   "home.err.urlLong": "Der Link ist zu lang.",
   "home.err.urlScheme": "Nur Links mit http:// oder https:// funktionieren.",
   "home.done.bodyPending": "„{name}“ ist angelegt. Erreichbar wird es im Heimnetz unter dieser Adresse, sobald JustDNS seine Adresse kennt und Port 80 aktiv ist:",
-  "home.beta": "Beta",
   "home.title": "JustHome-Portale",
   "home.lead": "Eigene Startseiten für die Dienste in deinem Heimnetz. Jedes Portal bekommt automatisch eine Adresse wie home.justdns und zeigt deine Dienste als Kacheln.",
   "home.hint": "JustHome läuft im JustDNS-Dienst mit. JustDNS beantwortet die Adresse eines Portals selbst und liefert die Seite auf Port 80 aus, genau wie die Block-Seite. Du musst dafür nichts einrichten.",
@@ -2025,6 +2024,8 @@ const de = {
   "home.edit": "Bearbeiten",
   "home.design": "Gestalten",
   "home.designHint": "Portal direkt auf der Seite gestalten: Kacheln ziehen, Größe, Dock und Hintergrund",
+  "home.settings": "Einstellungen",
+  "home.settingsHint": "Name, Adresse und wer das Portal öffnen darf",
   "home.view": "Ansehen",
   "home.openPortal": "Portal öffnen",
   "home.access.public": "Für alle im Heimnetz",
@@ -4062,7 +4063,7 @@ const en: Catalog = {
   "cf.editor.notePlaceholder": "What is the rule for?",
   "cf.editor.saveMany": "Save {n} rules",
 
-  // JustHome module (beta).
+  // JustHome module.
   "nav.justhome": "JustHome",
   "nav.sectionServices": "Services",
   "settings.module.home.name": "JustHome",
@@ -4134,7 +4135,6 @@ const en: Catalog = {
   "home.err.urlLong": "The link is too long.",
   "home.err.urlScheme": "Only http:// and https:// links work.",
   "home.done.bodyPending": "“{name}” is created. It becomes reachable in your home network at this address as soon as JustDNS knows its address and port 80 is active:",
-  "home.beta": "Beta",
   "home.title": "JustHome portals",
   "home.lead": "Your own start pages for the services in your home network. Every portal automatically gets an address like home.justdns and shows your services as tiles.",
   "home.hint": "JustHome runs inside the JustDNS service. JustDNS answers a portal's address itself and serves the page on port 80, just like the block page. There is nothing to set up.",
@@ -4153,6 +4153,8 @@ const en: Catalog = {
   "home.edit": "Edit",
   "home.design": "Design",
   "home.designHint": "Design the portal right on the page: drag tiles, size, dock and background",
+  "home.settings": "Settings",
+  "home.settingsHint": "Name, address and who may open the portal",
   "home.view": "View",
   "home.openPortal": "Open portal",
   "home.access.public": "Everyone at home",

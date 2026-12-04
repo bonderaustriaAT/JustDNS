@@ -3,6 +3,28 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.55.0] - 2026-12-04
+
+Everything from the betas 0.54.0-rc1 to 0.55.0-rc6 in one stable release.
+
+- New: **JustHome** module (off by default, under Settings > Modules). Start pages for your home network, each under
+  its own address like `home.justdns`. JustDNS answers the name itself and serves the page on port 80/443, no rewrite
+  and no extra web server needed. In a HA cluster every node serves the portals itself.
+- JustHome: portal page "Glass and depth" with clock, greeting, frosted glass groups over a landscape or own photo,
+  tiles in three sizes, dock for up to 6 favourite services, search with `/`.
+- JustHome: designed right on the page ("Edit" on the portal card, admins only): wiggle mode, hold and drag, tile menu,
+  gallery with services found in your DNS rewrites, background, glass, light or dark. The old builder is gone; name,
+  address and access are under "Settings" on the portal card.
+- JustHome: reachability per tile (port check every minute) is the only live value: online or offline with answer
+  time. Portals open to the home network or login only, new role **JustHome only**.
+- New: **Raspberry Pi (64-bit)**. Images for `linux/amd64` and `linux/arm64`, one-click update and cluster update also
+  on the Pi. Automatic backup on arm64 only over Samba, not NFS. New guide for the Pi.
+- Update: no password needed anymore. The server encrypts the pre-update backup itself with the node key. A password
+  is only asked for in the optional restore file download.
+- Update: a new version is only offered once its image is ready in the registry.
+- RAM: block lists that are switched off are dropped from memory, freed memory goes back to the system. Query log
+  database memory follows the host RAM when there is no container limit.
+
 ## [0.55.0-rc6] - 2026-12-03 (Beta)
 
 - Update: a new version is only offered once its image is ready in the registry. Before, it showed up right after

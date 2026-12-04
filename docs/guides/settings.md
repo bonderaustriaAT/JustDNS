@@ -65,7 +65,7 @@ Telegram) for **Node down / back up**, **Update available**, **Certificate expir
 
 Opt-in feature sets that stay dormant until switched on. The **Privacy** module makes
 cross-device tracking profiles visible and can generate DNS noise against profiling;
-once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The **Conditional Forwarding** module sends zones and networks to your own DNS servers; once on, its page appears in the menu. See [Conditional forwarding](conditional-forwarding.md). The **JustHome** module (beta releases only) builds start pages for your home network under their own address. See [JustHome](justhome.md).
+once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The **Conditional Forwarding** module sends zones and networks to your own DNS servers; once on, its page appears in the menu. See [Conditional forwarding](conditional-forwarding.md). The **JustHome** module builds start pages for your home network under their own address. See [JustHome](justhome.md).
 
 ## Upstream resolvers
 

@@ -4,6 +4,28 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.55.0] - 2026-12-04
+
+Alles aus den Betas 0.54.0-rc1 bis 0.55.0-rc6 in einer stabilen Version.
+
+- Neu: Modul **JustHome** (standardmäßig aus, unter Einstellungen > Module). Startseiten fürs Heimnetz, jede unter
+  eigener Adresse wie `home.justdns`. JustDNS beantwortet den Namen selbst und liefert die Seite auf Port 80/443 aus,
+  ohne Rewrite und ohne zusätzlichen Webserver. Im HA-Cluster liefert jeder Node die Portale selbst aus.
+- JustHome: Portal-Seite „Glas und Tiefe“ mit Uhr, Gruß, Milchglas-Gruppen über einer Landschaft oder eigenem Foto,
+  Kacheln in drei Größen, Dock für bis zu 6 Lieblingsdienste, Suche mit `/`.
+- JustHome: gestaltet wird direkt auf der Seite („Bearbeiten“ an der Portal-Karte, nur Admins): Wackelmodus, halten und
+  ziehen, Kachel-Menü, Galerie mit Diensten aus deinen DNS-Rewrites, Hintergrund, Glas, hell oder dunkel. Der alte
+  Baukasten ist weg; Name, Adresse und Zugriff stehen unter „Einstellungen“ an der Portal-Karte.
+- JustHome: Erreichbarkeit pro Kachel (Port-Prüfung jede Minute) ist der einzige Live-Wert: online oder offline mit
+  Antwortzeit. Portale offen im Heimnetz oder nur mit Login, neue Rolle **Nur JustHome**.
+- Neu: **Raspberry Pi (64-Bit)**. Images für `linux/amd64` und `linux/arm64`, Ein-Klick-Update und Cluster-Update auch
+  auf dem Pi. Automatische Sicherung auf arm64 nur über Samba, nicht NFS. Neue Anleitung für den Pi.
+- Update: kein Passwort mehr nötig. Die Sicherung vor dem Update verschlüsselt der Server selbst mit dem Node-Schlüssel.
+  Ein Passwort braucht nur der freiwillige Download der Wiederherstellungsdatei.
+- Update: eine neue Version wird erst angeboten, wenn ihr Image in der Registry fertig ist.
+- RAM: ausgeschaltete Blocklisten fliegen aus dem Speicher, freigegebener Speicher geht ans System zurück. Der
+  Speicher der Abfrage-Datenbank richtet sich ohne Container-Limit nach dem RAM des Hosts.
+
 ## [0.55.0-rc6] - 2026-12-03 (Beta)
 
 - Update: Eine neue Version wird erst angeboten, wenn ihr Image in der Registry fertig ist. Bisher erschien sie schon

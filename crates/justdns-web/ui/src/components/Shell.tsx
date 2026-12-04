@@ -219,7 +219,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   // Module pages only show in the nav while their module is on.
   const cfOn = settings.modules?.conditionalForwarding?.enabled ?? false;
-  // JustHome only exists on beta builds.
+  // JustHome needs a server that knows it.
   const homeAvailable = useJustHomeAvailable() === true;
   const homeOn = homeAvailable && (settings.modules?.justHome?.enabled ?? false);
 
@@ -403,7 +403,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
             {homeOn && (
               <NavSection label={t("nav.sectionServices")}>
-                <NavRow to="/justhome" icon="justhome" label={t("nav.justhome")} tag={t("home.beta")} />
+                <NavRow to="/justhome" icon="justhome" label={t("nav.justhome")} />
               </NavSection>
             )}
 
