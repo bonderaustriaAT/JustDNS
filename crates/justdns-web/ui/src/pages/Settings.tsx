@@ -37,6 +37,7 @@ import { ICONS } from "../lib/icons";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
+import { holdAppUpdate } from "../lib/swUpdate";
 import { useAuth } from "../state/auth";
 import {
   useSettings,
@@ -2581,14 +2582,17 @@ function ModulesSection() {
 interface Toast {
   id: number;
   text: string;
+  error?: boolean;
 }
 
 function SaveBar({
   count,
+  busy,
   onDiscard,
   onSave,
 }: {
   count: number;
+  busy: boolean;
   onDiscard: () => void;
   onSave: () => void;
 }) {
@@ -2599,11 +2603,18 @@ function SaveBar({
         <i aria-hidden="true" />
         {count === 1 ? t("settings.hz.unsavedOne") : t("settings.hz.unsavedMany", { n: count })}
       </span>
-      <button type="button" className={styles.btnGhost} data-size="sm" onClick={onDiscard}>
+      <button type="button" className={styles.btnGhost} data-size="sm" onClick={onDiscard} disabled={busy}>
         {t("settings.hz.discard")}
       </button>
-      <button type="button" className={styles.btn} data-size="sm" onClick={onSave}>
-        {t("settings.hz.save")}
+      <button
+        type="button"
+        className={styles.btn}
+        data-size="sm"
+        onClick={onSave}
+        disabled={busy}
+        aria-busy={busy || undefined}
+      >
+        {busy ? t("settings.hz.saving") : t("settings.hz.save")}
       </button>
     </div>,
     document.body,
@@ -2615,8 +2626,8 @@ function Toasts({ toasts, onClose }: { toasts: Toast[]; onClose: (id: number) =>
   return createPortal(
     <div className={styles.toasts} role="status" aria-live="polite">
       {toasts.map((toast) => (
-        <div key={toast.id} className={styles.toast}>
-          <IconCheck />
+        <div key={toast.id} className={toast.error ? `${styles.toast} ${styles.toastError}` : styles.toast}>
+          {toast.error ? <IconX /> : <IconCheck />}
           <span>{toast.text}</span>
           <button
             type="button"
@@ -2654,6 +2665,8 @@ export function Settings() {
   baseRef.current = store.settings;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // Failed save waiting for the store retry.
+  const retryRef = useRef<Draft | null>(null);
 
   // Cluster size for the lede; admin-only endpoint, others get the plain line.
   useEffect(() => {
@@ -2681,6 +2694,14 @@ export function Settings() {
         storeUpdate(key, value);
         return;
       }
+      // Failed save still queued for this key: replace the queued value.
+      const retry = retryRef.current;
+      if (retry && key in retry) {
+        storeUpdate(key, value);
+        (retry as Record<string, unknown>)[key] = value;
+        setDraft((prev) => ({ ...prev, [key]: value }));
+        return;
+      }
       if (!(key in originRef.current)) {
         (originRef.current as Record<string, unknown>)[key] = baseRef.current[key];
       }
@@ -2696,44 +2717,117 @@ export function Settings() {
 
   const settings = useMemo(() => ({ ...store.settings, ...draft }), [store.settings, draft]);
 
+  // Diff against server-confirmed values: a failed save keeps counting.
+  const savedBase = store.saved as Partial<SettingsState>;
   const pendingKeys = useMemo(() => {
     const keys = new Set<SettingsKey>();
     for (const key of Object.keys(draft) as SettingsKey[]) {
-      if (diffCount(draft[key], store.settings[key]) > 0) keys.add(key);
+      if (diffCount(draft[key], savedBase[key]) > 0) keys.add(key);
     }
     return keys;
-  }, [draft, store.settings]);
+  }, [draft, savedBase]);
 
   const changeCount = useMemo(() => {
     let n = 0;
-    for (const key of pendingKeys) n += diffCount(draft[key], store.settings[key]);
+    for (const key of pendingKeys) n += diffCount(draft[key], savedBase[key]);
     return n;
-  }, [pendingKeys, draft, store.settings]);
+  }, [pendingKeys, draft, savedBase]);
 
-  const pushToast = useCallback((text: string) => {
+  const pushToast = useCallback((text: string, error = false) => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev.slice(-2), { id, text }]);
-    window.setTimeout(() => setToasts((prev) => prev.filter((toast) => toast.id !== id)), 3600);
+    setToasts((prev) => [...prev.slice(-2), { id, text, error }]);
+    window.setTimeout(
+      () => setToasts((prev) => prev.filter((toast) => toast.id !== id)),
+      error ? 6000 : 3600,
+    );
   }, []);
 
-  const save = useCallback(() => {
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const flushNow = store.flushNow;
+
+  // Drop draft keys the server now holds, unless edited again meanwhile.
+  const settle = useCallback((sent: Draft) => {
+    setDraft((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(sent) as SettingsKey[]) {
+        if (next[key] === sent[key]) delete next[key];
+      }
+      return next;
+    });
+    for (const key of Object.keys(sent)) delete (originRef.current as Record<string, unknown>)[key];
+    // Page left mid-save: keep the other parked edits.
+    const keep = { ...parked.draft };
+    const keepOrigin = { ...parked.origin };
+    for (const key of Object.keys(sent) as SettingsKey[]) {
+      if (keep[key] === sent[key]) {
+        delete keep[key];
+        delete keepOrigin[key];
+      }
+    }
+    parked = { user: parked.user, draft: keep, origin: keepOrigin };
+  }, []);
+
+  const savedToast = useCallback(
+    () => pushToast(nodes ? t("settings.hz.savedCluster", { n: nodes }) : t("settings.hz.saved")),
+    [pushToast, nodes, t],
+  );
+
+  const save = useCallback(async () => {
+    if (savingRef.current || pendingKeys.size === 0) return;
+    const sent: Draft = {};
     for (const key of pendingKeys) {
       const value = mergeEdited(baseRef.current[key], originRef.current[key], draftRef.current[key]);
       storeUpdate(key, value as never);
+      (sent as Record<string, unknown>)[key] = draftRef.current[key];
     }
-    setDraft({});
-    originRef.current = {};
-    parked = { user: null, draft: {}, origin: {} };
-    pushToast(nodes ? t("settings.hz.savedCluster", { n: nodes }) : t("settings.hz.saved"));
-  }, [pendingKeys, storeUpdate, pushToast, nodes, t]);
+    savingRef.current = true;
+    setSaving(true);
+    const ok = await flushNow();
+    savingRef.current = false;
+    setSaving(false);
+    if (ok) {
+      retryRef.current = null;
+      settle(sent);
+      savedToast();
+    } else {
+      // Draft stays, store keeps retrying in the background.
+      retryRef.current = sent;
+      pushToast(t("settings.hz.saveFailed"), true);
+    }
+  }, [pendingKeys, storeUpdate, flushNow, settle, savedToast, pushToast, t]);
 
+  // Background retry went through.
+  useEffect(() => {
+    if (store.saveState !== "idle" || !retryRef.current || savingRef.current) return;
+    const sent = retryRef.current;
+    retryRef.current = null;
+    settle(sent);
+    savedToast();
+  }, [store.saveState, settle, savedToast]);
+
+  const savedRef = useRef(savedBase);
+  savedRef.current = savedBase;
   const discard = useCallback(() => {
+    // Failed save still queued: queue the confirmed values instead.
+    if (retryRef.current) {
+      for (const key of Object.keys(retryRef.current) as SettingsKey[]) {
+        storeUpdate(key, savedRef.current[key] as never);
+      }
+      retryRef.current = null;
+    }
     setDraft({});
     originRef.current = {};
     parked = { user: null, draft: {}, origin: {} };
     setEpoch((e) => e + 1);
     pushToast(t("settings.hz.discarded"));
-  }, [pushToast, t]);
+  }, [pushToast, t, storeUpdate]);
+
+  // No automatic reload onto a new release while edits are open.
+  useEffect(() => {
+    holdAppUpdate("settings", changeCount > 0);
+    return () => holdAppUpdate("settings", false);
+  }, [changeCount]);
 
   // Ctrl/Cmd+S saves; closing the tab with edits asks first.
   useEffect(() => {
@@ -2741,7 +2835,7 @@ export function Settings() {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        save();
+        void save();
       }
     };
     const onUnload = (event: BeforeUnloadEvent) => {
@@ -3300,7 +3394,7 @@ export function Settings() {
           </WriteGuard>
         </div>
 
-        {changeCount > 0 ? <SaveBar count={changeCount} onDiscard={discard} onSave={save} /> : null}
+        {changeCount > 0 ? <SaveBar count={changeCount} busy={saving} onDiscard={discard} onSave={() => void save()} /> : null}
         {toasts.length > 0 ? (
           <Toasts toasts={toasts} onClose={(id) => setToasts((prev) => prev.filter((x) => x.id !== id))} />
         ) : null}

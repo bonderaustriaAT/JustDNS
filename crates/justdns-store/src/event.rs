@@ -330,6 +330,11 @@ pub struct QueryEvent {
     /// Older logs written before this field read back as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_reason: Option<String>,
+    /// Key of the list behind a name or CNAME block (subscription id, `ads`,
+    /// `malware`, `own`, `svc:<id>`); absent otherwise. Older logs and peers
+    /// read back as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_list: Option<String>,
     /// The category that decided this query, for the one-glance reason tag in the
     /// log row. Carried in the in-memory hot view and the list, so the tag needs
     /// no extra read. `None` for a plain, undecided query. Older logs read back as

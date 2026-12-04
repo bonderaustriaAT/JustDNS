@@ -11,6 +11,10 @@ const LEN = 72;
 const QUARTER_MS = 15 * 60_000;
 const FLASH_GAP_MS = 2_600;
 const SPARK_GAP_MS = 450;
+/** Touch slack in minutes around a ray. */
+const TOUCH_TOL_MIN = 6;
+
+const coarse = (pt: string) => pt === "touch" || pt === "pen";
 
 export type ClockMode = "h" | "q";
 
@@ -129,7 +133,7 @@ export function DayClock({
   const fxRef = useRef<SVGGElement>(null);
   const rimRef = useRef<SVGCircleElement>(null);
   const dialRef = useRef<HTMLElement>(null);
-  const drag = useRef<{ a: number; moved: boolean } | null>(null);
+  const drag = useRef<{ a: number; moved: boolean; last: number } | null>(null);
   const touch = useRef({ anchor: -1, hold: false, timer: 0 });
   const kbAnchor = useRef(-1);
   const grown = useRef(false);
@@ -208,36 +212,65 @@ export function DayClock({
     setSelState(null);
   };
 
-  const hit = (e: { clientX: number; clientY: number }): number => {
+  /** Group under the pointer. Touch: wider ring, sticks to `keep` within slack, snaps over gaps. */
+  const hit = (
+    e: { clientX: number; clientY: number; pointerType?: string },
+    keep = -1,
+  ): number => {
     const svg = svgRef.current;
     if (!svg) return -1;
+    const loose = coarse(e.pointerType ?? "");
     const r = svg.getBoundingClientRect();
     const x = e.clientX - (r.left + r.width / 2);
     const y = e.clientY - (r.top + r.height / 2);
     const d = Math.hypot(x, y) / (r.width / 540);
-    if (d < R0 - 34 || d > R0 + LEN + 40) return -1;
+    if (d < R0 - (loose ? 60 : 34) || d > R0 + LEN + (loose ? 60 : 40)) return -1;
     const m = ((((Math.atan2(y, x) + Math.PI / 2) / (Math.PI * 2)) * 1440) % 1440 + 1440) % 1440;
+    // Distance in minutes outside a group, 0 inside.
+    const off = (q: number) => {
+      const into = (m - groups[q].m0 + 1440) % 1440;
+      return into < groups[q].span ? 0 : Math.min(into - groups[q].span, 1440 - into);
+    };
+    if (loose && keep >= 0 && keep < groups.length && off(keep) <= TOUCH_TOL_MIN / 2) return keep;
+    let best = -1;
+    let bestOff = loose ? TOUCH_TOL_MIN : 0;
     for (let q = 0; q < groups.length; q += 1) {
-      if ((m - groups[q].m0 + 1440) % 1440 < groups[q].span) return q;
+      const o = off(q);
+      if (o === 0) return q;
+      if (o < bestOff) {
+        best = q;
+        bestOff = o;
+      }
     }
-    return -1;
+    return best;
+  };
+
+  /** Quarter mode: all quarters of the hour around group q. */
+  const hourSel = (q: number): Sel => {
+    if (mode !== "q") return { g0: q, g1: q };
+    const h = Math.floor(groups[q].m0 / 60);
+    let g0 = q;
+    let g1 = q;
+    while (g0 > 0 && Math.floor(groups[g0 - 1].m0 / 60) === h && g0 - 1 >= q - 3) g0 -= 1;
+    while (g1 < groups.length - 1 && Math.floor(groups[g1 + 1].m0 / 60) === h && g1 + 1 <= q + 3) g1 += 1;
+    return { g0, g1 };
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     const q = hit(e);
     if (q < 0) return;
-    if (e.pointerType === "touch") {
+    if (coarse(e.pointerType)) {
       touch.current.anchor = q;
       window.clearTimeout(touch.current.timer);
       touch.current.timer = window.setTimeout(() => {
         touch.current.hold = true;
-        drag.current = { a: q, moved: false };
+        drag.current = { a: q, moved: false, last: q };
         setHolding(true);
         setSel(q, q);
       }, 350);
       return;
     }
-    drag.current = { a: q, moved: false };
+    drag.current = { a: q, moved: false, last: q };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -249,8 +282,9 @@ export function DayClock({
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    const q = hit(e);
+    const q = hit(e, drag.current ? drag.current.last : -1);
     if (drag.current) {
+      if (q >= 0) drag.current.last = q;
       if (q >= 0) {
         if (q !== drag.current.a) drag.current.moved = true;
         setSel(drag.current.a, q);
@@ -274,10 +308,11 @@ export function DayClock({
       return;
     }
     const anchor = touch.current.anchor;
-    if (e.pointerType === "touch" && anchor >= 0 && hit(e) === anchor) {
-      const n = { g0: anchor, g1: anchor };
+    if (coarse(e.pointerType) && anchor >= 0 && hit(e, anchor) === anchor) {
+      // Tap: whole hour in quarter mode, hold+drag stays precise.
+      const n = hourSel(anchor);
       setPin(same(n, pin) ? null : n);
-      kbAnchor.current = anchor;
+      kbAnchor.current = n.g0;
     }
     touch.current.anchor = -1;
   };
@@ -310,7 +345,7 @@ export function DayClock({
     let c = pin ? (kbAnchor.current === pin.g0 ? pin.g1 : pin.g0) : last;
     if (e.key === "Home") c = 0;
     else if (e.key === "End") c = last;
-    else if (step) c = pin ? c + step : last;
+    else if (step) c = pin ? c + step : step < 0 ? last - 1 : last;
     else return;
     e.preventDefault();
     c = Math.max(0, Math.min(last, c));

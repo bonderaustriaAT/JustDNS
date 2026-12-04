@@ -1529,3 +1529,12 @@
     padding: 0 13px;
   }
 }
+
+.toastError {
+  background: var(--danger-fill);
+  color: #fff;
+}
+
+.toastError > .ic {
+  color: inherit;
+}

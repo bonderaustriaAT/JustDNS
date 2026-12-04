@@ -286,6 +286,41 @@ impl ClientStore {
         Ok(added)
     }
 
+    /// Add one domain to a device's own allow delta under one lock, creating
+    /// the device (named after its address) if missing. Group and other rules
+    /// stay. Returns whether it was new; nothing is written otherwise.
+    pub fn add_device_allow(&self, target: &str, domain: &str) -> Result<bool, ClientError> {
+        let target = normalise_target(target)?;
+        {
+            let mut state = self.inner.state.write().expect("clients lock poisoned");
+            match state.devices.iter_mut().find(|d| d.target == target) {
+                Some(device) => {
+                    if device.policy.allow.iter().any(|d| d == domain) {
+                        return Ok(false);
+                    }
+                    device.policy.allow.push(domain.to_owned());
+                }
+                None => {
+                    state.devices.push(Device {
+                        target: target.clone(),
+                        name: target.clone(),
+                        note: None,
+                        kind: DeviceKind::Other,
+                        group: None,
+                        policy: PolicyDelta {
+                            allow: vec![domain.to_owned()],
+                            ..PolicyDelta::default()
+                        },
+                    });
+                    state.devices.sort_by(|a, b| a.target.cmp(&b.target));
+                }
+            }
+            write_atomic(&self.inner.path, &state)?;
+        }
+        self.fire_on_change();
+        Ok(true)
+    }
+
     /// Remove the device matching `target`; an unknown target is reported.
     pub fn remove(&self, target: &str) -> Result<(), ClientError> {
         let target = normalise_target(target)?;

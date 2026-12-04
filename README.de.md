@@ -97,15 +97,29 @@ Maschine: keine Konten, keine Cloud.
   <tr>
     <td width="33%" valign="top">
       <img src="docs/assets/query-log.jpg" alt="Das Protokoll mit Quell-Filtern"><br>
-      <sub><b>Protokoll</b> — jede Anfrage, welches Gerät fragte und wie beantwortet wurde, mit Live-Filtern.</sub>
+      <sub><b>Protokoll</b>: jede Anfrage, welches Gerät fragte und wie sie beantwortet wurde, mit Live-Filtern.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/blocked-services.jpg" alt="Der Katalog blockierbarer Dienste"><br>
-      <sub><b>Blockierte Dienste</b> — ganze Dienste (TikTok, YouTube, …) global oder pro Gerät abschalten.</sub>
+      <sub><b>Blockierte Dienste</b>: ganze Dienste (TikTok, YouTube, …) global oder pro Gerät abschalten.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="Der Einstellungsabschnitt Benachrichtigungen"><br>
       <sub><b>Benachrichtigungen</b>: Webhook-Alerts bei Node-Ausfall, Update, ablaufendem Zertifikat, Geräte-Spike oder einem beobachteten Land oder Netz.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/assets/devices.jpg" alt="Die Geräte-Seite mit dem geblockten Anteil je Gerät der letzten 24 Stunden"><br>
+      <sub><b>Geräte</b>: jedes Gerät mit seinen Anfragen und dem geblockten Anteil der letzten 24 Stunden.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/assets/lists.jpg" alt="Die fertigen Blocklisten mit den Treffern von heute je aktiver Liste"><br>
+      <sub><b>Blocklisten</b>: fertige Listen per Klick aktivieren, jede aktive Liste zeigt ihre Treffer von heute.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/assets/dashboard-dark.jpg" alt="Die Übersicht im dunklen Theme"><br>
+      <sub><b>Dunkles Theme</b>: helles und dunkles Theme, folgt dem System oder per Hand gewählt.</sub>
     </td>
   </tr>
 </table>

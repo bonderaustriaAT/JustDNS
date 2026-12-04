@@ -916,6 +916,7 @@ fn router(state: AppState) -> Router {
         .route("/api/lists/presets/{key}", put(set_preset))
         .route("/api/lists/refresh", post(refresh_lists))
         .route("/api/lists/simulate", post(simulate_list))
+        .route("/api/lists/hits", get(clock::lists_hits))
         .route("/api/services", get(get_services))
         .route("/api/services/{id}", put(set_service))
         .route(
@@ -937,6 +938,8 @@ fn router(state: AppState) -> Router {
                 .put(edit_client)
                 .delete(remove_client),
         )
+        .route("/api/clients/allow", post(allow_for_client))
+        .route("/api/clients/share", get(clock::clients_share))
         .route(
             "/api/groups",
             get(get_groups)
@@ -7604,23 +7607,61 @@ fn release_for_device(state: &AppState, req: &AccessRequest, domain: &str) -> Re
             req.client_ip
         )
     })?;
-    let resolver = ClientResolver::new(state.clients.snapshot());
-    let (target, group, mut policy) = match resolver.resolve(client) {
-        Some(device) => (
-            device.target.clone(),
-            device.group.clone(),
-            device.policy.clone(),
-        ),
-        None => (client.to_string(), None, PolicyDelta::default()),
-    };
-    if !policy.allow.iter().any(|existing| existing == domain) {
-        policy.allow.push(domain.to_owned());
-    }
-    state
-        .clients
-        .set_device_policy(&target, group.as_deref(), policy)
-        .map_err(|error| error.to_string())?;
+    allow_on_device(&state.clients, client, domain).map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// Merge `domain` into the allow delta of the device `client` resolves to, or
+/// of a new device for that single address. Returns the target and whether the
+/// entry is new.
+fn allow_on_device(
+    clients: &ClientStore,
+    client: std::net::IpAddr,
+    domain: &str,
+) -> Result<(String, bool), ClientError> {
+    let target = ClientResolver::new(clients.snapshot())
+        .resolve(client)
+        .map(|device| device.target.clone())
+        .unwrap_or_else(|| client.to_string());
+    let added = clients.add_device_allow(&target, domain)?;
+    Ok((target, added))
+}
+
+/// Allow one domain for the device behind a client address.
+#[derive(Deserialize)]
+struct ClientAllowBody {
+    client: String,
+    domain: String,
+}
+
+/// Where the allow landed.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientAllowResult {
+    target: String,
+    added: bool,
+}
+
+/// `POST /api/clients/allow`: allow a domain only for the device that asked,
+/// from the log detail. Creates a device for an unnamed address. Editor.
+async fn allow_for_client(
+    State(clients): State<ClientStore>,
+    Json(body): Json<ClientAllowBody>,
+) -> Result<Json<ClientAllowResult>, (StatusCode, String)> {
+    let client: std::net::IpAddr = body.client.trim().parse().map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("invalid client address: {}", body.client),
+        )
+    })?;
+    let domain = justdns_filter::parse_rule(body.domain.trim()).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("invalid domain: {}", body.domain),
+        )
+    })?;
+    let (target, added) = allow_on_device(&clients, client, &domain).map_err(client_error)?;
+    Ok(Json(ClientAllowResult { target, added }))
 }
 
 /// Add `domain` to the allow delta of the group the asking device belongs to,
@@ -9891,6 +9932,7 @@ mod tests {
             dnssec: None,
             phishing: None,
             block_reason: None,
+            block_list: None,
             reason: None,
             trace: None,
         }
@@ -14227,6 +14269,216 @@ mod tests {
         );
         assert_eq!(after.metrics_token, "metrics-secret-token");
         assert_eq!(after.backup_sync.password, "share-pass");
+    }
+
+    #[tokio::test]
+    async fn client_allow_and_share_are_role_gated() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let viewer = cookie_for(&state, "bob");
+        let app = router(state);
+        let allow = |cookie: Option<&str>| {
+            let mut req =
+                Request::post("/api/clients/allow").header("content-type", "application/json");
+            if let Some(cookie) = cookie {
+                req = req.header("cookie", cookie);
+            }
+            req.body(Body::from(r#"{"client":"10.0.0.5","domain":"a.example"}"#))
+                .unwrap()
+        };
+        let share = |cookie: Option<&str>| {
+            let mut req = Request::get("/api/clients/share");
+            if let Some(cookie) = cookie {
+                req = req.header("cookie", cookie);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+
+        assert_eq!(
+            send(&app, allow(None)).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send(&app, share(None)).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send(&app, allow(Some(&viewer))).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let res = send(&app, share(Some(&viewer))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+        assert!(body["devices"].as_array().unwrap().is_empty(), "{body}");
+        assert!(body["fromMs"].as_i64().unwrap() < body["toMs"].as_i64().unwrap());
+    }
+
+    #[tokio::test]
+    async fn client_allow_targets_the_device_or_creates_one() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("ed", "editorpass12", Role::Editor, false)
+            .unwrap();
+        state
+            .clients
+            .set("10.0.1.0/24", "Kinder", None, DeviceKind::Other)
+            .unwrap();
+        let cookie = cookie_for(&state, "ed");
+        let app = router(state.clone());
+        let post = |json: &'static str| {
+            Request::post("/api/clients/allow")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(json))
+                .unwrap()
+        };
+
+        // Inside a named range: lands on that device.
+        let res = send(&app, post(r#"{"client":"10.0.1.7","domain":"A.Example."}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+        assert_eq!(body["target"], "10.0.1.0/24");
+        assert_eq!(body["added"], true);
+        let res = send(&app, post(r#"{"client":"10.0.1.7","domain":"a.example"}"#)).await;
+        let body: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+        assert_eq!(body["added"], false, "re-allow adds nothing");
+
+        // Unnamed address: a device of its own.
+        let res = send(&app, post(r#"{"client":"10.0.2.9","domain":"b.example"}"#)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let devices = state.clients.view();
+        let kids = devices.iter().find(|d| d.target == "10.0.1.0/24").unwrap();
+        assert_eq!(kids.policy.allow, vec!["a.example".to_owned()]);
+        let fresh = devices.iter().find(|d| d.target == "10.0.2.9").unwrap();
+        assert_eq!(fresh.policy.allow, vec!["b.example".to_owned()]);
+        assert!(state.lists.view().allow.is_empty(), "global list untouched");
+
+        // Bad input.
+        let res = send(&app, post(r#"{"client":"nope","domain":"b.example"}"#)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        let res = send(
+            &app,
+            post(r#"{"client":"10.0.2.9","domain":"not a host!!"}"#),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // Read-only follower refuses it.
+        make_follower(&state);
+        let res = send(&app, post(r#"{"client":"10.0.2.9","domain":"c.example"}"#)).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn client_share_groups_by_device_over_a_day() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let now = now_ms() as i64;
+        let at = |client, source, ms_ago: i64| {
+            let mut event = sample(client, "x.example", source);
+            event.at_ms = now - ms_ago;
+            event
+        };
+        store.record(at(
+            Ipv4Addr::new(10, 0, 1, 1),
+            QuerySource::Upstream,
+            60_000,
+        ));
+        store.record(at(Ipv4Addr::new(10, 0, 1, 2), QuerySource::Blocked, 60_000));
+        store.record(at(Ipv4Addr::new(10, 0, 1, 2), QuerySource::Cache, 60_000));
+        store.record(at(Ipv4Addr::new(10, 0, 3, 3), QuerySource::Blocked, 60_000));
+        // Older than 24 h: not counted.
+        store.record(at(
+            Ipv4Addr::new(10, 0, 3, 3),
+            QuerySource::Blocked,
+            MS_PER_DAY + 60_000,
+        ));
+        store.flush_blocking();
+        let state = test_state(store);
+        state
+            .clients
+            .set("10.0.1.0/24", "Kinder", None, DeviceKind::Other)
+            .unwrap();
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state);
+        let res = send(
+            &app,
+            Request::get("/api/clients/share")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+        let devices = body["devices"].as_array().unwrap();
+        assert_eq!(devices.len(), 2, "{body}");
+        assert_eq!(devices[0]["target"], "10.0.1.0/24");
+        assert_eq!(devices[0]["total"], 3);
+        assert_eq!(devices[0]["blocked"], 1);
+        assert_eq!(devices[1]["target"], "10.0.3.3");
+        assert_eq!(devices[1]["total"], 1);
+        assert_eq!(devices[1]["blocked"], 1);
+    }
+
+    #[tokio::test]
+    async fn list_hits_count_a_day_per_list_and_need_a_session() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let now = now_ms() as i64;
+        let blocked = |list: Option<&str>, ms_ago: i64| {
+            let mut event = sample(
+                Ipv4Addr::new(10, 0, 0, 1),
+                "x.example",
+                QuerySource::Blocked,
+            );
+            event.at_ms = now - ms_ago;
+            event.block_list = list.map(str::to_owned);
+            event
+        };
+        store.record(blocked(Some("sub-1"), 60_000));
+        store.record(blocked(Some("sub-1"), 120_000));
+        store.record(blocked(Some("ads"), 60_000));
+        store.record(blocked(None, 60_000));
+        // Older than 24 h: not counted.
+        store.record(blocked(Some("ads"), MS_PER_DAY + 60_000));
+        store.flush_blocking();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let viewer = cookie_for(&state, "bob");
+        let app = router(state);
+        let get = |cookie: Option<&str>| {
+            let mut req = Request::get("/api/lists/hits");
+            if let Some(cookie) = cookie {
+                req = req.header("cookie", cookie);
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        assert_eq!(
+            send(&app, get(None)).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let res = send(&app, get(Some(&viewer))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
+        assert!(body["fromMs"].as_i64().unwrap() < body["toMs"].as_i64().unwrap());
+        let lists = body["lists"].as_array().unwrap();
+        assert_eq!(lists.len(), 2, "{body}");
+        assert_eq!(lists[0]["list"], "sub-1");
+        assert_eq!(lists[0]["count"], 2);
+        assert_eq!(lists[1]["list"], "ads");
+        assert_eq!(lists[1]["count"], 1);
     }
 
     mod home_api {

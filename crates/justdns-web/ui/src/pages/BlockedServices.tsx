@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { Seg } from "../components/Seg";
 import { Toggle } from "../components/Toggle";
 import { ApiError, api, type Service } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -190,22 +191,13 @@ export function BlockedServices() {
       ) : null}
 
       <div className={styles.controls}>
-        <div className={styles.filters} role="tablist" aria-label={t("blockedServices.filterAria")}>
-          {filterChips.map((chip) => (
-            <button
-              key={chip.key}
-              type="button"
-              role="tab"
-              aria-selected={filter === chip.key}
-              className={styles.filter}
-              data-active={filter === chip.key || undefined}
-              onClick={() => setFilter(chip.key)}
-            >
-              {chip.label}
-              <span className={styles.filterCount}>{chip.count}</span>
-            </button>
-          ))}
-        </div>
+        <Seg
+          scroll
+          ariaLabel={t("blockedServices.filterAria")}
+          value={filter}
+          onChange={setFilter}
+          options={filterChips.map((chip) => ({ value: chip.key, label: chip.label, count: chip.count }))}
+        />
         <label className={styles.searchField}>
           <svg
             className={styles.searchIcon}

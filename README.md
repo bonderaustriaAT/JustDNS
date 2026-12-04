@@ -89,15 +89,29 @@ leaves your box: no accounts, no cloud.
   <tr>
     <td width="33%" valign="top">
       <img src="docs/assets/query-log.jpg" alt="The query log with source filters"><br>
-      <sub><b>Query log</b> — every lookup, which device asked, and how it was answered, with live filters.</sub>
+      <sub><b>Query log</b>: every lookup, which device asked and how it was answered, with live filters.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/blocked-services.jpg" alt="The blocked-services catalogue"><br>
-      <sub><b>Blocked services</b> — switch off whole services (TikTok, YouTube, …) globally or per device.</sub>
+      <sub><b>Blocked services</b>: switch off whole services (TikTok, YouTube, …) globally or per device.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="The notifications settings section"><br>
       <sub><b>Notifications</b>: webhook alerts for a node down, an update, an expiring certificate, a device spike or a watched country or network.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/assets/devices.jpg" alt="The devices page with each device's blocked share of the last 24 hours"><br>
+      <sub><b>Devices</b>: every device with its lookups and its blocked share of the last 24 hours.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/assets/lists.jpg" alt="The curated block lists with today's hits per active list"><br>
+      <sub><b>Block lists</b>: curated lists switched on with one click, each active list shows its hits today.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/assets/dashboard-dark.jpg" alt="The overview in the dark theme"><br>
+      <sub><b>Dark theme</b>: light and dark theme, following the system or set by hand.</sub>
     </td>
   </tr>
 </table>

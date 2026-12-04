@@ -38,6 +38,8 @@ const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
 /// Shrink guard: a feed above this many rules that drops below a tenth of its
 /// previous count is treated as a broken download and the old cache is kept.
 const SHRINK_GUARD_FLOOR: usize = 1000;
+/// Block-log key of the user's own manual block list.
+pub const OWN_BLOCK_KEY: &str = "own";
 
 /// Errors from loading, saving or editing the lists.
 #[derive(Debug, thiserror::Error)]
@@ -1226,6 +1228,7 @@ impl ListStore {
             sources.push(BlockSource {
                 category: BlockCategory::Custom,
                 label: "Eigene Blockliste".to_owned(),
+                key: OWN_BLOCK_KEY.into(),
                 set: Arc::new(own),
             });
         }
@@ -1238,6 +1241,7 @@ impl ListStore {
                 sources.push(BlockSource {
                     category: BlockCategory::Custom,
                     label: sub.name.clone(),
+                    key: sub.id.as_str().into(),
                     set,
                 });
             }

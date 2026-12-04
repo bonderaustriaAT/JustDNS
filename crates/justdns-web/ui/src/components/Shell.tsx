@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router-dom";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "../state/auth";
 import { api } from "../lib/api";
@@ -214,7 +214,11 @@ function usePopup() {
       if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      // Focus inside: back to the trigger.
+      const root = ref.current;
+      if (root?.contains(document.activeElement)) root.querySelector<HTMLElement>("button")?.focus();
+      setOpen(false);
     }
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -251,14 +255,24 @@ function AccountMenu() {
   const { username, logout } = useAuth();
   const { open, setOpen, ref } = usePopup();
   const initial = (username ?? "?").trim().charAt(0).toUpperCase() || "?";
+  const panelId = useId();
 
+  // Disclosure, not role=menu: holds a link, a language group and a button.
   return (
-    <div className={styles.menu} ref={ref}>
+    <div
+      className={styles.menu}
+      ref={ref}
+      onBlur={(event) => {
+        // Tab past the panel closes it.
+        const next = event.relatedTarget as Node | null;
+        if (open && next && !event.currentTarget.contains(next)) setOpen(false);
+      }}
+    >
       <button
         type="button"
         className={styles.avatar}
-        aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         aria-label={t("nav.accountMenu")}
         title={username ?? t("nav.account")}
         onClick={() => setOpen((value) => !value)}
@@ -266,16 +280,16 @@ function AccountMenu() {
         {initial}
       </button>
       {open ? (
-        <div className={styles.menuList} role="menu">
+        <div className={styles.menuList} id={panelId}>
           <div className={styles.menuHead}>{username ?? t("nav.account")}</div>
-          <NavLink to="/konto" role="menuitem" className={styles.menuItem}>
+          <NavLink to="/konto" className={styles.menuItem}>
             {t("nav.account")}
           </NavLink>
           <div className={styles.menuRow}>
             <span>{t("lang.label")}</span>
             <LangSwitch />
           </div>
-          <button type="button" role="menuitem" className={styles.menuItem} onClick={() => logout()}>
+          <button type="button" className={styles.menuItem} onClick={() => logout()}>
             {t("account.logout")}
           </button>
         </div>

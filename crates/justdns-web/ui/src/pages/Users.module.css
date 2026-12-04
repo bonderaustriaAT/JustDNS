@@ -1,0 +1,29 @@
+.pwWrap {
+  position: relative;
+}
+
+.pwWrap input {
+  padding-inline-end: 52px;
+}
+
+.reveal {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.reveal:hover {
+  color: var(--text);
+}
+
+.reveal svg {
+  inline-size: 20px;
+  block-size: 20px;
+}

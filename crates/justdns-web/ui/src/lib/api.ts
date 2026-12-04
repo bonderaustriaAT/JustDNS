@@ -1355,6 +1355,34 @@ export interface ClientsView {
   activeWindowSecs: number;
 }
 
+/** One device's lookups over the last 24 h: total and blocked. `target` is
+ *  the named device's target or the bare address of an unnamed client. */
+export interface DeviceShare {
+  target: string;
+  total: number;
+  blocked: number;
+}
+
+/** Per-device totals over `[fromMs, toMs)`, all nodes. */
+export interface DeviceShareView {
+  fromMs: number;
+  toMs: number;
+  devices: DeviceShare[];
+}
+
+/** Blocked lookups of one list in the window. `list` is the subscription id,
+ *  `ads`, `malware`, `own` or `svc:<id>`. */
+export interface ListHit {
+  list: string;
+  count: number;
+}
+
+export interface ListHitsView {
+  fromMs: number;
+  toMs: number;
+  lists: ListHit[];
+}
+
 /** Which scope a schedule applies to. */
 export type ScheduleScope = "global" | "group" | "device";
 
@@ -2037,6 +2065,8 @@ export const api = {
   setPreset: (key: string, on: boolean) =>
     sendJson<ListsView>("PUT", `/api/lists/presets/${encodeURIComponent(key)}`, { on }),
   refreshLists: () => sendJson<RefreshResponse>("POST", "/api/lists/refresh"),
+  /** Blocked lookups per list over the last 24 h, all nodes (cached 60 s). */
+  listHits: (signal?: AbortSignal) => getJson<ListHitsView>("/api/lists/hits", signal),
   /** Measure a catalogue preset or an existing subscription against the recorded
    *  query log, without activating it. `kind` is "preset" or "subscription",
    *  `key` the preset key or subscription id, `windowHours` 24 or 168. */
@@ -2073,6 +2103,12 @@ export const api = {
   /** The devices view: named devices plus recently seen unnamed clients, the
    *  groups and the list catalogue the policy editor draws from. */
   clients: (signal?: AbortSignal) => getJson<ClientsView>("/api/clients", signal),
+  /** Total and blocked lookups per device over the last 24 h (cached 30 s). */
+  clientsShare: (signal?: AbortSignal) => getJson<DeviceShareView>("/api/clients/share", signal),
+  /** Allow `domain` only for the device behind `client`. An unnamed address
+   *  gets a device of its own. Editor-gated; `added` is false on a re-allow. */
+  allowForClient: (client: string, domain: string) =>
+    sendJson<{ target: string; added: boolean }>("POST", "/api/clients/allow", { client, domain }),
   /** Add a device, or replace the name/note/kind of one with the same target.
    *  When `policy` is given, the device's group and delta are applied too. */
   setClient: (

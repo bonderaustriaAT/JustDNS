@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { api, ApiError, type Role, type UserInfo } from "../lib/api";
 import { useJustHomeAvailable } from "../lib/home";
@@ -9,9 +9,11 @@ import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
 import { WriteGuard } from "../components/WriteGuard";
 import { useSettings } from "../state/settings";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import styles from "./Account.module.css";
+import own from "./Users.module.css";
 
 const ROLES: Role[] = ["admin", "editor", "viewer"];
 const MIN_PASSWORD = 8;
@@ -58,6 +60,32 @@ export function Users() {
   const [requireMfa, setRequireMfa] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+
+  // Password reset dialog; null = closed.
+  const [pwFor, setPwFor] = useState<string | null>(null);
+  const pwInput = useRef<HTMLInputElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const focusNotice = useRef(false);
+  const [nextPw, setNextPw] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+
+  // Confirm step for MFA reset and delete.
+  const [confirm, setConfirm] = useState<{ kind: "mfa" | "delete"; user: string } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  // Runs after the Modal moved focus to its close button: start in the field.
+  useEffect(() => {
+    if (pwFor) pwInput.current?.focus();
+  }, [pwFor]);
+
+  // Deleted row is gone, focus the notice instead of a detached trigger.
+  useEffect(() => {
+    if (confirm || !focusNotice.current) return;
+    focusNotice.current = false;
+    noticeRef.current?.focus();
+  }, [confirm]);
 
   async function refresh() {
     try {
@@ -128,43 +156,55 @@ export function Users() {
     }
   }
 
-  async function resetPassword(user: string) {
-    const nextPw = window.prompt(t("users.newPasswordFor", { name: user }));
-    if (nextPw === null) return;
-    setMsg(null);
+  function openPassword(user: string) {
+    setNextPw("");
+    setShowPw(false);
+    setPwError(null);
+    setPwFor(user);
+  }
+
+  async function onResetPassword(event: FormEvent) {
+    event.preventDefault();
+    if (!pwFor || pwBusy) return;
+    setPwError(null);
     if (nextPw.length < MIN_PASSWORD) {
-      setMsg({ ok: false, text: t("auth.passwordTooShort", { min: MIN_PASSWORD }) });
+      setPwError(t("auth.passwordTooShort", { min: MIN_PASSWORD }));
       return;
     }
+    setPwBusy(true);
     try {
-      await api.resetUserPassword(user, nextPw);
+      await api.resetUserPassword(pwFor, nextPw);
+      setPwFor(null);
+      setNextPw("");
       setMsg({ ok: true, text: t("users.passwordReset") });
     } catch (cause) {
-      report(cause);
+      setPwError(cause instanceof ApiError ? cause.message : t("auth.loginFailed"));
+      pwInput.current?.focus();
+    } finally {
+      setPwBusy(false);
     }
   }
 
-  async function resetMfa(user: string) {
-    if (!window.confirm(t("users.confirmResetMfa", { name: user }))) return;
+  async function onConfirm() {
+    if (!confirm) return;
+    const { kind, user } = confirm;
     setMsg(null);
+    setConfirmBusy(true);
     try {
-      await api.resetUserMfa(user);
-      setMsg({ ok: true, text: t("users.mfaResetDone") });
+      if (kind === "mfa") {
+        await api.resetUserMfa(user);
+        setMsg({ ok: true, text: t("users.mfaResetDone") });
+      } else {
+        await api.removeUser(user);
+        setMsg({ ok: true, text: t("users.deleted") });
+        focusNotice.current = true;
+      }
       await refresh();
     } catch (cause) {
       report(cause);
-    }
-  }
-
-  async function remove(user: string) {
-    if (!window.confirm(t("users.confirmDelete", { name: user }))) return;
-    setMsg(null);
-    try {
-      await api.removeUser(user);
-      setMsg({ ok: true, text: t("users.deleted") });
-      await refresh();
-    } catch (cause) {
-      report(cause);
+    } finally {
+      setConfirmBusy(false);
+      setConfirm(null);
     }
   }
 
@@ -205,7 +245,7 @@ export function Users() {
       </section>
 
       {msg && (
-        <p className={msg.ok ? styles.noticeOk : styles.noticeErr} role="alert">
+        <p ref={noticeRef} tabIndex={-1} className={msg.ok ? styles.noticeOk : styles.noticeErr} role="alert">
           {msg.text}
         </p>
       )}
@@ -270,7 +310,7 @@ export function Users() {
                 <button
                   type="button"
                   className={styles.buttonSm}
-                  onClick={() => resetPassword(u.username)}
+                  onClick={() => openPassword(u.username)}
                 >
                   {t("users.resetPassword")}
                 </button>
@@ -278,7 +318,7 @@ export function Users() {
                   <button
                     type="button"
                     className={styles.buttonSm}
-                    onClick={() => resetMfa(u.username)}
+                    onClick={() => setConfirm({ kind: "mfa", user: u.username })}
                   >
                     {t("users.resetMfa")}
                   </button>
@@ -286,7 +326,7 @@ export function Users() {
                 <button
                   type="button"
                   className={styles.buttonDangerSm}
-                  onClick={() => remove(u.username)}
+                  onClick={() => setConfirm({ kind: "delete", user: u.username })}
                   disabled={u.username === me}
                 >
                   {t("users.delete")}
@@ -366,6 +406,84 @@ export function Users() {
           </div>
         </form>
       </Modal>
+
+      {/* Set a new password for someone else. */}
+      <Modal
+        open={pwFor !== null}
+        onClose={() => {
+          if (!pwBusy) setPwFor(null);
+        }}
+        title={t("users.newPasswordFor", { name: pwFor ?? "" })}
+      >
+        <form className={styles.form} onSubmit={onResetPassword} noValidate>
+          {pwError && (
+            <p className={styles.noticeErr} role="alert" id="users-new-pw-err">
+              {pwError}
+            </p>
+          )}
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="users-new-pw">
+              {t("users.password")}
+            </label>
+            <span className={own.pwWrap}>
+              <input
+                ref={pwInput}
+                id="users-new-pw"
+                aria-describedby={pwError ? "users-new-pw-hint users-new-pw-err" : "users-new-pw-hint"}
+                className={styles.input}
+                type={showPw ? "text" : "password"}
+                autoComplete="new-password"
+                value={nextPw}
+                minLength={MIN_PASSWORD}
+                onChange={(e) => setNextPw(e.target.value)}
+                aria-invalid={pwError ? true : undefined}
+                required
+              />
+              <button
+                type="button"
+                className={own.reveal}
+                aria-pressed={showPw}
+                aria-label={showPw ? t("users.hidePassword") : t("users.showPassword")}
+                title={showPw ? t("users.hidePassword") : t("users.showPassword")}
+                onClick={() => setShowPw((v) => !v)}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+                  <circle cx="12" cy="12" r="3" />
+                  {showPw && <path d="M4 4l16 16" />}
+                </svg>
+              </button>
+            </span>
+            <span className={styles.hint} id="users-new-pw-hint">
+              {t("auth.minChars", { min: MIN_PASSWORD })}
+            </span>
+          </div>
+          <div className={styles.dialogActions}>
+            <button type="button" className={styles.button} onClick={() => setPwFor(null)} disabled={pwBusy}>
+              {t("account.cancel")}
+            </button>
+            <button className={styles.buttonPrimary} type="submit" aria-disabled={pwBusy || undefined} aria-busy={pwBusy || undefined}>
+              {t("users.setPassword")}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {confirm && (
+        <ConfirmDialog
+          title={
+            confirm.kind === "mfa"
+              ? t("users.confirmResetMfaTitle", { name: confirm.user })
+              : t("users.confirmDelete", { name: confirm.user })
+          }
+          body={confirm.kind === "mfa" ? t("users.confirmResetMfaBody") : t("users.confirmDeleteBody")}
+          confirmLabel={confirm.kind === "mfa" ? t("users.resetMfa") : t("users.delete")}
+          cancelLabel={t("account.cancel")}
+          busy={confirmBusy}
+          onConfirm={() => void onConfirm()}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
     </div>
     </WriteGuard>
   );

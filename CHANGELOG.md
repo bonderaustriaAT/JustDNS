@@ -3,6 +3,21 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc2] - 2026-12-04 (Beta)
+
+- Query log: in the detail of a blocked query, new "Allow for this device only". Adds the domain to that device's
+  own rule, other devices stay blocked. An address without a device gets one.
+- Devices: each device shows "x% blocked" of the last 24 hours with a thin bar.
+- Lists: each active block list and active preset shows "x hits today" (last 24 hours, all nodes). Query log: new
+  column `block_list`, added automatically on start, older entries stay without a list.
+- Updates: the dashboard reloads itself onto the new version after an update (service worker and caches cleared
+  once), no Shift+F5 needed.
+- Settings: "Saved" only after the server confirmed, a failed save keeps the changes, shows an error and retries
+  automatically.
+- Users: password reset, 2FA reset and delete in proper dialogs instead of browser prompts.
+- Day clock: on a phone a tap selects the whole hour in quarter mode, hold and swipe picks single quarters.
+- Accessibility: unified segmented controls, account menu as a plain disclosure.
+
 ## [0.56.0-rc1] - 2026-12-04 (Beta)
 
 - New: completely new dashboard **Horizont**. New fonts (bundled, no Google Fonts anymore), light and dark theme

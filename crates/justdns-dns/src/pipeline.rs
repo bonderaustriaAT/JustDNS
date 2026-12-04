@@ -157,6 +157,8 @@ struct Answered {
     block_stage: Option<BlockStage>,
     /// The forwarding rule that answered, if any.
     forward: Option<ForwardTrace>,
+    /// Key of the list behind a name or CNAME block.
+    block_list: Option<Arc<str>>,
 }
 
 impl Answered {
@@ -169,6 +171,7 @@ impl Answered {
             dnssec: None,
             block_stage: None,
             forward: None,
+            block_list: None,
         }
     }
 
@@ -180,7 +183,15 @@ impl Answered {
             dnssec: None,
             block_stage: Some(stage),
             forward: None,
+            block_list: None,
         }
+    }
+
+    /// A list block, tagged with the list's key.
+    fn blocked_by(stage: BlockStage, list: Arc<str>) -> Self {
+        let mut answered = Self::blocked(stage);
+        answered.block_list = Some(list);
+        answered
     }
 
     /// An upstream answer attributed to `resolver` (which may be `None` if the
@@ -193,6 +204,7 @@ impl Answered {
             dnssec,
             block_stage: None,
             forward: None,
+            block_list: None,
         }
     }
 
@@ -438,6 +450,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 phishing,
                 block_reason,
                 block_stage: answered.block_stage,
+                block_list: answered.block_list.clone(),
                 paused: self.blocking_paused(),
                 forward: answered.forward.clone(),
             });
@@ -493,9 +506,9 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // blocked host fails at once) or NXDOMAIN (the name simply does not exist).
         if !blocking_paused && filtered {
             if let Some(engine) = &self.policy_engine {
-                if engine.blocks(client, name) {
+                if let Some(list) = engine.block_list(client, name) {
                     self.write_block_answer(query, response);
-                    return Answered::blocked(BlockStage::NameBlock);
+                    return Answered::blocked_by(BlockStage::NameBlock, list);
                 }
             }
         }
@@ -689,20 +702,20 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             return None;
         }
         let engine = self.policy_engine.as_ref()?;
-        let cloaked = response.answers.iter().any(|record| match &record.data {
-            RData::CNAME(CNAME(target)) => {
-                engine.blocks(client, &target.to_ascii().to_ascii_lowercase())
-            }
-            _ => false,
-        });
-        if !cloaked {
-            return None;
-        }
+        let list = response
+            .answers
+            .iter()
+            .find_map(|record| match &record.data {
+                RData::CNAME(CNAME(target)) => {
+                    engine.block_list(client, &target.to_ascii().to_ascii_lowercase())
+                }
+                _ => None,
+            })?;
         // Drop the leaked records before writing the block answer.
         response.answers.clear();
         response.metadata.response_code = ResponseCode::NoError;
         self.write_block_answer(query, response);
-        Some(Answered::blocked(BlockStage::CnameUncloak))
+        Some(Answered::blocked_by(BlockStage::CnameUncloak, list))
     }
 
     /// Refresh `key` from upstream in the background and store the fresh answer,
@@ -1025,6 +1038,7 @@ mod tests {
                 vec![BlockSource {
                     category: BlockCategory::AdsTrackers,
                     label: "Werbung & Tracker".into(),
+                    key: "ads".into(),
                     set: std::sync::Arc::new(DomainSet::from_rules("ads.example\n")),
                 }],
             ),
@@ -1388,6 +1402,7 @@ mod tests {
                 vec![BlockSource {
                     category: BlockCategory::Custom,
                     label: "idn".into(),
+                    key: "".into(),
                     set: Arc::new(DomainSet::from_rules("xn--mnchen-3ya.example\n")),
                 }],
             ),
@@ -2067,6 +2082,35 @@ mod tests {
             blocked.answers.is_empty(),
             "the cloaked answer and its leaked records are withheld"
         );
+    }
+
+    #[tokio::test]
+    async fn name_and_cname_blocks_record_the_list_key() {
+        let options = PipelineOptions {
+            uncloak_cname: Arc::new(AtomicBool::new(true)),
+            ..PipelineOptions::default()
+        };
+        let (pipe, _calls) = pipeline(
+            Reply::Cname {
+                target: "tracker.ads.example.",
+                ip: Ipv4Addr::new(93, 184, 216, 34),
+            },
+            options,
+        );
+        let observer = Arc::new(Recording::default());
+        let pipe = pipe
+            .with_policy_engine(block_ads_engine())
+            .with_observer(observer.clone());
+
+        pipe.handle(&request("ads.example.", RecordType::A), CLIENT)
+            .await;
+        pipe.handle(&request("shop.example.", RecordType::A), CLIENT)
+            .await;
+        let seen = observer.seen.lock().unwrap();
+        assert_eq!(seen[0].block_stage, Some(BlockStage::NameBlock));
+        assert_eq!(seen[0].block_list.as_deref(), Some("ads"));
+        assert_eq!(seen[1].block_stage, Some(BlockStage::CnameUncloak));
+        assert_eq!(seen[1].block_list.as_deref(), Some("ads"));
     }
 
     #[tokio::test]

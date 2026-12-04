@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import { BlockingPause } from "../components/BlockingPause";
 import { DayClock, type ClockMode, type ClockRange } from "../components/DayClock";
+import { Seg } from "../components/Seg";
 import { WhatsNew } from "../components/WhatsNew";
 import { api, type RangeStats, type QuerySource } from "../lib/api";
 import { useBlockingPause } from "../lib/useBlockingPause";
@@ -296,33 +297,29 @@ export function Overview() {
 
         <div className={styles.dlow}>
           <div className={styles.dtool}>
-            <div className={styles.seg} role="group" aria-label={t("clock.resolution")}>
-              {(["h", "q"] as const).map((m) => (
-                <button key={m} type="button" aria-pressed={mode === m} onClick={() => pickMode(m)}>
-                  {m === "h" ? t("clock.hours") : t("clock.quarters")}
-                </button>
-              ))}
-            </div>
+            <Seg
+              ariaLabel={t("clock.resolution")}
+              value={mode}
+              onChange={pickMode}
+              options={[
+                { value: "h", label: t("clock.hours") },
+                { value: "q", label: t("clock.quarters") },
+              ]}
+            />
             {multiNode && (
-              <div className={styles.seg} role="group" aria-label={t("clock.nodeScope")}>
-                <button type="button" aria-pressed={node === "all"} onClick={() => pickNode("all")}>
-                  {t("clock.allNodes")}
-                </button>
-                {clusterNodes.map((n) => {
-                  const value = n.isSelf ? "local" : n.nodeId;
-                  return (
-                    <button
-                      key={n.nodeId}
-                      type="button"
-                      className={styles.mono}
-                      aria-pressed={node === value}
-                      onClick={() => pickNode(value)}
-                    >
-                      {n.name}
-                    </button>
-                  );
-                })}
-              </div>
+              <Seg
+                ariaLabel={t("clock.nodeScope")}
+                value={node}
+                onChange={pickNode}
+                options={[
+                  { value: "all", label: t("clock.allNodes") },
+                  ...clusterNodes.map((n) => ({
+                    value: n.isSelf ? "local" : n.nodeId,
+                    label: n.name,
+                    mono: true,
+                  })),
+                ]}
+              />
             )}
             <span className={styles.dkey}>
               <svg viewBox="0 0 56 12" aria-hidden="true">
