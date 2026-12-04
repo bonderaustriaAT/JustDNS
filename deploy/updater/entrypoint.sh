@@ -210,8 +210,31 @@ wait_healthy() {
 # sidecar would reject. Append new capability names here as they are added.
 FEATURES='["rc"]'
 
+# Host daemon reachable with an API this CLI speaks (>= 1.40, Docker 19.03).
+daemon_ok() {
+  docker version --format '{{.Server.APIVersion}}' >/dev/null 2>&1
+}
+
 echo "justdns-updater watching $UPDATE_DIR (image $IMAGE, service $SERVICE)"
+daemon_checked=0
+daemon_ready=0
 while true; do
+  # No heartbeat while the host daemon is unusable: the UI then shows the
+  # manual update instead of queuing a request nothing can run. Rechecked ~5 min.
+  if [ "$daemon_checked" -le 0 ]; then
+    if daemon_ok; then
+      daemon_ready=1
+    else
+      [ "$daemon_ready" = 1 ] || echo "justdns-updater: Docker host not reachable or too old (needs Docker 19.03 / API 1.40 or newer); one-click updates stay off" >&2
+      daemon_ready=0
+    fi
+    daemon_checked=$((300 / INTERVAL))
+  fi
+  daemon_checked=$((daemon_checked - 1))
+  if [ "$daemon_ready" != 1 ]; then
+    sleep "$INTERVAL"
+    continue
+  fi
   # Write the heartbeat atomically (tmp + rename), like write_status: the app reads
   # its contents for the feature list, so a reader must never catch a half-written
   # file and mistake it for a sidecar without the capability.

@@ -7,7 +7,7 @@
 # DuckDB machinery. Build just this crate against the workspace — only its lean
 # dependency set (ureq/rustls/serde) compiles, not the DuckDB-backed rest.
 
-FROM rust:1-slim-bookworm AS build
+FROM rust:1-slim-trixie AS build
 # A C toolchain for rustls' `ring` (C/asm crypto); nothing else is needed.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
@@ -19,7 +19,7 @@ RUN cargo build --release --locked -p justdns-harvester \
 # Runtime: just the binary. rustls ships its roots (webpki-roots) compiled in, so
 # no system trust store is required; ca-certificates is added only as a courtesy
 # for operators who point the probes at a native-TLS endpoint.
-FROM debian:13.7-slim AS runtime
+FROM debian:13.8-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*

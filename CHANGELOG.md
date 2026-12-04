@@ -3,6 +3,15 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc5] - 2026-12-04 (Beta)
+
+- Maintenance: image build on Node 24 (Node 20 is out of support), Debian 13.8, current GitHub Actions.
+- Updater sidecar on Docker CLI 29.10. Needs Docker 19.03 or newer on the host; on an older host the updater stays
+  off and the dashboard shows the manual update.
+- Libraries updated (rustls, hyper, http, sha2, qrcode and others, web UI packages). DuckDB and the DNS library
+  hickory stay on their versions for now.
+- Web UI build tools: all known security warnings fixed.
+
 ## [0.56.0-rc4] - 2026-12-04 (Beta)
 
 - Cluster update: before any node is touched, every node is checked. Is a node unreachable, has no updater

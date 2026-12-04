@@ -1,7 +1,7 @@
 name: CI base image
 
 # Build the prebuilt CI toolchain image (Rust + rustfmt/clippy, g++, git,
-# Node 20) and publish it to the registry. ci.yml runs its jobs in this image
+# Node 24) and publish it to the registry. ci.yml runs its jobs in this image
 # via `container:`; keeping a copy in the registry means a runner that lost its
 # local copy (for example after a `docker system prune`) re-pulls it instead of
 # the job failing to start. Trigger it by hand, or it runs when the base image's
