@@ -7,27 +7,63 @@ import {
   type HaStatus,
   type UpdateChannel,
   type UpdateInfo,
+  type UpdateProgress,
+  type UpdateStatus,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import type { MessageKey } from "../lib/messages";
 import { useClusterUpdate } from "../lib/useClusterUpdate";
 import { focusFirst, trapTab } from "../lib/focus";
 import { reloadToNewVersion } from "../lib/swUpdate";
 import { ClusterUpdateProgress } from "./ClusterUpdateProgress";
+import { ClusterUpdateFocus } from "./ClusterUpdateFocus";
+import {
+  FocusBox,
+  FocusSteps,
+  UpdateFocus,
+  shortDuration,
+  useStepTimes,
+  type FocusSegment,
+} from "./UpdateFocus";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RestoreDownload } from "./RestoreDownload";
 import styles from "./UpdateCard.module.css";
 
 /** How often to poll progress while an update runs. */
 const POLL_MS = 2_000;
-/** Pause between "done" and the reload into the new version. */
-const RELOAD_DELAY_MS = 2_500;
+/** Max age of updater progress that counts as still running. */
+const RESUME_WINDOW_MS = 15 * 60 * 1000;
+/** Per-request timeout while polling. */
+const POLL_TIMEOUT_MS = 4_000;
+/** Done without the updater's word after this long on the new version. */
+const VERIFY_FALLBACK_MS = 150_000;
+/** Countdown between "done" and the reload into the new version. */
+const RELOAD_SECS = 3;
+
+/** Focus view steps, in order. */
+const STEPS = ["backup", "pull", "restart", "verify", "reload"] as const;
+
+/** Sidecar / local phase → step index. */
+function stepOf(phase: string): number {
+  switch (phase) {
+    case "backup":
+      return 0;
+    case "recreating":
+    case "restarting":
+      return 2;
+    case "verifying":
+      return 3;
+    default:
+      return 1;
+  }
+}
 
 type Flow =
   | { kind: "idle" }
   | { kind: "dialog" }
-  | { kind: "running"; from: string; to: string }
+  | { kind: "running"; from: string; to: string; started: boolean }
   | { kind: "done"; to: string }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; to?: string };
 
 /** The update section on the System page: it checks GitHub, shows a new release
  *  nicely, and runs a one-click update (backup → pull → recreate) via the updater
@@ -90,6 +126,21 @@ export function UpdateCard() {
       .then((next) => {
         setInfo(next);
         setBackupPath(next.defaultBackupPath);
+        // Update still running from an earlier visit: pick it up again.
+        const live = next.progress;
+        if (
+          live &&
+          (live.phase === "pulling" || live.phase === "recreating") &&
+          live.targetVersion &&
+          live.targetVersion !== next.currentVersion &&
+          live.updatedAtMs !== undefined &&
+          Date.now() - live.updatedAtMs < RESUME_WINDOW_MS
+        ) {
+          startClickMs.current = live.updatedAtMs;
+          setPhase(live.phase);
+          setFlow({ kind: "running", from: next.currentVersion, to: live.targetVersion, started: true });
+          return;
+        }
         const stale =
           next.checkedAtMs === undefined ||
           Date.now() - next.checkedAtMs > 5 * 60 * 1000;
@@ -139,56 +190,105 @@ export function UpdateCard() {
   // state, not an error. Completion is the new version coming up, or the sidecar
   // reporting done/failed.
   const running = flow.kind === "running";
+  const polling = flow.kind === "running" && flow.started;
   const [phase, setPhase] = useState<string>("pulling");
+  // Failure keeps the step it happened in.
+  const [failedStep, setFailedStep] = useState(0);
+  const startClickMs = useRef(0);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const flowRef = useRef(flow);
   flowRef.current = flow;
 
   useEffect(() => {
-    if (!running) return;
+    if (!polling) return;
     let active = true;
-    const timer = setInterval(async () => {
+    let timer = 0;
+    let sawRecreate = false;
+    let verifySince = 0;
+    // Only progress written for this run counts; status.json is never cleared.
+    const ours = (progress: UpdateProgress | undefined, to: string): UpdateProgress | undefined => {
+      if (!progress) return undefined;
+      if (progress.targetVersion && progress.targetVersion !== to) return undefined;
+      if (progress.updatedAtMs !== undefined && progress.updatedAtMs < startClickMs.current - 5_000) return undefined;
+      return progress;
+    };
+    // Steps only move forward.
+    const advance = (next: string) =>
+      setPhase((prev) => (stepOf(next) >= stepOf(prev) ? next : prev));
+    const tick = async () => {
+      let status: UpdateStatus | null = null;
       try {
-        const status = await api.updateStatus();
-        if (!active) return;
-        const current = flowRef.current;
-        if (current.kind !== "running") return;
-        // The new container is up once it reports the target version.
-        if (status.currentVersion === current.to) {
-          setFlow({ kind: "done", to: current.to });
+        status = await api.updateStatus(AbortSignal.timeout(POLL_TIMEOUT_MS));
+      } catch {
+        // Backend gone mid-restart.
+        if (active && sawRecreate) advance("restarting");
+      }
+      if (!active) return;
+      const current = flowRef.current;
+      if (current.kind !== "running") return;
+      if (status) {
+        const progress = ours(status.progress, current.to);
+        if (progress?.phase === "failed" || progress?.phase === "rolled_back") {
+          setFailedStep(stepOf(phaseRef.current));
+          setFlow({
+            kind: "failed",
+            message:
+              progress.phase === "rolled_back"
+                ? t("update.focus.rolledBack")
+                : t("update.phase.failed", { message: progress.message ?? "" }),
+            to: current.to,
+          });
           return;
         }
-        if (status.progress) {
-          setPhase(status.progress.phase);
-          // "rolled_back": the new version did not come up healthy and the
-          // updater restored the previous one.
-          if (status.progress.phase === "failed" || status.progress.phase === "rolled_back") {
-            setFlow({
-              kind: "failed",
-              message: status.progress.message ?? "",
-            });
-          } else if (status.progress.phase === "done") {
+        if (status.currentVersion === current.to) {
+          // Updater health check (about 30 s) decides; fallback after a while.
+          if (!verifySince) verifySince = Date.now();
+          advance("verifying");
+          if (progress?.phase === "done" || Date.now() - verifySince > VERIFY_FALLBACK_MS) {
             setFlow({ kind: "done", to: current.to });
+            return;
           }
+        } else if (progress?.phase === "recreating") {
+          sawRecreate = true;
+          advance("recreating");
+        } else if (progress?.phase === "pulling") {
+          advance("pulling");
         }
-      } catch {
-        // Backend briefly gone while the container restarts: keep waiting.
-        if (active) setPhase("restarting");
       }
-    }, POLL_MS);
+      timer = window.setTimeout(() => void tick(), POLL_MS);
+    };
+    timer = window.setTimeout(() => void tick(), POLL_MS);
     return () => {
       active = false;
-      clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, [running]);
+  }, [polling, t]);
 
-  // Update done: load the new UI (SW update + reload), after the success line
-  // had a moment on screen.
+  // Update done: count down, then load the new UI once.
   const done = flow.kind === "done";
+  const [reloadIn, setReloadIn] = useState(RELOAD_SECS);
+  const reloading = useRef(false);
+  const reloadOnce = useCallback(() => {
+    if (reloading.current) return;
+    reloading.current = true;
+    void reloadToNewVersion();
+  }, []);
   useEffect(() => {
     if (!done) return;
-    const timer = window.setTimeout(() => void reloadToNewVersion(), RELOAD_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    setReloadIn(RELOAD_SECS);
+    const timer = window.setInterval(() => setReloadIn((left) => Math.max(0, left - 1)), 1000);
+    return () => window.clearInterval(timer);
   }, [done]);
+  useEffect(() => {
+    if (done && reloadIn === 0) reloadOnce();
+  }, [done, reloadIn, reloadOnce]);
+
+  // Focus view: step index and per-step times.
+  const step = flow.kind === "done" ? 4 : flow.kind === "failed" ? failedStep : stepOf(phase);
+  const [focusOpen, setFocusOpen] = useState(false);
+  const focusActive = running || ((done || flow.kind === "failed") && focusOpen);
+  const stepTimes = useStepTimes(step, focusActive);
 
   // Dialog focus handling like Modal: focus in, Escape closes, Tab trapped,
   // focus back to the trigger on close.
@@ -222,16 +322,19 @@ export function UpdateCard() {
   async function startUpdate() {
     if (!info?.latestVersion) return;
     setDialogError(null);
+    const target = { from: info.currentVersion, to: info.latestVersion };
+    // Backup runs inside the start call.
+    startClickMs.current = Date.now();
+    setPhase("backup");
+    setFocusOpen(true);
+    setFlow({ kind: "running", ...target, started: false });
     try {
-      // Server sichert selbst (Node-Schluessel), kein Passwort noetig.
       await api.startUpdate(backupPath);
-      setFlow({
-        kind: "running",
-        from: info.currentVersion,
-        to: info.latestVersion,
-      });
       setPhase("pulling");
+      setFlow({ kind: "running", ...target, started: true });
     } catch (error) {
+      setFocusOpen(false);
+      setFlow({ kind: "dialog" });
       setDialogError(
         error instanceof ApiError ? error.message : t("common.unknownError"),
       );
@@ -293,6 +396,27 @@ export function UpdateCard() {
   const lastChecked = info.checkedAtMs
     ? new Date(info.checkedAtMs).toLocaleString(locale)
     : t("update.never");
+
+  const focusTarget =
+    flow.kind === "running" || flow.kind === "done" ? flow.to : flow.kind === "failed" ? flow.to : undefined;
+  const segments: FocusSegment[] = STEPS.map((key, i) => {
+    const state =
+      flow.kind === "failed" && i === step
+        ? "failed"
+        : i < step || (flow.kind === "done" && i <= step)
+          ? "done"
+          : i === step
+            ? "now"
+            : "todo";
+    const start = stepTimes[i];
+    const end = stepTimes[i + 1];
+    return {
+      key,
+      label: t(`update.focus.step.${key}` as MessageKey),
+      state,
+      detail: state === "done" && start !== undefined && end !== undefined ? shortDuration(end - start) : undefined,
+    };
+  });
 
   // The guided fallback command for an install without the sidecar.
   const manualCommand = info.latestVersion
@@ -364,7 +488,7 @@ export function UpdateCard() {
 
       {/* Running / done / failed take over the body; otherwise the status. */}
       {flow.kind === "running" ? (
-        <div className={styles.progress} role="status" aria-live="polite">
+        <div className={styles.progress} role={focusActive ? undefined : "status"} aria-live={focusActive ? undefined : "polite"}>
           <span className={styles.spinner} aria-hidden="true" />
           <div>
             <strong className={styles.progressTitle}>{t("update.progressTitle")}</strong>
@@ -374,12 +498,12 @@ export function UpdateCard() {
           </div>
         </div>
       ) : flow.kind === "done" ? (
-        <div className={styles.done} role="status">
+        <div className={styles.done} role={focusActive ? undefined : "status"}>
           {t("update.phase.done", { version: flow.to })}
         </div>
       ) : flow.kind === "failed" ? (
-        <div className={styles.failed} role="alert">
-          {t("update.phase.failed", { message: flow.message })}
+        <div className={styles.failed} role={focusActive ? undefined : "alert"}>
+          {flow.message}
         </div>
       ) : info.error && !info.latestVersion ? (
         <p className={styles.note}>{t("update.checkFailed", { error: info.error })}</p>
@@ -442,6 +566,41 @@ export function UpdateCard() {
       ) : null}
 
       <p className={styles.checked}>{t("update.lastChecked", { time: lastChecked })}</p>
+
+      {focusActive && focusTarget ? (
+        <UpdateFocus
+          scope="node"
+          badge={info.channel === "beta" ? "Beta" : undefined}
+          target={focusTarget}
+          segments={segments}
+          kicker={t("update.focus.stepKicker")}
+          current={step + 1}
+          currentLabel={t(`update.focus.now.${STEPS[step]}` as MessageKey)}
+          hint={t(`update.focus.typical.${STEPS[step]}` as MessageKey)}
+          startedMs={stepTimes[0] ?? Date.now()}
+          stepStartedMs={stepTimes[step]}
+          outcome={
+            flow.kind === "done"
+              ? { kind: "done", reloadInSecs: reloadIn }
+              : flow.kind === "failed"
+                ? { kind: "failed", message: flow.message }
+                : { kind: "running" }
+          }
+          note={t("update.focus.noteSingle")}
+          onReloadNow={reloadOnce}
+          onClose={() => setFocusOpen(false)}
+          pillText={t("update.focus.pill", { n: step + 1, total: STEPS.length })}
+        >
+          <FocusBox
+            title={t("update.focus.thisNode")}
+            summary={t("update.focus.stepOf", { n: step + 1, total: STEPS.length })}
+          >
+            <FocusSteps steps={segments} />
+          </FocusBox>
+        </UpdateFocus>
+      ) : null}
+
+      {clusterMode ? <ClusterUpdateFocus cluster={cluster} channel={info.channel} /> : null}
 
       {/* The pre-update dialog: one-click (sidecar) or the guided command. */}
       {flow.kind === "dialog" && info.latestVersion ? (

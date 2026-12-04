@@ -4,6 +4,17 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc3] - 2026-12-04 (Beta)
+
+- Updates: neue Vollbild-Ansicht während ein Update läuft. Ring mit den fünf Schritten (Sicherung, Laden, Neustart,
+  Prüfen, Neu laden), Schrittzähler, Zeit je Schritt, Gesamtzeit und übliche Dauer des aktuellen Schritts. Am Ende ein
+  kurzer Countdown, dann lädt das Dashboard die neue Version.
+- Updates: "Im Hintergrund weiterlaufen lassen" macht aus der Ansicht eine kleine Pille mit Fortschritt, Klick öffnet
+  sie wieder. Nach Seitenwechsel oder Neuladen nimmt die Ansicht ein laufendes Update wieder auf.
+- Cluster-Update: dieselbe Ansicht mit einem Ring-Abschnitt je Node, Liste aller Nodes mit Zustand, Hauptnode zuletzt.
+  Lädt erst neu, wenn der Hauptnode mit der neuen Version antwortet.
+- Updates: ein alter Updater-Status von einem früheren Update wird ignoriert, ein Rollback zeigt eine klare Meldung.
+
 ## [0.56.0-rc2] - 2026-12-04 (Beta)
 
 - Query-Log: im Detail einer geblockten Anfrage neu "Nur für dieses Gerät freigeben". Trägt die Domain in die eigene
