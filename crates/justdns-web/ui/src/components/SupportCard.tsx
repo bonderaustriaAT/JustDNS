@@ -35,6 +35,7 @@ export function SupportCard() {
   const [device, setDevice] = useState("");
   const [cluster, setCluster] = useState(false);
   const [area, setArea] = useState("");
+  const [showTimeline, setShowTimeline] = useState(false);
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((n) => n + 1), []);
 
@@ -245,47 +246,41 @@ export function SupportCard() {
         )}
       </div>
 
-      {areas.length > 0 && (
-        <div>
-          <h3 className={styles.sub}>{t("support.areasTitle")}</h3>
-          <ul className={styles.areas}>
-            <li>
-              <button
-                type="button"
-                className={styles.area}
-                aria-pressed={area === ""}
-                onClick={() => setArea("")}
+      {/* Zeitleiste nur auf Wunsch: normale Ereignisse sind keine Probleme. */}
+      <div className={styles.block}>
+        <div className={styles.timelineHead}>
+          <h3 className={styles.sub}>{t("support.timelineTitle")}</h3>
+          {showTimeline && (
+            <label className={styles.field}>
+              <span className={styles.label}>{t("support.timelineArea")}</span>
+              <select
+                className={styles.select}
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
               >
-                <span className={styles.areaName}>{t("support.areaAll")}</span>
-              </button>
-            </li>
-            {areas.map((a) => (
-              <li key={a.area}>
-                <button
-                  type="button"
-                  className={styles.area}
-                  data-problem={a.problems > 0 || undefined}
-                  aria-pressed={area === a.area}
-                  onClick={() => setArea((cur) => (cur === a.area ? "" : a.area))}
-                >
-                <span className={styles.areaName}>{areaLabel(a.area)}</span>
-                <span className={styles.areaCount}>
-                  {a.problems > 0
-                    ? a.problems === 1
-                      ? t("support.areaProblemsOne")
-                      : t("support.areaProblems", { count: a.problems })
-                    : a.events === 1
-                      ? t("support.areaEventsOne")
-                      : t("support.areaEvents", { count: a.events })}
-                </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+                <option value="">{t("support.areaAll")}</option>
+                {areas.map((a) => (
+                  <option key={a.area} value={a.area}>
+                    {areaLabel(a.area)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            type="button"
+            className={styles.copy}
+            aria-expanded={showTimeline}
+            onClick={() => setShowTimeline((v) => !v)}
+          >
+            {showTimeline ? t("support.timelineHide") : t("support.timelineShow")}
+          </button>
         </div>
+        {!showTimeline && <p className={styles.hint}>{t("support.timelineHint")}</p>}
+      </div>
+      {showTimeline && (
+        <SupportTimeline area={area} areaLabel={areaLabel} lineOf={lineOf} timeFmt={timeFmt} />
       )}
-
-      <SupportTimeline area={area} areaLabel={areaLabel} lineOf={lineOf} timeFmt={timeFmt} />
 
       <SupportReproduce onEnded={refresh} />
     </section>

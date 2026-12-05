@@ -67,13 +67,11 @@ export function SupportTimeline({ area, areaLabel, lineOf, timeFmt }: Props) {
   );
 
   return (
-    <div className={styles.block}>
+    <div className={styles.timelineBody}>
       <div className={styles.timelineHead}>
-        <h3 className={styles.sub}>
-          {area
-            ? t("support.timelineTitleArea", { area: areaLabel(area) })
-            : t("support.timelineTitle")}
-        </h3>
+        <span className={styles.timelineCount}>
+          {area ? areaLabel(area) : t("support.areaAll")}
+        </span>
         <label className={styles.check}>
           <input
             type="checkbox"
