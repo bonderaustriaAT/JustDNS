@@ -116,6 +116,59 @@ Jede Zeile erlaubt dir:
 - Das Konto **löschen** (seine Sitzungen enden sofort). Dein eigenes kannst du nicht
   löschen, und der letzte Administrator ist geschützt.
 
+## API-Tokens
+
+Skripte und Integrationen wie Home Assistant melden sich mit einem **API-Token**
+statt mit einem Passwort an. Unter **Konto > API-Tokens**:
+
+1. Gib einen **Namen** ein (zum Beispiel *Home Assistant*) und wähle eine **Rolle**:
+   Betrachter reicht zum Lesen der Zahlen, Bearbeiter darf auch den Cache leeren oder
+   Listen aktualisieren, Administrator darf auch den Schutz pausieren und Updates
+   einspielen. Wählbar ist nur deine eigene Rolle oder eine niedrigere.
+2. Bestätige mit deinem **Passwort** und, wenn Zwei-Faktor aktiv ist, mit einem Code
+   aus der Authenticator-App. So kann eine fremd übernommene Sitzung allein keinen
+   dauerhaften Token erstellen.
+3. **Token erstellen** zeigt den Token (er beginnt mit `jdns_`) **ein einziges Mal**.
+   Kopiere ihn sofort; JustDNS speichert nur einen Fingerabdruck und kann ihn nicht
+   noch einmal anzeigen.
+4. Die Liste zeigt jeden Token mit seinen ersten Zeichen, der Rolle, wann er erstellt
+   und wann er auf dieser Node zuletzt benutzt wurde. **Widerrufen** und dann
+   **Wirklich widerrufen** sperrt ihn sofort.
+
+Das Programm schickt den Token als `Authorization: Bearer jdns_...`. Ein Token handelt
+als dein Konto, aber nie mit mehr als seiner eigenen Rolle und nie mit mehr, als dein
+Konto gerade hat: Wird deine Rolle gesenkt oder das Konto gelöscht, gilt das sofort
+auch für alle seine Tokens. Ein neues Passwort lässt die Tokens bestehen; widerrufe
+sie einzeln, falls einer in falsche Hände geraten sein könnte. Konten, Benutzer,
+Tokens, HA und Backups lassen sich mit einem Token nicht verwalten; davon darf er nur
+`GET /api/account` und die HA-Anzeigen (Status, Diagnose) lesen. Bis zu 20 Tokens pro Konto.
+
+Im Cluster werden Tokens auf der Hauptnode erstellt und widerrufen und gelten nach
+dem nächsten Abgleich auf allen Nodes. Integrationen, die pausieren, den Cache leeren
+oder Listen aktualisieren, müssen die Hauptnode ansprechen; die anderen Nodes
+beantworten nur Lesezugriffe. Administratoren sehen unter **Benutzer** die Anzahl
+der Tokens je Konto und können sie dort ebenfalls widerrufen.
+
+Aufrufe, die ein Skript typischerweise braucht:
+
+| Aufruf | Rolle | Was er tut |
+|---|---|---|
+| `GET /api/integration` | Betrachter | Alles für ein Dashboard in einem Aufruf (siehe unten) |
+| `POST /api/cache/clear` | Bearbeiter | DNS-Cache leeren |
+| `POST /api/lists/refresh` | Bearbeiter | Blocklisten sofort aktualisieren |
+| `POST /api/blocking/pause` mit `{"seconds": 300}` | Administrator | Schutz pausieren (1 Sekunde bis 24 Stunden) |
+| `POST /api/blocking/resume` | Administrator | Pause vorzeitig beenden |
+
+Ein falscher oder widerrufener Token bekommt **401**, eine fehlende Rolle oder ein
+Schreibzugriff auf einer Folgenode **403** und eine Adresse mit zu vielen falschen
+Tokens **429**.
+
+`GET /api/integration` liefert Version, Node-Name, ob dies die Hauptnode ist und wo
+sie liegt, den Pause-Status, die letzten 24 Stunden dieser Node (Anfragen, geblockt,
+aus dem Cache, Median, aktive Geräte, meistgeblockte Domain) und die Anzahl aktueller
+Probleme. Mit einem Administrator-Token kommen der Update-Stand und die anderen Nodes
+des Clusters mit ihrem Abgleich dazu.
+
 ## Das Audit-Log (Administratoren)
 
 **Audit-Log** in der Gruppe **System** der Seitenleiste zeigt die jüngsten sicherheitsrelevanten Ereignisse,
@@ -125,7 +178,9 @@ und eingespielte Backups, dazu weitere Admin-Aktionen wie Änderungen an HA,
 Zertifikaten oder Updates. Auch Änderungen an Listen, Umschreibungen, Aliasen, Geräten,
 Gruppen und Zeitplänen stehen darin, ebenso fehlgeschlagene Zertifikats-, Backup- und
 Update-Aktionen, Backup-Exporte, gesperrte JustHome-Anmeldungen, Support-Bundles und
-"Fehler nachstellen". Jede Zeile zeigt
+"Fehler nachstellen", außerdem erstellte und widerrufene API-Tokens (und eine Adresse,
+die nach zu vielen falschen Tokens gesperrt wurde). Eine Änderung über einen Token
+zeigt das Konto als Akteur und den Namen des Tokens in den Details. Jede Zeile zeigt
 die Zeit, den **Akteur**, die **Aktion**, das **Ziel** und ob sie **erfolgreich** war.
 Ereignisse ohne angemeldeten Benutzer, etwa eine fehlgeschlagene oder gedrosselte
 Anmeldung, zeigen **system** als Akteur und den versuchten Benutzernamen als Ziel. Die
@@ -173,6 +228,16 @@ Kontenliste der Hauptnode und reist mit dem HA-Sync. Jedes für dieses Feature e
 serde-Default, sodass eine ältere `auth.json` (ein einzelner Admin ohne Rolle oder
 MFA) unverändert als vollwertiger Administrator lädt. Der globale Schalter
 *Zwei-Faktor verpflichtend* ist ein Feld in `config.json`.
+
+**API-Tokens** liegen in derselben Datei beim jeweiligen Konto: Name, Rolle, die ersten
+Zeichen und ein SHA-256-Hash des Tokens, nie der Token selbst. Ein Token ist `jdns_`
+plus 32 Zufallsbytes (base64url), darum reicht ein einfacher Hash, und die Prüfung
+kostet keine Argon2-Runde pro Anfrage. Nur falsche Tokens zählen gegen eine Grenze je
+Quelladresse: nach 20 innerhalb von fünf Minuten bekommt diese Adresse für falsche Tokens
+429, bis die fünf Minuten um sind, ein gültiger Token funktioniert weiter. "Zuletzt
+benutzt" liegt nur im Speicher der jeweiligen Node. Im Cluster reist jeder Token als
+eigener Eintrag neben dem Konto, ein Widerruf ist also eine eigene Löschung und wird
+nicht durch eine andere Änderung am Konto auf einer anderen Node rückgängig gemacht.
 
 **TOTP.** Codes sind Standard-TOTP nach RFC 6238: SHA-1, 6 Stellen, 30-Sekunden-
 Schritt, mit ±1 Fenster für Uhr-Drift. Der QR-Code ist eine `otpauth://`-URI, die

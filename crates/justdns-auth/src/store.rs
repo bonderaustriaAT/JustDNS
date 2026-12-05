@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::mfa;
 use crate::password;
 use crate::role::{Role, default_admin};
+use crate::token::{self, ApiToken, ApiTokenInfo, MAX_TOKEN_NAME_CHARS, MAX_TOKENS_PER_USER};
 
 /// HKDF purpose label binding the account file's subkey, so it can never be
 /// opened with the subkey of another sealed file.
@@ -88,6 +89,19 @@ pub struct User {
     /// requirement is this OR the server-wide setting.
     #[serde(default)]
     pub mfa_required: bool,
+    /// API tokens (hashes only). Absent in files written before tokens existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<ApiToken>,
+}
+
+/// A request authenticated by an API token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenAuth {
+    pub username: String,
+    /// min(token role, current account role).
+    pub role: Role,
+    pub token_id: String,
+    pub token_name: String,
 }
 
 /// A hash-free view of an account for the management UI and API — never carries
@@ -99,6 +113,7 @@ pub struct UserInfo {
     pub role: Role,
     pub mfa_enabled: bool,
     pub mfa_required: bool,
+    pub tokens: usize,
 }
 
 impl UserInfo {
@@ -108,6 +123,7 @@ impl UserInfo {
             role: user.role,
             mfa_enabled: user.mfa.as_ref().is_some_and(|m| m.confirmed),
             mfa_required: user.mfa_required,
+            tokens: user.tokens.len(),
         }
     }
 }
@@ -267,6 +283,7 @@ impl UserStore {
             role: Role::Admin,
             mfa: None,
             mfa_required: false,
+            tokens: Vec::new(),
         });
         self.persist(&users)
     }
@@ -348,6 +365,7 @@ impl UserStore {
             role,
             mfa: None,
             mfa_required,
+            tokens: Vec::new(),
         });
         self.persist(&users)
     }
@@ -395,6 +413,100 @@ impl UserStore {
         }
         users.remove(idx);
         self.persist(&users)
+    }
+
+    // ---- API tokens -------------------------------------------------------
+
+    /// Create a token for `username`. Its role may not exceed the account's.
+    /// Returns the plaintext once, plus the hash-free view.
+    pub fn create_token(
+        &self,
+        username: &str,
+        name: &str,
+        role: Role,
+        now_ms: u64,
+    ) -> Result<(String, ApiTokenInfo), AuthError> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > MAX_TOKEN_NAME_CHARS
+            || name.chars().any(char::is_control)
+        {
+            return Err(AuthError::Invalid(format!(
+                "token name must be 1 to {MAX_TOKEN_NAME_CHARS} characters"
+            )));
+        }
+        if role == Role::Portal {
+            return Err(AuthError::Invalid(
+                "token role must be viewer, editor or admin".into(),
+            ));
+        }
+        let mut users = self.write();
+        let user = find_mut(&mut users, username)?;
+        if !user.role.at_least(role) {
+            return Err(AuthError::Invalid(
+                "token role exceeds the account role".into(),
+            ));
+        }
+        if user.tokens.len() >= MAX_TOKENS_PER_USER {
+            return Err(AuthError::Invalid(format!(
+                "at most {MAX_TOKENS_PER_USER} tokens per account"
+            )));
+        }
+        let (secret, record) =
+            token::generate(name.to_owned(), role, now_ms).map_err(AuthError::Hash)?;
+        let info = ApiTokenInfo::of(&record);
+        user.tokens.push(record);
+        self.persist(&users)?;
+        Ok((secret, info))
+    }
+
+    /// The tokens of `username`, hash-free, oldest first.
+    pub fn list_tokens(&self, username: &str) -> Vec<ApiTokenInfo> {
+        self.read()
+            .iter()
+            .find(|u| u.username == username)
+            .map(|u| u.tokens.iter().map(ApiTokenInfo::of).collect())
+            .unwrap_or_default()
+    }
+
+    /// Revoke one token of `username`.
+    pub fn revoke_token(&self, username: &str, id: &str) -> Result<ApiTokenInfo, AuthError> {
+        let mut users = self.write();
+        let user = find_mut(&mut users, username)?;
+        let Some(idx) = user.tokens.iter().position(|t| t.id == id) else {
+            return Err(AuthError::Unknown(format!("token {id}")));
+        };
+        let removed = user.tokens.remove(idx);
+        self.persist(&users)?;
+        Ok(ApiTokenInfo::of(&removed))
+    }
+
+    /// Resolve a bearer token. Checks every stored hash in constant time per
+    /// entry; the effective role is capped by the owner's current role.
+    pub fn authenticate_token(&self, secret: &str) -> Option<TokenAuth> {
+        if !token::looks_like_token(secret) {
+            return None;
+        }
+        let wanted = token::hash(secret);
+        let users = self.read();
+        let mut found = None;
+        for user in users.iter() {
+            for t in &user.tokens {
+                if token::same_hash(&t.hash, &wanted) && found.is_none() {
+                    found = Some(TokenAuth {
+                        username: user.username.clone(),
+                        role: if user.role.at_least(t.role) {
+                            t.role
+                        } else {
+                            user.role
+                        },
+                        token_id: t.id.clone(),
+                        token_name: t.name.clone(),
+                    });
+                }
+            }
+        }
+        found
     }
 
     // ---- HA sync ----------------------------------------------------------
@@ -1005,6 +1117,73 @@ mod tests {
     }
 
     #[test]
+    fn api_tokens_create_authenticate_revoke() {
+        let dir = tempfile::tempdir().unwrap();
+        let sealer = Sealer::ephemeral();
+        let store = UserStore::load(dir.path().join("auth.json"), &sealer).unwrap();
+        store.create_admin("alice", "adminpass12").unwrap();
+        store
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+
+        // Role above the account is refused.
+        assert!(store.create_token("bob", "ha", Role::Admin, 1).is_err());
+        assert!(store.create_token("bob", "  ", Role::Viewer, 1).is_err());
+
+        let (secret, info) = store
+            .create_token("alice", "Home Assistant", Role::Editor, 5)
+            .unwrap();
+        assert_eq!(info.role, Role::Editor);
+        let auth = store.authenticate_token(&secret).unwrap();
+        assert_eq!(auth.username, "alice");
+        assert_eq!(auth.role, Role::Editor);
+        assert!(store.authenticate_token("jdns_wrong").is_none());
+        assert!(store.authenticate_token("not-a-token").is_none());
+        assert_eq!(
+            store
+                .list()
+                .iter()
+                .find(|u| u.username == "alice")
+                .unwrap()
+                .tokens,
+            1
+        );
+
+        // Persisted (sealed) and reloaded.
+        let again = UserStore::load(dir.path().join("auth.json"), &sealer).unwrap();
+        assert_eq!(again.authenticate_token(&secret).unwrap().username, "alice");
+        let raw = std::fs::read(dir.path().join("auth.json")).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains(&secret));
+
+        // Demotion caps the token at once.
+        store
+            .add_user("carol", "adminpass12", Role::Admin, false)
+            .unwrap();
+        store.set_role("alice", Role::Viewer).unwrap();
+        assert_eq!(
+            store.authenticate_token(&secret).unwrap().role,
+            Role::Viewer
+        );
+
+        // Revoke, and a deleted account takes its tokens along.
+        store.revoke_token("alice", &info.id).unwrap();
+        assert!(store.authenticate_token(&secret).is_none());
+        assert!(store.revoke_token("alice", &info.id).is_err());
+        let (s2, _) = store.create_token("alice", "x", Role::Viewer, 6).unwrap();
+        store.remove_user("alice").unwrap();
+        assert!(store.authenticate_token(&s2).is_none());
+    }
+
+    #[test]
+    fn old_file_without_tokens_loads() {
+        let user: User =
+            serde_json::from_str(r#"{"username":"a","password_hash":"x","role":"admin"}"#).unwrap();
+        assert!(user.tokens.is_empty());
+        let json = serde_json::to_string(&user).unwrap();
+        assert!(!json.contains("tokens"));
+    }
+
+    #[test]
     fn replace_without_an_admin_is_refused() {
         let (_dir, store) = store();
         store.create_admin("admin", "hunter2hunter2").unwrap();
@@ -1014,6 +1193,7 @@ mod tests {
             role: Role::Viewer,
             mfa: None,
             mfa_required: false,
+            tokens: Vec::new(),
         };
         // An incoming set with no administrator is rejected and the current
         // admin is left untouched, so a bad merge can never lock the box out.

@@ -12,6 +12,7 @@ import { useSettings } from "../state/settings";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
+import { UserTokens } from "../components/ApiTokens";
 import styles from "./Account.module.css";
 import own from "./Users.module.css";
 
@@ -74,6 +75,7 @@ export function Users() {
   // Confirm step for MFA reset and delete.
   const [confirm, setConfirm] = useState<{ kind: "mfa" | "delete"; user: string } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [tokensFor, setTokensFor] = useState<string | null>(null);
 
   // Runs after the Modal moved focus to its close button: start in the field.
   useEffect(() => {
@@ -314,6 +316,15 @@ export function Users() {
                 >
                   {t("users.resetPassword")}
                 </button>
+                {(u.tokens ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className={styles.buttonSm}
+                    onClick={() => setTokensFor(u.username)}
+                  >
+                    {u.tokens === 1 ? t("users.tokensOne") : t("users.tokens", { count: u.tokens ?? 0 })}
+                  </button>
+                )}
                 {u.mfaEnabled && (
                   <button
                     type="button"
@@ -467,6 +478,14 @@ export function Users() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={tokensFor !== null}
+        onClose={() => setTokensFor(null)}
+        title={t("users.tokensTitle", { name: tokensFor ?? "" })}
+      >
+        {tokensFor && <UserTokens username={tokensFor} onChanged={() => void refresh()} />}
       </Modal>
 
       {confirm && (

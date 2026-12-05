@@ -25,6 +25,8 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
 const CLOCK_SLOTS: usize = 96;
 const RESULT_TTL: Duration = Duration::from_secs(30);
+/// Longer than a typical poll interval, so polling hits the cache.
+const DAY_SUMMARY_TTL: Duration = Duration::from_secs(60);
 /// Per-origin first/last row times, refreshed at most this often.
 const EDGES_TTL: Duration = Duration::from_secs(600);
 /// Max entries per result cache, oldest evicted first.
@@ -132,6 +134,8 @@ struct Caches {
     /// Window plus raw tallies.
     tallies: TtlCache<(), Arc<(i64, i64, Vec<ClientTally>)>>,
     list_hits: TtlCache<(), Arc<ListHitsResponse>>,
+    /// `/api/integration` figures, polled every 30 s or so.
+    day: TtlCache<(), DaySummary>,
     /// One 24 h scan at a time on a cache miss.
     scan: tokio::sync::Mutex<()>,
 }
@@ -145,6 +149,7 @@ impl Default for ClockCache {
             edges: TtlCache::new(EDGES_TTL, 1),
             tallies: TtlCache::new(RESULT_TTL, 1),
             list_hits: TtlCache::new(LIST_HITS_TTL, 1),
+            day: TtlCache::new(DAY_SUMMARY_TTL, 1),
             scan: tokio::sync::Mutex::new(()),
         }))
     }
@@ -473,6 +478,45 @@ pub(crate) async fn stats_range(
     };
     state.clock_cache.0.range.put(key, response.clone());
     Ok(Json(response))
+}
+
+/// This node's own last 24 h (same cache as `stats_range`).
+pub(crate) async fn local_day(state: &AppState) -> Result<DaySummary, StatusCode> {
+    let caches = &state.clock_cache.0;
+    if let Some(day) = caches.day.get(&()) {
+        return Ok(day);
+    }
+    let _scan = caches.scan.lock().await;
+    if let Some(day) = caches.day.get(&()) {
+        return Ok(day);
+    }
+    let params = RangeParams {
+        from: None,
+        to: None,
+        node: Some("local".to_owned()),
+    };
+    let Json(range) = stats_range(State(state.clone()), Query(params)).await?;
+    let day = DaySummary {
+        total: range.total,
+        blocked: range.blocked,
+        cached: range.cached,
+        median_ms: range.median_ms,
+        active_clients: range.active_clients,
+        top_blocked: range.top_blocked.into_iter().next().map(|top| top.name),
+    };
+    caches.day.put((), day.clone());
+    Ok(day)
+}
+
+/// Figures of [`local_day`].
+#[derive(Clone)]
+pub(crate) struct DaySummary {
+    pub(crate) total: u64,
+    pub(crate) blocked: u64,
+    pub(crate) cached: u64,
+    pub(crate) median_ms: Option<f64>,
+    pub(crate) active_clients: u64,
+    pub(crate) top_blocked: Option<String>,
 }
 
 /// Most clients the per-device share reads.

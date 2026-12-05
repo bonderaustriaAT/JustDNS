@@ -55,6 +55,7 @@ use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
+mod api_tokens;
 mod backup_sync;
 mod clock;
 mod forwarding;
@@ -64,6 +65,7 @@ mod ha_crypto;
 mod ha_diag;
 mod ha_tools;
 pub mod home;
+mod integration;
 pub mod liveness;
 pub use page_capture::global as page_capture;
 mod metrics;
@@ -116,6 +118,8 @@ const MAX_LOGIN_ATTEMPTS: u32 = 10;
 /// in a few devices, tight enough that scripted guessing has to spread over
 /// many addresses instead of hiding behind ever-fresh usernames.
 const MAX_IP_LOGIN_ATTEMPTS: u32 = 40;
+/// Failed API-token attempts per address within the login window.
+const MAX_TOKEN_FAILURES: u32 = 20;
 /// The rolling window over which failed attempts are counted.
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 /// Cap on distinct throttle keys held at once, so a spray of made-up usernames
@@ -334,6 +338,10 @@ struct AppState {
     /// guessing cannot hide behind ever-fresh usernames (the per-username
     /// throttle above never bites those).
     ip_throttle: LoginThrottle,
+    /// Failed API-token attempts per source address.
+    token_throttle: LoginThrottle,
+    /// Last use per API token, in memory only.
+    token_seen: api_tokens::TokenSeen,
     /// Mark the session cookie `Secure`. Off by default, because the dashboard
     /// is commonly served over plain HTTP on a LAN; set for installs that put
     /// HTTPS in front (a certificate of their own or a reverse proxy).
@@ -593,6 +601,8 @@ pub async fn serve(
         throttle: LoginThrottle::new(),
         peer_auth_throttle: LoginThrottle::new(),
         ip_throttle: LoginThrottle::with_limit(MAX_IP_LOGIN_ATTEMPTS),
+        token_throttle: LoginThrottle::with_limit(MAX_TOKEN_FAILURES),
+        token_seen: api_tokens::TokenSeen::default(),
         // Off by default: the dashboard is commonly plain HTTP on a LAN, where
         // a Secure cookie would be dropped. Set JUSTDNS_COOKIE_SECURE=1 when
         // HTTPS is in front (own certificate or reverse proxy).
@@ -880,6 +890,7 @@ fn router(state: AppState) -> Router {
         .route("/api/stats/clock", get(clock::stats_clock))
         .route("/api/stats/range", get(clock::stats_range))
         .route("/api/cluster/stats", get(clock::cluster_stats))
+        .route("/api/integration", get(integration::summary))
         .route("/api/activity", get(activity))
         .route("/api/queries", get(queries))
         .route("/api/queries/history", get(queries_history))
@@ -1012,6 +1023,11 @@ fn router(state: AppState) -> Router {
             "/api/account/mfa/recovery",
             post(account_mfa_regenerate_recovery),
         )
+        .route(
+            "/api/account/tokens",
+            get(api_tokens::list_own).post(api_tokens::create_own),
+        )
+        .route("/api/account/tokens/{id}", delete(api_tokens::revoke_own))
         // Administration: the account list and the audit trail (Admin only).
         .route("/api/users", get(get_users).post(add_user))
         .route("/api/users/{username}", delete(delete_user))
@@ -1022,6 +1038,14 @@ fn router(state: AppState) -> Router {
             put(set_user_mfa_required),
         )
         .route("/api/users/{username}/mfa", delete(reset_user_mfa))
+        .route(
+            "/api/users/{username}/tokens",
+            get(api_tokens::list_for_user),
+        )
+        .route(
+            "/api/users/{username}/tokens/{id}",
+            delete(api_tokens::revoke_for_user),
+        )
         .route("/api/audit", get(get_audit))
         // System diagnostics: the operational log ring and the runtime snapshot.
         .route("/api/logs/system", get(system_logs))
@@ -1226,19 +1250,68 @@ async fn require_auth(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let Some(username) = jar
-        .get(SESSION_COOKIE)
-        .and_then(|cookie| state.sessions.username_for(cookie.value()))
-    else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    // The account must still exist (it may have been deleted mid-session).
-    let Some(role) = state.users.role_of(&username) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let bearer = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.get(..7)
+                .filter(|scheme| scheme.eq_ignore_ascii_case("bearer "))
+                .map(|_| v[7..].trim().to_owned())
+        });
+    let mut via_token: Option<String> = None;
+    let (username, role) = if let Some(secret) = bearer {
+        // API token: session-free, throttled per address on failure.
+        let ip = request
+            .extensions()
+            .get::<axum::extract::connect_info::ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip());
+        let key = format!("token:{}", ip.map(|i| i.to_string()).unwrap_or_default());
+        // Valid tokens always pass; only failures count (a stale token on the
+        // same host must not lock out the working one).
+        let Some(auth) = state.users.authenticate_token(&secret) else {
+            if let Reserve::Locked { first } = state.token_throttle.try_reserve(&key) {
+                if first {
+                    record(
+                        &state,
+                        AuditEntry::failure("system", "token.auth_failed")
+                            .detail(ip.map(|i| i.to_string()).unwrap_or_default()),
+                    );
+                }
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "too many failed token attempts",
+                )
+                    .into_response();
+            }
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        if api_tokens::blocked_for_token(&method, &path) {
+            return (
+                StatusCode::FORBIDDEN,
+                "account and user management need a signed-in session, not an API token",
+            )
+                .into_response();
+        }
+        state.token_seen.touch(&auth.token_id);
+        via_token = Some(auth.token_name);
+        (auth.username, auth.role)
+    } else {
+        let Some(username) = jar
+            .get(SESSION_COOKIE)
+            .and_then(|cookie| state.sessions.username_for(cookie.value()))
+        else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        // The account must still exist (it may have been deleted mid-session).
+        let Some(role) = state.users.role_of(&username) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        (username, role)
+    };
+
     let needed = required_role(&method, &path);
     if !role.at_least(needed) {
         return StatusCode::FORBIDDEN.into_response();
@@ -1293,9 +1366,14 @@ async fn require_auth(
         role,
     });
     let response = next.run(request).await;
-    let entry = match write_audit::failure_note(response.status()) {
-        None => AuditEntry::success(&username, action),
-        Some(note) => AuditEntry::failure(&username, action).detail(note),
+    let token_note = via_token.map(|name| format!("API token \"{name}\""));
+    let entry = match (write_audit::failure_note(response.status()), token_note) {
+        (None, None) => AuditEntry::success(&username, action),
+        (None, Some(token)) => AuditEntry::success(&username, action).detail(token),
+        (Some(note), None) => AuditEntry::failure(&username, action).detail(note),
+        (Some(note), Some(token)) => {
+            AuditEntry::failure(&username, action).detail(format!("{note}; {token}"))
+        }
     };
     let entry = match path_target.or(body_target) {
         Some(target) => entry.target(target),
@@ -5252,7 +5330,19 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for req in state.access.snapshot() {
         put("accessRequest", &req.id.clone(), serde_json::to_value(req));
     }
-    for user in state.users.snapshot() {
+    // Tokens sync on their own (key `user/id`): revoke = tombstone, and the user
+    // record stays as older builds write it.
+    for mut user in state.users.snapshot() {
+        for token in std::mem::take(&mut user.tokens) {
+            put(
+                "apiToken",
+                &format!("{}/{}", user.username, token.id),
+                serde_json::to_value(TokenSync {
+                    owner: user.username.clone(),
+                    token,
+                }),
+            );
+        }
         put("user", &user.username.clone(), serde_json::to_value(user));
     }
     // Pass through what this build cannot read, overriding a stale local copy.
@@ -5292,7 +5382,7 @@ fn ha_refresh(state: &AppState) -> (BTreeMap<String, ha::Collection>, ha::Ledger
 }
 
 /// Collections this build knows how to apply.
-const HA_KNOWN_COLLECTIONS: [&str; 15] = [
+const HA_KNOWN_COLLECTIONS: [&str; 16] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5308,7 +5398,16 @@ const HA_KNOWN_COLLECTIONS: [&str; 15] = [
     "schedule",
     "accessRequest",
     "user",
+    "apiToken",
 ];
+
+/// One API token in the HA snapshot, with its account.
+#[derive(Serialize, Deserialize)]
+struct TokenSync {
+    owner: String,
+    #[serde(flatten)]
+    token: justdns_auth::ApiToken,
+}
 
 /// Whether one entity of a known collection parses with this build's types.
 fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
@@ -5331,6 +5430,7 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "schedule" => ok::<Schedule>(value),
         "accessRequest" => ok::<AccessRequest>(value),
         "user" => ok::<User>(value),
+        "apiToken" => ok::<TokenSync>(value),
         _ => false,
     }
 }
@@ -5707,7 +5807,17 @@ fn ha_apply(
     // accounts alone rather than wiping them. A merged set with no administrator
     // is refused by the store; skip it this cycle (logging) instead of failing
     // the whole sync, so config still converges and the node keeps its accounts.
-    let users: Vec<User> = ha_collect(collections, "user")?;
+    let mut users: Vec<User> = ha_collect(collections, "user")?;
+    let mut tokens: HashMap<String, Vec<justdns_auth::ApiToken>> = HashMap::new();
+    for sync in ha_collect::<TokenSync>(collections, "apiToken")? {
+        tokens.entry(sync.owner).or_default().push(sync.token);
+    }
+    for user in &mut users {
+        let mut own = tokens.remove(&user.username).unwrap_or_default();
+        own.sort_by_key(|token| token.created_ms);
+        own.truncate(justdns_auth::MAX_TOKENS_PER_USER);
+        user.tokens = own;
+    }
     if !users.is_empty() {
         match state.users.replace(users) {
             Ok(()) => {}
@@ -6375,15 +6485,15 @@ async fn ha_queries(
 /// This node's cluster role, derived from the synced `cluster.primary_node_id`
 /// and the live roster. The single source of truth for both the status view and
 /// the read-only follower gate, so the UI and the API agree on who may write.
-struct ClusterRole {
+pub(crate) struct ClusterRole {
     /// The designated primary's node id, or `None` when no primary is set.
-    primary_node_id: Option<String>,
+    pub(crate) primary_node_id: Option<String>,
     /// `true` when this node may be written to: it is the primary, or no primary
     /// is designated at all. `false` only on a follower of the designated primary
     /// (the role follows the synced designation, not a liveness check).
-    is_primary: bool,
+    pub(crate) is_primary: bool,
     /// Where to manage the cluster — the primary's reachable URL, if known.
-    primary_url: Option<String>,
+    pub(crate) primary_url: Option<String>,
 }
 
 /// Resolve [`ClusterRole`] from the cluster config and roster. An empty
@@ -6391,7 +6501,7 @@ struct ClusterRole {
 /// (exactly as before this feature). When a primary is set, only the node whose id
 /// matches it is writable; the rest are read-only followers that point at the
 /// primary's URL.
-fn cluster_role(state: &AppState) -> ClusterRole {
+pub(crate) fn cluster_role(state: &AppState) -> ClusterRole {
     let primary_id = state.config.primary_node_id().trim().to_owned();
     if primary_id.is_empty() {
         return ClusterRole {
@@ -8145,7 +8255,7 @@ async fn notifications_test(
     let result = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
         let title = "JustDNS: test notification";
-        let result = notify::send(&cfg, title, &body);
+        let result = notify::send(&cfg, "test", title, &body);
         notify::journal_send(&cfg, title, &result, started);
         result
     })
@@ -10445,6 +10555,8 @@ mod tests {
             throttle: LoginThrottle::new(),
             peer_auth_throttle: LoginThrottle::new(),
             ip_throttle: LoginThrottle::with_limit(MAX_IP_LOGIN_ATTEMPTS),
+            token_throttle: LoginThrottle::with_limit(MAX_TOKEN_FAILURES),
+            token_seen: api_tokens::TokenSeen::default(),
             cookie_secure: false,
             certs: None,
             cert_reload: None,
@@ -10939,6 +11051,216 @@ mod tests {
         state
             .ha
             .push_test_peer("some-other-node", "http://10.0.0.9:8080");
+    }
+
+    #[tokio::test]
+    async fn integration_summary_hides_admin_parts_from_viewers() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let (viewer, _) = state
+            .users
+            .create_token("admin", "ha", Role::Viewer, 1)
+            .unwrap();
+        let (admin, _) = state
+            .users
+            .create_token("admin", "ha-admin", Role::Admin, 1)
+            .unwrap();
+        let app = router(state.clone());
+        let read = |token: String| {
+            let app = app.clone();
+            async move {
+                let res = send(
+                    &app,
+                    Request::get("/api/integration")
+                        .header("authorization", format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(res.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+            }
+        };
+        let seen = read(viewer).await;
+        assert_eq!(seen["isPrimary"], true);
+        assert_eq!(seen["day"]["total"], 0);
+        assert!(seen["problems"].is_u64());
+        assert!(seen.get("update").is_none());
+        let seen = read(admin).await;
+        assert!(seen["update"]["current"].is_string());
+    }
+
+    #[tokio::test]
+    async fn api_tokens_authenticate_and_stay_bounded() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state.clone());
+        let bearer = |method: Method, path: &str, token: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"seconds":60}"#))
+                .unwrap()
+        };
+
+        // Session alone is not enough: the password is re-checked.
+        let res = send(
+            &app,
+            Request::post("/api/account/tokens")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(r#"{"name":"Home Assistant","role":"viewer"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // Created through the session, shown once.
+        let res = send(
+            &app,
+            Request::post("/api/account/tokens")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(
+                    r#"{"name":"Home Assistant","role":"viewer","password":"hunter2hunter2"}"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(res.into_body(), 1 << 20)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let viewer = body["token"].as_str().unwrap().to_owned();
+        assert!(viewer.starts_with("jdns_"));
+        assert_eq!(state.audit.recent(1)[0].action, "token.create");
+
+        // Reads work, writes above the token role do not.
+        assert_eq!(
+            send(&app, bearer(Method::GET, "/api/stats", &viewer))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            send(&app, bearer(Method::POST, "/api/blocking/pause", &viewer))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        // Account and user management stay session-only.
+        assert_eq!(
+            send(&app, bearer(Method::GET, "/api/account/tokens", &viewer))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&app, bearer(Method::GET, "/api/users", &viewer))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        // Wrong token: 401.
+        assert_eq!(
+            send(&app, bearer(Method::GET, "/api/stats", "jdns_nope"))
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Admin token may pause.
+        let (admin_token, info) = state
+            .users
+            .create_token("admin", "ha-admin", Role::Admin, 1)
+            .unwrap();
+        assert_eq!(
+            send(
+                &app,
+                bearer(Method::POST, "/api/blocking/pause", &admin_token)
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+
+        // Follower gate applies to tokens too.
+        make_follower(&state);
+        assert_eq!(
+            send(
+                &app,
+                bearer(Method::POST, "/api/blocking/resume", &admin_token)
+            )
+            .await
+            .status(),
+            StatusCode::FORBIDDEN
+        );
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = String::new();
+        state.config.set(settings).unwrap();
+
+        // Revoked: 401.
+        state.users.revoke_token("admin", &info.id).unwrap();
+        assert_eq!(
+            send(&app, bearer(Method::GET, "/api/stats", &admin_token))
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn token_failures_are_throttled() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let app = router(state.clone());
+        let mut last = StatusCode::OK;
+        for _ in 0..(MAX_TOKEN_FAILURES + 2) {
+            last = send(
+                &app,
+                Request::get("/api/stats")
+                    .header("authorization", "Bearer jdns_wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .status();
+        }
+        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+        assert!(
+            state
+                .audit
+                .recent(5)
+                .iter()
+                .any(|e| e.action == "token.auth_failed")
+        );
+        // A valid token still passes from the locked address (scheme any case).
+        let (good, _) = state
+            .users
+            .create_token("admin", "ha", Role::Viewer, 1)
+            .unwrap();
+        let ok = send(
+            &app,
+            Request::get("/api/stats")
+                .header("authorization", format!("bearer {good}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .status();
+        assert_eq!(ok, StatusCode::OK);
     }
 
     #[tokio::test]
@@ -11678,6 +12000,38 @@ mod tests {
             node.users.exists("admin"),
             "accounts survive a userless peer"
         );
+    }
+
+    #[tokio::test]
+    async fn ha_syncs_api_tokens_apart_from_the_user() {
+        let (store_a, _wa) = Store::in_memory(100).unwrap();
+        let primary = test_state(store_a);
+        primary
+            .users
+            .create_admin("admin", "hunter2hunter2")
+            .unwrap();
+        let (secret, info) = primary
+            .users
+            .create_token("admin", "ha", Role::Viewer, 1)
+            .unwrap();
+        let cols = ha_collections(&primary);
+        // User record as older builds write it; the token on its own key.
+        assert!(cols["user"]["admin"].get("tokens").is_none());
+        let key = format!("admin/{}", info.id);
+        assert!(cols["apiToken"][&key].get("hash").is_some());
+        assert!(ha_entity_readable("apiToken", &cols["apiToken"][&key]));
+
+        let (store_b, _wb) = Store::in_memory(100).unwrap();
+        let peer = test_state(store_b);
+        peer.users.create_admin("admin", "hunter2hunter2").unwrap();
+        ha_apply(&peer, &cols).unwrap();
+        assert!(peer.users.authenticate_token(&secret).is_some());
+
+        // A newer user record without the token entry (revoke) drops it.
+        let mut revoked = cols.clone();
+        revoked.remove("apiToken");
+        ha_apply(&peer, &revoked).unwrap();
+        assert!(peer.users.authenticate_token(&secret).is_none());
     }
 
     #[tokio::test]
