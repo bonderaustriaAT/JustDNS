@@ -18,7 +18,7 @@ mod phishing;
 mod services;
 mod trackers;
 
-pub use domain::{DomainSet, parse_rule};
+pub use domain::{DomainSet, FEED_INDEX_MAX, FeedIndex, FeedIndexBuilder, parse_rule};
 pub use ip::{BUILTIN_ANSWER_ALLOW, IpBlocker, IpSet};
 pub use phishing::{
     BRANDS, Brand, BrandGroup, PhishingConfig, PhishingDetector, PhishingHit, PhishingKind,
@@ -115,6 +115,38 @@ pub struct BlockSource {
     pub set: Arc<DomainSet>,
 }
 
+/// Erste passende Quelle samt Regel, in Quellen-Reihenfolge. Sichten auf
+/// denselben [`FeedIndex`] teilen sich einen Suffix-Durchlauf.
+fn first_match<'s, 'n>(
+    sources: &'s [BlockSource],
+    name: &'n str,
+) -> Option<(&'s BlockSource, &'n str)> {
+    let mut walked: Option<(*const FeedIndex, domain::SuffixMasks<'n>)> = None;
+    for source in sources {
+        let rule = match source.set.view() {
+            Some((index, bit)) => {
+                let ptr = Arc::as_ptr(index);
+                if !matches!(&walked, Some((seen, _)) if *seen == ptr) {
+                    walked = Some((ptr, index.suffix_masks(name)));
+                }
+                let Some((_, masks)) = &walked else {
+                    continue;
+                };
+                if masks.overflow {
+                    source.set.matching_normalised(name)
+                } else {
+                    masks.rule(bit)
+                }
+            }
+            None => source.set.matching_normalised(name),
+        };
+        if let Some(rule) = rule {
+            return Some((source, rule));
+        }
+    }
+    None
+}
+
 /// The blocking engine. Holds the bundled category lists (each gated by a live
 /// flag) plus the user's own allow and block lists, which can be swapped at
 /// runtime so a dashboard edit takes effect on the next query. The allow list
@@ -189,10 +221,8 @@ impl Blocker {
         if self.malware_on.load(Ordering::Relaxed) && self.malware.blocks_normalised(name) {
             return Some(BlockCategory::Malware);
         }
-        for source in self.custom.load().iter() {
-            if source.set.blocks_normalised(name) {
-                return Some(BlockCategory::Custom);
-            }
+        if first_match(&self.custom.load(), name).is_some() {
+            return Some(BlockCategory::Custom);
         }
         if self.ads_on.load(Ordering::Relaxed) && self.ads.blocks_normalised(name) {
             return Some(BlockCategory::AdsTrackers);
@@ -223,14 +253,12 @@ impl Blocker {
                 list: None,
             });
         }
-        for source in self.custom.load().iter() {
-            if let Some(rule) = source.set.matching_normalised(name) {
-                return Some(BlockMatch {
-                    category: BlockCategory::Custom,
-                    rule: rule.to_owned(),
-                    list: Some(source.label.clone()),
-                });
-            }
+        if let Some((source, rule)) = first_match(&self.custom.load(), name) {
+            return Some(BlockMatch {
+                category: BlockCategory::Custom,
+                rule: rule.to_owned(),
+                list: Some(source.label.clone()),
+            });
         }
         if let Some(rule) = self.ads.matching_normalised(name) {
             return Some(BlockMatch {
@@ -335,10 +363,7 @@ impl Policy {
         if self.block_all.is_some() {
             return Some(BlockCategory::Custom);
         }
-        self.block_sources
-            .iter()
-            .find(|source| source.set.blocks_normalised(name))
-            .map(|source| source.category)
+        first_match(&self.block_sources, name).map(|(source, _)| source.category)
     }
 
     /// Whether `name` is blocked under this policy.
@@ -356,10 +381,7 @@ impl Policy {
         if self.block_all.is_some() {
             return Some(Arc::from(""));
         }
-        self.block_sources
-            .iter()
-            .find(|source| source.set.blocks_normalised(name))
-            .map(|source| Arc::clone(&source.key))
+        first_match(&self.block_sources, name).map(|(source, _)| Arc::clone(&source.key))
     }
 
     /// Explain why `name` is blocked: the category, the exact rule that matched,
@@ -377,19 +399,14 @@ impl Policy {
                 list: Some(label.clone()),
             });
         }
-        for source in &self.block_sources {
-            if let Some(rule) = source.set.matching_normalised(name) {
-                return Some(BlockMatch {
-                    category: source.category,
-                    rule: rule.to_owned(),
-                    list: match source.category {
-                        BlockCategory::Custom => Some(source.label.clone()),
-                        _ => None,
-                    },
-                });
-            }
-        }
-        None
+        first_match(&self.block_sources, name).map(|(source, rule)| BlockMatch {
+            category: source.category,
+            rule: rule.to_owned(),
+            list: match source.category {
+                BlockCategory::Custom => Some(source.label.clone()),
+                _ => None,
+            },
+        })
     }
 }
 
@@ -706,6 +723,133 @@ mod tests {
         );
         assert_eq!(overridden.classify("ads.example"), None, "allow wins");
         assert!(overridden.explain("ads.example").is_none());
+    }
+
+    fn view_source(index: &Arc<FeedIndex>, bit: usize, key: &str) -> BlockSource {
+        BlockSource {
+            category: BlockCategory::Custom,
+            label: key.to_owned(),
+            key: key.into(),
+            set: Arc::new(index.view(bit)),
+        }
+    }
+
+    #[test]
+    fn shared_index_sources_keep_order_and_attribution() {
+        let mut builder = FeedIndexBuilder::new(3, 0, 0);
+        for (bit, text) in [
+            "ads.example
+both.example
+",
+            "both.example
+example.org
+",
+            "late.example
+",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for line in text.lines() {
+                builder.add_rule(bit, line);
+            }
+        }
+        let index = builder.finish();
+        // Reihenfolge: eigene Liste (eigene Menge) vor den Feeds, Feed 1 vor Feed 0.
+        let p = policy(
+            "allowed.example.org
+",
+            vec![
+                source(
+                    BlockCategory::Custom,
+                    "own",
+                    "mine.example
+",
+                ),
+                view_source(&index, 1, "feed-1"),
+                view_source(&index, 0, "feed-0"),
+            ],
+        );
+        assert_eq!(p.block_list("mine.example").as_deref(), Some("own"));
+        assert_eq!(p.block_list("x.both.example").as_deref(), Some("feed-1"));
+        assert_eq!(p.block_list("ads.example").as_deref(), Some("feed-0"));
+        assert_eq!(
+            p.block_list("late.example"),
+            None,
+            "feed 2 not in this policy"
+        );
+        assert_eq!(p.block_list("allowed.example.org"), None);
+        let hit = p.explain("deep.sub.example.org").unwrap();
+        assert_eq!(hit.rule, "example.org");
+        assert_eq!(hit.list.as_deref(), Some("feed-1"));
+
+        let blocker = Blocker::new(
+            DomainSet::new(),
+            Arc::default(),
+            DomainSet::new(),
+            Arc::default(),
+        );
+        blocker.set_block_sources(vec![
+            view_source(&index, 2, "feed-2"),
+            view_source(&index, 0, "feed-0"),
+        ]);
+        assert_eq!(
+            blocker.explain("late.example").unwrap().list.as_deref(),
+            Some("feed-2")
+        );
+        assert_eq!(
+            blocker.explain("both.example").unwrap().list.as_deref(),
+            Some("feed-0")
+        );
+        assert!(blocker.explain("example.org").is_none());
+    }
+
+    fn one_feed_index(text: &str) -> Arc<FeedIndex> {
+        let mut builder = FeedIndexBuilder::new(1, 0, 0);
+        for line in text.lines() {
+            builder.add_rule(0, line);
+        }
+        builder.finish()
+    }
+
+    #[test]
+    fn views_on_two_indexes_and_many_suffix_hits() {
+        let a = one_feed_index(
+            "x.example
+",
+        );
+        let b = one_feed_index(
+            "y.example
+",
+        );
+        let p = policy(
+            "",
+            vec![
+                view_source(&a, 0, "a"),
+                view_source(&b, 0, "b"),
+                view_source(&a, 0, "a2"),
+            ],
+        );
+        assert_eq!(p.block_list("y.example").as_deref(), Some("b"));
+        assert_eq!(p.block_list("q.x.example").as_deref(), Some("a"));
+
+        // 20 Suffixe im Index: Ueberlauf, Rueckfall auf Einzel-Lookup.
+        let labels: Vec<String> = (0..20).map(|i| format!("l{i}")).collect();
+        let name = format!("{}.example", labels.join("."));
+        let rules: String = (0..20)
+            .map(|i| {
+                format!(
+                    "{}.example
+",
+                    labels[i..].join(".")
+                )
+            })
+            .collect();
+        let deep = one_feed_index(&rules);
+        let p = policy("", vec![view_source(&deep, 0, "deep")]);
+        let hit = p.explain(&name).unwrap();
+        assert_eq!(hit.rule, name);
+        assert_eq!(hit.list.as_deref(), Some("deep"));
     }
 
     #[test]

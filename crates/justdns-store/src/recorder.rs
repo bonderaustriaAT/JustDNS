@@ -30,6 +30,9 @@ const MAX_CLIENTS_PER_HOUR: usize = 1024;
 /// per-hour map stays bounded; the names it visits most still win, since
 /// rehydration seeds the busiest first.
 const MAX_DOMAINS_PER_CLIENT_HOUR: usize = 200;
+/// Max. Client-Domain-Eintraege je Stunde ueber alle Clients (24 h x 10k statt
+/// theoretisch 24 h x 1024 x 200).
+const MAX_DOMAIN_ENTRIES_PER_HOUR: usize = 10_000;
 /// Most distinct resolvers tracked per hour, for the per-resolver response-time
 /// view. A home setup forwards to a handful; the cap only guards against a
 /// misconfiguration or a log full of stray labels blowing the per-hour map up.
@@ -247,8 +250,12 @@ pub(crate) struct HourBucket {
     /// Per-client domain counts: for each client, how many times it looked up
     /// each name this hour. Feeds the per-client top-domains view. Bounded by
     /// [`MAX_CLIENTS_PER_HOUR`] distinct clients and
-    /// [`MAX_DOMAINS_PER_CLIENT_HOUR`] distinct domains per client.
+    /// [`MAX_DOMAINS_PER_CLIENT_HOUR`] distinct domains per client, insgesamt
+    /// [`MAX_DOMAIN_ENTRIES_PER_HOUR`].
     pub(crate) client_domains: HashMap<IpAddr, HashMap<String, u64>>,
+    /// Eintraege in `client_domains` gesamt, gedeckelt durch
+    /// [`MAX_DOMAIN_ENTRIES_PER_HOUR`].
+    domain_entries: usize,
     /// Per-resolver tallies for this hour: for each upstream resolver that
     /// answered, its answer count, summed handling time and latency histogram.
     /// Feeds the per-resolver response-time view. Bounded by
@@ -267,6 +274,7 @@ impl HourBucket {
             latency_hist: [0; LATENCY_BINS],
             clients: HashMap::new(),
             client_domains: HashMap::new(),
+            domain_entries: 0,
             resolvers: HashMap::new(),
         }
     }
@@ -312,11 +320,16 @@ impl HourBucket {
         {
             return;
         }
+        let full = self.domain_entries >= MAX_DOMAIN_ENTRIES_PER_HOUR;
+        if full && !self.client_domains.contains_key(&client) {
+            return;
+        }
         let domains = self.client_domains.entry(client).or_default();
         if let Some(existing) = domains.get_mut(name) {
             *existing += count;
-        } else if domains.len() < MAX_DOMAINS_PER_CLIENT_HOUR {
+        } else if !full && domains.len() < MAX_DOMAINS_PER_CLIENT_HOUR {
             domains.insert(name.to_owned(), count);
+            self.domain_entries += 1;
         }
     }
 
@@ -761,6 +774,29 @@ fn bump_activity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_domains_stop_at_the_hourly_total() {
+        let mut bucket = HourBucket::new(0);
+        for c in 0..100u8 {
+            let client = IpAddr::from([10, 0, 0, c]);
+            for d in 0..200 {
+                bucket.add_domain(client, &format!("d{d}.example"), 1);
+            }
+        }
+        let total: usize = bucket.client_domains.values().map(HashMap::len).sum();
+        assert_eq!(total, MAX_DOMAIN_ENTRIES_PER_HOUR);
+        assert_eq!(bucket.domain_entries, MAX_DOMAIN_ENTRIES_PER_HOUR);
+        // Bekannte Eintraege zaehlen weiter.
+        let first = IpAddr::from([10, 0, 0, 0]);
+        bucket.add_domain(first, "d0.example", 5);
+        assert_eq!(bucket.client_domains[&first]["d0.example"], 6);
+        assert!(
+            !bucket
+                .client_domains
+                .contains_key(&IpAddr::from([10, 0, 1, 0]))
+        );
+    }
 
     use std::net::{IpAddr, Ipv4Addr};
 

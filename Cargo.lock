@@ -1669,6 +1669,7 @@ name = "justdns-filter"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "hashbrown 0.15.5",
  "idna",
  "justdns-clients",
 ]

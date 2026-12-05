@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use tokio::task::JoinHandle;
@@ -44,6 +44,10 @@ const WARN_INTERVAL: Duration = Duration::from_secs(60);
 const WARN_INTERVAL_MS: i64 = 60_000;
 /// Time budget per retention-prune pass; the rest continues on later ticks.
 const PRUNE_BUDGET: Duration = Duration::from_secs(2);
+/// Takt fuer das Leeren des DuckDB-Puffer-Caches.
+const RELEASE_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// Erst ab dieser Belegung leeren.
+const RELEASE_MIN_BYTES: u64 = 32 * 1024 * 1024;
 /// How long the distinct-client list is reused.
 const CLIENTS_CACHE_TTL: Duration = Duration::from_secs(60);
 /// Largest distinct-client list kept in the cache (bounds its memory).
@@ -206,10 +210,11 @@ impl Store {
         let reader = Arc::new(Mutex::new(duck.reader()?));
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let idle_reader = reader.clone();
         let thread = std::thread::Builder::new()
             .name("justdns-querylog".to_owned())
             .spawn(move || {
-                writer_loop(duck, rx);
+                writer_loop(duck, rx, &idle_reader);
                 let _ = done_tx.send(());
             })
             .map_err(|error| {
@@ -815,9 +820,10 @@ impl Pending {
 /// Drain events into batches and persist them, flushing on size or on a timer,
 /// and once more when every sender has been dropped. Runs on its own thread, so
 /// the blocking DuckDB work never stalls the async runtime.
-fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>) {
+fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>, reader: &Mutex<DuckReader>) {
     let mut pending = Pending::new();
     let mut next_tick = Instant::now() + FLUSH_INTERVAL;
+    let mut next_release = Instant::now() + RELEASE_INTERVAL;
     // A retention prune still to finish (it runs in time-bounded slices).
     let mut prune_to: Option<i64> = None;
 
@@ -854,6 +860,34 @@ fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>) {
                 break;
             }
         }
+        if Instant::now() >= next_release {
+            next_release = Instant::now() + RELEASE_INTERVAL;
+            pending.flush_due(&duck);
+            release_idle_cache(&duck, reader);
+        }
+    }
+}
+
+/// DuckDB-Puffer-Cache leeren, wenn kein Lesezugriff laeuft. Schreiber ist
+/// dieser Thread selbst, Leser blockiert der gehaltene Reader-Lock.
+fn release_idle_cache(duck: &DuckStore, reader: &Mutex<DuckReader>) {
+    let _guard = match reader.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        // Abfrage laeuft: naechster Takt.
+        Err(TryLockError::WouldBlock) => return,
+    };
+    let before = match duck.memory_usage_bytes() {
+        Ok(bytes) if bytes >= RELEASE_MIN_BYTES => bytes,
+        Ok(_) => return,
+        Err(error) => {
+            tracing::debug!(%error, "query log: cache size not readable");
+            return;
+        }
+    };
+    match duck.release_memory() {
+        Ok(after) => tracing::debug!(before, after, "query log: cache released"),
+        Err(error) => warn!(%error, "query log: cache release failed"),
     }
 }
 
@@ -895,6 +929,17 @@ fn run_prune(duck: &DuckStore, prune_to: &mut Option<i64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_release_waits_while_a_read_holds_the_reader() {
+        let duck = DuckStore::open_in_memory().unwrap();
+        let reader = Mutex::new(duck.reader().unwrap());
+        let held = reader.lock().unwrap();
+        // Darf nicht blockieren: Lock belegt, Freigabe faellt aus.
+        release_idle_cache(&duck, &reader);
+        drop(held);
+        release_idle_cache(&duck, &reader);
+    }
 
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicU32, Ordering};

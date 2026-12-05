@@ -130,7 +130,8 @@ in the working directory.
 | `JUSTDNS_ACCESS_PATH` | `/data/access-requests.json` | Pending unblock requests from the block page. |
 | `JUSTDNS_TLS_DIR` | `/data/tls` | TLS material of older releases, migrated once into the certificate store. |
 | `JUSTDNS_CERTS_DIR` | `/data/certs` | Certificate store. |
-| `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatic)* | Memory budget for the query log database. Unset: about 60% of the container memory limit (128 to 4096 MB); without a container limit a quarter of the host RAM (128 to 512 MB). |
+| `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatic)* | Memory budget for the query log database. Unset: a quarter of the container memory limit, or of the host RAM without a limit (128 to 1024 MB, 256 MB if the RAM cannot be read), 2 threads. Larger queries spill to `/data/duck-tmp`. When no query runs, the database cache is emptied every 5 minutes once it holds 32 MB or more; the next report reads from disk again. |
+| `MALLOC_ARENA_MAX` | `2` | glibc malloc arenas. JustDNS sets 2 itself, which keeps freed memory from piling up per thread, and returns free memory to the system every 5 minutes. Set the variable only to override the arena count. |
 
 ### Logging
 
