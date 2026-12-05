@@ -2236,6 +2236,10 @@ const de = {
   "ha.cluster.node.skipped": "schon aktuell",
   "ha.cluster.node.failed": "fehlgeschlagen",
   "ha.cluster.hint.noUpdater": "Auf dieser Node läuft kein Updater, darum gehen hier keine Ein-Klick-Updates. Das Update hält vor dieser Node an. Aktualisiere diese Node von Hand (Image neu ziehen, Container neu erstellen) oder richte den Updater-Sidecar ein und starte das Update dann erneut.",
+  "ha.cluster.hint.updateFailed": "Das Update ist auf dieser Node fehlgeschlagen ({reason}). Die Hauptnode bleibt unverändert. Sieh im Updater-Log dieser Node nach (docker logs justdns-updater) und starte das Update dann erneut.",
+  "ha.cluster.hint.timeout": "Die Node hat sich 15 Minuten lang nicht mit der neuen Version gemeldet. Die Hauptnode bleibt unverändert. Sieh im Updater-Log dieser Node nach (docker logs justdns-updater). Bei macvlan bekommt der Container nach dem Neustart oft eine neue IP: gib ihm eine feste ipv4_address.",
+  "ha.cluster.hint.addressChanged": "Aktualisiert, aber unter der Cluster-Adresse nicht mehr erreichbar. Die Node meldet sich jetzt von {from}. Bei macvlan gib dem Container eine feste ipv4_address oder trag die neue Adresse im Cluster ein.",
+  "ha.cluster.node.waitLeft": "wartet noch höchstens {minutes} Min.",
   "ha.cluster.hint.updaterNoRc": "Der Updater auf dieser Node ist zu alt für Beta-Versionen (-rc). Das Update hält vor dieser Node an. Ziehe das Image justdns-updater neu, erstelle den Sidecar neu und starte das Update dann erneut.",
 
   "blocking.title": "Schutz pausieren",
@@ -5198,6 +5202,10 @@ const en: Catalog = {
   "ha.cluster.node.skipped": "already current",
   "ha.cluster.node.failed": "failed",
   "ha.cluster.hint.noUpdater": "This node has no updater running, so one-click updates do not work here. The update stops before this node. Update this node by hand (pull the image, recreate the container) or set up the updater sidecar, and then start the update again.",
+  "ha.cluster.hint.updateFailed": "The update failed on this node ({reason}). The main node stays as it is. Check the updater log on this node (docker logs justdns-updater) and then start the update again.",
+  "ha.cluster.hint.timeout": "The node did not report back on the new version within 15 minutes. The main node stays as it is. Check the updater log on this node (docker logs justdns-updater). With macvlan the container often gets a new IP after a restart: give it a fixed ipv4_address.",
+  "ha.cluster.hint.addressChanged": "Updated, but no longer reachable at its cluster address. The node now reports from {from}. With macvlan give the container a fixed ipv4_address or enter the new address in the cluster.",
+  "ha.cluster.node.waitLeft": "waits at most {minutes} more min",
   "ha.cluster.hint.updaterNoRc": "The updater on this node is too old for beta (-rc) versions. The update stops before this node. Pull the justdns-updater image again, recreate the sidecar and then start the update again.",
 
   "blocking.title": "Pause protection",

@@ -610,6 +610,22 @@ pub struct Hello {
     /// Uhrzeit beim Absender. Fehlt bei älteren Nodes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now_ms: Option<u64>,
+    /// Letzter Updater-Bericht. Fehlt bei älteren Nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<HelloUpdate>,
+}
+
+/// Letzter Bericht des Updater-Sidecars (status.json), gekürzt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HelloUpdate {
+    pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Updater sidecar state a node reports in its hello.
@@ -1104,17 +1120,6 @@ impl Ha {
     /// This node's own running version.
     pub fn version(&self) -> String {
         self.version.clone()
-    }
-
-    /// Fetch a peer's *live* running version over the public `/api/ha/hello`
-    /// handshake (the same source [`connect`](Self::connect) reads). Returns `None`
-    /// when the peer is unreachable or does not answer — which, during an update, is
-    /// exactly the "still restarting" signal. Used by the cluster-update
-    /// orchestrator to confirm a node came back up on the target version before it
-    /// moves on to the next one. A live GET each call (no caching), so it reflects
-    /// the version the peer is serving right now.
-    pub fn peer_hello_version(&self, url: &str) -> Option<String> {
-        self.peer_hello(url).map(|hello| hello.version)
     }
 
     /// Full live hello of a peer (version and updater state).

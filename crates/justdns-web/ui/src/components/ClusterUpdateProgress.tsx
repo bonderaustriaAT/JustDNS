@@ -3,7 +3,12 @@
 
 import type { ClusterNodePhase, ClusterUpdateState } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { CLUSTER_NODE_PHASE_KEY, CLUSTER_PHASE_KEY, clusterNodeErrorText } from "../lib/useClusterUpdate";
+import {
+  CLUSTER_NODE_PHASE_KEY,
+  CLUSTER_PHASE_KEY,
+  clusterNodeErrorText,
+  clusterNodeWaitText,
+} from "../lib/useClusterUpdate";
 import styles from "./ClusterUpdateProgress.module.css";
 
 /** How full each node's ring reads for a given phase. The rolling update reports
@@ -117,6 +122,7 @@ export function ClusterUpdateProgress({ state }: { state: ClusterUpdateState }) 
               </span>
               <span className={styles.tilePhase} data-tone={tone}>
                 {t(CLUSTER_NODE_PHASE_KEY[node.phase])}
+                {clusterNodeWaitText(node, state.nowMs, t)}
               </span>
               {node.hint || node.error ? (
                 <span className={styles.tileError}>{clusterNodeErrorText(node, t)}</span>

@@ -28,6 +28,7 @@ import {
   CLUSTER_NODE_PHASE_KEY,
   CLUSTER_PHASE_KEY,
   clusterNodeErrorText,
+  clusterNodeWaitText,
   useClusterUpdate,
 } from "../lib/useClusterUpdate";
 import { ClusterUpdateFocus } from "../components/ClusterUpdateFocus";
@@ -731,6 +732,7 @@ function ClusterUpdatePanel() {
                 </span>
                 <span className={styles.clusterNodePhase} data-phase={node.phase}>
                   {t(CLUSTER_NODE_PHASE_KEY[node.phase])}
+                  {clusterNodeWaitText(node, state.nowMs, t)}
                 </span>
                 {(node.hint || node.error) && (
                   <span className={styles.clusterNodeError}>{clusterNodeErrorText(node, t)}</span>
