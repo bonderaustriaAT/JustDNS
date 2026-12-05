@@ -254,6 +254,39 @@ If the old main node is gone for good, remove it from the cluster afterwards. Th
 no button to clear the designation without picking a new main node; removing the main
 node clears it, and so does the API (`POST /api/ha/primary` with an empty `nodeId`).
 
+## History, diagnostics and tools
+
+The **High availability** page has the tabs **Nodes**, **History & diagnosis**,
+**Tools** and **Cluster update**.
+
+**History & diagnosis** starts with a verdict (*All good*, *Attention* or
+*Disrupted*) and these check points:
+
+- **Nodes reachable**: every node syncs.
+- **Sync on time**: share of successful syncs in the last 24 hours.
+- **Same version**: all nodes run the same version.
+- **Clock**: clocks differ by less than 5 seconds (otherwise check NTP).
+- **Same configuration**: all synced areas have the same checksum.
+- **Updater**: the updater runs on every node, otherwise the cluster update skips
+  that node.
+- **Devices per node**: how many devices asked more than one node in 24 hours. This
+  is only a **note** (grey dot), not a finding: devices usually ask the first DNS
+  address they have and switch only when it does not answer. Many devices asking
+  only one node is normal, even with both nodes configured.
+
+Below are key figures, the sync per node on a 15-minute grid over 24 hours, the
+**Devices per node** list, the configuration compared per area, the link to each
+node (sync duration, clock, uptime, updater) and the cluster events.
+
+Under **Tools**:
+
+- **Test connection** checks address, DNS resolution, port, JustDNS, key and clock
+  step by step and names the step that fails.
+- **Failover drill** takes one node out of DNS for a short time (it answers no
+  queries) and then shows how many devices moved to another node. This tells you
+  whether your devices really fall back. The drill ends by itself and only starts
+  while another node is syncing.
+
 ## Pointing your clients at both
 
 Because JustDNS does not move traffic for you, your clients should be able to use
@@ -261,7 +294,8 @@ Because JustDNS does not move traffic for you, your clients should be able to us
 
 - **Two resolvers.** Hand out both JustDNS IPs by DHCP (or in each device's
   network settings). The operating system falls back to the second resolver when the
-  first does not answer. Simple, and it works everywhere.
+  first does not answer. Simple, and it works everywhere. Until then most devices
+  only ask the first one; **Tools > Failover drill** shows whether the switch works.
 - **A shared virtual IP.** Run something like `keepalived` in front of the pair so
   one floating IP always points at a live node. More moving parts, but clients only
   ever see one address.

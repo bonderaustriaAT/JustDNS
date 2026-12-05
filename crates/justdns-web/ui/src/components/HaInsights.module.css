@@ -186,6 +186,10 @@
   background: var(--s-ok);
 }
 
+.checks li[data-state="info"] i {
+  background: var(--text-muted);
+}
+
 .checks li[data-state="warn"] i {
   background: var(--warn);
 }
@@ -354,19 +358,20 @@
   align-items: start;
 }
 
-.risk {
+.note {
   padding: 12px 14px;
   border-radius: var(--radius);
-  background: var(--warn-soft);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
   font-size: 0.9rem;
   line-height: 1.45;
 }
 
-.risk p {
+.note p {
   margin: 0;
 }
 
-.risk p + p {
+.note p + p {
   margin-block-start: 6px;
   color: var(--text-muted);
 }

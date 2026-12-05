@@ -281,6 +281,42 @@ Einen Knopf, der die Festlegung löscht, ohne eine neue Hauptnode zu wählen, gi
 nicht; das Entfernen der Hauptnode löscht sie, ebenso die API (`POST /api/ha/primary`
 mit leerer `nodeId`).
 
+## Verlauf, Diagnose und Werkzeuge
+
+Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose**,
+**Werkzeuge** und **Cluster-Update**.
+
+**Verlauf & Diagnose** beginnt mit einem Urteil (*Alles in Ordnung*, *Achtung* oder
+*Gestört*) und diesen Prüfpunkten:
+
+- **Nodes erreichbar**: jede Node gleicht ab.
+- **Abgleich pünktlich**: Anteil erfolgreicher Abgleiche der letzten 24 Stunden.
+- **Gleiche Version**: alle Nodes laufen auf derselben Version.
+- **Uhrzeit**: Abweichung der Uhren unter 5 Sekunden (sonst NTP prüfen).
+- **Konfiguration gleich**: alle synchronisierten Bereiche haben dieselbe Prüfsumme.
+- **Updater**: der Updater läuft auf allen Nodes, sonst überspringt das
+  Cluster-Update diese Node.
+- **Geräte je Node**: wie viele Geräte in 24 Stunden mehr als eine Node gefragt haben.
+  Das ist nur ein **Hinweis** (grauer Punkt) und kein Befund: Geräte fragen meist die
+  erste eingetragene DNS-Adresse und wechseln erst, wenn sie nicht antwortet. Dass
+  viele Geräte nur eine Node fragen, ist also normal, auch wenn beide Nodes
+  eingetragen sind.
+
+Darunter liegen Kennzahlen, der Abgleich je Node im 15-Minuten-Raster über 24 Stunden,
+die Liste **Geräte je Node**, der Vergleich der Konfiguration je Bereich, die
+Verbindung zu jeder Node (Dauer des Abgleichs, Uhr, Laufzeit, Updater) und die
+Ereignisse des Clusters.
+
+Unter **Werkzeuge**:
+
+- **Verbindung testen** prüft Schritt für Schritt Adresse, DNS-Auflösung, Port,
+  JustDNS, Schlüssel und Uhrzeit und nennt den Schritt, an dem es hakt.
+- **Ausfall proben** nimmt eine Node für kurze Zeit aus dem DNS (sie beantwortet dann
+  keine Anfragen) und zeigt danach, wie viele Geräte auf eine andere Node
+  ausgewichen sind. So prüfst du, ob der Ausweichweg deiner Geräte wirklich
+  funktioniert. Die Probe endet von selbst und startet nur, wenn eine andere Node
+  gerade abgleicht.
+
 ## Beide Knoten bei den Clients eintragen
 
 Weil JustDNS den Verkehr nicht selbst umschwenkt, sollten deine Clients **beide**
@@ -288,7 +324,9 @@ Knoten nutzen können. Zwei gängige Wege:
 
 - **Zwei Resolver.** Verteile beide JustDNS-IPs per DHCP (oder in den
   Netzwerkeinstellungen jedes Geräts). Das Betriebssystem weicht auf den zweiten
-  Resolver aus, wenn der erste nicht antwortet. Einfach und überall verfügbar.
+  Resolver aus, wenn der erste nicht antwortet. Einfach und überall verfügbar. Bis
+  dahin fragen die meisten Geräte nur den ersten, ob der Wechsel klappt, zeigt
+  **Werkzeuge > Ausfall proben**.
 - **Eine gemeinsame virtuelle IP.** Setze etwas wie `keepalived` vor das Paar, sodass
   eine schwebende IP immer auf einen lebenden Knoten zeigt. Mehr bewegliche Teile,
   aber die Clients sehen nur eine Adresse.
