@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc16] - 2026-12-05 (Beta)
+
+- Hochverfügbarkeit: der Prüfpunkt "Ausfallschutz" heißt jetzt "Geräte je Node" und ist nur ein Hinweis (grauer
+  Punkt) statt einer Warnung. Geräte fragen meist die erste eingetragene DNS-Adresse und wechseln erst bei einem
+  Ausfall, dass viele nur eine Node fragen, ist also normal. Ob der Wechsel klappt, zeigt Werkzeuge > Ausfall
+  proben.
+- Doku: der HA-Leitfaden beschreibt jetzt Verlauf & Diagnose und die Werkzeuge.
+
 ## [0.56.0-rc15] - 2026-12-05 (Beta)
 
 - Update: eine neue Version wird erst angeboten, wenn ihr Image-Build auf GitHub komplett und erfolgreich

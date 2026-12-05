@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc16] - 2026-12-05 (Beta)
+
+- High availability: the "Failover" check point is now called "Devices per node" and is only a note (grey dot)
+  instead of a warning. Devices usually ask the first DNS address they have and switch only on a failure, so many
+  devices asking only one node is normal. Tools > Failover drill shows whether the switch works.
+- Docs: the HA guide now covers History & diagnosis and the tools.
+
 ## [0.56.0-rc15] - 2026-12-05 (Beta)
 
 - Update: a new version is offered only once its image build on GitHub has fully finished green (updater,
