@@ -192,7 +192,7 @@
 
 .allButton,
 .iconButton,
-.avatar {
+.who {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -210,14 +210,13 @@
 
 .allButton:hover,
 .iconButton:hover,
-.avatar:hover {
+.who:hover {
   color: var(--text);
   border-color: var(--line-strong);
   background: var(--signal-soft);
 }
 
-.iconButton:active,
-.avatar:active {
+.iconButton:active {
   transform: scale(0.92);
 }
 
@@ -250,11 +249,131 @@
   padding: 0;
 }
 
-.avatar {
-  width: 40px;
-  padding: 0;
-  font: 650 0.95rem var(--font-display);
+.who {
+  gap: 9px;
+  padding: 0 12px 0 4px;
+  border-color: var(--line-strong);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
   color: var(--text);
+  text-align: left;
+}
+
+.who:hover {
+  border-color: color-mix(in srgb, var(--signal) 45%, transparent);
+}
+
+.who:active {
+  transform: scale(0.97);
+}
+
+.who[aria-expanded="true"] {
+  background: var(--signal-soft);
+  border-color: color-mix(in srgb, var(--signal) 55%, transparent);
+}
+
+.who:focus-visible {
+  outline-offset: 3px;
+  border-radius: var(--radius-pill);
+}
+
+.whoText {
+  display: grid;
+  min-width: 0;
+  line-height: 1.1;
+}
+
+.whoName {
+  max-width: 14ch;
+  overflow: hidden;
+  font-weight: 650;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.whoRole {
+  font-size: 0.733rem;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.whoChev {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.3s var(--ease);
+}
+
+.who[aria-expanded="true"] .whoChev {
+  transform: rotate(180deg);
+}
+
+/* Avatar disc + security ring */
+.avatarDisc,
+.avatarLg {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+  font: 700 0.95rem/1 var(--font-display);
+}
+
+.avatarLg {
+  width: 44px;
+  height: 44px;
+  font-size: 1.2rem;
+}
+
+.avatarRing {
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  overflow: visible;
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  transition: stroke 0.2s;
+}
+
+.avatarRing circle {
+  vector-effect: non-scaling-stroke;
+}
+
+[data-ring="on"] > .avatarRing {
+  stroke: var(--signal);
+}
+
+[data-ring="off"] > .avatarRing {
+  stroke: var(--warn);
+  stroke-dasharray: 3 3;
+}
+
+.avatarInitial {
+  position: relative;
+}
+
+.avatarDot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--bg1);
 }
 
 /* Account menu */
@@ -266,7 +385,8 @@
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
-  min-width: 220px;
+  width: 316px;
+  max-width: calc(100vw - 24px);
   padding: 6px;
   border-radius: var(--radius);
   background: var(--glass-strong);
@@ -288,28 +408,109 @@
 }
 
 .menuHead {
-  padding: 8px 12px 6px;
-  font-weight: 650;
-  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 12px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 4px;
 }
 
-.menuItem {
-  display: block;
+.menuHeadText {
+  min-width: 0;
+}
+
+.menuHeadName {
+  overflow: hidden;
+  font: 650 1.05rem/1.2 var(--font-display);
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menuHeadMeta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.menuItem,
+.menuItemOut {
+  display: flex;
+  align-items: center;
+  gap: 11px;
   width: 100%;
-  text-align: left;
-  padding: 9px 12px;
+  min-height: 40px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   font-size: 0.933rem;
+  text-align: left;
 }
 
-.menuItem:hover {
+.menuItem:hover,
+.menuItemOut:hover {
   background: var(--signal-soft);
   text-decoration: none;
+}
+
+.menuItem:focus-visible,
+.menuItemOut:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.menuItem svg,
+.menuItemOut svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: var(--signal-strong);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.menuItemOut svg {
+  stroke: var(--text-muted);
+}
+
+.menuGrow {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.menuTagOk,
+.menuTagWarn {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.733rem;
+  font-weight: 650;
+}
+
+.menuTagOk {
+  color: var(--signal-strong);
+  background: var(--signal-soft);
+}
+
+.menuTagWarn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.menuCount {
+  font: 400 0.8rem var(--font-mono);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.menuSep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
 }
 
 .menuRow,
@@ -321,6 +522,10 @@
   padding: 6px 6px 6px 12px;
   font-size: 0.933rem;
   color: var(--text-muted);
+}
+
+.menuRow {
+  padding-left: 39px;
 }
 
 .langSwitch {
@@ -574,8 +779,14 @@
 
 @media (max-width: 1180px) {
   .allLabel,
-  .allKbd {
+  .allKbd,
+  .whoText {
     display: none;
+  }
+
+  .who {
+    gap: 6px;
+    padding: 0 10px 0 3px;
   }
 
   .allButton {
@@ -676,7 +887,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .markCore {
+  .markCore,
+  .menuList {
     animation: none;
+  }
+
+  .who,
+  .whoChev,
+  .avatarRing {
+    transition: none;
   }
 }

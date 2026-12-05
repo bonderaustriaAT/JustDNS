@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useLocation } from "react-router-dom";
 
-import { api, ApiError, type AccountInfo } from "../lib/api";
+import { api, ApiError, notifyAccountChanged, type AccountInfo } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { MfaEnroll } from "../components/MfaEnroll";
 import { ApiTokens } from "../components/ApiTokens";
@@ -32,17 +33,30 @@ export function Account() {
   const [mfaBusy, setMfaBusy] = useState(false);
   const [newRecovery, setNewRecovery] = useState<string[] | null>(null);
 
-  async function refresh() {
+  async function refresh(changed = true) {
     try {
       setInfo(await api.account());
+      if (changed) notifyAccountChanged();
     } catch {
       // A transient failure leaves the last-known state in place.
     }
   }
 
   useEffect(() => {
-    void refresh();
+    void refresh(false);
   }, []);
+
+  // Jump to #konto-... from the account menu.
+  const location = useLocation();
+  const ready = info !== null;
+  useEffect(() => {
+    if (!ready || !location.hash) return;
+    // Nur eigene ASCII-Anker, kein decode (kaputter Hash wirft sonst).
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    target.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+  }, [ready, location.hash, location.key]);
 
   async function onChangePassword(event: FormEvent) {
     event.preventDefault();
@@ -158,7 +172,11 @@ export function Account() {
       </section>
 
       {/* Change password. */}
-      <section className={`${styles.card} ${styles.cardPad}`}>
+      <section
+        id="konto-sicherheit"
+        tabIndex={-1}
+        className={`${styles.card} ${styles.cardPad} ${styles.anchor}`}
+      >
         <h2 className={styles.sectionTitle}>{t("account.changePassword")}</h2>
         <form className={styles.formNarrow} onSubmit={onChangePassword}>
           {pwMsg && (
@@ -338,7 +356,11 @@ export function Account() {
         )}
       </section>
 
-      {info.role !== "portal" && <ApiTokens userRole={info.role} mfaEnabled={info.mfaEnabled} />}
+      {info.role !== "portal" && (
+        <div id="konto-tokens" tabIndex={-1} className={styles.anchor}>
+          <ApiTokens userRole={info.role} mfaEnabled={info.mfaEnabled} />
+        </div>
+      )}
     </div>
   );
 }

@@ -35,6 +35,30 @@ loads as an **Administrator** with full access.
 > **The last administrator is protected.** JustDNS refuses to demote or delete the
 > only remaining administrator, so you can never lock yourself out of management.
 
+## Your account menu
+
+Top right in the bar sits your account menu: a round badge with your initial, your
+username and your role. Below 1180 pixels width only the badge and the arrow stay;
+on a phone the account entries are in the **More** sheet.
+
+The ring around the badge shows your two-factor state at a glance:
+
+- **Solid green**: two-factor is on.
+- **Dashed amber with a small dot**: two-factor is not set up yet.
+- **Neutral**: the account cannot use two-factor, or the state is still loading.
+
+A click (or Enter / Space) opens the menu:
+
+- The head shows your name, your role and what it may do.
+- **My account** opens the account page.
+- **Password and two-factor** jumps to the password section. The tag shows **On**
+  when two-factor is active, or **Set up** in amber when it is missing.
+- **API tokens** jumps to your tokens, the number is how many you hold.
+- **Language** switches between DE and EN.
+- **Sign out** ends the session.
+
+Escape or a click outside closes the menu, focus goes back to the badge.
+
 ## Two-factor authentication (MFA)
 
 Two-factor adds a second step to signing in: after your password, a **6-digit

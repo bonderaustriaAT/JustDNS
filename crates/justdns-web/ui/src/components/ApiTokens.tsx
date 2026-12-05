@@ -4,7 +4,14 @@
 // API tokens of the signed-in account: list, create (secret shown once), revoke.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, type ApiTokenInfo, type CreatedApiToken, type Role } from "../lib/api";
+import {
+  api,
+  ApiError,
+  notifyAccountChanged,
+  type ApiTokenInfo,
+  type CreatedApiToken,
+  type Role,
+} from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import styles from "../pages/Account.module.css";
 
@@ -77,6 +84,8 @@ export function ApiTokens({ userRole, mfaEnabled }: { userRole: Role; mfaEnabled
     try {
       const list = await api.accountTokens(signal);
       if (current()) setTokens(list);
+      // No signal: reload after a change.
+      if (!signal) notifyAccountChanged();
     } catch (error) {
       if (!signal?.aborted && current()) setMsg({ ok: false, text: errorText(error) });
     }

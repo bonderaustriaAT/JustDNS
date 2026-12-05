@@ -36,6 +36,30 @@ lädt als **Administrator** mit Vollzugriff.
 > verbleibenden Administrator herabzustufen oder zu löschen – du kannst dich also
 > nie selbst aus der Verwaltung aussperren.
 
+## Dein Konto-Menü
+
+Rechts oben in der Leiste sitzt dein Konto-Menü: ein runder Badge mit deinem
+Anfangsbuchstaben, dein Benutzername und deine Rolle. Unter 1180 Pixel Breite bleiben
+nur Badge und Pfeil; am Handy liegen die Konto-Einträge im Blatt **Mehr**.
+
+Der Ring um den Badge zeigt deinen Zwei-Faktor-Stand auf einen Blick:
+
+- **Durchgehend grün**: Zwei-Faktor ist aktiv.
+- **Gestrichelt bernsteinfarben mit kleinem Punkt**: Zwei-Faktor ist noch nicht eingerichtet.
+- **Neutral**: das Konto kann kein Zwei-Faktor nutzen, oder der Stand lädt noch.
+
+Ein Klick (oder Enter / Leertaste) öffnet das Menü:
+
+- Oben stehen Name, Rolle und was die Rolle darf.
+- **Mein Konto** öffnet die Konto-Seite.
+- **Passwort und Zwei-Faktor** springt zum Abschnitt Passwort. Das Etikett zeigt
+  **Aktiv**, wenn Zwei-Faktor an ist, sonst bernsteinfarben **Einrichten**.
+- **API-Tokens** springt zu deinen Tokens, die Zahl ist, wie viele du hast.
+- **Sprache** wechselt zwischen DE und EN.
+- **Abmelden** beendet die Sitzung.
+
+Escape oder ein Klick daneben schließt das Menü, der Fokus geht zurück auf den Badge.
+
 ## Zwei-Faktor-Authentifizierung (MFA)
 
 Zwei-Faktor fügt der Anmeldung einen zweiten Schritt hinzu: nach deinem Passwort

@@ -7,6 +7,14 @@ Format Jahr-Monat-Tag.
 ## [Unveröffentlicht]
 
 - Suche (Alles entdecken, Strg/Cmd+K): JustHome und JustPort sind jetzt auffindbar, mit Link zur Anleitung.
+- Neues Konto-Menü rechts oben: Badge mit Anfangsbuchstabe, Benutzername + Rolle, Pfeil. Menü mit Name, Rolle +
+  Rechten, Mein Konto, Passwort und Zwei-Faktor (Etikett Aktiv oder Einrichten), API-Tokens mit Anzahl, Sprache
+  DE/EN, Abmelden.
+- Ring um den Badge zeigt den Zwei-Faktor-Stand: durchgehend grün = aktiv, gestrichelt bernstein + Punkt = nicht
+  eingerichtet.
+- Menü-Einträge springen direkt zum passenden Abschnitt der Konto-Seite.
+- API: `GET /api/account` liefert jetzt auch `tokenCount`.
+- Doku: Konto-Menü im Benutzer-Guide.
 
 ## [0.57.0-rc11] - 2026-12-05 (Beta)
 

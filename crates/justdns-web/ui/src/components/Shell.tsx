@@ -1,8 +1,8 @@
-import { NavLink, useLocation } from "react-router-dom";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "../state/auth";
-import { api } from "../lib/api";
+import { ACCOUNT_CHANGED, api, type AccountInfo, type Role } from "../lib/api";
 import { useJustHomeAvailable } from "../lib/home";
 import { ICONS } from "../lib/icons";
 import { LANGS, useI18n } from "../lib/i18n";
@@ -253,14 +253,88 @@ function LangSwitch() {
   );
 }
 
+const ROLE_KEYS: Record<Role, MessageKey> = {
+  admin: "users.roleAdmin",
+  editor: "users.roleEditor",
+  viewer: "users.roleViewer",
+  portal: "users.rolePortal",
+};
+
+const RIGHTS_KEYS: Record<Role, MessageKey> = {
+  admin: "nav.rightsAdmin",
+  editor: "nav.rightsEditor",
+  viewer: "nav.rightsViewer",
+  portal: "nav.rightsPortal",
+};
+
+type Ring = "on" | "off" | "neutral";
+
+/** Own account summary; loads on mount, on opening and on account changes. */
+function useAccountInfo(open: boolean): AccountInfo | null {
+  const [info, setInfo] = useState<AccountInfo | null>(null);
+  const current = useRef<AbortController | null>(null);
+
+  const load = useCallback(() => {
+    // Nur die juengste Anfrage zaehlt.
+    current.current?.abort();
+    const controller = new AbortController();
+    current.current = controller;
+    api
+      .account(controller.signal)
+      .then((next) => {
+        if (current.current === controller) setInfo(next);
+      })
+      .catch(() => {
+        /* keep the last state */
+      });
+  }, []);
+
+  useEffect(() => {
+    load();
+    window.addEventListener(ACCOUNT_CHANGED, load);
+    return () => {
+      window.removeEventListener(ACCOUNT_CHANGED, load);
+      current.current?.abort();
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (open) load();
+  }, [open, load]);
+
+  return info;
+}
+
+/** Initial disc with security ring. */
+function AccountAvatar({ initial, ring, large }: { initial: string; ring: Ring; large?: boolean }) {
+  return (
+    <span className={large ? styles.avatarLg : styles.avatarDisc} data-ring={ring} aria-hidden="true">
+      <svg className={styles.avatarRing} viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="17" />
+      </svg>
+      <span className={styles.avatarInitial}>{initial}</span>
+      {ring === "off" && <span className={styles.avatarDot} />}
+    </span>
+  );
+}
+
 function AccountMenu() {
   const { t } = useI18n();
-  const { username, logout } = useAuth();
+  const { username, role, logout } = useAuth();
   const { open, setOpen, ref } = usePopup();
-  const initial = (username ?? "?").trim().charAt(0).toUpperCase() || "?";
+  const info = useAccountInfo(open);
   const panelId = useId();
 
-  // Disclosure, not role=menu: holds a link, a language group and a button.
+  const name = username ?? t("nav.account");
+  const initial = (username ?? "?").trim().charAt(0).toUpperCase() || "?";
+  const ownRole = info?.role ?? role;
+  const roleText = ownRole ? t(ROLE_KEYS[ownRole]) : "";
+  const canMfa = ownRole !== null && ownRole !== "portal";
+  // Neutral until known, and for accounts without MFA.
+  const ring: Ring = !info || !canMfa ? "neutral" : info.mfaEnabled ? "on" : "off";
+  const close = () => setOpen(false);
+
+  // Disclosure, not role=menu: holds links, a language group and a button.
   return (
     <div
       className={styles.menu}
@@ -273,27 +347,91 @@ function AccountMenu() {
     >
       <button
         type="button"
-        className={styles.avatar}
+        className={styles.who}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        aria-label={t("nav.accountMenu")}
-        title={username ?? t("nav.account")}
+        aria-label={
+          roleText ? t("nav.accountMenuAs", { name, role: roleText }) : t("nav.accountMenu")
+        }
         onClick={() => setOpen((value) => !value)}
       >
-        {initial}
+        <AccountAvatar initial={initial} ring={ring} />
+        <span className={styles.whoText} aria-hidden="true">
+          <span className={styles.whoName}>{name}</span>
+          {roleText && <span className={styles.whoRole}>{roleText}</span>}
+        </span>
+        <svg className={styles.whoChev} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" />
+        </svg>
       </button>
       {open ? (
         <div className={styles.menuList} id={panelId}>
-          <div className={styles.menuHead}>{username ?? t("nav.account")}</div>
-          <NavLink to="/konto" className={styles.menuItem}>
-            {t("nav.account")}
-          </NavLink>
+          <div className={styles.menuHead}>
+            <AccountAvatar initial={initial} ring={ring} large />
+            <div className={styles.menuHeadText}>
+              <div className={styles.menuHeadName}>{name}</div>
+              {ownRole && (
+                <div className={styles.menuHeadMeta}>
+                  {roleText}, {t(RIGHTS_KEYS[ownRole])}
+                </div>
+              )}
+            </div>
+          </div>
+          <Link to="/konto" className={styles.menuItem} onClick={close}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="8.5" r="3.5" />
+              <path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" />
+            </svg>
+            <span className={styles.menuGrow}>{t("nav.myAccount")}</span>
+          </Link>
+          <Link to="/konto#konto-sicherheit" className={styles.menuItem} onClick={close}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6l7-3z" />
+              <path d="M9 12l2 2 4-4" />
+            </svg>
+            <span className={styles.menuGrow}>{t("nav.passwordMfa")}</span>
+            {info && canMfa ? (
+              info.mfaEnabled ? (
+                <span className={styles.menuTagOk}>{t("account.mfaOn")}</span>
+              ) : (
+                <span className={styles.menuTagWarn}>{t("account.setUpMfa")}</span>
+              )
+            ) : null}
+          </Link>
+          {canMfa && (
+            <Link
+              to="/konto#konto-tokens"
+              className={styles.menuItem}
+              onClick={close}
+              aria-label={
+                info?.tokenCount !== undefined
+                  ? t("nav.tokenCount", { count: info.tokenCount })
+                  : undefined
+              }
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l2 2M14 9l2 2" />
+              </svg>
+              <span className={styles.menuGrow}>{t("tokens.title")}</span>
+              {info?.tokenCount !== undefined && (
+                <span className={styles.menuCount} aria-hidden="true">
+                  {info.tokenCount}
+                </span>
+              )}
+            </Link>
+          )}
           <div className={styles.menuRow}>
             <span>{t("lang.label")}</span>
             <LangSwitch />
           </div>
-          <button type="button" className={styles.menuItem} onClick={() => logout()}>
-            {t("account.logout")}
+          <div className={styles.menuSep} role="presentation" />
+          <button type="button" className={styles.menuItemOut} onClick={() => logout()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+              <path d="M10 16l-4-4 4-4M6 12h10" />
+            </svg>
+            <span className={styles.menuGrow}>{t("account.logout")}</span>
           </button>
         </div>
       ) : null}

@@ -2207,6 +2207,8 @@ struct AccountInfo {
     /// Whether MFA is required for this user (server-wide or individually), so
     /// the UI can tell them they may not turn it off.
     mfa_required: bool,
+    /// Own API tokens held.
+    token_count: usize,
 }
 
 /// A freshly minted set of recovery codes, shown once.
@@ -2220,6 +2222,7 @@ async fn get_account(State(state): State<AppState>, identity: Identity) -> Json<
     Json(AccountInfo {
         mfa_enabled: state.users.mfa_enabled(&identity.username),
         mfa_required: effective_require_mfa(&state, &identity.username),
+        token_count: state.users.list_tokens(&identity.username).len(),
         username: identity.username,
         role: identity.role,
     })
@@ -11892,6 +11895,47 @@ mod tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
+    }
+
+    #[tokio::test]
+    async fn account_info_counts_own_tokens() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let cookie = cookie_for(&state, "admin");
+        let app = router(state.clone());
+        let read = || {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                let res = send(
+                    &app,
+                    Request::get("/api/account")
+                        .header("cookie", &cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(res.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+                    .await
+                    .unwrap();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+            }
+        };
+        let seen = read().await;
+        assert_eq!(seen["username"], "admin");
+        assert_eq!(seen["tokenCount"], 0);
+        assert_eq!(seen["mfaEnabled"], false);
+        state
+            .users
+            .create_token("admin", "a", Role::Viewer, 1)
+            .unwrap();
+        state
+            .users
+            .create_token("admin", "b", Role::Admin, 2)
+            .unwrap();
+        assert_eq!(read().await["tokenCount"], 2);
     }
 
     #[tokio::test]
