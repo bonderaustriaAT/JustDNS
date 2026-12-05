@@ -95,7 +95,7 @@ jobs:
         # archs sharing one ref would overwrite each other), and sccache (compiled
         # .rlib/.rmeta per crate) is persisted through the GitHub Actions cache
         # backend; its keys include the compiler, so the archs never mix. The
-        # ACTIONS_* build args hand the runner's cache endpoint and token to the
+        # ACTIONS_* secrets hand the runner's cache endpoint and token to the
         # build; a local build without them falls back to a local sccache dir.
         # The image is pushed untagged (by digest); the merge job tags it. A
         # manual run only warms the caches (push is off).
@@ -107,7 +107,9 @@ jobs:
           build-args: |
             APP_VERSION=${{ github.ref_name }}
             SCCACHE_GHA_ENABLED=true
-            ACTIONS_CACHE_SERVICE_V2=true
+          # Secrets, not build args: the token changes every run and as a build
+          # arg it invalidated the dependency layer on every build.
+          secrets: |
             ACTIONS_CACHE_URL=${{ env.ACTIONS_CACHE_URL }}
             ACTIONS_RESULTS_URL=${{ env.ACTIONS_RESULTS_URL }}
             ACTIONS_RUNTIME_TOKEN=${{ env.ACTIONS_RUNTIME_TOKEN }}
