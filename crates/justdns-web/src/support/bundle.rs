@@ -16,18 +16,28 @@ use zip::write::SimpleFileOptions;
 use super::redact::Redactor;
 use crate::AppState;
 
-/// Layout version, read by the bundle viewer.
+/// Layout version of the bundle.
 pub const BUNDLE_FORMAT: u32 = 1;
 pub const ALLOWED_HOURS: [u64; 4] = [1, 6, 12, 24];
 /// Largest system log part read from disk; older lines are skipped.
 const MAX_LOG_BYTES: u64 = 24 * 1024 * 1024;
 /// Largest updater log part.
 const MAX_UPDATER_BYTES: usize = 2 * 1024 * 1024;
+/// Device excerpt: window and row cap.
+pub const DEVICE_WINDOW_MS: u64 = 60 * 60 * 1000;
+const DEVICE_ROWS: usize = 2000;
+/// Ring lines and journal events per area a peer sends.
+const PEER_LOG_LINES: usize = 1500;
+const PEER_EVENTS_PER_AREA: usize = 200;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     pub hours: u64,
     pub anonymize: bool,
+    /// Query excerpt (last hour) for this client address.
+    pub device: Option<IpAddr>,
+    /// Parts of the other cluster nodes.
+    pub cluster: bool,
 }
 
 pub struct Bundle {
@@ -96,6 +106,16 @@ pub(crate) fn build(state: &AppState, options: Options) -> Result<Bundle, String
     let now = journal::now_ms();
     let since = now.saturating_sub(options.hours * 3600 * 1000);
     let settings = state.config.get();
+    // Peers first: their host, device and user names feed the anonymizer.
+    let mut peer_parts = if options.cluster {
+        cluster(state, options.hours)
+    } else {
+        Vec::new()
+    };
+    let mut peer_names = PeerNames::default();
+    for (_, part) in &mut peer_parts {
+        peer_names.take_from(part);
+    }
     let redactor = if options.anonymize {
         let devices = state.clients.view();
         let hosts = [
@@ -104,10 +124,21 @@ pub(crate) fn build(state: &AppState, options: Options) -> Result<Bundle, String
         ];
         Redactor::anonymizing(
             keep_addresses(state, &settings),
-            devices.into_iter().map(|d| d.name),
+            devices
+                .into_iter()
+                .map(|d| d.name)
+                .chain(peer_names.devices),
         )
-        .with_aliases(state.users.list().into_iter().map(|u| u.username), "user")
-        .with_aliases(hosts.into_iter().flatten(), "host")
+        .with_aliases(
+            state
+                .users
+                .list()
+                .into_iter()
+                .map(|u| u.username)
+                .chain(peer_names.users),
+            "user",
+        )
+        .with_aliases(hosts.into_iter().flatten().chain(peer_names.hosts), "host")
     } else {
         Redactor::secrets_only()
     }
@@ -200,6 +231,23 @@ pub(crate) fn build(state: &AppState, options: Options) -> Result<Bundle, String
         w.add("updater/updater.log", updater_log.as_bytes())?;
     }
 
+    let mut ui_errors = json!(super::client_errors::recent(since));
+    redactor.json(&mut ui_errors);
+    w.json("ui-errors.json", &ui_errors)?;
+
+    if let Some(device) = options.device {
+        let body = device_excerpt(state, device, now, options.anonymize, &redactor);
+        w.add("queries/device.jsonl", body.as_bytes())?;
+    }
+
+    // Written one by one, each dropped right after.
+    let mut cluster_parts = Vec::new();
+    for (name, mut part) in peer_parts.drain(..) {
+        redactor.json(&mut part);
+        w.json(&format!("cluster/{name}.json"), &part)?;
+        cluster_parts.push(name);
+    }
+
     w.add("README.txt", README.as_bytes())?;
 
     let node_id = state.ha.node_id();
@@ -215,6 +263,8 @@ pub(crate) fn build(state: &AppState, options: Options) -> Result<Bundle, String
         "anonymized": options.anonymize,
         "redactions": redactor.redactions(),
         "fileLog": super::log_dir().is_some(),
+        "deviceExcerpt": options.device.is_some(),
+        "cluster": cluster_parts,
         "files": w.files,
     });
     w.json("manifest.json", &manifest)?;
@@ -236,7 +286,7 @@ pub(crate) fn build(state: &AppState, options: Options) -> Result<Bundle, String
 
 const README: &str = "JustDNS support bundle\n\
 \n\
-Open it with justdns-bundle-viewer.exe, or read the files directly:\n\
+Contents:\n\
   manifest.json      what is inside, time window, version\n\
   summary.json       current problems, listeners, background loops\n\
   journal/*.jsonl    events per feature area\n\
@@ -245,10 +295,178 @@ Open it with justdns-bundle-viewer.exe, or read the files directly:\n\
   state/*.json       state of each feature (secrets removed)\n\
   audit.jsonl        audit log of the time window\n\
   updater/           log of the updater sidecar\n\
+  ui-errors.json     errors reported by the browser UI\n\
+  queries/           query excerpt of one device (last hour), when chosen\n\
+  cluster/           parts of the other cluster nodes, when chosen\n\
 \n\
 Passwords, tokens, keys and the configured webhook address are removed.\n\
 With anonymize on, device addresses, MAC addresses, device names, user names\n\
-and the host name are replaced by placeholders.\n";
+and host names are replaced by placeholders. Queried domains stay readable.\n";
+
+/// Query rows of one client in the last hour, oldest first.
+fn device_excerpt(
+    state: &AppState,
+    device: IpAddr,
+    now: u64,
+    anonymize: bool,
+    redactor: &Redactor,
+) -> String {
+    let filter = justdns_store::QueryFilter {
+        start_ms: Some(now.saturating_sub(DEVICE_WINDOW_MS) as i64),
+        end_ms: Some(now as i64),
+        clients: Some(vec![device.to_string()]),
+        limit: DEVICE_ROWS,
+        ..Default::default()
+    };
+    let mut out = String::new();
+    match state.store.history(&filter) {
+        Ok((mut rows, _)) => {
+            rows.reverse();
+            for mut row in rows {
+                // Reverse lookups name other devices' addresses.
+                if anonymize && is_reverse_name(&row.event.name) {
+                    row.event.name = "(reverse lookup).arpa.".into();
+                }
+                let mut value = json!({ "origin": row.origin, "event": row.event });
+                redactor.json(&mut value);
+                out.push_str(&value.to_string());
+                out.push('\n');
+            }
+        }
+        Err(error) => {
+            out.push_str(&json!({ "error": error.to_string() }).to_string());
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn is_reverse_name(name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name.ends_with(".in-addr.arpa") || name.ends_with(".ip6.arpa")
+}
+
+/// Names a peer reports for the asking node's anonymizer.
+#[derive(Default)]
+struct PeerNames {
+    hosts: Vec<String>,
+    devices: Vec<String>,
+    users: Vec<String>,
+}
+
+impl PeerNames {
+    /// Moves the `aliases` field out of a peer part.
+    fn take_from(&mut self, part: &mut Value) {
+        let Some(aliases) = part
+            .get_mut("data")
+            .and_then(|d| d.as_object_mut())
+            .and_then(|d| d.remove("aliases"))
+        else {
+            return;
+        };
+        let list = |key: &str| -> Vec<String> {
+            aliases
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        self.hosts.extend(list("hosts"));
+        self.devices.extend(list("devices"));
+        self.users.extend(list("users"));
+    }
+}
+
+/// This node's part for a peer's bundle (secrets removed here, the asking
+/// node anonymizes with the names in `aliases`).
+pub(crate) fn peer_part(state: &AppState, hours: u64) -> Value {
+    let since = journal::now_ms().saturating_sub(hours * 3600 * 1000);
+    let mut journal_events = serde_json::Map::new();
+    for area in Area::ALL {
+        let mut events = journal::global().snapshot(Some(area), since, PEER_EVENTS_PER_AREA);
+        if events.is_empty() {
+            continue;
+        }
+        events.reverse();
+        journal_events.insert(area.as_str().into(), json!(events));
+    }
+    let mut lines = state.logs.snapshot(None, PEER_LOG_LINES);
+    lines.reverse();
+    let log: Vec<String> = lines
+        .into_iter()
+        .map(|l| {
+            format!(
+                "{} {:>5} {}: {} {}",
+                l.time, l.level, l.target, l.message, l.fields
+            )
+        })
+        .collect();
+    let settings = state.config.get();
+    let hosts: Vec<String> = [
+        super::system::hostname(),
+        Some(settings.instance_name.clone()).filter(|n| n != "JustDNS"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut value = json!({
+        "summary": summary(state, since),
+        "journal": journal_events,
+        "log": log,
+        "uiErrors": super::client_errors::recent(since),
+        "aliases": {
+            "hosts": hosts,
+            "devices": state.clients.view().into_iter().map(|d| d.name).collect::<Vec<_>>(),
+            "users": state.users.list().into_iter().map(|u| u.username).collect::<Vec<_>>(),
+        },
+    });
+    Redactor::secrets_only()
+        .with_literals(secret_values(state, &settings))
+        .json(&mut value);
+    value
+}
+
+/// Parts of all peers; a peer without the endpoint is noted as unavailable.
+fn cluster(state: &AppState, hours: u64) -> Vec<(String, Value)> {
+    state
+        .ha
+        .peers()
+        .into_iter()
+        .enumerate()
+        .map(|(i, peer)| {
+            let id = peer.peer_node_id.clone().unwrap_or_default();
+            let short: String = id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .take(8)
+                .collect();
+            let name = if short.is_empty() {
+                format!("peer-{}", i + 1)
+            } else {
+                short
+            };
+            let part = match state
+                .ha
+                .get_sealed_json(&peer.url, &format!("api/ha/peer-support?hours={hours}"))
+            {
+                Ok(data) => json!({ "nodeId": id, "url": peer.url, "ok": true, "data": data }),
+                Err(error) => json!({
+                    "nodeId": id,
+                    "url": peer.url,
+                    "ok": false,
+                    "error": format!("unavailable (older version or not reachable): {error}"),
+                }),
+            };
+            (name, part)
+        })
+        .collect()
+}
 
 /// Current secret values: replaced as text wherever they show up.
 fn secret_values(state: &AppState, settings: &justdns_config::Settings) -> Vec<String> {
@@ -643,6 +861,27 @@ mod tests {
             r.finish().as_deref(),
             Some("2026-12-05T14:00:00Z  INFO new\n")
         );
+    }
+
+    #[test]
+    fn reverse_names_are_detected() {
+        assert!(is_reverse_name("23.1.168.192.in-addr.arpa."));
+        assert!(is_reverse_name("b.a.ip6.arpa"));
+        assert!(!is_reverse_name("example.com."));
+    }
+
+    #[test]
+    fn peer_names_are_taken_out_of_the_part() {
+        let mut part = json!({ "ok": true, "data": {
+            "aliases": { "hosts": ["nas-2"], "devices": ["Kinder-PC"], "users": ["anna"] },
+            "log": []
+        }});
+        let mut names = PeerNames::default();
+        names.take_from(&mut part);
+        assert_eq!(names.hosts, vec!["nas-2"]);
+        assert_eq!(names.devices, vec!["Kinder-PC"]);
+        assert_eq!(names.users, vec!["anna"]);
+        assert!(part["data"].get("aliases").is_none());
     }
 
     #[test]

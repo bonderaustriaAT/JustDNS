@@ -4,6 +4,24 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc13] - 2026-12-05 (Beta)
+
+- Zeitleiste je Funktion (System & Diagnose): alle Ereignisse der letzten 24 Stunden, Filter je Bereich und
+  "Nur Probleme", jede Zeile und die ganze Liste kopierbar.
+- Fehler nachstellen: schaltet das Protokoll für 2 bis 30 Minuten auf Debug, mit Countdown. Die Stufe geht von
+  selbst zurück, auch bei geschlossenem Browser. Nur für Admins, im Audit-Log vermerkt.
+- Support-Bundle: optional die Anfragen eines Geräts der letzten Stunde (Domains bleiben lesbar, Rückwärts-Lookups
+  werden beim Anonymisieren ersetzt) und optional die Teile der anderen Cluster-Nodes. Ältere Nodes erscheinen
+  als "nicht verfügbar". Fehler aus der Oberfläche liegen als `ui-errors.json` bei.
+- Fehler aus der Oberfläche: Abstürze einer Seite, Skriptfehler und Serverfehler (HTTP 500) landen im Journal.
+  Stürzt eine Seite ab, bleibt die Navigation nutzbar.
+- Journal um Benachrichtigungen, Anmeldung, Einstellungen, Geräte, Zeitpläne, Berichte, Anfragen-Log, Analyse,
+  Metrics und Oberfläche erweitert. Ein falsches Metrics-Token wird vermerkt.
+- Audit-Log: Änderungen an Listen, Umschreibungen, Aliasen, Geräten, Gruppen und Zeitplänen werden jetzt
+  vermerkt, ebenso fehlgeschlagene Zertifikats-, Backup- und Update-Aktionen, Backup-Export und gesperrte
+  JustHome-Anmeldungen. Wird das Log voll, fallen zuerst Konfigurationseinträge weg, Anmeldeereignisse bleiben
+  länger.
+
 ## [0.56.0-rc12] - 2026-12-05 (Beta)
 
 - Support-Bundle (System & Diagnose): ein Knopf packt die letzten 1, 6, 12 oder 24 Stunden aller Funktionen in

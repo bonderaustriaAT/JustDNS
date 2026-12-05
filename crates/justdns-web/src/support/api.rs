@@ -18,6 +18,9 @@ use crate::{AppState, AuditEntry, Identity, record};
 pub(crate) struct BundleQuery {
     hours: Option<u64>,
     anonymize: Option<bool>,
+    /// Client address for the query excerpt.
+    device: Option<String>,
+    cluster: Option<bool>,
 }
 
 /// `GET /api/support/bundle?hours=1|6|12|24&anonymize=true`: ZIP download.
@@ -30,9 +33,25 @@ pub(crate) async fn download(
     if !ALLOWED_HOURS.contains(&hours) {
         return (StatusCode::BAD_REQUEST, "hours must be 1, 6, 12 or 24").into_response();
     }
+    let device = match query
+        .device
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
+        Some(raw) => match raw.parse() {
+            Ok(ip) => Some(ip),
+            Err(_) => {
+                return (StatusCode::BAD_REQUEST, "device must be an IP address").into_response();
+            }
+        },
+        None => None,
+    };
     let options = Options {
         hours,
         anonymize: query.anonymize.unwrap_or(true),
+        device,
+        cluster: query.cluster.unwrap_or(false),
     };
     // One build at a time (memory).
     static BUILDING: AtomicBool = AtomicBool::new(false);
@@ -97,6 +116,48 @@ pub(crate) async fn download(
             );
             (StatusCode::INTERNAL_SERVER_ERROR, error).into_response()
         }
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PeerQuery {
+    hours: Option<u64>,
+}
+
+/// Peer side: `GET /api/ha/peer-support?hours=`, sealed.
+pub(crate) async fn peer_support(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<PeerQuery>,
+) -> Response {
+    if let Err(deny) = crate::ha_peer_authorize(&state, &headers) {
+        return deny.into_response();
+    }
+    let hours = query.hours.unwrap_or(1);
+    if !ALLOWED_HOURS.contains(&hours) {
+        return (StatusCode::BAD_REQUEST, "hours must be 1, 6, 12 or 24").into_response();
+    }
+    // One part at a time (memory); an abandoned build still blocks.
+    static BUILDING: AtomicBool = AtomicBool::new(false);
+    if BUILDING.swap(true, Ordering::AcqRel) {
+        return (StatusCode::TOO_MANY_REQUESTS, "support part is being built").into_response();
+    }
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            BUILDING.store(false, Ordering::Release);
+        }
+    }
+    let release = Release;
+    let for_task = state.clone();
+    match tokio::task::spawn_blocking(move || {
+        let _release = release;
+        bundle::peer_part(&for_task, hours)
+    })
+    .await
+    {
+        Ok(part) => crate::ha_sealed(&state, &part),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     }
 }
 

@@ -23,6 +23,28 @@ pub const MAX_ENTRIES: usize = 2000;
 /// these values, so they are clipped.
 pub const MAX_FIELD_CHARS: usize = 128;
 
+/// Sign-in and account events, kept over config changes when full.
+pub fn is_security_action(action: &str) -> bool {
+    let head = action.split('.').next().unwrap_or(action);
+    matches!(
+        head,
+        "login" | "logout" | "mfa" | "account" | "user" | "setup" | "token"
+    ) || action.starts_with("home.login")
+}
+
+/// Drops the oldest config entry; the oldest entry when only security
+/// entries are left.
+fn evict_one(entries: &mut VecDeque<AuditEntry>) {
+    match entries.iter().position(|e| !is_security_action(&e.action)) {
+        Some(index) => {
+            entries.remove(index);
+        }
+        None => {
+            entries.pop_front();
+        }
+    }
+}
+
 /// Clip `value` to [`MAX_FIELD_CHARS`] chars.
 fn clip(value: String) -> String {
     match value.char_indices().nth(MAX_FIELD_CHARS) {
@@ -153,7 +175,7 @@ impl AuditStore {
         let mut entries = self.inner.entries.lock().expect("audit lock poisoned");
         entries.push_back(entry);
         while entries.len() > MAX_ENTRIES {
-            entries.pop_front();
+            evict_one(&mut entries);
         }
         persist(&self.inner.path, &entries)
     }
@@ -285,6 +307,23 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"action\":\"login.failure\""));
         assert!(text.contains("\"outcome\":\"failure\""));
+    }
+
+    #[test]
+    fn security_entries_outlive_config_noise() {
+        let (_dir, path) = temp();
+        let store = AuditStore::load(&path).unwrap();
+        store
+            .record(AuditEntry::failure("system", "login.failure").target("x"))
+            .unwrap();
+        for i in 0..(MAX_ENTRIES + 10) {
+            store
+                .record(AuditEntry::success("admin", "lists.allow.add").detail(i.to_string()))
+                .unwrap();
+        }
+        assert_eq!(store.len(), MAX_ENTRIES);
+        let all = store.recent(MAX_ENTRIES);
+        assert!(all.iter().any(|e| e.action == "login.failure"));
     }
 
     #[test]

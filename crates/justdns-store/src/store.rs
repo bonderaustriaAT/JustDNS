@@ -92,6 +92,11 @@ impl DropWarn {
         {
             self.dropped.store(0, Ordering::Relaxed);
             warn!(dropped, "query-log writer queue full; {what}");
+            justdns_journal::info(justdns_journal::Area::Querylog, "queue-full")
+                .detail(format!(
+                    "writer queue full, {dropped} events dropped; {what}"
+                ))
+                .record();
         }
     }
 }
@@ -172,6 +177,11 @@ impl Store {
                     moved = ?moved,
                     "query log could not be opened; set it aside and starting a fresh log"
                 );
+                justdns_journal::fail(justdns_journal::Area::Querylog, "open")
+                    .detail(format!(
+                        "query log damaged ({first}), moved aside to {moved:?}, started a fresh log"
+                    ))
+                    .record();
                 DuckStore::open(path)?
             }
             Err(error) => return Err(error),
@@ -657,7 +667,11 @@ fn rehydrate(duck: &DuckStore, recorder: &Recorder) {
             warn!(%error, "could not reload the day's activity from the log");
             Vec::new()
         });
+    let loaded = recent.len();
     recorder.rehydrate(recent, stats, day);
+    justdns_journal::info(justdns_journal::Area::Querylog, "reload")
+        .detail(format!("{loaded} recent queries loaded from the log"))
+        .record();
 }
 
 /// Whether an open error is another process holding the file lock (not damage).
@@ -755,6 +769,13 @@ impl Pending {
                         dropped = self.dropped,
                         "query-log writes recovered after a failure"
                     );
+                    justdns_journal::transition(
+                        justdns_journal::Area::Querylog,
+                        "write",
+                        true,
+                        "write",
+                        format!("writes work again, {} rows were dropped", self.dropped),
+                    );
                 }
                 self.dropped = 0;
                 self.backoff = RETRY_MIN;
@@ -763,6 +784,17 @@ impl Pending {
                 self.retry_at = Some(Instant::now() + self.backoff);
                 self.backoff = (self.backoff * 2).min(RETRY_MAX);
                 let now = Instant::now();
+                // Records only the change to failing (deduped by transition).
+                justdns_journal::transition(
+                    justdns_journal::Area::Querylog,
+                    "write",
+                    false,
+                    "write",
+                    format!(
+                        "query log write failed ({error}), {} rows waiting, retrying",
+                        self.batch.len()
+                    ),
+                );
                 if self
                     .last_warn
                     .is_none_or(|last| now.duration_since(last) >= WARN_INTERVAL)
@@ -835,12 +867,26 @@ fn run_prune(duck: &DuckStore, prune_to: &mut Option<i64>) {
             if removed > 0 {
                 tracing::debug!(removed, done, "pruned query-log rows past retention");
             }
+            justdns_journal::transition(
+                justdns_journal::Area::Querylog,
+                "prune",
+                true,
+                "prune",
+                "pruning works again",
+            );
             if done {
                 *prune_to = None;
             }
         }
         Err(error) => {
             warn!(%error, "failed to prune the query log");
+            justdns_journal::transition(
+                justdns_journal::Area::Querylog,
+                "prune",
+                false,
+                "prune",
+                format!("pruning old rows failed: {error}"),
+            );
             *prune_to = None;
         }
     }

@@ -259,9 +259,20 @@ impl ReportStore {
 
     fn save(&self) {
         let reports = self.inner.reports.read().expect("reports lock").clone();
-        if let Err(error) = write_reports(&self.inner.path, &reports) {
+        let result = write_reports(&self.inner.path, &reports);
+        if let Err(error) = &result {
             warn!(%error, "could not persist reports");
         }
+        justdns_journal::transition(
+            justdns_journal::Area::Reports,
+            "save",
+            result.is_ok(),
+            "save",
+            match &result {
+                Ok(()) => "reports.json written again".to_owned(),
+                Err(error) => format!("reports.json not written: {error}"),
+            },
+        );
     }
 }
 
@@ -299,12 +310,20 @@ fn set_aside(path: &Path, reason: &str) {
     name.push(format!(".bad-{}", now_ms()));
     let target = path.with_file_name(name);
     match std::fs::rename(path, &target) {
-        Ok(()) => warn!(
-            path = %path.display(),
-            moved_to = %target.display(),
-            %reason,
-            "reports file unreadable, moved aside, starting empty"
-        ),
+        Ok(()) => {
+            warn!(
+                path = %path.display(),
+                moved_to = %target.display(),
+                %reason,
+                "reports file unreadable, moved aside, starting empty"
+            );
+            justdns_journal::warn(justdns_journal::Area::Reports, "load")
+                .detail(format!(
+                    "reports file unreadable ({reason}), moved to {}, starting empty",
+                    target.display()
+                ))
+                .record();
+        }
         Err(error) => warn!(
             path = %path.display(),
             %reason,

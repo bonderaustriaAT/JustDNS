@@ -5,7 +5,9 @@
 
 pub(crate) mod api;
 pub mod bundle;
+pub(crate) mod client_errors;
 pub mod redact;
+pub(crate) mod reproduce;
 pub mod system;
 
 use std::fs;
