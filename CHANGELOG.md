@@ -3,6 +3,10 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Search (explore, Ctrl/Cmd+K): JustHome and JustPort can now be found, with a link to their guide.
+
 ## [0.57.0-rc11] - 2026-12-05 (Beta)
 
 - Updater now also removes old updater images and untagged images, after every update and on every start. The
