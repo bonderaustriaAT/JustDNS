@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc9] - 2026-12-05 (Beta)
+
+- Security: zip library 7.4 to 9.9, closes the known zip advisories. JustDNS only writes zip files (support
+  bundle), no foreign archive is unpacked; the bundle stays the same.
+
 ## [0.57.0-rc8] - 2026-12-05 (Beta)
 
 - Health: JustDNS asks its own DNS listener every 10 seconds over UDP and TCP. No answer (3 misses in a row,

@@ -11574,7 +11574,7 @@ mod tests {
             let mut file = zip.by_index(i).unwrap();
             let mut text = String::new();
             std::io::Read::read_to_string(&mut file, &mut text).unwrap();
-            files.insert(file.name().to_owned(), text);
+            files.insert(file.name().unwrap().into_owned(), text);
         }
         (state, files)
     }
