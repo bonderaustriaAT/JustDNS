@@ -18,12 +18,10 @@ use crate::{AppState, AuditEntry, Identity, record};
 pub(crate) struct BundleQuery {
     hours: Option<u64>,
     anonymize: Option<bool>,
-    /// Client address for the query excerpt.
-    device: Option<String>,
-    cluster: Option<bool>,
 }
 
-/// `GET /api/support/bundle?hours=1|6|12|24&anonymize=true`: ZIP download.
+/// `GET /api/support/bundle?hours=1|6|12|24&anonymize=true`: ZIP download,
+/// in a cluster with every node.
 pub(crate) async fn download(
     State(state): State<AppState>,
     identity: Identity,
@@ -33,25 +31,9 @@ pub(crate) async fn download(
     if !ALLOWED_HOURS.contains(&hours) {
         return (StatusCode::BAD_REQUEST, "hours must be 1, 6, 12 or 24").into_response();
     }
-    let device = match query
-        .device
-        .as_deref()
-        .map(str::trim)
-        .filter(|d| !d.is_empty())
-    {
-        Some(raw) => match raw.parse() {
-            Ok(ip) => Some(ip),
-            Err(_) => {
-                return (StatusCode::BAD_REQUEST, "device must be an IP address").into_response();
-            }
-        },
-        None => None,
-    };
     let options = Options {
         hours,
         anonymize: query.anonymize.unwrap_or(true),
-        device,
-        cluster: query.cluster.unwrap_or(false),
     };
     // One build at a time (memory).
     static BUILDING: AtomicBool = AtomicBool::new(false);

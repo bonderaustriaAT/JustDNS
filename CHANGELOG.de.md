@@ -4,6 +4,18 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc21] - 2026-12-05 (Beta)
+
+- Support-Bundle: im Cluster kommen immer alle Nodes in das eine Bundle, ohne Auswahl. Protokoll, Journal,
+  Updater-Log und Updater-Status jeder Node kommen über den versiegelten Cluster-Weg, jede Node liegt in einem eigenen Ordner unter
+  `nodes/`, die Hauptnode zuerst.
+- Support-Bundle: `node.json` je Node mit Node-ID, Name und Adresse (anonymisiert als Platzhalter wie `host-1`
+  und `node-1`), Rolle, Version und Erreichbarkeit. Eine nicht erreichbare Node steht mit Grund im Bundle, das Bundle wird
+  trotzdem erstellt.
+- Support-Bundle: das Feld "Anfragen eines Geräts" und die Checkbox "Andere Nodes mitnehmen" sind weg, ebenso
+  die Parameter `device` und `cluster` von `GET /api/support/bundle`.
+- Doku: System & Diagnose beschreibt das Bundle mit allen Nodes.
+
 ## [0.56.0-rc20] - 2026-12-05 (Beta)
 
 - Home Assistant: `GET /api/integration` liefert jetzt die letzten 24 Stunden des ganzen Clusters, dieselben

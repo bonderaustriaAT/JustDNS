@@ -3,6 +3,18 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc21] - 2026-12-05 (Beta)
+
+- Support bundle: in a cluster the one bundle always holds all nodes, there is nothing to choose. System log,
+  journal, updater log and updater state of every node come over the sealed cluster channel, each node sits in its own folder
+  under `nodes/`, the primary first.
+- Support bundle: `node.json` per node with node id, name and address (anonymized as placeholders such as `host-1`
+  and `node-1`), role, version and reachability. A node that cannot be reached is listed with the reason, and the
+  bundle is created anyway.
+- Support bundle: the "Queries of one device" field and the "Include other nodes" checkbox are gone, and so are
+  the `device` and `cluster` parameters of `GET /api/support/bundle`.
+- Docs: System & diagnostics describes the bundle with all nodes.
+
 ## [0.56.0-rc20] - 2026-12-05 (Beta)
 
 - Home Assistant: `GET /api/integration` now returns the whole cluster's last 24 hours, the same figures as the

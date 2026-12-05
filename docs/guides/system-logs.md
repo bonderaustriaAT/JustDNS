@@ -24,14 +24,18 @@ not work and you need help (Discord or a GitHub issue).
 2. Leave **Anonymize devices** on (default). Device IPs, MAC addresses, device names,
    user names and the host name are replaced by placeholders. The IPs of the nodes,
    the cluster and the upstreams stay visible, they are needed for network errors.
-3. Optional **queries of one device**: enter an IPv4 or IPv6 address. The DNS queries
-   of that device of the last hour are added (at most 2000). Domains stay readable,
-   the address is replaced when anonymizing.
-4. Optional **Include other nodes** (only shown in a cluster): JustDNS fetches the
-   parts of the other nodes over the sealed cluster channel. Older nodes without this
-   feature show up in the bundle as "not available".
-5. Click **Create support bundle**. The ZIP file `justdns-support-<node>-<time>.zip`
+3. Click **Create support bundle**. The ZIP file `justdns-support-<node>-<time>.zip`
    downloads right away.
+
+In a cluster the bundle always holds all nodes, there is nothing to choose. JustDNS
+fetches the system log, journal, updater log and updater state of every other node over the sealed
+cluster channel and puts each node in its own folder under `nodes/`, the primary
+first, then the followers. For each node `node.json` names the node id, the name, the
+role, the version and whether the node was reachable while the bundle was created. A
+node that cannot be reached is noted with the reason in its `node.json`, and the
+bundle is created anyway. Time span and anonymizing apply to all nodes; with
+anonymizing on, the node list shows `node-1`, `node-2` and so on instead of the
+addresses.
 
 Passwords, keys, tokens, the cluster key, webhook addresses, the metrics token,
 cookies and password hashes are **always** removed, even with anonymizing switched
@@ -212,8 +216,8 @@ These endpoints back the page:
   and the active log level).
 - `GET /api/support/status`: **admin only**. Current problems and event counts per
   area; `GET /api/support/journal?area=&hours=&limit=` returns the timeline.
-- `GET /api/support/bundle?hours=&anonymize=&device=&cluster=`: **admin only**. The
-  support bundle as ZIP.
+- `GET /api/support/bundle?hours=&anonymize=`: **admin only**. The support bundle as
+  ZIP, in a cluster with all nodes.
 - `GET`/`POST`/`DELETE /api/support/reproduce`: **admin only**. Read, start
   (`{"minutes": 1-30}`) or stop reproducing an error.
 - `POST /api/diag/client-errors`: **signed in**. Errors from the web interface,
