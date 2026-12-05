@@ -84,11 +84,13 @@ impl Upstream {
     /// The same resolver with encryption turned on or off: over DoT (keeping its
     /// certificate name) when `encrypt` is set and a name is known, plaintext on
     /// port 53 otherwise. A plaintext upstream with no certificate name cannot be
-    /// upgraded, so it stays plaintext.
+    /// upgraded, so it stays plaintext. Gleiche Transportart bleibt unveraendert,
+    /// samt eigenem Port.
     pub fn with_encryption(&self, encrypt: bool) -> Upstream {
-        match (encrypt, self.server_name()) {
-            (true, Some(name)) => Upstream::dot(self.address, name),
-            _ => Upstream::plain(self.address),
+        match (encrypt, &self.transport) {
+            (true, Transport::Dot { .. }) | (_, Transport::Plain) => self.clone(),
+            (true, Transport::Doh { server_name }) => Upstream::dot(self.address, server_name),
+            (false, _) => Upstream::plain(self.address),
         }
     }
 }
@@ -270,6 +272,34 @@ mod tests {
         assert_eq!(plain.transport, Transport::Plain);
         assert_eq!(plain.port, 53);
         assert_eq!(plain.address, IpAddr::from([9, 9, 9, 9]));
+    }
+
+    #[test]
+    fn with_encryption_keeps_a_custom_port() {
+        let plain = Upstream {
+            address: IpAddr::from([127, 0, 0, 1]),
+            port: 5399,
+            transport: Transport::Plain,
+        };
+        assert_eq!(plain.with_encryption(false), plain);
+        assert_eq!(plain.with_encryption(true), plain);
+
+        let dot = Upstream {
+            port: 8853,
+            ..Upstream::dot(IpAddr::from([9, 9, 9, 9]), "dns.quad9.net")
+        };
+        assert_eq!(dot.with_encryption(true), dot);
+        assert_eq!(dot.with_encryption(false).port, 53);
+    }
+
+    #[test]
+    fn doh_moves_to_dot_when_encrypted() {
+        let doh = Upstream::doh(IpAddr::from([9, 9, 9, 9]), "dns.quad9.net");
+        assert_eq!(
+            doh.with_encryption(true),
+            Upstream::dot(IpAddr::from([9, 9, 9, 9]), "dns.quad9.net")
+        );
+        assert_eq!(doh.with_encryption(false).transport, Transport::Plain);
     }
 
     #[test]

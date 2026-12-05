@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Upstreams: a port given in `JUSTDNS_UPSTREAMS` (`ip:port`) is kept. Before, the query always went to port 53
+  and failed when the resolver listens elsewhere.
+
 ## [0.57.0-rc1] - 2026-12-05 (Beta)
 
 - Memory: JustDNS uses noticeably less RAM, without losing a feature and without slower answers.
