@@ -12,11 +12,6 @@ Image ist dasselbe wie auf jedem anderen Server: Docker holt sich automatisch di
 passende Variante, und das Update per Klick funktioniert genauso. Ein 32-bit-System
 (armhf) wird **nicht** unterstützt.
 
-> **Aktuell nur im Beta-Kanal.** Die arm64-Images gibt es seit **v0.54.0-rc1**, einer
-> Vorabversion. Bis zur nächsten stabilen Version (v0.54.0) installierst du auf dem Pi
-> deshalb die Beta. Wie das geht, steht in Schritt 7. Sobald v0.54.0 erschienen ist,
-> reicht die normale Installation, und du kannst den Kanal wieder auf Stable stellen.
-
 > **Keine Backups per NFS.** In der Pi-Version (arm64) ist NFS nicht enthalten. Das
 > automatische Backup geht auf dem Pi **nur auf eine Samba-/SMB-Freigabe**, in der
 > Oberfläche wird NFS deshalb gar nicht erst angeboten. Praktisch jede NAS (Synology,
@@ -158,18 +153,16 @@ curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy
 curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy/.env.example -o .env
 ```
 
-Solange die Pi-Unterstützung nur im Beta-Kanal ist, stellst du in `.env` die
-Beta-Version ein. Die stabilen Images (`latest`) gibt es noch nicht für arm64:
+Die heruntergeladene `.env` installiert die stabile Version (`latest`), für amd64 und
+arm64 gleich. Für den Beta-Kanal setzt du stattdessen beide Tags auf `beta`:
 
 ```bash
 sed -i 's/^JUSTDNS_TAG=.*/JUSTDNS_TAG=beta/' .env
-sed -i 's/^JUSTDNS_UPDATER_TAG=.*/JUSTDNS_UPDATER_TAG=v0.54.0-rc1/' .env
+sed -i 's/^JUSTDNS_UPDATER_TAG=.*/JUSTDNS_UPDATER_TAG=beta/' .env
 ```
 
-`JUSTDNS_TAG=beta` holt immer die neueste Vorabversion von JustDNS,
-`JUSTDNS_UPDATER_TAG` das passende Updater-Sidecar. Ist v0.54.0 stabil erschienen,
-setz `JUSTDNS_UPDATER_TAG=latest` und starte einmal `docker compose up -d`, sonst
-bleibt das Sidecar auf v0.54.0-rc1 stehen. Dann starten:
+Das Updater-Sidecar hält sich danach selbst aktuell, von Hand ist nichts festzulegen.
+Dann starten:
 
 ```bash
 docker compose up -d
@@ -247,7 +240,7 @@ die Variante für seine Architektur.
 | Meldung | Ursache und Lösung |
 |---|---|
 | `no matching manifest for linux/arm/v7` oder `exec format error` | 32-bit-System. Mit Raspberry Pi OS Lite **(64-bit)** neu aufspielen. |
-| `no matching manifest for linux/arm64` | Ein Image ohne arm64-Variante, meist `latest` vor v0.54.0. `.env` wie in Schritt 7 auf die Beta stellen. |
+| `no matching manifest for linux/arm64` | Ein altes Image ohne arm64-Variante (vor v0.54.0). Neu ziehen: `docker compose pull && docker compose up -d`. |
 | Backup-Fehler `NFS ist in dieser Version nicht enthalten` | Das Backup-Ziel steht noch auf NFS, etwa weil die Einstellung aus einem Cluster mit einem x86-Server kommt. Unter *Einstellungen → Sichern & Wiederherstellen* auf **Samba** umstellen. |
 | `address already in use` bei Port 53 | Ein anderer Dienst hält Port 53, siehe Schritt 6. |
 | Container startet immer wieder neu, im Log steht `Out of memory` | Zu wenig RAM. Aufbewahrung kürzen, Listen reduzieren oder `JUSTDNS_DUCKDB_MEMORY_MB` kleiner setzen. |

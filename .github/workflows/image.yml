@@ -238,13 +238,13 @@ jobs:
 
       - name: Work out the updater tags
         # Every release tag publishes :vX.Y.Z(-rcN) so a sidecar can be pinned;
-        # :latest moves only on a real release, never on a pre-release.
+        # :latest moves only on a real release, :beta on every pre-release.
         id: updater_tags
         run: |
           U="$IMAGE-updater"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             case "${{ github.ref_name }}" in
-              *-*) TAGS="$U:${{ github.ref_name }}" ;;
+              *-*) TAGS="$U:${{ github.ref_name }},$U:beta" ;;
               *)   TAGS="$U:latest,$U:${{ github.ref_name }}" ;;
             esac
           else
