@@ -37,7 +37,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Encrypted client DNS (DoT & DoH)](guides/encrypted-dns.md) | Let your devices reach JustDNS over DNS-over-TLS and DNS-over-HTTPS |
 | [Certificates](guides/certificates.md) | The named TLS certificate store that DoT, DoH and the block page draw from |
 | [Settings](guides/settings.md) | Resolvers, speed, block response, Safe Search, logging and more |
-| [Users, roles & two-factor](guides/users-roles-mfa.md) | Add accounts, set what each may change, and protect sign-ins with MFA |
+| [Users, roles & two-factor](guides/users-roles-mfa.md) | Add accounts, set what each may change, protect sign-ins with MFA, and create API tokens for integrations |
 | [Browser hardening](guides/browser-hardening.md) | The HTTP security headers the dashboard sends, on by default |
 | [System & diagnostics](guides/system-logs.md) | Support bundle, current problems, timeline, reproduce an error, runtime status and the diagnostic log |
 | [Prometheus metrics](guides/metrics.md) | Expose operational figures at `/metrics` for an external monitoring stack |

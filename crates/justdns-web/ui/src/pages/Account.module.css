@@ -608,6 +608,66 @@
   gap: 8px;
 }
 
+/* API tokens */
+.tokenNew {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 18px;
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+}
+
+.tokenSecret {
+  max-inline-size: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: 500 0.933rem var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.tokenList {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  list-style: none;
+}
+
+.tokenRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 16px;
+}
+
+.tokenRow + .tokenRow {
+  border-block-start: 1px solid var(--line);
+}
+
+.tokenMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.tokenMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
 /* Account identity */
 .identity {
   display: flex;

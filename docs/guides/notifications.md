@@ -19,7 +19,7 @@ switch on **Send notifications**.
 JustDNS delivers over a **webhook** — a URL that receives a message by HTTP POST. Pick the
 **format** that matches your receiver:
 
-- **Generic / ntfy (JSON)** — a plain `{ "title", "message" }` body. This is what
+- **Generic / ntfy (JSON)**: a plain `{ "event", "title", "message" }` body. This is what
   [ntfy](https://ntfy.sh), [Gotify](https://gotify.net) and most self-hosted receivers
   accept. The simplest option, and a good default.
 - **ntfy (plain text)**: the message as a plain-text body with the title as a `Title`
@@ -81,11 +81,16 @@ once per node, **only one node sends it** — the others stay quiet.
 
 **Delivery** is a single blocking HTTP POST per alert, sent with the same `ureq` client the
 cluster uses for peer sync. Each format shapes the request differently: Generic and Slack
-and Discord send a small JSON body (`{title, message}`, `{text}` and `{content}`
+and Discord send a small JSON body (`{event, title, message}`, `{text}` and `{content}`
 respectively); ntfy sends the body as plain text with a `Title` header; Telegram posts to
 `https://api.telegram.org/bot<token>/sendMessage` with the chat ID and text. There is no
 queue and no retry: a failed send is logged and that alert is not sent again. Requests time
 out after 10 seconds and redirects are not followed.
+
+**The `event` field** of the generic format names the alert in a fixed form, so an
+automation can react without parsing the text: `node_down`, `node_up`, `sync_failing`,
+`sync_restored`, `update`, `cert_expiry`, `device_spike`, `watched_geo`, `phishing`,
+and `test` for **Send test**. Title and message stay as before.
 
 **The evaluator** is a background thread, in the same family as the update check, the HA
 sync and the retention prune. It wakes once a minute (a phishing hit wakes it at once), and if notifications are on it

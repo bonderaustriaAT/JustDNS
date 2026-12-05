@@ -109,6 +109,56 @@ Each row lets you:
 - **Delete** the account (its sessions end at once). You cannot delete your own, and
   the last administrator is protected.
 
+## API tokens
+
+Scripts and integrations such as Home Assistant sign in with an **API token**
+instead of a password. Under **Account > API tokens**:
+
+1. Enter a **name** (for example *Home Assistant*) and pick a **role**: Viewer is
+   enough to read figures, Editor may also clear the cache or update lists,
+   Administrator may also pause protection and install updates. You can only pick
+   your own role or a lower one.
+2. Confirm with your **password**, and with a code from your authenticator app if
+   two-factor is on. So a session someone else took over cannot create a lasting
+   token on its own.
+3. **Create token** shows the token (it starts with `jdns_`) **once**. Copy it right
+   away; JustDNS keeps only a fingerprint and cannot show it again.
+4. The list shows each token with its first characters, role, when it was created
+   and when it was last used on this node. **Revoke** and then **Really revoke**
+   stops it at once.
+
+The program sends the token as `Authorization: Bearer jdns_...`. A token acts as
+your account, but never with more than its own role and never more than your
+account has right now: lowering your role or deleting the account limits or stops
+all its tokens. Changing your password keeps your tokens; revoke them separately if
+one may have leaked. A token cannot manage accounts, users, tokens, HA or backups;
+of those it may only read `GET /api/account` and the HA views (status, diagnostics). Up to 20 tokens per
+account.
+
+In a cluster tokens are created and revoked on the main node and work on every node
+after the next sync. Integrations that pause, clear the cache or update lists must
+talk to the main node; the other nodes only answer reads. Administrators see the
+number of tokens per account under **Users** and can revoke them there too.
+
+Calls a script typically needs:
+
+| Call | Role | What it does |
+|---|---|---|
+| `GET /api/integration` | Viewer | Everything for a dashboard in one call (see below) |
+| `POST /api/cache/clear` | Editor | Clear the DNS cache |
+| `POST /api/lists/refresh` | Editor | Update the block lists now |
+| `POST /api/blocking/pause` with `{"seconds": 300}` | Administrator | Pause protection (1 second up to 24 hours) |
+| `POST /api/blocking/resume` | Administrator | End a pause early |
+
+A wrong or revoked token answers **401**, a missing role or a write on a follower
+**403**, and **429** once an address sent too many wrong tokens.
+
+`GET /api/integration` returns the version, node name, whether this is the main node
+and where it is, the pause state, this node's last 24 hours (queries, blocked, from
+cache, median, active devices, most blocked domain) and the number of current
+problems. With an Administrator token it also contains the update state and the
+other cluster nodes with their sync state.
+
 ## The audit log (administrators)
 
 **Audit log** in the sidebar's **System** group shows the recent security-relevant events,
@@ -117,7 +167,9 @@ changes, user management, settings changes and backup restores, plus other admin
 actions such as HA, certificate or update changes. Changes to lists, rewrites,
 aliases, devices, groups and schedules are in it too, as are failed certificate,
 backup and update actions, backup exports, throttled JustHome sign-ins, support
-bundles and "Reproduce an error".
+bundles and "Reproduce an error", and creating or revoking API tokens (plus an
+address locked out after too many wrong tokens). A change made with a token shows the
+account as actor and the token's name in the details.
 Each row shows the time, the **actor**, the **action**, the **target** and whether it
 **succeeded**. Events without a signed-in user, such as a failed sign-in or a
 throttled login, show **system** as the actor and the attempted username as the
@@ -165,6 +217,16 @@ node and travels with the HA sync. Every field added for this feature has a serd
 `auth.json` (a lone admin with no role or MFA) loads unchanged as a full
 administrator. The server-wide *Require two-factor* switch is a field in
 `config.json`.
+
+**API tokens** are stored in the same file with their account: name, role, the first
+characters and a SHA-256 hash of the token, never the token itself. A token is
+`jdns_` plus 32 random bytes (base64url), so a plain hash is enough and checking it
+costs no Argon2 round per request. Only wrong tokens count against a limit per source
+address: after 20 within five minutes that address gets 429 for wrong tokens until the
+five minutes are over, while a valid token keeps working. "Last used" is kept in memory
+per node only. In a cluster each token syncs as its own entry next to the account, so
+revoking one is a deletion of its own and cannot be undone by an unrelated change to
+the account on another node.
 
 **TOTP.** Codes are standard RFC 6238 TOTP: SHA-1, 6 digits, a 30-second step, with
 a ±1 window for clock drift. The QR code is an `otpauth://` URI rendered to SVG by

@@ -1538,6 +1538,24 @@ export interface UserInfo {
   role: Role;
   mfaEnabled: boolean;
   mfaRequired: boolean;
+  /** API tokens held; absent on an older server. */
+  tokens?: number;
+}
+
+/** An API token without its secret. `lastUsedMs` is per node, kept in memory. */
+export interface ApiTokenInfo {
+  id: string;
+  name: string;
+  role: Role;
+  /** `jdns_` plus the first characters, to recognise the token. */
+  hint: string;
+  createdMs: number;
+  lastUsedMs?: number;
+}
+
+/** A new token: the full secret, shown once. */
+export interface CreatedApiToken extends ApiTokenInfo {
+  token: string;
 }
 
 /** Whether an audited action succeeded or was refused. */
@@ -2507,6 +2525,21 @@ export const api = {
       { noAuthBounce: true },
     ),
 
+  /** The caller's own API tokens. */
+  accountTokens: (signal?: AbortSignal) =>
+    getJson<ApiTokenInfo[]>("/api/account/tokens", signal),
+  /** Create an API token; the secret is in the answer only. */
+  createAccountToken: (name: string, role: Role, password: string, code?: string) =>
+    sendJson<CreatedApiToken>(
+      "POST",
+      "/api/account/tokens",
+      { name, role, password, code },
+      { noAuthBounce: true },
+    ),
+  /** Revoke one of the caller's tokens. */
+  revokeAccountToken: (id: string) =>
+    sendJson<void>("DELETE", `/api/account/tokens/${encodeURIComponent(id)}`),
+
   // --- User management (admin only) ---
   /** Every account, for the admin's user-management view. */
   users: (signal?: AbortSignal) => getJson<UserInfo[]>("/api/users", signal),
@@ -2525,6 +2558,15 @@ export const api = {
   /** Clear a user's MFA after a lost device. */
   resetUserMfa: (username: string) =>
     sendJson<void>("DELETE", `/api/users/${encodeURIComponent(username)}/mfa`),
+  /** API tokens of an account (admin). */
+  userTokens: (username: string, signal?: AbortSignal) =>
+    getJson<ApiTokenInfo[]>(`/api/users/${encodeURIComponent(username)}/tokens`, signal),
+  /** Revoke an account's token (admin). */
+  revokeUserToken: (username: string, id: string) =>
+    sendJson<void>(
+      "DELETE",
+      `/api/users/${encodeURIComponent(username)}/tokens/${encodeURIComponent(id)}`,
+    ),
   /** Delete an account (not your own; the last admin cannot be removed). */
   removeUser: (username: string) =>
     sendJson<void>("DELETE", `/api/users/${encodeURIComponent(username)}`),

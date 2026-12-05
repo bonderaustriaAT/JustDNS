@@ -19,7 +19,7 @@ und bleiben aus, bis du **Benachrichtigungen senden** einschaltest.
 JustDNS stellt über einen **Webhook** zu — eine URL, die per HTTP-POST eine Nachricht
 empfängt. Wähle das **Format** passend zu deinem Empfänger:
 
-- **Generisch / ntfy (JSON)** — ein schlichter `{ "title", "message" }`-Body. Das nehmen
+- **Generisch / ntfy (JSON)**: ein schlichter `{ "event", "title", "message" }`-Body. Das nehmen
   [ntfy](https://ntfy.sh), [Gotify](https://gotify.net) und die meisten selbstgehosteten
   Empfänger an. Die einfachste Wahl und ein guter Standard.
 - **ntfy (Klartext)** — die Nachricht als Klartext-Body mit dem Titel als
@@ -87,12 +87,17 @@ du es nicht pro Node bekommst, **sendet es nur eine Node**, die anderen bleiben 
 
 **Zugestellt** wird pro Alert mit einem einzelnen blockierenden HTTP-POST, über denselben
 `ureq`-Client, den der Cluster für den Peer-Sync nutzt. Jedes Format formt die Anfrage
-anders: Generisch, Slack und Discord senden einen kleinen JSON-Body (`{title, message}`,
+anders: Generisch, Slack und Discord senden einen kleinen JSON-Body (`{event, title, message}`,
 `{text}` bzw. `{content}`); ntfy sendet den Body als Klartext mit `Title`-Header; Telegram
 postet an `https://api.telegram.org/bot<token>/sendMessage` mit Chat-ID und Text. Es gibt
 keine Warteschlange und keinen Retry: Ein fehlgeschlagener Versand wird protokolliert, und
 dieser Alert wird nicht erneut gesendet. Anfragen laufen nach 10 Sekunden in einen Timeout,
 Weiterleitungen werden nicht verfolgt.
+
+**Das Feld `event`** des generischen Formats nennt den Alert in fester Form, damit eine
+Automation reagieren kann, ohne den Text auszuwerten: `node_down`, `node_up`,
+`sync_failing`, `sync_restored`, `update`, `cert_expiry`, `device_spike`, `watched_geo`,
+`phishing` und `test` für **Test senden**. Titel und Nachricht bleiben wie bisher.
 
 **Der Evaluator** ist ein Hintergrund-Thread, aus derselben Familie wie Update-Prüfung,
 HA-Sync und Aufbewahrungs-Prune. Er wacht einmal pro Minute auf (ein Phishing-Treffer weckt ihn sofort) und vergleicht, wenn

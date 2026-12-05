@@ -1598,11 +1598,13 @@ name = "justdns-auth"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "base64",
  "getrandom 0.3.4",
  "justdns-secret",
  "qrcode",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "totp-rs",

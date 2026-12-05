@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type AccountInfo } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { MfaEnroll } from "../components/MfaEnroll";
+import { ApiTokens } from "../components/ApiTokens";
 import styles from "./Account.module.css";
 
 const MIN_PASSWORD = 8;
@@ -336,6 +337,8 @@ export function Account() {
           </form>
         )}
       </section>
+
+      {info.role !== "portal" && <ApiTokens userRole={info.role} mfaEnabled={info.mfaEnabled} />}
     </div>
   );
 }

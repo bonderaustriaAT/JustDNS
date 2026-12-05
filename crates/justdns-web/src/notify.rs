@@ -109,8 +109,13 @@ fn scan_failed(name: &str, error: &str) {
     );
 }
 
-pub fn send(cfg: &Notifications, title: &str, body: &str) -> Result<(), String> {
-    let req = build_request(cfg, title, body)?;
+/// One alert: stable event name (webhook `event` field), title, body.
+type Alert = (&'static str, String, String);
+
+/// `event`: stable machine name for automations (e.g. `node_down`), sent by the
+/// generic format only.
+pub fn send(cfg: &Notifications, event: &str, title: &str, body: &str) -> Result<(), String> {
+    let req = build_request(cfg, event, title, body)?;
     guard_target(&req.url)?;
     // Redirects are not followed: the guard above only vets the initial host, so a
     // target that 302-redirects to the metadata endpoint would otherwise slip past
@@ -208,7 +213,12 @@ struct WebhookRequest {
     extra_header: Option<(&'static str, String)>,
 }
 
-fn build_request(cfg: &Notifications, title: &str, body: &str) -> Result<WebhookRequest, String> {
+fn build_request(
+    cfg: &Notifications,
+    event: &str,
+    title: &str,
+    body: &str,
+) -> Result<WebhookRequest, String> {
     let target = cfg.webhook_url.trim();
     if target.is_empty() {
         return Err("no webhook URL set".to_owned());
@@ -217,7 +227,8 @@ fn build_request(cfg: &Notifications, title: &str, body: &str) -> Result<Webhook
     match cfg.webhook_format {
         WebhookFormat::Generic => Ok(WebhookRequest {
             url: target.to_owned(),
-            body: serde_json::json!({ "title": title, "message": body }).to_string(),
+            body: serde_json::json!({ "event": event, "title": title, "message": body })
+                .to_string(),
             content_type: json,
             extra_header: None,
         }),
@@ -324,9 +335,9 @@ impl AlertEvaluator {
         let label = settings.instance_name;
         // Each check computes what to send under the lock (updating dedup state),
         // then posts after the lock is released so network I/O never holds it.
-        for (title, body) in self.collect(&cfg) {
+        for (event, title, body) in self.collect(&cfg) {
             let started = std::time::Instant::now();
-            let result = send(&cfg, &title, &format!("[{label}] {body}"));
+            let result = send(&cfg, event, &title, &format!("[{label}] {body}"));
             if let Err(error) = &result {
                 warn!(%error, "notification webhook failed");
             }
@@ -335,7 +346,7 @@ impl AlertEvaluator {
     }
 
     /// Gather the messages to send this pass, advancing dedup state as it goes.
-    fn collect(&self, cfg: &Notifications) -> Vec<(String, String)> {
+    fn collect(&self, cfg: &Notifications) -> Vec<Alert> {
         let now = now_ms();
         let mut out = Vec::new();
         let mut state = self.state.lock().expect("alert state poisoned");
@@ -365,7 +376,7 @@ impl AlertEvaluator {
         out
     }
 
-    fn collect_nodes(&self, state: &mut AlertState, out: &mut Vec<(String, String)>) {
+    fn collect_nodes(&self, state: &mut AlertState, out: &mut Vec<Alert>) {
         if !self.ha.enabled() {
             return;
         }
@@ -392,12 +403,14 @@ impl AlertEvaluator {
         let name = |id: &str| label_of.get(id).cloned().unwrap_or_else(|| id.to_owned());
         for id in down_now.difference(&state.down_peers) {
             out.push((
+                "node_down",
                 "JustDNS: cluster node offline".to_owned(),
                 format!("Node {} is no longer reachable from this node.", name(id)),
             ));
         }
         for id in state.down_peers.difference(&down_now) {
             out.push((
+                "node_up",
                 "JustDNS: cluster node back".to_owned(),
                 format!("Node {} is reachable again.", name(id)),
             ));
@@ -409,7 +422,7 @@ impl AlertEvaluator {
         &self,
         cfg: &Notifications,
         state: &mut AlertState,
-        out: &mut Vec<(String, String)>,
+        out: &mut Vec<Alert>,
     ) {
         if !self.ha.enabled() {
             state.outage_peers.clear();
@@ -434,6 +447,7 @@ impl AlertEvaluator {
                     let minutes = now.saturating_sub(since) / 60_000;
                     let reason = peer.last_error.clone().unwrap_or_default();
                     out.push((
+                        "sync_failing",
                         "JustDNS: cluster sync failing".to_owned(),
                         format!(
                             "Sync with node {label} has been failing for {minutes} min. {reason}"
@@ -447,6 +461,7 @@ impl AlertEvaluator {
                     if let Some(since) = state.outage_peers.remove(&id) {
                         let minutes = now.saturating_sub(since) / 60_000;
                         out.push((
+                            "sync_restored",
                             "JustDNS: cluster sync restored".to_owned(),
                             format!("Sync with node {label} works again after {minutes} min."),
                         ));
@@ -457,7 +472,7 @@ impl AlertEvaluator {
         state.outage_peers.retain(|id, _| seen.contains(id));
     }
 
-    fn collect_update(&self, state: &mut AlertState, out: &mut Vec<(String, String)>) {
+    fn collect_update(&self, state: &mut AlertState, out: &mut Vec<Alert>) {
         let snap = self.update.snapshot();
         if !snap.update_available {
             return;
@@ -479,7 +494,7 @@ impl AlertEvaluator {
             body.push(' ');
             body.push_str(&url);
         }
-        out.push(("JustDNS: update available".to_owned(), body));
+        out.push(("update", "JustDNS: update available".to_owned(), body));
     }
 
     fn collect_certs(
@@ -487,7 +502,7 @@ impl AlertEvaluator {
         cfg: &Notifications,
         now: i64,
         state: &mut AlertState,
-        out: &mut Vec<(String, String)>,
+        out: &mut Vec<Alert>,
     ) {
         let Some(certs) = &self.certs else {
             return;
@@ -509,7 +524,11 @@ impl AlertEvaluator {
                 let days = (remaining / MS_PER_DAY).max(0);
                 format!("Certificate \"{}\" expires in {days} day(s).", info.name)
             };
-            out.push(("JustDNS: certificate expiring".to_owned(), body));
+            out.push((
+                "cert_expiry",
+                "JustDNS: certificate expiring".to_owned(),
+                body,
+            ));
         }
     }
 
@@ -518,7 +537,7 @@ impl AlertEvaluator {
         cfg: &Notifications,
         now: i64,
         state: &mut AlertState,
-        out: &mut Vec<(String, String)>,
+        out: &mut Vec<Alert>,
     ) {
         let window = i64::from(cfg.spike_window_mins.max(1)).saturating_mul(60_000);
         let threshold = u64::from(cfg.spike_blocked_threshold);
@@ -548,6 +567,7 @@ impl AlertEvaluator {
             }
             state.spike_last_ms.insert(client.clone(), now);
             out.push((
+                "device_spike",
                 "JustDNS: device activity spike".to_owned(),
                 format!(
                     "Device {client} made {count} blocked lookups in the last {} min \
@@ -564,12 +584,7 @@ impl AlertEvaluator {
     /// device. Each node evaluates its own queries (a contact is local to the node
     /// that served it), so there is no primary-sender gating here. Nothing is
     /// scanned when no scope watches anything.
-    fn collect_watched_geo(
-        &self,
-        now: i64,
-        state: &mut AlertState,
-        out: &mut Vec<(String, String)>,
-    ) {
+    fn collect_watched_geo(&self, now: i64, state: &mut AlertState, out: &mut Vec<Alert>) {
         let Some(db) = &self.geo else {
             return;
         };
@@ -634,6 +649,7 @@ impl AlertEvaluator {
                 }
                 state.watched_last_ms.insert(dedup, now);
                 out.push((
+                    "watched_geo",
                     "JustDNS: watched network contacted".to_owned(),
                     format!(
                         "Device {client} resolved {} into {} (watched).",
@@ -649,7 +665,7 @@ impl AlertEvaluator {
     /// one alert per newly seen name, deduped per (name, kind, mode) on a cooldown.
     /// Node-local only: it reads this node's own history, matching where the hits
     /// were produced.
-    fn collect_phishing(&self, now: i64, state: &mut AlertState, out: &mut Vec<(String, String)>) {
+    fn collect_phishing(&self, now: i64, state: &mut AlertState, out: &mut Vec<Alert>) {
         // Drop cooldown entries that have aged out so the map stays bounded by the
         // names hit within the last cooldown window.
         state
@@ -707,6 +723,7 @@ impl AlertEvaluator {
                 )
             };
             out.push((
+                "phishing",
                 title.to_owned(),
                 format!(
                     "Verdächtige Domain {} ({kind_text}). Angefragt von {device}. {tail}",
@@ -909,6 +926,7 @@ mod tests {
     fn generic_posts_title_and_message_json() {
         let req = build_request(
             &cfg(WebhookFormat::Generic, "https://hook.example/x"),
+            "test",
             "T",
             "B",
         )
@@ -919,12 +937,14 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&req.body).unwrap();
         assert_eq!(v["title"], "T");
         assert_eq!(v["message"], "B");
+        assert_eq!(v["event"], "test");
     }
 
     #[test]
     fn ntfy_posts_plain_body_with_title_header() {
         let req = build_request(
             &cfg(WebhookFormat::Ntfy, "https://ntfy.sh/justdns"),
+            "test",
             "T",
             "B",
         )
@@ -938,6 +958,7 @@ mod tests {
     fn slack_and_discord_use_their_json_field() {
         let slack = build_request(
             &cfg(WebhookFormat::Slack, "https://hooks.slack.com/x"),
+            "test",
             "T",
             "B",
         )
@@ -950,6 +971,7 @@ mod tests {
 
         let discord = build_request(
             &cfg(WebhookFormat::Discord, "https://discord.com/api/webhooks/x"),
+            "test",
             "T",
             "B",
         )
@@ -962,9 +984,9 @@ mod tests {
     fn telegram_builds_bot_url_and_needs_a_chat_id() {
         let mut c = cfg(WebhookFormat::Telegram, "123:ABC");
         // No chat id yet → rejected.
-        assert!(build_request(&c, "T", "B").is_err());
+        assert!(build_request(&c, "test", "T", "B").is_err());
         c.telegram_chat_id = "999".to_owned();
-        let req = build_request(&c, "T", "B").unwrap();
+        let req = build_request(&c, "test", "T", "B").unwrap();
         assert_eq!(req.url, "https://api.telegram.org/bot123:ABC/sendMessage");
         let v: serde_json::Value = serde_json::from_str(&req.body).unwrap();
         assert_eq!(v["chat_id"], "999");
@@ -973,6 +995,6 @@ mod tests {
 
     #[test]
     fn empty_url_is_rejected() {
-        assert!(build_request(&cfg(WebhookFormat::Generic, "   "), "T", "B").is_err());
+        assert!(build_request(&cfg(WebhookFormat::Generic, "   "), "test", "T", "B").is_err());
     }
 }

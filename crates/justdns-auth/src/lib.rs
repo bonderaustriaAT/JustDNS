@@ -14,7 +14,12 @@ mod password;
 mod role;
 mod session;
 mod store;
+mod token;
 
 pub use role::Role;
 pub use session::{DEFAULT_SESSION_TTL, SessionState, SessionStore};
-pub use store::{AuthError, Mfa, PendingMfa, User, UserInfo, UserStore};
+pub use store::{AuthError, Mfa, PendingMfa, TokenAuth, User, UserInfo, UserStore};
+pub use token::{
+    ApiToken, ApiTokenInfo, MAX_TOKEN_NAME_CHARS, MAX_TOKENS_PER_USER, TOKEN_PREFIX,
+    looks_like_token,
+};
