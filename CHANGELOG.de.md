@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [0.56.0-rc22] - 2026-12-05 (Beta)
 
 - Updater: das Update klont den laufenden Container über die Docker API statt `docker compose up`. Läuft mit
   beliebigem Compose-Projektnamen, relativen Pfaden, `docker run`, Portainer, Unraid und Synology. Labels,

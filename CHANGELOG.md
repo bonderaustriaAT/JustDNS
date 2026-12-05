@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.56.0-rc22] - 2026-12-05 (Beta)
 
 - Updater: the update clones the running container through the Docker API instead of `docker compose up`. Works
   with any Compose project name, relative paths, `docker run`, Portainer, Unraid and Synology. Labels, bind
