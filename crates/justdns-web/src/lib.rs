@@ -80,7 +80,7 @@ mod syslog;
 mod update;
 mod write_audit;
 use syslog::LogRecord;
-pub use syslog::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus, filter_spec};
+pub use syslog::{LogBuffer, LogLevelControl, QUIET_DEPS, RingLayer, RuntimeStatus, filter_spec};
 use update::{UpdateChannel, UpdateChecker, UpdateProgress};
 
 /// Name of the cookie that carries the session token. HttpOnly and
@@ -5961,6 +5961,14 @@ fn ha_apply(
                 .flatten()
         });
     if let Some(value) = settings_value {
+        // Felder, die ein aelterer Peer nicht kennt, behalten den lokalen Wert.
+        let value = match (serde_json::to_value(state.config.get()), value) {
+            (Ok(serde_json::Value::Object(mut merged)), serde_json::Value::Object(incoming)) => {
+                merged.extend(incoming);
+                serde_json::Value::Object(merged)
+            }
+            (_, value) => value,
+        };
         let mut settings: Settings =
             serde_json::from_value(value).map_err(|error| error.to_string())?;
         // Restore the node-local identity fields the snapshot blanks, so a merge

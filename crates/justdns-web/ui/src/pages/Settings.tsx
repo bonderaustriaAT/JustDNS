@@ -3148,7 +3148,14 @@ export function Settings() {
                         (category.id === "benachrichtigungen" && pendingKeys.has("notifications")) ||
                         (category.id === "module" && pendingKeys.has("modules")) ||
                         (category.id === "upstream" &&
-                          ["customUpstreamsEnabled", "customUpstreams", "speedProfile", "upstreamMode"].some((k) =>
+                          [
+                            "customUpstreamsEnabled",
+                            "customUpstreams",
+                            "speedProfile",
+                            "upstreamMode",
+                            "recursiveEnabled",
+                            "recursiveFallback",
+                          ].some((k) =>
                             pendingKeys.has(k as SettingsKey),
                           )) ||
                         (category.id === "verschluesselung" && pendingKeys.has("encryptUpstream")) ||
@@ -3339,6 +3346,38 @@ export function Settings() {
 
               {active === "upstream" && (
                 <Category id="upstream" title={t("settings.cat.upstream")} description={t("settings.upstreamDesc")}>
+                  <Group title={t("settings.recursive.group")} description={t("settings.recursive.groupDesc")}>
+                    <Card>
+                      <Row
+                        label={t("settings.recursive.label")}
+                        description={t("settings.recursive.desc")}
+                        details={t("settings.recursive.details")}
+                        control={
+                          <Toggle
+                            label={t("settings.recursive.label")}
+                            checked={s.recursiveEnabled}
+                            onChange={(v) => update("recursiveEnabled", v)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.recursive.fallbackLabel")}
+                        description={t("settings.recursive.fallbackDesc")}
+                        details={t("settings.recursive.fallbackDetails")}
+                        disabled={!s.recursiveEnabled}
+                        control={
+                          <Toggle
+                            label={t("settings.recursive.fallbackLabel")}
+                            checked={s.recursiveFallback}
+                            disabled={!s.recursiveEnabled}
+                            onChange={(v) => update("recursiveFallback", v)}
+                          />
+                        }
+                      />
+                      {s.recursiveEnabled ? <Note tone="warn">{t("settings.recursive.note")}</Note> : null}
+                    </Card>
+                  </Group>
+
                   <Group
                     title={t("settings.hz.grp.source")}
                     description={t("settings.hz.grp.sourceDesc")}
@@ -3377,9 +3416,13 @@ export function Settings() {
                   <Group
                     title={t("settings.hz.grp.servers")}
                     description={
-                      s.customUpstreamsEnabled
-                        ? t("settings.hz.grp.serversCustomDesc")
-                        : t("settings.hz.grp.serversProfileDesc")
+                      s.recursiveEnabled
+                        ? s.recursiveFallback
+                          ? t("settings.recursive.serversFallback")
+                          : t("settings.recursive.serversUnused")
+                        : s.customUpstreamsEnabled
+                          ? t("settings.hz.grp.serversCustomDesc")
+                          : t("settings.hz.grp.serversProfileDesc")
                     }
                   >
                     {s.customUpstreamsEnabled ? <CustomUpstreamsEditor /> : <ProfileResolvers />}
@@ -3389,6 +3432,7 @@ export function Settings() {
                     <Group title={t("settings.hz.grp.advanced")}>
                       <Card>
                         <Row
+                          disabled={s.recursiveEnabled}
                           label={t("settings.modeLabel")}
                           description={t("settings.modeDesc")}
                           details={t("settings.modeDetails")}
@@ -3396,6 +3440,7 @@ export function Settings() {
                             <Select
                               aria-label={t("settings.modeLabel")}
                               value={s.upstreamMode}
+                              disabled={s.recursiveEnabled}
                               onChange={(e) => update("upstreamMode", e.target.value as UpstreamMode)}
                             >
                               {UPSTREAM_MODES.map((mode) => (
@@ -3406,6 +3451,7 @@ export function Settings() {
                             </Select>
                           }
                         />
+                        {s.recursiveEnabled ? <Note>{t("settings.recursive.modeIgnored")}</Note> : null}
                       </Card>
                     </Group>
                   ) : null}
@@ -3437,6 +3483,15 @@ export function Settings() {
                           />
                         }
                       />
+                      {s.recursiveEnabled ? (
+                        <Note>
+                          {t(
+                            s.recursiveFallback
+                              ? "settings.recursive.encryptHint"
+                              : "settings.recursive.encryptHintUnused",
+                          )}
+                        </Note>
+                      ) : null}
                     </Card>
                   </Group>
                 </Category>

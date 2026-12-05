@@ -4,6 +4,25 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc14] - 2026-12-06 (Beta)
+
+- Neu: rekursive Auflösung. JustDNS fragt auf Wunsch die Root-Server und zuständigen Nameserver selbst, statt an
+  Upstream-Resolver weiterzuleiten. Schalter unter Einstellungen > Upstream-Resolver > Selbst auflösen, standardmäßig aus.
+  - Ausweichen auf die Upstreams bei Fehlern als eigener Schalter, standardmäßig aus (rein rekursiv).
+  - IPv4-Roots immer, IPv6-Roots nur mit globaler IPv6-Route.
+  - DNSSEC an: Signaturen werden selbst ab dem Root-Trust-Anchor geprüft.
+  - Lokale Namen (`.local`, `.lan`, `home.arpa`, `fritz.box`, private Reverse-Zonen, Namen ohne Punkt) gehen nie an die
+    Root-Server. NXDOMAIN, mit Ausweichen beantworten sie die Upstreams.
+  - Höchstens 128 rekursive Auflösungen gleichzeitig, 16 je Domain. 0x20 an, kleiner Recursor-Cache mit TTL-Grenzen.
+  - `localhost` antwortet mit `127.0.0.1` und `::1`, Namen ohne Punkt mit leerer Antwort.
+  - JustZone und Conditional Forwarding greifen vorher, Filter und Rewrites bleiben unverändert.
+  - CNAME-Ketten werden auch verfolgt, wenn das Ziel keinen Eintrag des gefragten Typs hat.
+  - Query-Log zeigt `recursive` als Resolver. Eine Testabfrage alle 30 Sekunden prüft die Erreichbarkeit, Ausfall
+    und Erholung unter System & Diagnose.
+- Nichts zu tun beim Update, neue Einstellungen starten aus.
+- Log-Stufe `normal`: gesprächige hickory-Module (Recursor, UDP, DNSSEC) loggen nur noch Fehler.
+- Doku: neue Anleitung Rekursive Auflösung, Einstellungen und DNSSEC ergänzt.
+
 ## [0.57.0-rc13] - 2026-12-05 (Beta)
 
 - Neues Modul JustZone: eigene Zonen im Heimnetz, etwa `home.example` oder `home.arpa`. Aus, bis es unter

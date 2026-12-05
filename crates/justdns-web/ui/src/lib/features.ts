@@ -344,6 +344,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "settings",
   },
   {
+    id: "settings.recursive",
+    category: "nav.sectionSystem",
+    titleKey: "feat.recursive.title",
+    descKey: "feat.recursive.desc",
+    route: "/einstellungen",
+    roles: ["admin"],
+    guide: "recursive-dns",
+    since: "0.57.0",
+    keywords: {
+      de: ["rekursiv", "selbst auflösen", "root server", "ohne upstream", "unbound", "resolver"],
+      en: ["recursive", "resolve yourself", "root servers", "no upstream", "unbound", "resolver"],
+    },
+    icon: "settings",
+  },
+  {
     id: "settings.encryption",
     category: "nav.sectionSystem",
     titleKey: "feat.encryption.title",

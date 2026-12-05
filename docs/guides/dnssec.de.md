@@ -15,7 +15,7 @@ ergeben hat.
 
 ## Die vier Urteile
 
-Jede weitergeleitete Abfrage erhält eines von vier Urteilen:
+Jede aufgelöste Abfrage erhält eines von vier Urteilen:
 
 - **Gesichert** — eine gültige, lückenlose Signaturkette von der Wurzel bis zur
   Antwort. Die Antwort ist echt.
@@ -25,8 +25,8 @@ Jede weitergeleitete Abfrage erhält eines von vier Urteilen:
   weist die Antwort ab und gibt **SERVFAIL** zurück, sodass der Client die gefälschten
   Daten nie sieht. Das ist der Fall, den man beachten sollte.
 - **Unbestimmt** — es konnte kein Urteil gefällt werden, etwa weil die Vertrauenskette
-  nicht auswertbar war. Die Seite hat dafür eine Karte, die aktuelle Forwarder-Bauweise
-  (siehe unten) vergibt dieses Urteil aber nicht, der Zähler bleibt also bei null.
+  nicht auswertbar war. Beim Weiterleiten an Upstreams wird es nicht vergeben (siehe
+  unten), im [rekursiven Modus](recursive-dns.de.md) kann es vorkommen.
 
 ## Die Seite lesen
 
@@ -52,6 +52,10 @@ leer.
 
 ## Für die technisch Neugierigen
 
+*Gilt für die Weiterleitung an Upstreams. Im [rekursiven Modus](recursive-dns.de.md)
+prüft JustDNS die Signaturkette selbst ab dem Root-Trust-Anchor; dort kann auch das
+Urteil **Unbestimmt** vorkommen.*
+
 JustDNS ist ein **Forwarder**, kein rekursiver Resolver, und stützt sich daher auf den
 validierenden Upstream-Resolver (die mitgelieferten Vorgaben DNS4EU Protective und
 Quad9 validieren beide; wer eigene Upstreams wählt, sollte validierende nehmen), statt
@@ -75,8 +79,10 @@ ab:
 
 Ein **Manipuliert**-Urteil wird in **SERVFAIL** ohne Antworten umgewandelt und **nicht
 gecacht** — auch nicht durch den Hintergrund-Prefetch in den Cache aufgefrischt —, sodass
-eine gefälschte oder manipulierte Antwort nie einen Client erreicht. (Negative Antworten —
-NXDOMAIN/NODATA — tragen kein Urteil, weil uns das AD-Flag auf diesem Weg nicht vorliegt.)
+eine gefälschte oder manipulierte Antwort nie einen Client erreicht. (Negative Antworten,
+NXDOMAIN/NODATA, tragen beim Weiterleiten kein Urteil, weil uns das AD-Flag auf diesem Weg
+nicht vorliegt. Im rekursiven Modus ist auch eine negative Antwort mit ungültiger Signatur
+Manipuliert.)
 
 Das Urteil entsteht **nur bei eingeschalteter Validierung** — ist DNSSEC aus, wird das
 DO-Bit nicht gesetzt und kein Urteil gemeldet, sodass sich das Protokoll nicht füllt und die

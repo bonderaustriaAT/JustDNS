@@ -13,6 +13,7 @@ pub mod log_limit;
 pub mod net;
 pub mod observer;
 pub mod pipeline;
+pub mod recursive;
 pub mod router;
 pub mod safesearch;
 pub mod selftest;

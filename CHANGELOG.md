@@ -3,6 +3,25 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc14] - 2026-12-06 (Beta)
+
+- New: recursive resolution. On request JustDNS asks the root servers and responsible name servers itself instead of
+  forwarding to upstream resolvers. Switch under Settings > Upstream resolvers > Resolve yourself, off by default.
+  - Fallback to the upstreams on errors as its own switch, off by default (purely recursive).
+  - IPv4 roots always, IPv6 roots only with a global IPv6 route.
+  - DNSSEC on: signatures are checked locally from the root trust anchor.
+  - Local names (`.local`, `.lan`, `home.arpa`, `fritz.box`, private reverse zones, names without a dot) never go to the
+    root servers. NXDOMAIN, with fallback on the upstreams answer them.
+  - At most 128 recursive lookups at the same time, 16 per domain. 0x20 on, small recursor cache with TTL caps.
+  - `localhost` answers `127.0.0.1` and `::1`, names without a dot an empty answer.
+  - JustZone and conditional forwarding apply first, filters and rewrites stay as they are.
+  - CNAME chains are followed even when the target has no record of the asked type.
+  - Query log shows `recursive` as the resolver. A test query every 30 seconds checks reachability, outages and
+    recovery under System & diagnostics.
+- Nothing to do on update, the new settings start off.
+- Log level `normal`: chatty hickory modules (recursor, UDP, DNSSEC) only log errors.
+- Docs: new guide Recursive resolution, settings and DNSSEC updated.
+
 ## [0.57.0-rc13] - 2026-12-05 (Beta)
 
 - New module JustZone: your own zones in the home network, such as `home.example` or `home.arpa`. Off until it is

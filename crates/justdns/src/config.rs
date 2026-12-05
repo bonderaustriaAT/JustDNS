@@ -361,6 +361,7 @@ fn parse_upstreams(raw: &str) -> Result<UpstreamConfig, ConfigError> {
         mode: UpstreamMode::Racing,
         upstreams,
         rules: Vec::new(),
+        recursive: None,
     })
 }
 
