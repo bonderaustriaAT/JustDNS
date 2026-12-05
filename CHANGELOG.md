@@ -37,8 +37,6 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Crash report on a panic and a hint after an unclean stop (for example out of memory or a host reboot).
 - Updater: writes its own log to `/data/update/updater.log` (1 MB, one older copy). Takes effect after pulling the
   new updater image (`justdns-updater`) and recreating the sidecar.
-- Bundle viewer for Windows (`tools/bundle-viewer`): opens a support bundle and says in plain language what is
-  wrong and where, every finding can be copied.
 
 ## [0.56.0-rc11] - 2026-12-04 (Beta)
 
