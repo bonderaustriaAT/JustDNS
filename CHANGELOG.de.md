@@ -4,6 +4,17 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc19] - 2026-12-05 (Beta)
+
+- Cluster-Update: meldet der Updater einer Node einen Fehlschlag oder Rollback, hält das Update sofort an und
+  zeigt den Grund, statt 15 Minuten bei "startet neu" zu stehen. Die Zeile der Node zeigt, wie lange die
+  Hauptnode noch wartet.
+- Cluster-Update: ist eine Node aktualisiert, aber unter ihrer Cluster-Adresse nicht mehr erreichbar (macvlan
+  ohne feste IP), läuft das Update weiter und zeigt die neue Adresse als Hinweis.
+- Cluster-Update: nach 15 Minuten ohne Rückmeldung nennt der Abbruch das Updater-Log und die feste
+  `ipv4_address` bei macvlan.
+- Doku: der HA-Leitfaden beschreibt den Reiter Cluster-Update und die Abbruchgründe.
+
 ## [0.56.0-rc18] - 2026-12-05 (Beta)
 
 - API-Tokens: unter Konto lassen sich Tokens für Skripte und Integrationen wie Home Assistant erstellen

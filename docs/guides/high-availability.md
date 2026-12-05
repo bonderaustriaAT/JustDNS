@@ -287,6 +287,21 @@ Under **Tools**:
   whether your devices really fall back. The drill ends by itself and only starts
   while another node is syncing.
 
+Under **Cluster update** the main node updates one follower after the other and
+itself last. While a node restarts, its row shows how long the main node still waits
+(at most 15 minutes). The run stops early, with the main node unchanged, when:
+
+- the updater on that node reports that the update failed or was rolled back. The
+  reason is shown; the details are in `docker logs justdns-updater` on that node.
+- the node does not report back on the new version within 15 minutes. With
+  **macvlan** this is usually a new IP after the restart: give the container a fixed
+  `ipv4_address` in its compose file.
+
+If the node is updated but answers from another address than its cluster address,
+the run goes on and the row shows the new address. Fix the address (fixed
+`ipv4_address` or the new address in the cluster), otherwise the sync to that node
+fails.
+
 ## Pointing your clients at both
 
 Because JustDNS does not move traffic for you, your clients should be able to use
@@ -461,7 +476,13 @@ then for each follower in turn: triggers that node's own update over the sealed 
 that exact version — which only happens once the container has been recreated on the new
 image and is serving again, so a node that merely restarted on the *old* image (or was
 rolled back by its updater) is not mistaken for done. Only when every follower reports the
-target version does the main node update itself. Any follower that fails or does not
+target version does the main node update itself. While it waits it also reads the
+updater report the follower includes in its hello: a fresh `failed` or `rolled_back`
+for the pinned version aborts at once instead of after the timeout. And it notes the
+version each peer sends with its own sync calls (User-Agent) and the address they come
+from: a follower that pulls on the new version for a minute from another IP, while its
+cluster address does not answer, counts as updated, with the address it answers from shown as a hint
+(typical for macvlan without a fixed IP). Any follower that fails or does not
 return within the timeout aborts the run with the main node untouched, so the cluster is
 never left with every node mid-update. The run state lives in memory on the main node (it
 resets on the main node's own update at the end), which is why the dashboard briefly goes

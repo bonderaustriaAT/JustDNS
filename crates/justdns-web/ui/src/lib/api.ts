@@ -1976,8 +1976,13 @@ export interface ClusterUpdateNode {
   isPrimary: boolean;
   phase: ClusterNodePhase;
   error?: string;
-  /** Known cause: no updater sidecar, or one too old for -rc. */
-  hint?: "noUpdater" | "updaterNoRc";
+  /** Known cause: no updater, updater too old for -rc, update failed on the
+   *  node, no return in time, or back from another address. */
+  hint?: "noUpdater" | "updaterNoRc" | "updateFailed" | "timeout" | "addressChanged";
+  /** Until when the primary waits for this node to come back. */
+  waitUntilMs?: number;
+  /** Address the node answers from after the update (`addressChanged`). */
+  seenFrom?: string;
 }
 
 /** Live progress of a cluster-wide rolling update, matches the Rust `ClusterUpdate`. */
@@ -1987,6 +1992,8 @@ export interface ClusterUpdateState {
   startedAtMs?: number;
   message?: string;
   nodes: ClusterUpdateNode[];
+  /** Server time of the answer, for the remaining wait. */
+  nowMs?: number;
 }
 
 /** Which config wins the first join: `local` (ours) or `peer` (adopt the cluster). */

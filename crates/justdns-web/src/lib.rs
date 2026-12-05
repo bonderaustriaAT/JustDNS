@@ -388,6 +388,8 @@ struct AppState {
     /// reads it. Idle until an admin starts one; node-local and not persisted (a
     /// restart — including the primary's own update at the end — resets it).
     cluster_update: Arc<Mutex<ClusterUpdate>>,
+    /// Letzter Kontakt je Peer (Version, Absender), für das Cluster-Update.
+    peer_seen: Arc<Mutex<HashMap<String, PeerSeen>>>,
     /// Offline GeoIP databases for enriching answer addresses with their country
     /// and network (ASN) on the read path. `None` when no database is present, in
     /// which case the log and privacy views simply carry no geo data. Node-local:
@@ -620,6 +622,7 @@ pub async fn serve(
         sealer,
         reports,
         cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
+        peer_seen: Arc::default(),
         geo,
         privacy: privacy_module::PrivacyRuntime::new(),
         forwarder,
@@ -6319,12 +6322,17 @@ fn ha_sealed<T: Serialize>(state: &AppState, value: &T) -> Response {
 /// Peer handshake: identify this node to a peer that holds the shared key. Used
 /// by the connect flow to validate a pairing before storing it. Also learns the
 /// caller, so seeding one direction meshes both.
-async fn ha_hello(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn ha_hello(
+    State(state): State<AppState>,
+    ClientAddr(ip): ClientAddr,
+    headers: HeaderMap,
+) -> Response {
     let caller = match ha_peer_authorize(&state, &headers) {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
     ha_note_caller(&state, &caller);
+    note_peer_seen(&state, &caller.node_id, &headers, ip);
     ha_sealed(
         &state,
         &ha::Hello {
@@ -6335,6 +6343,16 @@ async fn ha_hello(State(state): State<AppState>, headers: HeaderMap) -> Response
                 rc: state.update.updater_supports_rc(),
             }),
             now_ms: Some(now_ms()),
+            update: state.update.progress().map(|progress| ha::HelloUpdate {
+                phase: progress.phase.chars().take(32).collect(),
+                target_version: progress
+                    .target_version
+                    .map(|version| version.chars().take(32).collect()),
+                updated_at_ms: progress.updated_at_ms,
+                message: progress
+                    .message
+                    .map(|message| message.chars().take(200).collect()),
+            }),
         },
     )
 }
@@ -6342,12 +6360,17 @@ async fn ha_hello(State(state): State<AppState>, headers: HeaderMap) -> Response
 /// Peer snapshot: this node's current collections, ledger and roster, for the peer
 /// to merge. Refreshing the ledger here keeps a served snapshot current between the
 /// local loop's cycles; the roster lets the peer discover the rest of the mesh.
-async fn ha_snapshot(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn ha_snapshot(
+    State(state): State<AppState>,
+    ClientAddr(ip): ClientAddr,
+    headers: HeaderMap,
+) -> Response {
     let caller = match ha_peer_authorize(&state, &headers) {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
     ha_note_caller(&state, &caller);
+    note_peer_seen(&state, &caller.node_id, &headers, ip);
     let (collections, ledger) = {
         let _guard = ha_sync_guard();
         ha_refresh(&state)
@@ -6926,6 +6949,73 @@ async fn ha_remote_update(
 const CLUSTER_UPDATE_NODE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// How often to re-check a restarting follower's running version.
 const CLUSTER_UPDATE_POLL: Duration = Duration::from_secs(5);
+/// Node meldet sich schon mit neuer Version, ist unter ihrer Adresse aber nicht
+/// erreichbar: so lange noch auf die Adresse warten, dann trotzdem weiter.
+const CLUSTER_UPDATE_MOVED_GRACE_MS: u64 = 60_000;
+/// Peer-Kontakt gilt so lange als aktuell (deckt lange Sync-Intervalle ab).
+const CLUSTER_UPDATE_SEEN_FRESH_MS: u64 = 5 * 60_000;
+/// Abbruchtext nach Ablauf der Wartezeit.
+const CLUSTER_UPDATE_TIMEOUT_MESSAGE: &str = "the node did not come back on the new version within 15 minutes; check the updater log on that node (docker logs justdns-updater), with macvlan give the container a fixed ipv4_address";
+
+/// Letzter authentifizierter Kontakt eines Peers zu dieser Node.
+#[derive(Clone, Debug)]
+struct PeerSeen {
+    at_ms: u64,
+    /// Erster Kontakt mit dieser Version.
+    since_ms: u64,
+    version: String,
+    ip: Option<IpAddr>,
+}
+
+/// Peer-Kontakt merken: Version aus dem User-Agent (`justdns/vX`), Absender-IP.
+fn note_peer_seen(state: &AppState, node_id: &str, headers: &HeaderMap, ip: Option<IpAddr>) {
+    if node_id.is_empty() {
+        return;
+    }
+    let version = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|agent| agent.strip_prefix("justdns/"))
+        .map(|version| version.chars().take(32).collect::<String>())
+        .unwrap_or_default();
+    let now = now_ms();
+    let mut seen = state
+        .peer_seen
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Grenze: ältesten Eintrag verdrängen.
+    if seen.len() >= 64 && !seen.contains_key(node_id) {
+        if let Some(oldest) = seen
+            .iter()
+            .min_by_key(|(_, entry)| entry.at_ms)
+            .map(|(id, _)| id.clone())
+        {
+            seen.remove(&oldest);
+        }
+    }
+    let since_ms = match seen.get(node_id) {
+        Some(previous) if previous.version == version => previous.since_ms,
+        _ => now,
+    };
+    seen.insert(
+        node_id.to_owned(),
+        PeerSeen {
+            at_ms: now,
+            since_ms,
+            version,
+            ip,
+        },
+    );
+}
+
+fn peer_seen(state: &AppState, node_id: &str) -> Option<PeerSeen> {
+    state
+        .peer_seen
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(node_id)
+        .cloned()
+}
 
 /// Overall phase of a cluster-wide update.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -6973,9 +7063,16 @@ struct ClusterUpdateNode {
     phase: NodeUpdatePhase,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Known cause for the UI: `noUpdater` or `updaterNoRc`.
+    /// Known cause for the UI: `noUpdater`, `updaterNoRc`, `updateFailed`,
+    /// `timeout` or `addressChanged`.
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<&'static str>,
+    /// Bis wann auf die Rückkehr der Node gewartet wird.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wait_until_ms: Option<u64>,
+    /// Absender, von dem sich die Node nach dem Update meldet (`addressChanged`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seen_from: Option<String>,
 }
 
 /// Live progress of a cluster-wide rolling update. Held behind a mutex in
@@ -6991,6 +7088,9 @@ struct ClusterUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
     nodes: Vec<ClusterUpdateNode>,
+    /// Serverzeit der Antwort, für die Restzeit in der UI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    now_ms: Option<u64>,
 }
 
 impl ClusterUpdate {
@@ -7151,6 +7251,8 @@ async fn cluster_update_start(
             phase: NodeUpdatePhase::Pending,
             error: None,
             hint: None,
+            wait_until_ms: None,
+            seen_from: None,
         });
         followers.push(FollowerWork {
             node_id,
@@ -7168,6 +7270,8 @@ async fn cluster_update_start(
         phase: NodeUpdatePhase::Pending,
         error: None,
         hint: None,
+        wait_until_ms: None,
+        seen_from: None,
     });
 
     let initial = ClusterUpdate {
@@ -7176,6 +7280,7 @@ async fn cluster_update_start(
         started_at_ms: Some(now_ms()),
         message: None,
         nodes,
+        now_ms: Some(now_ms()),
     };
 
     // Reserve the run atomically: check "not already running" and mark it Running under
@@ -7217,7 +7322,9 @@ async fn cluster_update_start(
 
 /// The current cluster-update progress, for the UI to poll. Admin-only.
 async fn cluster_update_status(State(state): State<AppState>) -> Json<ClusterUpdate> {
-    Json(lock_cluster(&state).clone())
+    let mut status = lock_cluster(&state).clone();
+    status.now_ms = Some(now_ms());
+    Json(status)
 }
 
 /// Set one node's phase (and optional error) in the live progress.
@@ -7236,6 +7343,124 @@ fn set_cluster_node_phase(
         node.phase = phase;
         node.error = error.map(ToOwned::to_owned);
     }
+}
+
+/// Wartefrist einer Node für die UI.
+fn set_cluster_node_wait(state: &AppState, node_id: &str, wait_until_ms: u64) {
+    let mut cluster = lock_cluster(state);
+    if let Some(node) = cluster
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == node_id)
+    {
+        node.wait_until_ms = Some(wait_until_ms);
+    }
+}
+
+/// Node ist aktualisiert, meldet sich aber von woanders als ihrer Cluster-Adresse.
+fn mark_cluster_node_moved(state: &AppState, node_id: &str, from: Option<&str>) {
+    {
+        let mut cluster = lock_cluster(state);
+        if let Some(node) = cluster
+            .nodes
+            .iter_mut()
+            .find(|node| node.node_id == node_id)
+        {
+            node.phase = NodeUpdatePhase::Healthy;
+            node.error = None;
+            node.hint = Some("addressChanged");
+            node.seen_from = from.map(ToOwned::to_owned);
+        }
+    }
+    let detail = format!(
+        "updated, but not reachable at its cluster address; it answers from {}",
+        from.unwrap_or("another address")
+    );
+    justdns_journal::warn(justdns_journal::Area::Ha, "cluster-update")
+        .detail(&detail)
+        .record();
+    record(
+        state,
+        AuditEntry::success("ha:cluster", "ha.cluster.update")
+            .target(node_id)
+            .detail(&detail),
+    );
+}
+
+/// Ergebnis einer Abfrage, während eine Node nach dem Update neu startet.
+#[derive(Debug, PartialEq, Eq)]
+enum FollowerWait {
+    /// Noch nicht zurück.
+    Wait,
+    /// Unter ihrer Adresse mit der neuen Version zurück.
+    Back,
+    /// Meldet sich mit neuer Version, aber nicht unter ihrer Adresse (Absender).
+    Moved(Option<String>),
+    /// Updater meldet Fehlschlag oder Rollback (Grund).
+    Failed(String),
+}
+
+/// IP aus einer Node-Adresse, wenn der Host eine IP ist.
+fn url_ip(url: &str) -> Option<IpAddr> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if let Some(v6) = host.strip_prefix('[') {
+        return v6.split(']').next()?.parse().ok();
+    }
+    host.rsplit_once(':')
+        .map_or(host, |(host, _)| host)
+        .parse()
+        .ok()
+}
+
+/// Reine Entscheidung im Warteschritt, testbar ohne echte Nodes.
+fn judge_follower_wait(
+    hello: Option<&ha::Hello>,
+    seen: Option<&PeerSeen>,
+    cluster_ip: Option<IpAddr>,
+    target: &str,
+    baseline_at: Option<u64>,
+    triggered_ms: u64,
+    now: u64,
+) -> FollowerWait {
+    if let Some(hello) = hello {
+        if hello.version == target {
+            return FollowerWait::Back;
+        }
+        if let Some(update) = &hello.update {
+            let fresh = update.updated_at_ms.is_some() && update.updated_at_ms != baseline_at;
+            let failed = matches!(update.phase.as_str(), "failed" | "rolled_back");
+            // Leere Zielversion: Updater hat den Auftrag verworfen.
+            let ours = matches!(update.target_version.as_deref(), None | Some(""))
+                || update.target_version.as_deref() == Some(target);
+            if fresh && failed && ours {
+                let reason = update
+                    .message
+                    .clone()
+                    .filter(|message| !message.trim().is_empty())
+                    .unwrap_or_else(|| update.phase.clone());
+                return FollowerWait::Failed(reason);
+            }
+        }
+        return FollowerWait::Wait;
+    }
+    if let Some(seen) = seen {
+        let on_target = seen.version == target && seen.since_ms >= triggered_ms;
+        let recent = now.saturating_sub(seen.at_ms) <= CLUSTER_UPDATE_SEEN_FRESH_MS;
+        let settled = now.saturating_sub(seen.since_ms) >= CLUSTER_UPDATE_MOVED_GRACE_MS;
+        // Gleiche IP: Port/Firewall-Problem, keine neue Adresse.
+        let moved = match (seen.ip, cluster_ip) {
+            (Some(from), Some(cluster)) => from != cluster,
+            _ => true,
+        };
+        if on_target && recent && settled && moved {
+            return FollowerWait::Moved(seen.ip.map(|ip| ip.to_string()));
+        }
+    }
+    FollowerWait::Wait
 }
 
 /// Mark a node as failed and stop the whole run (the primary is left untouched).
@@ -7311,10 +7536,8 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
     }
 
     for follower in followers {
-        match plan_follower(
-            state.ha.peer_hello_version(&follower.url).as_deref(),
-            target,
-        ) {
+        let before = state.ha.peer_hello(&follower.url);
+        match plan_follower(before.as_ref().map(|hello| hello.version.as_str()), target) {
             NodeUpdatePlan::Skip => {
                 // Already on the target (or newer) — leave it be.
                 set_cluster_node_phase(state, &follower.node_id, NodeUpdatePhase::Skipped, None);
@@ -7348,21 +7571,63 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
             return;
         }
         set_cluster_node_phase(state, &follower.node_id, NodeUpdatePhase::Restarting, None);
+        let triggered_ms = now_ms();
+        let cluster_ip = url_ip(&follower.url);
+        let wait_until_ms = triggered_ms + CLUSTER_UPDATE_NODE_TIMEOUT.as_millis() as u64;
+        set_cluster_node_wait(state, &follower.node_id, wait_until_ms);
+        // Bericht vor dem Start, damit ein alter Fehlschlag nicht zählt.
+        let baseline_at = before
+            .as_ref()
+            .and_then(|hello| hello.update.as_ref())
+            .and_then(|update| update.updated_at_ms);
 
         // Wait until it is back and serving the target version. A failed hello (the
         // container is down mid-recreate) just means "not yet".
         let deadline = Instant::now() + CLUSTER_UPDATE_NODE_TIMEOUT;
         loop {
             std::thread::sleep(CLUSTER_UPDATE_POLL);
-            if state.ha.peer_hello_version(&follower.url).as_deref() == Some(target) {
-                set_cluster_node_phase(state, &follower.node_id, NodeUpdatePhase::Healthy, None);
-                break;
+            let hello = state.ha.peer_hello(&follower.url);
+            let seen = peer_seen(state, &follower.node_id);
+            match judge_follower_wait(
+                hello.as_ref(),
+                seen.as_ref(),
+                cluster_ip,
+                target,
+                baseline_at,
+                triggered_ms,
+                now_ms(),
+            ) {
+                FollowerWait::Wait => {}
+                FollowerWait::Back => {
+                    set_cluster_node_phase(
+                        state,
+                        &follower.node_id,
+                        NodeUpdatePhase::Healthy,
+                        None,
+                    );
+                    break;
+                }
+                FollowerWait::Moved(from) => {
+                    // Aktualisiert, aber unter der Cluster-Adresse nicht erreichbar.
+                    mark_cluster_node_moved(state, &follower.node_id, from.as_deref());
+                    break;
+                }
+                FollowerWait::Failed(reason) => {
+                    abort_cluster_update_with(
+                        state,
+                        &follower.node_id,
+                        &format!("the update failed on this node: {reason}"),
+                        Some("updateFailed"),
+                    );
+                    return;
+                }
             }
             if Instant::now() >= deadline {
-                abort_cluster_update(
+                abort_cluster_update_with(
                     state,
                     &follower.node_id,
-                    "the node did not come back on the new version in time",
+                    CLUSTER_UPDATE_TIMEOUT_MESSAGE,
+                    Some("timeout"),
                 );
                 return;
             }
@@ -10575,6 +10840,7 @@ mod tests {
             sealer: justdns_secret::Sealer::ephemeral(),
             reports: test_reports(),
             cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
+            peer_seen: Arc::default(),
             geo: None,
             privacy: privacy_module::PrivacyRuntime::new(),
             forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
@@ -11413,6 +11679,149 @@ mod tests {
             plan_follower(Some("v0.30.0"), "v0.29.0"),
             NodeUpdatePlan::Skip
         );
+    }
+
+    fn hello_with(version: &str, update: Option<ha::HelloUpdate>) -> ha::Hello {
+        ha::Hello {
+            node_id: "b".into(),
+            version: version.into(),
+            updater: None,
+            now_ms: None,
+            update,
+        }
+    }
+
+    fn report(phase: &str, target: &str, at: u64) -> ha::HelloUpdate {
+        ha::HelloUpdate {
+            phase: phase.into(),
+            target_version: Some(target.into()),
+            updated_at_ms: Some(at),
+            message: Some(format!("{phase} msg")),
+        }
+    }
+
+    #[test]
+    fn follower_wait_reads_hello_report_and_inbound_contact() {
+        let target = "v0.56.0-rc17";
+        let t0 = 1_000_000;
+        // Zurück unter der Adresse.
+        let back = hello_with(target, None);
+        assert_eq!(
+            judge_follower_wait(Some(&back), None, None, target, None, t0, t0 + 5_000),
+            FollowerWait::Back
+        );
+        // Rollback nach dem Start: sofort abbrechen.
+        let rolled = hello_with("v0.56.0-rc16", Some(report("rolled_back", target, t0 + 9)));
+        assert_eq!(
+            judge_follower_wait(Some(&rolled), None, None, target, Some(5), t0, t0 + 5_000),
+            FollowerWait::Failed("rolled_back msg".into())
+        );
+        // Alter Fehlschlag (gleich wie vor dem Start) zählt nicht.
+        let old = hello_with("v0.56.0-rc16", Some(report("failed", target, 5)));
+        assert_eq!(
+            judge_follower_wait(Some(&old), None, None, target, Some(5), t0, t0 + 5_000),
+            FollowerWait::Wait
+        );
+        // Fehlschlag für eine andere Version zählt nicht.
+        let other = hello_with("v0.56.0-rc16", Some(report("failed", "v0.55.0", t0 + 9)));
+        assert_eq!(
+            judge_follower_wait(Some(&other), None, None, target, None, t0, t0 + 5_000),
+            FollowerWait::Wait
+        );
+        // Laufendes Update: warten.
+        let pulling = hello_with("v0.56.0-rc16", Some(report("recreating", target, t0 + 9)));
+        assert_eq!(
+            judge_follower_wait(Some(&pulling), None, None, target, None, t0, t0 + 5_000),
+            FollowerWait::Wait
+        );
+
+        // Nicht erreichbar, meldet sich aber mit neuer Version von anderer IP.
+        let seen = PeerSeen {
+            at_ms: t0 + 70_000,
+            since_ms: t0 + 10_000,
+            version: target.into(),
+            ip: Some("192.168.178.3".parse().unwrap()),
+        };
+        assert_eq!(
+            judge_follower_wait(None, Some(&seen), None, target, None, t0, t0 + 75_000),
+            FollowerWait::Moved(Some("192.168.178.3".into()))
+        );
+        // Erst kurz da: noch auf die Adresse warten.
+        assert_eq!(
+            judge_follower_wait(None, Some(&seen), None, target, None, t0, t0 + 30_000),
+            FollowerWait::Wait
+        );
+        // Kontakt vor dem Start oder alte Version zählt nicht.
+        let early = PeerSeen {
+            since_ms: t0 - 1,
+            ..seen.clone()
+        };
+        assert_eq!(
+            judge_follower_wait(None, Some(&early), None, target, None, t0, t0 + 75_000),
+            FollowerWait::Wait
+        );
+        let stale = PeerSeen {
+            version: "v0.56.0-rc16".into(),
+            ..seen.clone()
+        };
+        assert_eq!(
+            judge_follower_wait(None, Some(&stale), None, target, None, t0, t0 + 75_000),
+            FollowerWait::Wait
+        );
+        // Gleiche IP wie die Cluster-Adresse: kein Umzug, weiter warten.
+        let same: IpAddr = "192.168.178.3".parse().unwrap();
+        assert_eq!(
+            judge_follower_wait(None, Some(&seen), Some(same), target, None, t0, t0 + 75_000),
+            FollowerWait::Wait
+        );
+        let old_ip: IpAddr = "192.168.178.2".parse().unwrap();
+        assert_eq!(
+            judge_follower_wait(
+                None,
+                Some(&seen),
+                Some(old_ip),
+                target,
+                None,
+                t0,
+                t0 + 75_000
+            ),
+            FollowerWait::Moved(Some("192.168.178.3".into()))
+        );
+        // Kontakt längst abgerissen: nicht als zurück werten.
+        assert_eq!(
+            judge_follower_wait(None, Some(&seen), None, target, None, t0, t0 + 600_000),
+            FollowerWait::Wait
+        );
+        // Auftrag verworfen (leere Zielversion): sofort abbrechen.
+        let rejected = hello_with("v0.56.0-rc16", Some(report("failed", "", t0 + 9)));
+        assert_eq!(
+            judge_follower_wait(Some(&rejected), None, None, target, None, t0, t0 + 5_000),
+            FollowerWait::Failed("failed msg".into())
+        );
+        assert_eq!(url_ip("http://192.168.178.2:8080"), Some(old_ip));
+        assert_eq!(
+            url_ip("https://[fd00::2]:8443/x"),
+            Some("fd00::2".parse().unwrap())
+        );
+        assert_eq!(url_ip("http://dns2.lan:8080"), None);
+    }
+
+    #[tokio::test]
+    async fn peer_contact_records_version_and_address() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::USER_AGENT, "justdns/v0.56.0-rc17".parse().unwrap());
+        let ip: IpAddr = "192.168.178.3".parse().unwrap();
+        note_peer_seen(&state, "node-b", &headers, Some(ip));
+        let first = peer_seen(&state, "node-b").unwrap();
+        assert_eq!(first.version, "v0.56.0-rc17");
+        assert_eq!(first.ip, Some(ip));
+        note_peer_seen(&state, "node-b", &headers, Some(ip));
+        let again = peer_seen(&state, "node-b").unwrap();
+        assert_eq!(again.since_ms, first.since_ms);
+        note_peer_seen(&state, "", &headers, Some(ip));
+        assert!(peer_seen(&state, "").is_none());
     }
 
     #[test]

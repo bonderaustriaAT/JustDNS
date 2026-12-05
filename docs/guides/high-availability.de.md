@@ -317,6 +317,23 @@ Unter **Werkzeuge**:
   funktioniert. Die Probe endet von selbst und startet nur, wenn eine andere Node
   gerade abgleicht.
 
+Unter **Cluster-Update** aktualisiert die Hauptnode einen Follower nach dem anderen
+und sich selbst zuletzt. Während eine Node neu startet, zeigt ihre Zeile, wie lange
+die Hauptnode noch wartet (höchstens 15 Minuten). Der Lauf hält früher an, die
+Hauptnode bleibt dann unverändert, wenn:
+
+- der Updater auf dieser Node meldet, dass das Update fehlgeschlagen ist oder
+  zurückgerollt wurde. Der Grund steht dabei, Einzelheiten zeigt
+  `docker logs justdns-updater` auf dieser Node.
+- die Node sich 15 Minuten lang nicht mit der neuen Version meldet. Bei **macvlan**
+  ist das meist eine neue IP nach dem Neustart: gib dem Container eine feste
+  `ipv4_address` in seiner Compose-Datei.
+
+Ist die Node aktualisiert, meldet sich aber von einer anderen Adresse als ihrer
+Cluster-Adresse, läuft das Update weiter und die Zeile zeigt die neue Adresse.
+Korrigiere die Adresse (feste `ipv4_address` oder die neue Adresse im Cluster),
+sonst scheitert der Abgleich mit dieser Node.
+
 ## Beide Knoten bei den Clients eintragen
 
 Weil JustDNS den Verkehr nicht selbst umschwenkt, sollten deine Clients **beide**
@@ -515,7 +532,14 @@ Zielversion für den ganzen Lauf und je Follower der Reihe nach: löst das Updat
 auf dem neuen Image neu erstellt wurde und wieder ausliefert, sodass eine Node, die nur auf
 dem *alten* Image neu gestartet ist (oder von ihrem Updater zurückgerollt wurde), nicht
 fälschlich als fertig gilt. Erst wenn jeder Follower die Zielversion meldet, aktualisiert
-sich die Hauptnode selbst. Scheitert ein Follower oder kommt er nicht im Zeitfenster
+sich die Hauptnode selbst. Beim Warten liest sie zusätzlich den Updater-Bericht, den
+der Follower im Hello mitschickt: ein frisches `failed` oder `rolled_back` für die
+fixierte Version bricht sofort ab statt erst nach Ablauf der Zeit. Außerdem merkt sie
+sich die Version, die jeder Peer bei seinen eigenen Sync-Aufrufen mitsendet
+(User-Agent), und die Absenderadresse: ein Follower, der eine Minute lang mit der neuen
+Version von einer anderen IP abgleicht, während seine Cluster-Adresse nicht antwortet, gilt als
+aktualisiert, mit der Absenderadresse als Hinweis (typisch für macvlan ohne feste IP).
+Scheitert ein Follower oder kommt er nicht im Zeitfenster
 zurück, bricht der Lauf ab und die Hauptnode bleibt unangetastet – der Cluster steht nie
 mit allen Nodes mitten im Update. Der Lauf-Zustand liegt im Speicher der Hauptnode (er
 wird beim eigenen Update am Ende zurückgesetzt); deshalb ist das Dashboard beim letzten

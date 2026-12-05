@@ -6,7 +6,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ClusterNodePhase, UpdateChannel } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { reloadToNewVersion } from "../lib/swUpdate";
-import { CLUSTER_NODE_PHASE_KEY, clusterNodeErrorText, type ClusterUpdate } from "../lib/useClusterUpdate";
+import {
+  CLUSTER_NODE_PHASE_KEY,
+  clusterNodeErrorText,
+  clusterNodeWaitText,
+  type ClusterUpdate,
+} from "../lib/useClusterUpdate";
 import { FocusBox, FocusNodes, UpdateFocus, type SegmentState } from "./UpdateFocus";
 
 const NODE_STATE: Record<ClusterNodePhase, SegmentState> = {
@@ -73,6 +78,9 @@ export function ClusterUpdateFocus({
   const statusOf = (node: (typeof state.nodes)[number]): string => {
     if (handedOff && node.isPrimary && node.phase !== "failed") return t("ha.cluster.node.restarting");
     const label = aborted && stateOf(node) === "failed" ? t("ha.cluster.node.failed") : t(CLUSTER_NODE_PHASE_KEY[node.phase]);
+    const wait = clusterNodeWaitText(node, state.nowMs, t);
+    if (wait) return `${label}${wait}`;
+    if (node.hint === "addressChanged") return `${label}: ${clusterNodeErrorText(node, t)}`;
     return node.hint ? label : node.error ? `${label}: ${node.error}` : label;
   };
 

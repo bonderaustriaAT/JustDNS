@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ClusterNodePhase, type ClusterUpdateNode, type ClusterUpdatePhase, type ClusterUpdateState, type UpdateInfo } from "./api";
 import { reloadToNewVersion } from "./swUpdate";
 import { useI18n } from "./i18n";
+import type { Vars } from "./i18n";
 import type { MessageKey } from "./messages";
 
 /** Overall cluster-update phase → message key. Shared by the HA page and the
@@ -31,11 +32,31 @@ export const CLUSTER_NODE_PHASE_KEY: Record<ClusterNodePhase, MessageKey> = {
 /** Text for a node's error: known cause translated, else the server text. */
 export function clusterNodeErrorText(
   node: ClusterUpdateNode,
-  t: (key: MessageKey) => string,
+  t: (key: MessageKey, vars?: Vars) => string,
 ): string | undefined {
   if (node.hint === "noUpdater") return t("ha.cluster.hint.noUpdater");
   if (node.hint === "updaterNoRc") return t("ha.cluster.hint.updaterNoRc");
+  if (node.hint === "updateFailed") {
+    const reason = (node.error ?? "").replace(/^the update failed on this node: /, "");
+    return t("ha.cluster.hint.updateFailed", { reason });
+  }
+  if (node.hint === "timeout") return t("ha.cluster.hint.timeout");
+  if (node.hint === "addressChanged") {
+    return t("ha.cluster.hint.addressChanged", { from: node.seenFrom ?? "?" });
+  }
   return node.error;
+}
+
+/** Remaining wait for a restarting node as ", …", "" when none. `now` is the
+ *  server time of the last status answer. */
+export function clusterNodeWaitText(
+  node: ClusterUpdateNode,
+  now: number | undefined,
+  t: (key: MessageKey, vars?: Vars) => string,
+): string {
+  if (node.phase !== "restarting" || !node.waitUntilMs) return "";
+  const minutes = Math.max(1, Math.ceil((node.waitUntilMs - (now ?? Date.now())) / 60_000));
+  return `, ${t("ha.cluster.node.waitLeft", { minutes })}`;
 }
 
 /** How often to poll the cluster-update status while a run is active. */
