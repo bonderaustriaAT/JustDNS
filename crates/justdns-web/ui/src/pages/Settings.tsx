@@ -3110,6 +3110,7 @@ export function Settings() {
                             pendingKeys.has(k as SettingsKey),
                           )) ||
                         (category.id === "verschluesselung" && pendingKeys.has("encryptUpstream")) ||
+                        (category.id === "cache" && pendingKeys.has("blockTtlSecs")) ||
                         (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken"))) ||
                         (category.id === "protokoll" &&
                           ["queryLog", "logRetentionDays", "activeWindowSecs"].some((k) => pendingKeys.has(k as SettingsKey)));
@@ -3423,6 +3424,32 @@ export function Settings() {
 
               {active === "cache" && (
                 <Category id="cache" title={t("settings.cat.cache")} description={t("settings.cacheDesc")}>
+                  <Group title={t("settings.hz.grp.blockAnswers")}>
+                    <Card>
+                      <Row
+                        label={t("settings.blockTtlLabel")}
+                        description={t("settings.blockTtlDesc")}
+                        details={t("settings.blockTtlDetails")}
+                        control={
+                          <label className={styles.number}>
+                            <input
+                              className={styles.input}
+                              data-num
+                              type="number"
+                              min={0}
+                              max={3600}
+                              value={s.blockTtlSecs}
+                              onChange={(e) =>
+                                update("blockTtlSecs", Math.min(3600, Math.max(0, Math.round(Number(e.target.value) || 0))))
+                              }
+                              aria-label={t("settings.blockTtlAria")}
+                            />
+                            <span>{t("settings.blockTtlUnit")}</span>
+                          </label>
+                        }
+                      />
+                    </Card>
+                  </Group>
                   <Group title={t("settings.hz.grp.maintenance")}>
                     <Card>
                       <Row

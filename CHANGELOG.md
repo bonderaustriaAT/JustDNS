@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Settings → Cache: new setting "TTL of blocked answers", default 10 seconds, 0 to 3600.
+- NXDOMAIN and empty block answers (NODATA) now carry a SOA with this TTL as minimum, devices no longer cache them
+  by their own default.
+- Docs: Cache section in the settings guide.
+
 ## [0.57.0-rc12] - 2026-12-05 (Beta)
 
 - Search (explore, Ctrl/Cmd+K): JustHome and JustPort can now be found, with a link to their guide.

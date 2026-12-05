@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- Einstellungen → Cache: neue Einstellung „TTL geblockter Antworten“, Vorgabe 10 Sekunden, 0 bis 3600.
+- NXDOMAIN und leere Block-Antworten (NODATA) tragen jetzt einen SOA mit dieser TTL als Minimum, Geräte cachen sie
+  nicht mehr nach eigener Vorgabe.
+- Doku: Abschnitt Cache in den Einstellungen.
+
 ## [0.57.0-rc12] - 2026-12-05 (Beta)
 
 - Suche (Alles entdecken, Strg/Cmd+K): JustHome und JustPort sind jetzt auffindbar, mit Link zur Anleitung.

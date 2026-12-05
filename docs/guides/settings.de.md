@@ -116,6 +116,12 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
 
 *Expertenmodus.*
 
+- **TTL geblockter Antworten**: wie lange Geräte eine Block-Antwort zwischenspeichern,
+  Vorgabe 10 Sekunden, erlaubt 0 bis 3600. Gilt für 0.0.0.0 bzw. ::, die IP der
+  Blockseite, NXDOMAIN und leere Antworten (NODATA). Leere Antworten und NXDOMAIN
+  tragen einen SOA-Eintrag mit diesem Wert als Minimum, damit auch sie nicht länger
+  gecacht werden. Kurz heißt: Eine Freigabe oder Pause greift auf den Geräten fast
+  sofort.
 - **DNS-Cache leeren**: jetzt jede gecachte Antwort verwerfen, sodass die nächste
   Abfrage pro Name frisch ist. Praktisch nach Änderungen an Listen oder Resolvern.
 

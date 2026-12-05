@@ -105,6 +105,11 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
 
 *Expert mode.*
 
+- **TTL of blocked answers**: how long devices cache a block answer, default 10
+  seconds, allowed 0 to 3600. Applies to 0.0.0.0 or ::, the block page IP, NXDOMAIN
+  and empty answers (NODATA). Empty answers and NXDOMAIN carry a SOA record with this
+  value as its minimum, so they are not cached longer either. Short means an allow or
+  pause takes effect on devices almost at once.
 - **Clear DNS cache**: drop every cached answer now, so the next lookup for each
   name is fresh. Useful after changing lists or resolvers.
 
