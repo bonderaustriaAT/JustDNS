@@ -118,43 +118,48 @@ const SELECT_COLUMNS: &str = "at_ms, client, name, record_type, response_code, s
 ///
 /// All settings are best-effort: a PRAGMA an older DuckDB rejects is skipped, so
 /// configuring the limits never stops the log from opening.
-fn apply_runtime_limits(conn: &Connection, temp_dir: Option<&Path>) {
+fn apply_runtime_limits(conn: &Connection, temp_dir: Option<&Path>) -> u64 {
     if let Some(dir) = temp_dir {
         let escaped = dir.to_string_lossy().replace('\'', "''");
-        let _ = conn.execute_batch(&format!("PRAGMA temp_directory='{escaped}';"));
+        if let Err(error) = conn.execute_batch(&format!("PRAGMA temp_directory='{escaped}';")) {
+            tracing::warn!(%error, "query log: temp_directory not set");
+        }
     }
     let limit_mb = duckdb_memory_limit_mb();
     let _ = conn.execute_batch(&format!("PRAGMA memory_limit='{limit_mb}MB';"));
     let threads = duckdb_threads();
     let _ = conn.execute_batch(&format!("PRAGMA threads={threads};"));
+    limit_mb
 }
 
-/// The memory budget to hand DuckDB, in MB: `JUSTDNS_DUCKDB_MEMORY_MB` when set,
-/// else about 60% of the container's cgroup memory limit, clamped to a sane
-/// range, else a quarter of the host RAM, capped at a conservative default.
-fn duckdb_memory_limit_mb() -> u64 {
-    const MIN_MB: u64 = 128;
-    const MAX_MB: u64 = 4096;
+/// Kurzzeit-Limit beim Leeren des Puffer-Caches.
+const RELEASE_LIMIT_MB: u64 = 16;
 
+/// DuckDB-Budget in MB: `JUSTDNS_DUCKDB_MEMORY_MB`, sonst 1/4 von cgroup-Limit
+/// bzw. Host-RAM, 128..1024 MB, ohne lesbaren Wert 256. Nur Spitze bei Reports,
+/// im Leerlauf leert `release_memory` den Cache.
+fn duckdb_memory_limit_mb() -> u64 {
     if let Ok(raw) = std::env::var("JUSTDNS_DUCKDB_MEMORY_MB") {
         if let Ok(mb) = raw.trim().parse::<u64>() {
-            return mb.max(MIN_MB);
+            return mb.max(MIN_BUDGET_MB);
         }
     }
-    match cgroup_memory_limit_bytes() {
-        Some(bytes) => ((bytes / (1024 * 1024)) * 6 / 10).clamp(MIN_MB, MAX_MB),
-        None => host_default_mb(host_mem_total_kb()),
-    }
+    let total_mb = cgroup_memory_limit_bytes()
+        .map(|bytes| bytes / (1024 * 1024))
+        .or_else(|| host_mem_total_kb().map(|kb| kb / 1024));
+    budget_mb(total_mb)
 }
 
-/// Budget without a container limit: a quarter of the host RAM, at least 128 MB,
-/// at most 512 MB. 1 GB host (Raspberry Pi 3) gives 256 MB, 2 GB and more 512 MB.
-fn host_default_mb(mem_total_kb: Option<u64>) -> u64 {
-    const MIN_MB: u64 = 128;
-    const DEFAULT_MB: u64 = 512;
-    match mem_total_kb {
-        Some(kb) if kb > 0 => (kb / 1024 / 4).clamp(MIN_MB, DEFAULT_MB),
-        _ => DEFAULT_MB,
+const MIN_BUDGET_MB: u64 = 128;
+const MAX_BUDGET_MB: u64 = 1024;
+/// Ohne lesbares RAM-Limit.
+const DEFAULT_BUDGET_MB: u64 = 256;
+
+/// Budget aus dem verfuegbaren RAM in MB.
+fn budget_mb(total_mb: Option<u64>) -> u64 {
+    match total_mb {
+        Some(mb) if mb > 0 => (mb / 4).clamp(MIN_BUDGET_MB, MAX_BUDGET_MB),
+        _ => DEFAULT_BUDGET_MB,
     }
 }
 
@@ -173,7 +178,7 @@ fn duckdb_threads() -> u64 {
     std::thread::available_parallelism()
         .map(|n| n.get() as u64)
         .unwrap_or(2)
-        .clamp(1, 4)
+        .clamp(1, 2)
 }
 
 /// The container's memory limit in bytes, from the cgroup (v2 then v1), or `None`
@@ -218,6 +223,8 @@ pub struct DuckStore {
     conn: Connection,
     /// Whether the log has the `block_list` column.
     has_block_list: bool,
+    /// Gesetztes `memory_limit`, Ziel nach [`DuckStore::release_memory`].
+    memory_limit_mb: u64,
 }
 
 impl DuckStore {
@@ -232,20 +239,22 @@ impl DuckStore {
         if let Some(dir) = temp_dir.as_deref() {
             // Best-effort: if the directory cannot be created DuckDB falls back to
             // its own default, so a failure here must not stop the log from opening.
-            let _ = std::fs::create_dir_all(dir);
+            if let Err(error) = std::fs::create_dir_all(dir) {
+                tracing::warn!(%error, dir = %dir.display(), "query log: no spill directory, large queries may fail");
+            }
         }
-        apply_runtime_limits(&conn, temp_dir.as_deref());
-        Self::from_connection(conn)
+        let memory_limit_mb = apply_runtime_limits(&conn, temp_dir.as_deref());
+        Self::from_connection(conn, memory_limit_mb)
     }
 
     /// Open an in-memory query log, used for tests.
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
-        apply_runtime_limits(&conn, None);
-        Self::from_connection(conn)
+        let memory_limit_mb = apply_runtime_limits(&conn, None);
+        Self::from_connection(conn, memory_limit_mb)
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, StoreError> {
+    fn from_connection(conn: Connection, memory_limit_mb: u64) -> Result<Self, StoreError> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(MIGRATIONS)?;
         if let Err(error) = conn.execute_batch(BLOCK_LIST_MIGRATION) {
@@ -255,6 +264,7 @@ impl DuckStore {
         Ok(Self {
             conn,
             has_block_list,
+            memory_limit_mb,
         })
     }
 
@@ -385,6 +395,35 @@ impl DuckStore {
         }
     }
 
+    /// Belegung des DuckDB-Puffer-Pools in Bytes.
+    pub fn memory_usage_bytes(&self) -> Result<u64, StoreError> {
+        let used: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(memory_usage_bytes), 0)::BIGINT FROM duckdb_memory()",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(used).unwrap_or(0))
+    }
+
+    /// Puffer-Cache leeren: Limit kurz auf [`RELEASE_LIMIT_MB`], dann zurueck.
+    /// Nur ohne laufende Abfrage aufrufen, sonst kann diese am Kurzzeit-Limit
+    /// scheitern. Limit wird immer zurueckgesetzt, Fehler nur dabei. Liefert die
+    /// Belegung danach.
+    pub fn release_memory(&self) -> Result<u64, StoreError> {
+        let lowered = self
+            .conn
+            .execute_batch(&format!("PRAGMA memory_limit='{RELEASE_LIMIT_MB}MB';"));
+        self.conn.execute_batch(&format!(
+            "PRAGMA memory_limit='{}MB';",
+            self.memory_limit_mb
+        ))?;
+        if let Err(error) = lowered {
+            // Nicht genug raeumbar: kein Fehler, naechster Takt.
+            tracing::debug!(%error, "query log: cache only partly released");
+        }
+        self.memory_usage_bytes()
+    }
+
     /// Clone a read-only handle onto the same in-process database. The clone
     /// shares the live DuckDB instance the writer owns, so it sees every row the
     /// writer has already flushed (a new row shows up within one flush interval).
@@ -509,11 +548,12 @@ impl DuckStore {
             // Seed per-client, per-domain counts for the per-client top-domains
             // view. Ordering by count puts the busiest domains first so they win
             // the per-client cap when a client visited more distinct names in an
-            // hour than are kept.
+            // hour than are kept. Global nach Anzahl: haeufigste Eintraege
+            // gewinnen auch den Stunden-Deckel.
             let mut stmt = self.conn.prepare(&format!(
                 "SELECT at_ms - (at_ms % {HOUR_MS}) AS hour, client, name, COUNT(*)
                  FROM queries WHERE origin = '' AND at_ms >= ?
-                 GROUP BY hour, client, name ORDER BY hour, client, COUNT(*) DESC"
+                 GROUP BY hour, client, name ORDER BY hour, COUNT(*) DESC"
             ))?;
             let rows = stmt.query_map([cutoff], |row| {
                 Ok((
@@ -1765,14 +1805,14 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     #[test]
-    fn host_default_follows_small_hosts_and_keeps_the_cap() {
+    fn budget_follows_ram_and_keeps_the_bounds() {
         // Raspberry Pi 3: 1 GB.
-        assert_eq!(host_default_mb(Some(1_000_000)), 244);
-        assert_eq!(host_default_mb(Some(2_048 * 1024)), 512);
-        assert_eq!(host_default_mb(Some(16 * 1024 * 1024)), 512);
-        assert_eq!(host_default_mb(Some(256 * 1024)), 128);
-        assert_eq!(host_default_mb(None), 512);
-        assert_eq!(host_default_mb(Some(0)), 512);
+        assert_eq!(budget_mb(Some(1_024)), 256);
+        assert_eq!(budget_mb(Some(2_048)), 512);
+        assert_eq!(budget_mb(Some(16 * 1024)), 1024);
+        assert_eq!(budget_mb(Some(256)), 128);
+        assert_eq!(budget_mb(None), 256);
+        assert_eq!(budget_mb(Some(0)), 256);
     }
 
     fn event(at_ms: i64, source: QuerySource, response_code: u16) -> QueryEvent {
@@ -1794,6 +1834,56 @@ mod tests {
             reason: None,
             trace: None,
         }
+    }
+
+    #[test]
+    fn release_memory_empties_the_cache_and_restores_the_limit() {
+        let db = TempDb::new();
+        {
+            let store = DuckStore::open(&db.path).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "CREATE TABLE ballast AS SELECT range AS id, md5(range::VARCHAR) AS h                      FROM range(2000000); CHECKPOINT;",
+                )
+                .unwrap();
+        }
+        // Frisch geoeffnet: Scan laedt die Bloecke in den Cache.
+        let store = DuckStore::open(&db.path).unwrap();
+        let _: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM ballast WHERE h LIKE 'a%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let limit_bytes = RELEASE_LIMIT_MB * 1024 * 1024;
+        let before = store.memory_usage_bytes().unwrap();
+        assert!(before > limit_bytes, "cache only {before} bytes");
+
+        let after = store.release_memory().unwrap();
+        assert!(after <= limit_bytes, "still {after} bytes");
+        let shown: String = store
+            .conn
+            .query_row("SELECT current_setting('memory_limit')", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let value: f64 = shown
+            .trim_end_matches(|c: char| !c.is_ascii_digit())
+            .parse()
+            .unwrap();
+        let shown_mb = if shown.contains("GiB") {
+            value * 1024.0
+        } else {
+            value
+        };
+        let expected = store.memory_limit_mb as f64;
+        assert!(
+            (shown_mb - expected).abs() / expected < 0.1,
+            "limit {shown}, expected {expected} MB"
+        );
     }
 
     /// A temp DuckDB file that removes itself (and its WAL) when dropped.
@@ -1949,6 +2039,7 @@ mod tests {
         let store = DuckStore {
             conn,
             has_block_list: false,
+            memory_limit_mb: DEFAULT_BUDGET_MB,
         };
         store.insert_batch(&[blocked_by(10, "sub-1")]).unwrap();
         store

@@ -228,8 +228,9 @@ die Variante für seine Architektur.
   Backup auf ein NAS einrichten, siehe [Backup](backup.de.md). Auf dem Pi geht das
   **nur per Samba/SMB**, NFS ist in der arm64-Version nicht enthalten. Sichere außerdem das
   Volume `justdns-keys` getrennt.
-- **Speicher:** Ohne eigenes Limit nimmt die Protokoll-Datenbank höchstens ein Viertel
-  des RAM (maximal 512 MB). Willst du es selbst festlegen, trag in `.env` z. B.
+- **Speicher:** Die Protokoll-Datenbank darf ein Viertel des RAM nutzen (128 bis 1024 MB,
+  auf einem Pi mit 1 GB also 256 MB). Das braucht sie nur während großer Reports, im
+  Leerlauf gibt sie den Speicher alle 5 Minuten wieder frei. Willst du es selbst festlegen, trag in `.env` z. B.
   `JUSTDNS_DUCKDB_MEMORY_MB=192` ein und gib die Variable in der `docker-compose.yml`
   unter `environment` mit.
 - **Zwei Pis:** Für Ausfallsicherheit kannst du zwei Pis (oder einen Pi und einen

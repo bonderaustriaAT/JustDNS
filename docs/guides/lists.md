@@ -141,6 +141,13 @@ is what the [query log](query-log.md) names as the reason. A response-IP block r
 **after** the answer comes back (from cache or upstream), so a name that passes the
 block check can still have its answer refused on its resolved address.
 
+**Memory.** All block feeds share one compact table: a domain that is on several
+feeds is stored once, with a note of which feeds carry it. Blocks still name the
+exact feed, and a scope (group, device, schedule) can still switch single feeds on or
+off. Each lookup checks all feeds in one pass. When the set of active feeds changes
+or a feed is refreshed, the table is rebuilt in the background while the old one
+keeps answering.
+
 **Feeds on disk.** Subscriptions are cached under the `/data` volume so the blocker is
 populated immediately on startup with no network round-trip; a scheduled refresh (and
 the **Refresh all lists** button) re-fetches them. Your list configuration persists

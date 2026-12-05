@@ -104,8 +104,22 @@ const STARTUP_REPORT_DELAY: Duration = Duration::from_secs(15);
 /// The idle rebuild thread wakes this often to tick its liveness.
 const REBUILD_IDLE_TICK: Duration = Duration::from_secs(60);
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    // Vor allen Threads: glibc-Arenen begrenzen.
+    tune_allocator();
+    match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(run()),
+        Err(error) => {
+            eprintln!("cannot start the async runtime: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> ExitCode {
     // Diagnostic logging comes up before anything else — before the main
     // configuration is even parsed — so a configuration error is itself captured
     // in the log ring and the rotating file. Its few settings are read straight
@@ -161,6 +175,7 @@ async fn main() -> ExitCode {
         .detail(format!("version {version}"))
         .record();
     justdns_web::support::spawn_pruner();
+    spawn_heap_trim();
 
     // Before any store opens: refuse data from a newer release, then stamp ours.
     let data_dir = config.data_dir.clone().unwrap_or_else(|| {
@@ -906,6 +921,51 @@ fn free_bytes(path: &Path) -> Option<u64> {
         let _ = path;
         None
     }
+}
+
+/// glibc malloc: max. Arenen. Default 8 x Kerne, je Thread eigene Arena mit
+/// eigenem freien Rest (Tokio-Worker, Blocking-Pool, DuckDB).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_ARENA_MAX: i32 = 2;
+/// Abstand fuer das periodische Zurueckgeben freier Heap-Seiten.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const HEAP_TRIM_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// Freier Heap, ab dem das periodische Trim laeuft.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const HEAP_TRIM_MIN_FREE: usize = 32 * 1024 * 1024;
+
+/// Arenen begrenzen. `MALLOC_ARENA_MAX` bzw. `GLIBC_TUNABLES` mit `arena_max`
+/// aus der Umgebung haben Vorrang.
+fn tune_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if env::var_os("MALLOC_ARENA_MAX").is_none()
+        && !env::var("GLIBC_TUNABLES").is_ok_and(|value| value.contains("arena_max"))
+    {
+        // SAFETY: vor dem ersten weiteren Thread, nur glibc-Parameter.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, MALLOC_ARENA_MAX);
+        }
+    }
+}
+
+/// Periodisch `malloc_trim`: freie Seiten mitten im Heap (nach Abfrage-Spitzen,
+/// Reports, Feed-Refresh) gehen an das OS zurueck.
+fn spawn_heap_trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tokio::spawn(async {
+        let mut ticker = tokio::time::interval(HEAP_TRIM_INTERVAL);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            // Nur bei viel freiem Heap: Trim haelt die Arena-Locks.
+            // SAFETY: liest nur glibc-Statistik.
+            let free = unsafe { libc::mallinfo2() }.fordblks;
+            if free >= HEAP_TRIM_MIN_FREE {
+                let _ = tokio::task::spawn_blocking(release_freed_memory).await;
+            }
+        }
+    });
 }
 
 /// Hand freed heap back to the OS. glibc keeps it otherwise, so RAM stayed up

@@ -149,6 +149,14 @@ läuft **nach** dem Eintreffen der Antwort (aus Cache oder Upstream), sodass ein
 der die Block-Prüfung passiert, über seine aufgelöste Adresse trotzdem verworfen
 werden kann.
 
+**Speicher.** Alle Block-Feeds teilen sich eine kompakte Tabelle: eine Domain, die
+auf mehreren Feeds steht, liegt nur einmal im Speicher, mit einem Vermerk, welche
+Feeds sie führen. Eine Sperre nennt weiterhin den genauen Feed, und ein Scope (Gruppe,
+Gerät, Zeitplan) kann einzelne Feeds weiterhin an- oder abschalten. Jede Abfrage
+prüft alle Feeds in einem Durchgang. Ändert sich die Auswahl der aktiven Feeds oder
+wird ein Feed aktualisiert, baut JustDNS die Tabelle im Hintergrund neu, die alte
+antwortet bis dahin weiter.
+
 **Feeds auf der Platte.** Abos werden unter dem `/data`-Volume zwischengespeichert,
 sodass der Blocker beim Start sofort und ohne Netzwerk-Runde gefüllt ist; ein
 geplanter Refresh (und der Knopf **Alle Listen aktualisieren**) holt sie neu. Deine
