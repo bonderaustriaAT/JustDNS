@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [otherproject, dockerrun, macvlan, rollback, selfupdate, precheck]
+        mode: [otherproject, dockerrun, macvlan, rollback, selfupdate, idlesync, precheck]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

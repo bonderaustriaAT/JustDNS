@@ -188,12 +188,16 @@ The updater sidecar reads these (set in `deploy/docker-compose.yml`):
 | `JUSTDNS_ENV_FILE` | `/project/.env` | `.env` file in which `JUSTDNS_TAG` is pinned. |
 | `JUSTDNS_DATA_DIR` | `/data` | Shared data volume with the request and status files. |
 | `JUSTDNS_UPDATE_POLL` | `10` | Seconds between checks for an update request. |
-| `JUSTDNS_UPDATE_HEALTH_TIMEOUT` | `120` | Seconds the new container has to report healthy; otherwise the sidecar rolls back to the previous version. |
+| `JUSTDNS_UPDATE_HEALTH_TIMEOUT` | `180` | Seconds the new container has to report healthy; otherwise the sidecar rolls back to the previous version. |
 | `JUSTDNS_UPDATE_PULL_TIMEOUT` | `600` | Upper bound in seconds for one image pull. |
+| `JUSTDNS_UPDATER_SELFUPDATE` | `1` | `0` stops the updater from updating itself (before an update and when idle). |
+| `JUSTDNS_UPDATER_SELF_PULL_TIMEOUT` | `120` | Upper bound in seconds for pulling the updater's own new image. |
+| `JUSTDNS_UPDATER_SYNC_SECS` | `600` | Seconds between idle checks whether JustDNS is newer than the updater. |
 
 The `.env` file of the bundle sets `JUSTDNS_TAG` (default `latest`, pinned by the
 updater after each update), `JUSTDNS_IMAGE`, `JUSTDNS_UPDATER_IMAGE` and
-`JUSTDNS_UPDATER_TAG`.
+`JUSTDNS_UPDATER_TAG` (default `latest`; the updater keeps itself current and does
+not write it).
 
 ### Listening interfaces (IPv4)
 

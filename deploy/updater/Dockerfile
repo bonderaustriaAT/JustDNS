@@ -15,6 +15,10 @@ COPY clone-spec.jq /usr/local/lib/justdns-updater/clone-spec.jq
 COPY entrypoint.sh /usr/local/bin/justdns-updater
 RUN chmod +x /usr/local/bin/justdns-updater
 
+# Eigene Version (Release-Tag), gegen Rueckschritte beim Selbstupdate.
+ARG APP_VERSION=dev
+ENV JUSTDNS_UPDATER_VERSION=$APP_VERSION
+
 # Dieser Sidecar kann einen aelteren per JUSTDNS_UPDATER_TAKEOVER abloesen.
 LABEL at.justdns.updater.takeover="1"
 
