@@ -16,6 +16,7 @@ import styles from "./ClusterUpdateProgress.module.css";
  *  node advances — pending is empty, a finished node is full. */
 const NODE_FILL: Record<ClusterNodePhase, number> = {
   pending: 0,
+  checking: 15,
   updating: 55,
   restarting: 85,
   healthy: 100,
@@ -27,6 +28,7 @@ const NODE_FILL: Record<ClusterNodePhase, number> = {
 type Tone = "wait" | "active" | "done" | "failed";
 const NODE_TONE: Record<ClusterNodePhase, Tone> = {
   pending: "wait",
+  checking: "active",
   updating: "active",
   restarting: "active",
   healthy: "done",

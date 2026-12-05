@@ -269,7 +269,10 @@ geht es erst, wenn die eben aktualisierte wieder läuft und die **neue Version**
 (so ist nie mehr als eine Node gleichzeitig unten), und die Hauptnode selbst kommt erst
 dran, wenn alle Follower gesund sind. Jede Node nimmt **dieselbe** Version, sichert sich
 zuerst (verschlüsselt mit dem einen Passwort, das du eingibst), und du musst dich auf
-keiner Node einloggen. Kommt eine Node nicht rechtzeitig zurück (oder hat ihr Updater sie
+keiner Node einloggen. Bevor die erste Node angefasst wird, lässt die Hauptnode den Updater
+auf **jeder** Node eine Prüfung machen (Docker erreichbar, Container gefunden, neues Image
+verfügbar, genug Plattenplatz). Meldet eine Node ein Problem, wird nichts aktualisiert, und
+der Grund steht bei dieser Node. Kommt eine Node nicht rechtzeitig zurück (oder hat ihr Updater sie
 zurückgerollt), **stoppt der Vorgang und die Hauptnode bleibt unangetastet**, du stehst
 also nie mit dem ganzen Cluster mitten im Update da: Node in Ordnung bringen und erneut
 starten.
@@ -322,12 +325,16 @@ und sich selbst zuletzt. Während eine Node neu startet, zeigt ihre Zeile, wie l
 die Hauptnode noch wartet (höchstens 15 Minuten). Der Lauf hält früher an, die
 Hauptnode bleibt dann unverändert, wenn:
 
+- die Prüfung vor dem Update auf einer Node ein Problem findet. Dann ist noch keine Node
+  angefasst; der Grund steht in der Zeile der Node.
+
 - der Updater auf dieser Node meldet, dass das Update fehlgeschlagen ist oder
   zurückgerollt wurde. Der Grund steht dabei, Einzelheiten zeigt
   `docker logs justdns-updater` auf dieser Node.
-- die Node sich 15 Minuten lang nicht mit der neuen Version meldet. Bei **macvlan**
-  ist das meist eine neue IP nach dem Neustart: gib dem Container eine feste
-  `ipv4_address` in seiner Compose-Datei.
+- die Node sich 15 Minuten lang nicht mit der neuen Version meldet. Mit einem älteren
+  Updater auf **macvlan** ist das meist eine neue IP nach dem Neustart. Ein aktueller
+  Updater behält IP- und MAC-Adresse des Containers, auch ohne feste `ipv4_address`,
+  dort passiert das also nicht.
 
 Ist die Node aktualisiert, meldet sich aber von einer anderen Adresse als ihrer
 Cluster-Adresse, läuft das Update weiter und die Zeile zeigt die neue Adresse.
@@ -526,7 +533,11 @@ Vertrauen hinzu.
 
 **Das Cluster-Update ist orchestriert, nicht einfach ausgelöst.** „Ganzen Cluster
 aktualisieren" fährt eine kleine Zustandsmaschine auf der Hauptnode. Sie fixiert eine
-Zielversion für den ganzen Lauf und je Follower der Reihe nach: löst das Update der Node
+Zielversion für den ganzen Lauf, lässt jede Node, die das Update braucht, über ihren
+Updater prüfen (`GET /api/ha/update-check`, versiegelt wie jeder Peer-Aufruf; der Updater
+antwortet über `/data/update/check.json`) und hält an, bevor etwas angefasst wird, wenn eine
+ein Problem meldet. Nodes oder Updater von vor dieser Prüfung überspringen sie einfach.
+Dann je Follower der Reihe nach: löst das Update der Node
 über den versiegelten Kanal aus (mit der fixierten Version) und pollt dann deren
 `/api/ha/hello`, bis es genau diese Version meldet – das passiert erst, wenn der Container
 auf dem neuen Image neu erstellt wurde und wieder ausliefert, sodass eine Node, die nur auf

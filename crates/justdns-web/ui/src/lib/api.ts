@@ -1731,7 +1731,7 @@ export interface PageCapture {
 /** Progress the updater sidecar reports during a one-click update. Mirrors the
  *  Rust `UpdateProgress`; every field past `phase` is optional on the wire. */
 export interface UpdateProgress {
-  /** `pulling`, `recreating`, `done` or `failed`. */
+  /** `checking`, `pulling`, `recreating`, `done`, `failed` or `rolled_back`. */
   phase: string;
   message?: string;
   targetVersion?: string;
@@ -1765,6 +1765,8 @@ export interface UpdateInfo {
   defaultBackupPath: string;
   progress?: UpdateProgress;
   channel: UpdateChannel;
+  /** GitHub-Limit erreicht: nächster Versuch ab (ms seit Epoch). */
+  rateLimitedUntilMs?: number;
 }
 
 /** The lighter `/api/update/status` poll: the running version (so the UI sees
@@ -1948,6 +1950,7 @@ export interface HaHello {
 /** Per-node phase within a cluster-wide update. */
 export type ClusterNodePhase =
   | "pending"
+  | "checking"
   | "updating"
   | "restarting"
   | "healthy"
@@ -1971,8 +1974,9 @@ export interface ClusterUpdateNode {
   phase: ClusterNodePhase;
   error?: string;
   /** Known cause: no updater, updater too old for -rc, update failed on the
-   *  node, no return in time, or back from another address. */
-  hint?: "noUpdater" | "updaterNoRc" | "updateFailed" | "timeout" | "addressChanged";
+   *  node, no return in time, back from another address, or the check before
+   *  the update found a problem. */
+  hint?: "noUpdater" | "updaterNoRc" | "updateFailed" | "timeout" | "addressChanged" | "precheck";
   /** Until when the primary waits for this node to come back. */
   waitUntilMs?: number;
   /** Address the node answers from after the update (`addressChanged`). */

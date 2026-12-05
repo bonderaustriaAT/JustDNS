@@ -292,3 +292,16 @@ jobs:
     uses: ./.github/workflows/upgrade-test.yml
     with:
       to: ${{ github.ref_name }}
+
+  # Klon-Update des Sidecars ueber alle Installationsarten und ein echtes
+  # Cluster-Update mit zwei Nodes, gegen die eben veroeffentlichten Images.
+  updater-test:
+    needs: [merge, sidecars]
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    uses: ./.github/workflows/updater-test.yml
+    with:
+      to: ${{ github.ref_name }}

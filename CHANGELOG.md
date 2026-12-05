@@ -3,6 +3,30 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc22] - 2026-12-05 (Beta)
+
+- Updater: the update clones the running container through the Docker API instead of `docker compose up`. Works
+  with any Compose project name, relative paths, `docker run`, Portainer, Unraid and Synology. Labels, bind
+  mounts and anonymous volumes are kept.
+- Updater: on macvlan and ipvlan the container keeps its IP address and MAC address after the update, also
+  without a fixed `ipv4_address`. Fixes the follower on macvlan that did not come back in a cluster update.
+- Updater: the old container stays (stopped, renamed) until the new one is healthy; a rollback brings it back
+  with the same address. An update interrupted by a restart finishes or rolls back by itself.
+- Updater: checks before every update (Docker API, container, image, disk space) and stops with the reason
+  without touching the running version.
+- Updater: updates itself to the same version after a successful update. An updater from before this version
+  needs one manual refresh (`docker compose pull updater && docker compose up -d updater`).
+- Cluster update: the main node runs the check on every node first; a problem on one node stops the run before
+  any node is updated and is shown on that node's row.
+- Updater: refuses to go back to an older version (`JUSTDNS_UPDATE_ALLOW_DOWNGRADE=1` allows it); heartbeat keeps
+  running during pull and health wait; files on `/data/update` written without following symlinks.
+- Update check: GitHub request limit (403/429) is recognised: no error, last result kept, card shows the next
+  try time, no GitHub API calls until the reset (also not on "Check again" or a channel change). Tags then come
+  from the ghcr registry, only builds known green are offered. Optional `JUSTDNS_GITHUB_TOKEN` (5000/h) and
+  ETag reuse.
+- Docs: updates guide covers installs without the official Compose file and the new update steps; HA guide
+  covers the check before the cluster update.
+
 ## [0.56.0-rc21] - 2026-12-05 (Beta)
 
 - Support bundle: in a cluster the one bundle always holds all nodes, there is nothing to choose. System log,

@@ -16,6 +16,7 @@ import { FocusBox, FocusNodes, UpdateFocus, type SegmentState } from "./UpdateFo
 
 const NODE_STATE: Record<ClusterNodePhase, SegmentState> = {
   pending: "todo",
+  checking: "now",
   updating: "now",
   restarting: "now",
   healthy: "done",
@@ -72,7 +73,7 @@ export function ClusterUpdateFocus({
   const aborted = state.phase === "aborted";
   const stateOf = (node: (typeof state.nodes)[number]): SegmentState => {
     if (handedOff && node.isPrimary && node.phase !== "failed") return "now";
-    if (aborted && (node.phase === "updating" || node.phase === "restarting")) return "failed";
+    if (aborted && (node.phase === "checking" || node.phase === "updating" || node.phase === "restarting")) return "failed";
     return NODE_STATE[node.phase];
   };
   const statusOf = (node: (typeof state.nodes)[number]): string => {

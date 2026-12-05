@@ -1747,6 +1747,61 @@ impl Ha {
     }
 }
 
+/// Versiegelter GET mit echtem Statuscode (`get_sealed_status`).
+#[derive(Debug)]
+pub enum PeerGet {
+    /// 2xx, entsiegelt.
+    Ok(Value),
+    /// Antwort außerhalb 2xx.
+    Status(u16),
+    /// 2xx, aber nicht entsiegelbar (z. B. UI-Seite einer älteren Node).
+    Unsealed,
+    /// Verbindung, Zeitlimit, Lesefehler.
+    Transport(String),
+}
+
+impl Ha {
+    /// GET eines versiegelten Peer-Endpunkts, Status nicht als Fehler.
+    pub fn get_sealed_status(&self, peer_url: &str, path: &str) -> PeerGet {
+        let Some(auth) = self.peer_auth_header() else {
+            return PeerGet::Transport("no sync key set".to_owned());
+        };
+        let url = endpoint(peer_url, path);
+        let response = match ureq::get(&url)
+            .config()
+            .timeout_global(Some(PEER_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .header("X-Ha-Auth", &auth)
+            .header("User-Agent", &format!("justdns/{}", self.version))
+            .call()
+        {
+            Ok(response) => response,
+            Err(error) => return PeerGet::Transport(error.to_string()),
+        };
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return PeerGet::Status(status);
+        }
+        let mut sealed = Vec::new();
+        if let Err(error) = response
+            .into_body()
+            .into_reader()
+            .take(MAX_PEER_BYTES)
+            .read_to_end(&mut sealed)
+        {
+            return PeerGet::Transport(error.to_string());
+        }
+        match self
+            .open_from_peer(&sealed)
+            .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
+        {
+            Some(value) => PeerGet::Ok(value),
+            None => PeerGet::Unsealed,
+        }
+    }
+}
+
 /// Antwort des Verbindungstests.
 pub struct Probe {
     pub hello: Hello,

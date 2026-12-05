@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-click update through the real updater sidecar on special networks.
 # Used by .github/workflows/upgrade-test.yml.
-# Usage: scripts/updater-net-test.sh <mode> <image> <from> <to>
+# Usage: scripts/updater-net-test.sh <mode> <image> <from> <to>  (UPD: Sidecar-Image, Vorgabe <image>-updater:<to>)
 #   macvlan   service only on a macvlan network (dummy parent): no port
 #             override, update done, address unchanged
 #   busy80    bridge, host port 80 taken: override fails, retry without it
@@ -55,7 +55,7 @@ services:
       JUSTDNS_SECRET_KEY_PATH: /keys/master.key
 $1
   updater:
-    image: $IMAGE-updater:$TO
+    image: ${UPD:-$IMAGE-updater:$TO}
     container_name: justdns-updater
     environment:
       JUSTDNS_IMAGE: $IMAGE
@@ -119,8 +119,13 @@ run_update() {
   [ "$ref" = "$IMAGE:$TO" ] || die "running $ref, expected $IMAGE:$TO"
   # Updater with the log feature: its log must hold the run.
   if printf '%s' "$beat" | jq -e '.features | index("log")' >/dev/null 2>&1; then
-    docker exec justdns-updater grep -q "phase done ($TO)" /data/update/updater.log \
-      || die "updater.log misses the run to $TO"
+    # Log wird mit dem naechsten Herzschlag nach /data/update gespiegelt.
+    logged=0
+    for _ in $(seq 1 15); do
+      docker exec justdns-updater grep -q "phase done ($TO)" /data/update/updater.log 2>/dev/null && { logged=1; break; }
+      sleep 2
+    done
+    [ "$logged" = 1 ] || die "updater.log misses the run to $TO"
   fi
 }
 

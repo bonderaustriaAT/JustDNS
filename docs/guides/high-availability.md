@@ -243,7 +243,10 @@ each follower one at a time, and the main node **last**. It only moves on to the
 once the one it just updated is back and serving the **new version** (so the cluster never
 has more than one node down at a time), and it updates the main node itself only after every
 follower is healthy. Each node pins the **same** version, backs itself up first (encrypted
-with the one password you enter), and nothing requires logging into the other nodes. If a
+with the one password you enter), and nothing requires logging into the other nodes.
+Before the first node is touched, the main node has the updater on **every** node run a
+check (Docker reachable, container found, new image available, enough disk space). If one
+node reports a problem, nothing is updated and the reason is shown for that node. If a
 node does not come back in time (or its updater rolled it back), the run **stops and the
 main node is left untouched**, so you are never left with the whole cluster mid-update:
 fix that node and run it again.
@@ -291,11 +294,15 @@ Under **Cluster update** the main node updates one follower after the other and
 itself last. While a node restarts, its row shows how long the main node still waits
 (at most 15 minutes). The run stops early, with the main node unchanged, when:
 
+- the check before the update finds a problem on a node. At that point no node has
+  been touched; the reason is shown on the node's row.
+
 - the updater on that node reports that the update failed or was rolled back. The
   reason is shown; the details are in `docker logs justdns-updater` on that node.
-- the node does not report back on the new version within 15 minutes. With
-  **macvlan** this is usually a new IP after the restart: give the container a fixed
-  `ipv4_address` in its compose file.
+- the node does not report back on the new version within 15 minutes. With an
+  older updater on **macvlan** this is usually a new IP after the restart. A current
+  updater keeps the IP and MAC address of the container, also without a fixed
+  `ipv4_address`, so it does not happen there.
 
 If the node is updated but answers from another address than its cluster address,
 the run goes on and the row shows the new address. Fix the address (fixed
@@ -471,7 +478,10 @@ snapshot), so these add no new trust.
 
 **The cluster update is orchestrated, not fired-and-forgotten.** "Update the whole cluster"
 runs a small state machine on the main node. It pins one target version for the whole run,
-then for each follower in turn: triggers that node's own update over the sealed channel
+asks every node that needs the update for a check through its updater (`GET
+/api/ha/update-check`, sealed like every peer call; the updater answers through
+`/data/update/check.json`) and stops before touching anything if one reports a problem.
+Nodes or updaters from before this check simply skip it. Then for each follower in turn: triggers that node's own update over the sealed channel
 (sending the pinned version), then polls the node's `/api/ha/hello` until it answers with
 that exact version — which only happens once the container has been recreated on the new
 image and is serving again, so a node that merely restarted on the *old* image (or was

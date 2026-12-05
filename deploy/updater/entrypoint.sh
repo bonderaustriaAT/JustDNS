@@ -4,10 +4,16 @@
 #
 # The updater sidecar loop. Every few seconds it writes a heartbeat (so the UI
 # knows a one-click update is possible) and, if the dashboard has written a
-# request, performs it and reports progress — all through small JSON files on the
+# request, performs it and reports progress, all through small JSON files on the
 # shared data volume. Only a version string ever crosses from the app; the image
 # repository is fixed in the environment, so the app cannot steer this at an
 # arbitrary image.
+#
+# Update = Klon ueber die Docker API, unabhaengig von Compose:
+#   Container lesen, Image-Vorgaben herausrechnen, mit neuem Image neu anlegen,
+#   alten stoppen und umbenennen, neuen starten, Gesundheit abwarten.
+#   Fehlschlag: neuen loeschen, alten zurueck. macvlan/ipvlan: IP und MAC fest.
+# Laeuft mit compose (beliebiger Projektname), docker run, Portainer, Unraid, Synology.
 set -eu
 
 DATA_DIR="${JUSTDNS_DATA_DIR:-/data}"
@@ -18,20 +24,52 @@ COMPOSE_FILE="${JUSTDNS_COMPOSE_FILE:-/project/docker-compose.yml}"
 ENV_FILE="${JUSTDNS_ENV_FILE:-/project/.env}"
 INTERVAL="${JUSTDNS_UPDATE_POLL:-10}"
 # Seconds to wait for the new container to report healthy before rolling back.
-HEALTH_TIMEOUT="${JUSTDNS_UPDATE_HEALTH_TIMEOUT:-120}"
+HEALTH_TIMEOUT="${JUSTDNS_UPDATE_HEALTH_TIMEOUT:-180}"
 # Upper bound for one image pull.
 PULL_TIMEOUT="${JUSTDNS_UPDATE_PULL_TIMEOUT:-600}"
 # An override file we may drop next to the compose file to publish the block
-# page's web ports (80/443) without the operator editing their own compose.
-# See ensure_blockpage_ports.
+# page's web ports (80/443), so a later `docker compose up` keeps them.
 OVERRIDE_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.override.yml"
+SPEC_JQ="${JUSTDNS_UPDATER_SPEC:-/usr/local/lib/justdns-updater/clone-spec.jq}"
+# Swap-Zustand fuer die Wiederaufnahme nach Neustart des Sidecars/Hosts. Im
+# Dateisystem des Sidecars, nicht auf dem Datenvolume: die App darf dort
+# schreiben und soll dem Sidecar keine Container-IDs unterschieben koennen.
+STATE_DIR="${JUSTDNS_UPDATER_STATE_DIR:-/var/lib/justdns-updater}"
+STATE_FILE="$STATE_DIR/clone-state.json"
+PIN_FILE="$STATE_DIR/clone-pin.json"
+# Mindestplatz auf dem Datenvolume (KiB).
+DISK_MIN_KB="${JUSTDNS_UPDATE_DISK_MIN_KB:-307200}"
+DISK_WARN_KB=1048576
+# Namenszusaetze waehrend des Tauschs.
+OLD_SUFFIX="-update-old"
+NEW_SUFFIX="-update-new"
+# Image-Label: neuer Sidecar kann den alten abloesen.
+TAKEOVER_LABEL="at.justdns.updater.takeover"
 
-mkdir -p "$UPDATE_DIR"
+WORK="$(mktemp -d /tmp/justdns-updater.XXXXXX)"
+mkdir -p "$UPDATE_DIR" "$STATE_DIR"
+# /data ist auch fuer die App beschreibbar: kein Symlink als Update-Ordner.
+if [ -L "$UPDATE_DIR" ]; then
+  echo "justdns-updater: $UPDATE_DIR is a symlink, refusing to run" >&2
+  exit 1
+fi
 
-# Mirror all output with a UTC time stamp into $UPDATE_DIR/updater.log, so the
-# support bundle can include it. At LOG_MAX_BYTES the file moves to .1 (one old
-# copy kept), so it never grows past twice that.
-LOG_FILE="$UPDATE_DIR/updater.log"
+# stdin nach /data/update/<datei>: Temp per mktemp (exklusiv, folgt keinem
+# Symlink), dann rename (ersetzt einen Symlink, statt ihm zu folgen).
+put_file() {
+  _t=$(mktemp "$UPDATE_DIR/.tmp.XXXXXX") || return 1
+  if cat > "$_t" && mv -f "$_t" "$1"; then
+    return 0
+  fi
+  rm -f "$_t"
+  return 1
+}
+
+# Mirror all output with a UTC time stamp into the log. Geschrieben im eigenen
+# Container, publish_log kopiert es nach $UPDATE_DIR/updater.log fuer das
+# Support-Bundle. At LOG_MAX_BYTES the file moves to .1 (one old copy kept), so
+# it never grows past twice that.
+LOG_FILE="$STATE_DIR/updater.log"
 LOG_MAX_BYTES="${JUSTDNS_UPDATE_LOG_MAX:-1048576}"
 LOG_ON=0
 start_log() {
@@ -54,136 +92,678 @@ start_log() {
   exec > "$fifo" 2>&1
   rm -f "$fifo"
   LOG_ON=1
-  # On exit: close the pipe, let the reader write the last lines.
-  trap 'exec >&- 2>&-; wait "$log_pid" 2>/dev/null' EXIT
 }
+log_pid=""
+BEAT_PID=""
+# On exit: Herzschlag stoppen, close the pipe, let the reader write the last lines.
+on_exit() {
+  [ -n "$BEAT_PID" ] && kill "$BEAT_PID" 2>/dev/null
+  if [ -n "$log_pid" ]; then
+    exec >&- 2>&-
+    wait "$log_pid" 2>/dev/null
+  fi
+  rm -rf "$WORK"
+}
+trap on_exit EXIT
+# Neuer Sidecar (Selbstupdate, Neuanlage): bisheriges Log aus /data/update
+# uebernehmen. Nur echte Dateien, kein Symlink, begrenzt.
+for _f in updater.log updater.log.1; do
+  if [ ! -e "$STATE_DIR/$_f" ] && [ -f "$UPDATE_DIR/$_f" ] && [ ! -L "$UPDATE_DIR/$_f" ]; then
+    head -c "${JUSTDNS_UPDATE_LOG_MAX:-1048576}" "$UPDATE_DIR/$_f" > "$STATE_DIR/$_f" 2>/dev/null || true
+  fi
+done
 start_log
 
 now_ms() { echo "$(( $(date +%s) * 1000 ))"; }
 
+# Log nach /data/update spiegeln, nur wenn es sich geaendert hat.
+LOG_PUBLISHED=""
+publish_log() {
+  [ "$LOG_ON" = 1 ] || return 0
+  _a=0
+  _b=0
+  [ -f "$LOG_FILE" ] && _a=$(wc -c < "$LOG_FILE")
+  [ -f "$LOG_FILE.1" ] && _b=$(wc -c < "$LOG_FILE.1")
+  _sig="$_a:$_b"
+  [ "$_sig" = "$LOG_PUBLISHED" ] && return 0
+  [ -f "$LOG_FILE" ] && { put_file "$UPDATE_DIR/updater.log" < "$LOG_FILE" || true; }
+  [ -f "$LOG_FILE.1" ] && { put_file "$UPDATE_DIR/updater.log.1" < "$LOG_FILE.1" || true; }
+  LOG_PUBLISHED="$_sig"
+}
+
 # Write status.json atomically: phase, message, target version, optional IP
 # change (previous, current) on macvlan/ipvlan.
 write_status() {
-  tmp="$UPDATE_DIR/status.json.tmp"
-  extra=""
-  if [ -n "${4:-}" ] || [ -n "${5:-}" ]; then
-    extra=",\"ipBefore\":\"${4:-}\",\"ipAfter\":\"${5:-}\""
-  fi
-  cat > "$tmp" <<EOF
-{"phase":"$1","message":"$2","targetVersion":"$3","updatedAtMs":$(now_ms)$extra}
-EOF
-  mv "$tmp" "$UPDATE_DIR/status.json"
+  jq -nc \
+    --arg phase "$1" --arg message "$2" --arg target "$3" \
+    --arg before "${4:-}" --arg after "${5:-}" --argjson at "$(now_ms)" \
+    '{phase: $phase, message: $message, targetVersion: $target, updatedAtMs: $at}
+     + (if $before != "" or $after != "" then {ipBefore: $before, ipAfter: $after} else {} end)' |
+    put_file "$UPDATE_DIR/status.json"
   echo "phase $1 ($3): $2"
+  publish_log || true
 }
 
 # Accept a plain release version or a pre-release (vX.Y.Z-rcN) for the beta
 # channel, so nothing odd reaches docker.
 valid_version() { echo "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$'; }
 
-# Pin JUSTDNS_TAG in the env file so the recreate uses the new image.
-set_tag() {
-  touch "$ENV_FILE"
-  if grep -q '^JUSTDNS_TAG=' "$ENV_FILE"; then
-    sed -i "s|^JUSTDNS_TAG=.*|JUSTDNS_TAG=$1|" "$ENV_FILE"
+# Sortierschluessel einer Version; Release ohne -rc steht ueber seinen rcs.
+ver_key() {
+  echo "$1" | sed -E 's/^v//; s/-rc/ /' | awk '{
+    split($1, p, "."); rc = ($2 == "") ? 99999 : $2;
+    printf "k%05d%05d%05d%05d\n", p[1], p[2], p[3], rc }'
+}
+
+# 0, wenn $1 aelter als $2 ist (beide gueltig). Schluessel als Text vergleichen.
+ver_lt() {
+  valid_version "$1" && valid_version "$2" || return 1
+  awk -v a="$(ver_key "$1")" -v b="$(ver_key "$2")" 'BEGIN { exit !(a < b) }'
+}
+
+# --- Herzschlag ------------------------------------------------------------------
+
+# Features this updater understands, advertised in every heartbeat so the app can
+# tell an older sidecar apart from a current one. `rc`: accepts -rcN versions.
+# `netports`: no port override on macvlan/ipvlan/host, retry without it. `log`:
+# updater.log. `clone`: Update per Klon ueber die Docker API. `check`:
+# Vorabpruefung ueber check-request.json. `selfupdate`: hebt sich selbst mit an.
+FEATURES='["rc","netports","clone","check","selfupdate"'
+[ "$LOG_ON" = 1 ] && FEATURES="$FEATURES"',"log"'
+FEATURES="$FEATURES]"
+
+# Heartbeat atomar (put_file): die App liest daraus die Features und darf nie
+# eine halbe Datei sehen.
+beat() {
+  printf '{"ts":%s,"features":%s}\n' "$(now_ms)" "$FEATURES" | put_file "$UPDATE_DIR/updater.json"
+}
+
+# Eigener Prozess, damit der Herzschlag auch waehrend Pull, Gesundheitswarten
+# und Selbstupdate weiterlaeuft. Nur solange $WORK/beat-on existiert.
+(
+  set +e
+  while [ -d "$WORK" ]; do
+    [ -f "$WORK/beat-on" ] && beat
+    publish_log
+    sleep "$INTERVAL"
+  done
+) >/dev/null 2>&1 &
+BEAT_PID=$!
+
+# --- Docker API -------------------------------------------------------------
+
+# DOCKER_HOST=tcp://… (Socket-Proxy) oder der Unix-Socket.
+case "${DOCKER_HOST:-}" in
+  tcp://*) API_URL="http://${DOCKER_HOST#tcp://}"; SOCK_ARGS="" ;;
+  unix://*) API_URL="http://docker"; SOCK_ARGS="--unix-socket ${DOCKER_HOST#unix://}" ;;
+  *) API_URL="http://docker"; SOCK_ARGS="--unix-socket /var/run/docker.sock" ;;
+esac
+API_V=""
+MODERN=false
+API_CODE=000
+RESP="$WORK/resp.json"
+
+# api METHOD PATH [JSON-DATEI]: Antwort in $RESP, Code in $API_CODE, 0 bei 2xx.
+api() {
+  _m="$1"
+  _p="$2"
+  _d="${3:-}"
+  _url="$API_URL${API_V:+/$API_V}$_p"
+  if [ -n "$_d" ]; then
+    # shellcheck disable=SC2086
+    API_CODE=$(curl -sS $SOCK_ARGS -o "$RESP" -w '%{http_code}' -X "$_m" --max-time 120 \
+      -H 'Content-Type: application/json' --data-binary "@$_d" "$_url" 2>/dev/null) || API_CODE=000
   else
-    echo "JUSTDNS_TAG=$1" >> "$ENV_FILE"
+    # shellcheck disable=SC2086
+    API_CODE=$(curl -sS $SOCK_ARGS -o "$RESP" -w '%{http_code}' -X "$_m" --max-time 120 \
+      "$_url" 2>/dev/null) || API_CODE=000
+  fi
+  case "$API_CODE" in
+    2*) return 0 ;;
+  esac
+  return 1
+}
+
+# Fehlermeldung der letzten Antwort.
+api_err() {
+  msg=$(jq -r '.message // empty' "$RESP" 2>/dev/null || true)
+  [ -n "$msg" ] || msg="http $API_CODE"
+  printf '%s' "$msg" | tr -d '\r' | head -c 300
+}
+
+enc() { printf '%s' "$1" | jq -sRr @uri; }
+
+# a >= b fuer API-Versionen "1.44".
+api_ge() {
+  am=${1%%.*}; an=${1#*.}; bm=${2%%.*}; bn=${2#*.}
+  [ "$am" -gt "$bm" ] 2>/dev/null && return 0
+  [ "$am" -eq "$bm" ] 2>/dev/null && [ "$an" -ge "$bn" ] 2>/dev/null
+}
+
+# API-Version aushandeln: ab 1.44 fest v1.44, sonst die des Servers (min. 1.40).
+SERVER_API=""
+api_setup() {
+  API_V=""
+  api GET /version || return 1
+  SERVER_API=$(jq -r '.ApiVersion // empty' "$RESP")
+  [ -n "$SERVER_API" ] || return 1
+  if api_ge "$SERVER_API" 1.44; then
+    API_V="v1.44"
+    MODERN=true
+  elif api_ge "$SERVER_API" 1.40; then
+    API_V="v$SERVER_API"
+    MODERN=false
+  else
+    return 1
+  fi
+}
+
+# Host daemon reachable with an API we speak (>= 1.40, Docker 19.03).
+daemon_ok() { api_setup; }
+
+# Containerliste als JSON-Array (alle, auch gestoppte).
+list_containers() {
+  api GET "/containers/json?all=1" || return 1
+  cp "$RESP" "$WORK/list.json"
+}
+
+# Eindeutige ID aus einer gefilterten Liste (Tausch-Reste ausgenommen).
+pick_one() {
+  jq -r --arg o "$OLD_SUFFIX" --arg n "$NEW_SUFFIX" '
+    [.[] | select(((.Names // [])[0] // "") as $nm | ($nm | endswith($o) or endswith($n)) | not)]
+    | if length == 1 then .[0].Id else empty end' "$1"
+}
+
+# --- Eigener Container --------------------------------------------------------
+
+SELF_ID=""
+SELF_NAME=""
+SELF_PROJECT=""
+SELF_IMAGE_REF=""
+SELF_IMAGE_ID=""
+self_info() {
+  [ -n "$SELF_ID" ] && return 0
+  h=$(hostname 2>/dev/null || true)
+  # Hostname kann auf einen fremden Container zeigen: nur annehmen, wenn es ein Updater ist.
+  if [ -n "$h" ] && api GET "/containers/$(enc "$h")/json" &&
+    jq -e --arg l "$TAKEOVER_LABEL" \
+      '((.Config.Image // "") | test("justdns-updater")) or (((.Config.Labels // {})[$l] // "") == "1")' \
+      "$RESP" >/dev/null; then
+    :
+  elif list_containers; then
+    sid=$(jq -r '[.[] | select((.Image // "") | test("justdns-updater"))] | if length == 1 then .[0].Id else empty end' "$WORK/list.json")
+    [ -n "$sid" ] && api GET "/containers/$sid/json" || return 1
+  else
+    return 1
+  fi
+  SELF_ID=$(jq -r '.Id' "$RESP")
+  SELF_NAME=$(jq -r '.Name | ltrimstr("/")' "$RESP")
+  SELF_PROJECT=$(jq -r '.Config.Labels["com.docker.compose.project"] // empty' "$RESP")
+  SELF_IMAGE_REF=$(jq -r '.Config.Image' "$RESP")
+  SELF_IMAGE_ID=$(jq -r '.Image' "$RESP")
+}
+
+# --- Der JustDNS-Container ----------------------------------------------------
+
+# ID des JustDNS-Containers: JUSTDNS_CONTAINER, Compose-Projekt des Sidecars +
+# Dienst, Containername, sonst der einzige Container mit unserem Image.
+service_id() {
+  if [ -n "${JUSTDNS_CONTAINER:-}" ]; then
+    api GET "/containers/$(enc "$JUSTDNS_CONTAINER")/json" && jq -r '.Id' "$RESP"
+    return 0
+  fi
+  self_info || true
+  if [ -n "$SELF_PROJECT" ]; then
+    filt=$(jq -nc --arg p "$SELF_PROJECT" --arg s "$SERVICE" \
+      '{label: ["com.docker.compose.project=\($p)", "com.docker.compose.service=\($s)"]}' | jq -sRr @uri)
+    if api GET "/containers/json?all=1&filters=$filt"; then
+      cp "$RESP" "$WORK/cand.json"
+      cid=$(pick_one "$WORK/cand.json")
+      if [ -n "$cid" ]; then
+        echo "$cid"
+        return 0
+      fi
+    fi
+  fi
+  if api GET "/containers/$(enc "$SERVICE")/json"; then
+    jq -r '.Id' "$RESP"
+    return 0
+  fi
+  if list_containers; then
+    jq --arg img "$IMAGE" '[.[] | select((.Image // "") as $i | $i == $img or ($i | startswith($img + ":")) or ($i | startswith($img + "@")))]' \
+      "$WORK/list.json" > "$WORK/cand.json"
+    pick_one "$WORK/cand.json"
+  fi
+}
+
+# Netze eines Containers: {"<name>": {driver, v4, v6}}.
+net_json() {
+  out='{}'
+  for net in $(jq -r '.NetworkSettings.Networks // {} | keys[]' "$1"); do
+    if api GET "/networks/$(enc "$net")"; then
+      info=$(jq -c '{
+        driver: .Driver,
+        v4: ([.IPAM.Config[]? | (.Subnet // "") | select(. != "" and (contains(":") | not))] | length > 0),
+        v6: ([.IPAM.Config[]? | (.Subnet // "") | select(contains(":"))] | length > 0)}' "$RESP")
+    else
+      info='{"driver":"unknown","v4":false,"v6":false}'
+    fi
+    out=$(printf '%s' "$out" | jq -c --arg k "$net" --argjson v "$info" '.[$k] = $v')
+  done
+  printf '%s\n' "$out"
+}
+
+# Spec bauen: build_spec <container-id> <image-ref> <ports true|false> <ziel>
+# Legt <ziel> (Spec) sowie $WORK/old.json und $WORK/nets.json an.
+SPEC_ERR=""
+build_spec() {
+  SPEC_ERR=""
+  if ! api GET "/containers/$1/json"; then
+    SPEC_ERR="cannot read the container: $(api_err)"
+    return 1
+  fi
+  cp "$RESP" "$WORK/old.json"
+  img_id=$(jq -r '.Image' "$WORK/old.json")
+  # Image-Namen roh: Docker erwartet die Schraegstriche unkodiert.
+  if ! api GET "/images/$img_id/json"; then
+    SPEC_ERR="cannot read the image of the running container: $(api_err)"
+    return 1
+  fi
+  cp "$RESP" "$WORK/oldimg.json"
+  net_json "$WORK/old.json" > "$WORK/nets.json"
+  if ! jq -n \
+    --argjson c "$(cat "$WORK/old.json")" \
+    --argjson i "$(cat "$WORK/oldimg.json")" \
+    --argjson n "$(cat "$WORK/nets.json")" \
+    --arg image "$2" \
+    --argjson modern "$MODERN" \
+    --argjson ports "$3" \
+    -f "$SPEC_JQ" > "$4" 2> "$WORK/jq.err"; then
+    SPEC_ERR="cannot build the new container definition: $(head -c 200 "$WORK/jq.err")"
+    return 1
+  fi
+}
+
+# "net=ip" der macvlan/ipvlan-Adressen eines Containers, sortiert.
+lan_ips() {
+  [ -n "$1" ] || return 0
+  api GET "/containers/$1/json" || return 0
+  cp "$RESP" "$WORK/ipc.json"
+  net_json "$WORK/ipc.json" > "$WORK/ipn.json"
+  jq -r --argjson n "$(cat "$WORK/ipn.json")" '
+    [.NetworkSettings.Networks // {} | to_entries[]
+     | select(($n[.key].driver // "") as $d | $d == "macvlan" or $d == "ipvlan")
+     | select((.value.IPAddress // "") != "")
+     | "\(.key)=\(.value.IPAddress)"] | sort | join(" ")' "$WORK/ipc.json" | tr -cd 'A-Za-z0-9_.:= -'
+}
+
+# Container entfernen, Volumes bleiben (anonyme Volumes nutzt der andere weiter).
+remove_container() {
+  api DELETE "/containers/$1?force=1&v=0" || [ "$API_CODE" = 404 ]
+}
+
+# Gestoppten Rest eines frueheren Laufs entfernen; laufende nie.
+remove_leftover() {
+  if api GET "/containers/$(enc "$1")/json"; then
+    if [ "$(jq -r '.State.Running' "$RESP")" = true ]; then
+      return 1
+    fi
+    remove_container "$(jq -r '.Id' "$RESP")"
+  fi
+  return 0
+}
+
+# Poll a container until healthy. No healthcheck: running for 15 s counts.
+# Fails on unhealthy, exited/dead or timeout.
+wait_healthy() {
+  waited=0
+  while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
+    if api GET "/containers/$1/json"; then
+      run=$(jq -r '.State.Status' "$RESP")
+      health=$(jq -r '.State.Health.Status // "none"' "$RESP")
+      case "$run" in
+        exited|dead) return 1 ;;
+      esac
+      case "$health" in
+        healthy) return 0 ;;
+        unhealthy) return 1 ;;
+        none)
+          if [ "$run" = running ] && [ "$waited" -ge 15 ]; then
+            return 0
+          fi
+          ;;
+      esac
+    elif [ "$API_CODE" = 404 ]; then
+      return 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  return 1
+}
+
+# Netze mit festgeschriebener IP/MAC am Container neu verbinden (Rollback).
+repin() {
+  [ -f "$PIN_FILE" ] || return 0
+  api GET "/containers/$1/json" || return 0
+  cp "$RESP" "$WORK/pinc.json"
+  count=$(jq 'length' "$PIN_FILE")
+  idx=0
+  while [ "$idx" -lt "$count" ]; do
+    jq -c ".[$idx]" "$PIN_FILE" > "$WORK/pin1.json"
+    net=$(jq -r '.name' "$WORK/pin1.json")
+    idx=$((idx + 1))
+    # Laeuft und ist schon richtig: nicht anfassen. Gestoppt immer neu pinnen,
+    # sonst vergibt Docker beim Start eine neue MAC.
+    if jq -e --slurpfile p "$WORK/pin1.json" --arg net "$net" '
+        (.NetworkSettings.Networks[$net] // null) as $ep | ($p[0].config // {}) as $w
+        | (.State.Running == true) and $ep != null
+          and ((($w.IPAMConfig // {}).IPv4Address // "") as $x | $x == "" or $x == ($ep.IPAddress // ""))
+          and ((($w.IPAMConfig // {}).IPv6Address // "") as $x | $x == "" or $x == ($ep.GlobalIPv6Address // ""))
+          and (($w.MacAddress // "") as $x | $x == "" or $x == ($ep.MacAddress // ""))' \
+        "$WORK/pinc.json" >/dev/null 2>&1; then
+      continue
+    fi
+    jq -c --arg id "$1" '{Container: $id, Force: true}' "$WORK/pin1.json" > "$WORK/dis.json"
+    jq -c --arg id "$1" '{Container: $id, EndpointConfig: .config}' "$WORK/pin1.json" > "$WORK/con.json"
+    api POST "/networks/$(enc "$net")/disconnect" "$WORK/dis.json" || true
+    if ! api POST "/networks/$(enc "$net")/connect" "$WORK/con.json"; then
+      echo "rollback: could not pin the address on $net: $(api_err)"
+      # Nie ohne Netz lassen: ohne feste Adresse wieder verbinden.
+      jq -nc --arg id "$1" '{Container: $id}' > "$WORK/con0.json"
+      api POST "/networks/$(enc "$net")/connect" "$WORK/con0.json" ||
+        echo "rollback: could not reattach $net: $(api_err)"
+    fi
+  done
+}
+
+save_state() {
+  # phase old new name version
+  jq -nc --arg phase "$1" --arg old "$2" --arg new "$3" --arg name "$4" --arg version "$5" \
+    --argjson at "$(now_ms)" '{phase: $phase, old: $old, new: $new, name: $name, version: $version, atMs: $at}' \
+    > "$STATE_FILE.tmp"
+  mv "$STATE_FILE.tmp" "$STATE_FILE"
+}
+
+clear_state() { rm -f "$STATE_FILE" "$PIN_FILE"; }
+
+# Alten Container zurueckholen: neuen weg, Name zurueck, IP/MAC fest, starten.
+# 0 = zurueck, 1 = gescheitert (Grund in SWAP_ERR), 4 = alter weg, neuer behalten.
+rollback_swap() {
+  # old new name
+  if ! api GET "/containers/$1/json"; then
+    # Alten zuerst pruefen: ist er weg, nie auch noch den neuen loeschen.
+    if [ "$API_CODE" = 404 ] && [ -n "$2" ] && api GET "/containers/$2/json"; then
+      echo "rollback: previous container is gone, keeping the new one"
+      cur=$(jq -r '.Name | ltrimstr("/")' "$RESP")
+      if [ "$cur" != "$3" ]; then
+        api POST "/containers/$2/rename?name=$(enc "$3")" || echo "rollback: rename failed: $(api_err)"
+      fi
+      api POST "/containers/$2/start" || [ "$API_CODE" = 304 ] || echo "rollback: start failed: $(api_err)"
+      clear_state
+      return 4
+    fi
+    echo "rollback: previous container is gone"
+    SWAP_ERR="${SWAP_ERR:+$SWAP_ERR; }the previous container is gone"
+    return 1
+  fi
+  cur=$(jq -r '.Name | ltrimstr("/")' "$RESP")
+  if [ -n "$2" ] && ! remove_container "$2"; then
+    echo "rollback: could not remove the new container: $(api_err)"
+  fi
+  if rollback_clone "$1" "$3"; then
+    clear_state
+    return 0
+  fi
+  if [ "$cur" != "$3" ] && ! api POST "/containers/$1/rename?name=$(enc "$3")"; then
+    echo "rollback: rename failed: $(api_err)"
+    # DNS trotzdem wieder hoch, aber als Fehlschlag melden: Name muss von Hand zurueck.
+    api POST "/containers/$1/start" || true
+    SWAP_ERR="${SWAP_ERR:+$SWAP_ERR; }the previous container runs as $cur and could not get its name $3 back"
+    clear_state
+    return 1
+  fi
+  repin "$1"
+  if ! api POST "/containers/$1/start" && [ "$API_CODE" != 304 ]; then
+    echo "rollback: start failed: $(api_err)"
+    SWAP_ERR="${SWAP_ERR:+$SWAP_ERR; }the previous container did not start"
+    return 1
+  fi
+  clear_state
+  wait_healthy "$1" || echo "rollback: previous container not healthy yet"
+  return 0
+}
+
+# Alten Stand als Klon mit fester IP/MAC zurueckholen: rollback_clone <old> <name>.
+# Docker (ab 25) gibt einem gestoppten Container beim Start eine neue MAC, ein
+# nachtraegliches connect haelt sie nicht fest; ein Create mit MAC je Netz schon.
+# 0 = Klon laeuft unter <name>, alter geloescht; 1 = nichts geaendert.
+rollback_clone() {
+  [ "$MODERN" = true ] || return 1
+  [ -f "$PIN_FILE" ] || return 1
+  jq -e 'any(.[]; (.config.MacAddress // "") != "")' "$PIN_FILE" >/dev/null 2>&1 || return 1
+  api GET "/containers/$1/json" || return 1
+  [ "$(jq -r '.State.Running' "$RESP")" = true ] && return 1
+  [ "$(jq -r '.Name | ltrimstr("/")' "$RESP")" = "$2" ] && return 1
+  img_ref=$(jq -r '.Config.Image // empty' "$RESP")
+  img_id=$(jq -r '.Image' "$RESP")
+  # Tag zeigt inzwischen woanders hin: Image-ID nehmen.
+  if [ -z "$img_ref" ] || ! api GET "/images/$img_ref/json" ||
+    [ "$(jq -r '.Id' "$RESP")" != "$img_id" ]; then
+    img_ref="$img_id"
+  fi
+  build_spec "$1" "$img_ref" false "$WORK/rb-spec.json" || return 1
+  jq --slurpfile p "$PIN_FILE" '.create | reduce $p[0][] as $x (.;
+      if .NetworkingConfig.EndpointsConfig[$x.name] != null
+      then .NetworkingConfig.EndpointsConfig[$x.name] += $x.config else . end)' \
+    "$WORK/rb-spec.json" > "$WORK/rb-create.json" || return 1
+  if ! api POST "/containers/create?name=$(enc "$2")" "$WORK/rb-create.json"; then
+    echo "rollback: clone of the previous container failed: $(api_err)"
+    return 1
+  fi
+  rb=$(jq -r '.Id' "$RESP")
+  if ! api POST "/containers/$rb/start"; then
+    echo "rollback: clone of the previous container did not start: $(api_err)"
+    remove_container "$rb" || true
+    return 1
+  fi
+  remove_container "$1" || echo "rollback: could not remove $2$OLD_SUFFIX"
+  wait_healthy "$rb" || echo "rollback: previous version not healthy yet"
+  return 0
+}
+
+# Rollback aus clone_swap: 2 = zurueck, 3 = gescheitert, 4 = neuer behalten.
+swap_fail() {
+  _r=0
+  rollback_swap "$1" "$2" "$3" || _r=$?
+  case "$_r" in
+    0) return 2 ;;
+    4) return 4 ;;
+  esac
+  return 3
+}
+
+# Tausch: clone_swap <old-id> <spec> <version>
+# 0 = neuer gesund, 1 = nichts geaendert (Create scheiterte),
+# 2 = zurueckgerollt, 3 = Rollback gescheitert, 4 = alter weg, neuer behalten.
+# Grund in SWAP_ERR, SWAP_STEP = create|stop|rename|start|health.
+SWAP_ERR=""
+SWAP_STEP=""
+SWAP_NEW=""
+clone_swap() {
+  old="$1"
+  spec="$2"
+  name=$(jq -r '.name' "$spec")
+  SWAP_ERR=""
+  SWAP_STEP="create"
+  SWAP_NEW=""
+  if ! remove_leftover "$name$NEW_SUFFIX"; then
+    SWAP_ERR="a running container named $name$NEW_SUFFIX is in the way"
+    return 1
+  fi
+  if ! remove_leftover "$name$OLD_SUFFIX"; then
+    SWAP_ERR="a running container named $name$OLD_SUFFIX is in the way"
+    return 1
+  fi
+  jq '.create' "$spec" > "$WORK/create.json"
+  if ! api POST "/containers/create?name=$(enc "$name$NEW_SUFFIX")" "$WORK/create.json"; then
+    SWAP_ERR="could not create the new container: $(api_err)"
+    return 1
+  fi
+  new=$(jq -r '.Id' "$RESP")
+  SWAP_NEW="$new"
+  # Vor API 1.44: weitere Netze nach dem Create.
+  count=$(jq '.connect | length' "$spec")
+  idx=0
+  while [ "$idx" -lt "$count" ]; do
+    net=$(jq -r ".connect[$idx].name" "$spec")
+    jq -c --arg id "$new" ".connect[$idx] | {Container: \$id, EndpointConfig: .config}" "$spec" > "$WORK/con.json"
+    if ! api POST "/networks/$(enc "$net")/connect" "$WORK/con.json"; then
+      SWAP_ERR="could not attach network $net: $(api_err)"
+      remove_container "$new"
+      return 1
+    fi
+    idx=$((idx + 1))
+  done
+  jq '.pin' "$spec" > "$PIN_FILE"
+  save_state swapping "$old" "$new" "$name" "$3"
+
+  SWAP_STEP="stop"
+  # Eingestellte Stop-Zeit behalten, aber unter dem curl-Limit (120 s).
+  stop_t=$(jq -r '.Config.StopTimeout // 20' "$WORK/old.json")
+  [ "$stop_t" -ge 0 ] 2>/dev/null || stop_t=20
+  [ "$stop_t" -le 100 ] || stop_t=100
+  if ! api POST "/containers/$old/stop?t=$stop_t" && [ "$API_CODE" != 304 ]; then
+    SWAP_ERR="could not stop the running container: $(api_err)"
+    remove_container "$new" || true
+    # Stop kann trotz Fehler angekommen sein: alten sicher wieder starten.
+    api POST "/containers/$old/start" || [ "$API_CODE" = 304 ] ||
+      echo "could not start the running container again: $(api_err)"
+    clear_state
+    return 1
+  fi
+  SWAP_STEP="rename"
+  if ! api POST "/containers/$old/rename?name=$(enc "$name$OLD_SUFFIX")"; then
+    SWAP_ERR="could not rename the running container: $(api_err)"
+    swap_fail "$old" "$new" "$name" || return $?
+  fi
+  if ! api POST "/containers/$new/rename?name=$(enc "$name")"; then
+    SWAP_ERR="could not rename the new container: $(api_err)"
+    swap_fail "$old" "$new" "$name" || return $?
+  fi
+  SWAP_STEP="start"
+  if ! api POST "/containers/$new/start"; then
+    SWAP_ERR="the new container did not start: $(api_err)"
+    swap_fail "$old" "$new" "$name" || return $?
+  fi
+  save_state starting "$old" "$new" "$name" "$3"
+  SWAP_STEP="health"
+  if ! wait_healthy "$new"; then
+    SWAP_ERR="the new container did not become healthy"
+    api GET "/containers/$new/logs?stdout=1&stderr=1&tail=20" &&
+      tr -cd '[:print:]\n' < "$RESP" | tail -n 20 | sed 's/^/new container: /' || true
+    swap_fail "$old" "$new" "$name" || return $?
+  fi
+  remove_container "$old" || echo "could not remove the previous container $name$OLD_SUFFIX"
+  clear_state
+  return 0
+}
+
+# Nach Neustart von Sidecar/Host: halben Tausch zu Ende bringen oder zurueckrollen.
+recover_swap() {
+  [ -f "$STATE_FILE" ] || return 0
+  old=$(jq -r '.old // empty' "$STATE_FILE")
+  new=$(jq -r '.new // empty' "$STATE_FILE")
+  name=$(jq -r '.name // empty' "$STATE_FILE")
+  version=$(jq -r '.version // empty' "$STATE_FILE")
+  echo "recovering an interrupted update to $version ($name)"
+  if [ -n "$new" ] && api GET "/containers/$new/json"; then
+    running=$(jq -r '.State.Running' "$RESP")
+    cur=$(jq -r '.Name | ltrimstr("/")' "$RESP")
+    if [ "$running" = true ] && [ "$cur" = "$name" ] && wait_healthy "$new"; then
+      remove_container "$old" || true
+      clear_state
+      write_status done "updated to $version (finished after the updater restarted)" "$version"
+      return 0
+    fi
+  fi
+  rb=1
+  if [ -n "$old" ]; then
+    rb=0
+    rollback_swap "$old" "$new" "$name" || rb=$?
+  fi
+  case "$rb" in
+    0) write_status rolled_back "update to $version was interrupted, rolled back" "$version" ;;
+    4) write_status failed "update to $version was interrupted; the previous container is gone, the new one was kept" "$version" ;;
+    *)
+      clear_state
+      write_status failed "update to $version was interrupted and the previous container could not be restored${SWAP_ERR:+ ($SWAP_ERR)}" "$version"
+      ;;
+  esac
+}
+
+# --- .env und Compose-Override (nur wenn Compose-Dateien da sind) --------------
+
+has_compose() { [ -f "$COMPOSE_FILE" ]; }
+
+# Pin JUSTDNS_TAG (oder einen anderen Schluessel) in the env file.
+set_env_key() {
+  has_compose || return 0
+  [ -d "$(dirname "$ENV_FILE")" ] || return 0
+  touch "$ENV_FILE" 2>/dev/null || return 0
+  if grep -q "^$1=" "$ENV_FILE"; then
+    sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+  else
+    echo "$1=$2" >> "$ENV_FILE"
+  fi
+}
+set_tag() { set_env_key JUSTDNS_TAG "$1"; }
+
+# Current JUSTDNS_TAG in the env file, empty when unset.
+get_tag() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n 's/^JUSTDNS_TAG=//p' "$ENV_FILE" | tail -n 1
+}
+
+# Put the pre-update tag back; drop the line when there was none.
+restore_tag() {
+  has_compose || return 0
+  if [ -n "$1" ]; then
+    set_tag "$1"
+  elif [ -f "$ENV_FILE" ]; then
+    if [ -n "$prev_tag" ] && [ "$prev_tag" != "$prev_ref" ]; then
+      set_tag "$prev_tag"
+    else
+      sed -i '/^JUSTDNS_TAG=/d' "$ENV_FILE"
+    fi
   fi
 }
 
 # Marker: block page ports broke an update once, never add them again.
 NO_PORTS_MARKER="$UPDATE_DIR/no-blockpage-ports"
 
-compose() {
-  if [ -f "$OVERRIDE_FILE" ]; then
-    docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" --env-file "$ENV_FILE" "$@"
-  else
-    docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
-  fi
-}
-
-# Container ID of the service (compose label first, then the container name).
-service_cid() {
-  cid=$(compose ps -q "$SERVICE" 2>/dev/null | head -n 1)
-  [ -n "$cid" ] || cid=$(docker inspect --format '{{.Id}}' "$SERVICE" 2>/dev/null || true)
-  echo "$cid"
-}
-
-# Driver per attached network, one "name driver" line each.
-net_drivers() {
-  [ -n "$1" ] || return 0
-  docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$1" 2>/dev/null |
-    while read -r net; do
-      [ -n "$net" ] || continue
-      drv=$(docker network inspect --format '{{.Driver}}' "$net" 2>/dev/null || echo unknown)
-      echo "$net $drv"
-    done
-}
-
-# 0 when the container sits only on macvlan/ipvlan/host networks (no port
-# publishing possible or needed). Unknown state counts as publishable.
-no_publish_net() {
-  drivers=$(net_drivers "$1")
-  [ -n "$drivers" ] || return 1
-  echo "$drivers" | while read -r _net drv; do
-    case "$drv" in
-      macvlan|ipvlan|host|null) ;;
-      *) echo publish ;;
-    esac
-  done | grep -q publish && return 1
-  return 0
-}
-
-# "net=ip" list of macvlan/ipvlan addresses, sorted, for the IP change check.
-lan_ips() {
-  [ -n "$1" ] || return 0
-  net_drivers "$1" | while read -r net drv; do
-    case "$drv" in
-      macvlan|ipvlan)
-        ip=$(docker inspect --format "{{with index .NetworkSettings.Networks \"$net\"}}{{.IPAddress}}{{end}}" "$1" 2>/dev/null || true)
-        [ -n "$ip" ] && echo "$net=$ip"
-        ;;
-    esac
-  done | sort | tr '
-' ' ' | sed 's/ $//' | tr -cd 'A-Za-z0-9_.:= -'
-}
-
 # Our own override, recognised by its marker line.
 own_override() {
   [ -f "$OVERRIDE_FILE" ] && head -n 1 "$OVERRIDE_FILE" 2>/dev/null | grep -q '^# justdns-blockpage-ports:'
 }
 
-# Make sure the block page's web ports (80/443) are published, so a blocked
-# domain reaches the page after an update with nothing for the operator to do.
-# Host port publishing lives in the compose file, not the image, so this is the
-# only place it can happen (the sidecar owns the compose directory). We do it the
-# least invasive way: unless the base compose already maps these ports — or uses
-# host networking, where published ports are invalid — we drop a small, clearly
-# marked override next to it. Compose concatenates `ports`, so the service keeps
-# all its other ports. Best-effort: any failure is ignored and the recreate runs.
-ensure_blockpage_ports() {
-  [ -f "$COMPOSE_FILE" ] || return 0
-  # macvlan/ipvlan/host only: drop our override, leave everything else.
-  if no_publish_net "$1"; then
-    if own_override; then
-      rm -f "$OVERRIDE_FILE"
-    fi
-    return 0
-  fi
-  # Ports broke an earlier update here: stay without them.
-  [ -f "$NO_PORTS_MARKER" ] && return 0
-  # Host networking: ports cannot be published; leave the compose untouched.
-  if grep -Eq 'network_mode:[[:space:]]*"?host' "$COMPOSE_FILE" 2>/dev/null; then
-    return 0
-  fi
-  # Already published (base file or a hand-written mapping)? Nothing to do. The
-  # anchors keep 8080:8080 / 8443:8443 from counting as 80:80 / 443:443.
-  if grep -Eq '(^|[^0-9])(80:80|443:443)([^0-9]|$)' "$COMPOSE_FILE" 2>/dev/null; then
-    return 0
-  fi
-  # Any override already in place (ours or the operator's)? Nothing to do.
+# Ports 80/443 sollen veroeffentlicht werden: nur bei Compose-Install, ohne
+# Marker, nicht bei network_mode host. Netzart prueft die Spec.
+want_ports() {
+  has_compose || return 1
+  [ -f "$NO_PORTS_MARKER" ] && return 1
+  grep -Eq 'network_mode:[[:space:]]*"?host' "$COMPOSE_FILE" 2>/dev/null && return 1
+  return 0
+}
+
+# Compose-Datei an den Klon angleichen, damit ein spaeteres `docker compose up`
+# die Ports behaelt. Nur wenn Basisdatei 80/443 nicht schon hat, kein fremdes
+# Override existiert.
+write_override() {
+  has_compose || return 0
+  grep -Eq '(^|[^0-9])(80:80|443:443)([^0-9]|$)' "$COMPOSE_FILE" 2>/dev/null && return 0
   [ -f "$OVERRIDE_FILE" ] && return 0
-  override_created=1
-  cat > "$OVERRIDE_FILE" <<EOF
+  cat > "$OVERRIDE_FILE" 2>/dev/null <<EOF || true
 # justdns-blockpage-ports: added automatically by justdns-updater so the custom
 # block page is reachable on ports 80/443 after an update, with nothing for you
 # to do. Delete this file and recreate the service if you do not use the block
@@ -197,9 +777,7 @@ EOF
 }
 
 # Keep only the current and the immediately-previous image, removing everything
-# older, so the host always holds exactly those two (the update is the current,
-# the predecessor stays as an instant rollback). Errors (e.g. an in-use image)
-# are ignored.
+# older. Errors (e.g. an in-use image) are ignored.
 prune_old() {
   current="$1"
   keep="$2"
@@ -210,6 +788,92 @@ prune_old() {
     docker image rm "$IMAGE:$tag" >/dev/null 2>&1 || true
   done
 }
+
+# --- Vorabpruefung -------------------------------------------------------------
+
+# preflight <version> <full 0|1> <ziel-json> [token]: Ergebnis als JSON.
+# full=1 prueft zusaetzlich die Registry (Manifest), sonst zieht das Update ohnehin.
+preflight() {
+  : > "$WORK/problems"
+  : > "$WORK/warnings"
+  pf_container=""
+  pf_nets='[]'
+  if ! api_setup; then
+    echo "Docker API not reachable or older than 1.40 (Docker 19.03)" >> "$WORK/problems"
+  else
+    sid=$(service_id || true)
+    if [ -z "$sid" ]; then
+      echo "JustDNS container not found; set JUSTDNS_CONTAINER on the updater to its name" >> "$WORK/problems"
+    elif ! build_spec "$sid" "$IMAGE:$1" false "$WORK/pf-spec.json"; then
+      echo "$SPEC_ERR" >> "$WORK/problems"
+    else
+      pf_container=$(jq -r '.Name | ltrimstr("/")' "$WORK/old.json")
+      if [ "$(jq -r '.HostConfig.AutoRemove // false' "$WORK/old.json")" = true ]; then
+        echo "the container was started with --rm and would be deleted when stopped; start it without --rm" >> "$WORK/problems"
+      fi
+      jq -r '.notes[]' "$WORK/pf-spec.json" | grep -v '^block page ports' >> "$WORK/warnings" || true
+      for suffix in "$OLD_SUFFIX" "$NEW_SUFFIX"; do
+        if api GET "/containers/$(enc "$pf_container$suffix")/json"; then
+          if [ "$(jq -r '.State.Running' "$RESP")" = true ]; then
+            echo "a running container named $pf_container$suffix is in the way" >> "$WORK/problems"
+          else
+            echo "a leftover container $pf_container$suffix from an earlier update will be removed" >> "$WORK/warnings"
+          fi
+        fi
+      done
+      pf_nets=$(jq -c --argjson n "$(cat "$WORK/nets.json")" --argjson s "$(cat "$WORK/pf-spec.json")" '
+        [.NetworkSettings.Networks // {} | to_entries[] | .key as $k
+         | {name: $k, driver: ($n[$k].driver // "unknown"), ip: (.value.IPAddress // ""),
+            fixed: ((((.value.IPAMConfig // {}).IPv4Address // "") != "")
+                    or any($s.pin[]; .name == $k and ((.config.IPAMConfig // {}).IPv4Address // "") != ""))}]' \
+        "$WORK/old.json")
+    fi
+  fi
+  if [ "$2" = 1 ] && valid_version "$1"; then
+    insecure=""
+    case "$IMAGE" in localhost:*|localhost/*|127.0.0.1:*) insecure="--insecure" ;; esac
+    # shellcheck disable=SC2086
+    if ! out=$(timeout 45 docker manifest inspect $insecure "$IMAGE:$1" 2>&1); then
+      if printf '%s' "$out" | grep -Eqi 'no such manifest|manifest unknown|not found'; then
+        echo "image $IMAGE:$1 not found in the registry" >> "$WORK/problems"
+      else
+        echo "registry not reachable for the check: $(printf '%s' "$out" | head -n 1 | head -c 160)" >> "$WORK/warnings"
+      fi
+    fi
+  fi
+  avail=$(df -Pk "$DATA_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+  if [ -n "$avail" ] && [ "$avail" -lt "$DISK_MIN_KB" ] 2>/dev/null; then
+    echo "less than $((DISK_MIN_KB / 1024)) MB free on the data volume" >> "$WORK/problems"
+  elif [ -n "$avail" ] && [ "$avail" -lt "$DISK_WARN_KB" ] 2>/dev/null; then
+    echo "less than 1 GB free on the data volume" >> "$WORK/warnings"
+  fi
+  jq -n \
+    --arg token "${4:-}" --arg version "$1" --arg container "$pf_container" \
+    --arg api "$SERVER_API" --argjson nets "$pf_nets" --argjson at "$(now_ms)" \
+    --rawfile problems "$WORK/problems" --rawfile warnings "$WORK/warnings" '
+    ($problems | split("\n") | map(select(. != ""))) as $p
+    | {token: $token, targetVersion: $version, ok: ($p | length == 0),
+       problems: $p, warnings: ($warnings | split("\n") | map(select(. != ""))),
+       container: $container, api: $api, networks: $nets, checkedAtMs: $at}' > "$3"
+}
+
+process_check() {
+  req="$UPDATE_DIR/check-request.json"
+  [ -f "$req" ] || return 0
+  # Waehrend der Pruefung als .running sichtbar, damit die App nicht neu anfragt.
+  run="$UPDATE_DIR/check-request.running"
+  mv -f "$req" "$run" 2>/dev/null || return 0
+  version=$(jq -r '.version // empty' "$run" 2>/dev/null || true)
+  token=$(jq -r '.token // empty' "$run" 2>/dev/null || true)
+  token=$(printf '%s' "$token" | tr -cd 'A-Za-z0-9_.:-' | head -c 64)
+  valid_version "$version" || version=""
+  preflight "$version" 1 "$WORK/check.json" "$token"
+  put_file "$UPDATE_DIR/check.json" < "$WORK/check.json"
+  rm -f "$run"
+  echo "check for ${version:-?}: $(jq -c '{ok, problems, warnings}' "$WORK/check.json")"
+}
+
+# --- Update ----------------------------------------------------------------------
 
 process_request() {
   req="$UPDATE_DIR/request.json"
@@ -224,60 +888,97 @@ process_request() {
     return 0
   fi
 
+  write_status checking "checking before the update" "$version"
+  preflight "$version" 0 "$WORK/pre.json"
+  if [ "$(jq -r '.ok' "$WORK/pre.json")" != true ]; then
+    write_status failed "check before the update failed: $(jq -r '.problems | join("; ")' "$WORK/pre.json")" "$version"
+    return 0
+  fi
+  sid=$(service_id)
+
   # The version running right now becomes the predecessor we keep after the
   # update; everything older than it is pruned automatically.
-  prev_ref=$(docker inspect --format '{{.Config.Image}}' "$SERVICE" 2>/dev/null || echo "")
+  api GET "/containers/$sid/json" || true
+  prev_ref=$(jq -r '.Config.Image // empty' "$RESP" 2>/dev/null || echo "")
   prev_tag=${prev_ref##*:}
   # Tag pinned in .env before the update, restored on failure (may be empty).
   prev_env_tag=$(get_tag)
+
+  # Kein Downgrade per Auftrag (der kommt von der App, /data ist ihr Gebiet).
+  if [ "${JUSTDNS_UPDATE_ALLOW_DOWNGRADE:-0}" != 1 ] && ver_lt "$version" "$prev_tag"; then
+    write_status failed "refusing to go back from $prev_tag to $version" "$version"
+    return 0
+  fi
 
   write_status pulling "pulling $IMAGE:$version" "$version"
   if ! timeout "$PULL_TIMEOUT" docker pull "$IMAGE:$version"; then
     write_status failed "pull failed" "$version"
     return 0
   fi
+  ips_before=$(lan_ips "$sid")
   set_tag "$version"
-  prev_cid=$(service_cid)
-  ips_before=$(lan_ips "$prev_cid")
-  override_created=0
-  ensure_blockpage_ports "$prev_cid" || true
+
+  ports=false
+  want_ports && ports=true
+  if ! build_spec "$sid" "$IMAGE:$version" "$ports" "$WORK/spec.json"; then
+    restore_tag "$prev_env_tag"
+    write_status failed "$SPEC_ERR" "$version"
+    return 0
+  fi
+  ports_added=false
+  jq -e '.notes | any(startswith("block page ports"))' "$WORK/spec.json" >/dev/null && ports_added=true
+  jq -r '.notes[]' "$WORK/spec.json" | sed 's/^/note: /' || true
+
   write_status recreating "recreating $SERVICE" "$version"
-  up_ok=0
-  if compose up -d "$SERVICE"; then
-    up_ok=1
-    if wait_healthy; then
-      update_done "$version" "$prev_tag" "$ips_before"
-      return 0
+  rc=0
+  clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
+
+  # Start mit 80/443 aus diesem Lauf gescheitert (Port belegt): ohne, dann nie wieder.
+  if [ "$rc" = 2 ] && [ "$ports_added" = true ] && [ "$SWAP_STEP" = start ]; then
+    echo "start with block page ports failed ($SWAP_ERR), retrying without them"
+    if build_spec "$sid" "$IMAGE:$version" false "$WORK/spec.json"; then
+      rc=0
+      clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
+      if [ "$rc" = 0 ]; then
+        : | put_file "$NO_PORTS_MARKER" || true
+        own_override && rm -f "$OVERRIDE_FILE"
+        ports_added=false
+      fi
     fi
   fi
 
-  # Recreate refused with the override from this run (port taken): once more
-  # without it, then never again.
-  if [ "$override_created" = 1 ]; then
-    rm -f "$OVERRIDE_FILE"
-    override_created=0
-    if [ "$up_ok" = 0 ] && compose up -d "$SERVICE" && wait_healthy; then
-      rm -f "$NO_PORTS_MARKER"
-      : > "$NO_PORTS_MARKER" 2>/dev/null || true
+  case "$rc" in
+    0)
+      [ "$ports_added" = true ] && write_override
+      # Compose-Install ohne Ports auf macvlan/ipvlan: eigenes Override weg.
+      [ "$ports" = true ] && [ "$ports_added" = false ] && own_override && rm -f "$OVERRIDE_FILE"
       update_done "$version" "$prev_tag" "$ips_before"
-      return 0
-    fi
-  fi
-
-  # Recreate failed or the new container never got healthy: back to the old tag.
-  restore_tag "$prev_env_tag"
-  if [ -n "$prev_env_tag$prev_tag" ] && compose up -d "$SERVICE"; then
-    write_status rolled_back "update to $version failed, rolled back to ${prev_env_tag:-$prev_tag}" "$version"
-  else
-    write_status failed "recreate failed" "$version"
-  fi
+      self_update "$version"
+      ;;
+    1)
+      restore_tag "$prev_env_tag"
+      write_status failed "$SWAP_ERR; nothing was changed" "$version"
+      ;;
+    2)
+      restore_tag "$prev_env_tag"
+      write_status rolled_back "update to $version failed ($SWAP_ERR), rolled back to ${prev_env_tag:-$prev_tag}" "$version"
+      ;;
+    4)
+      # Neuer laeuft weiter, .env bleibt auf der neuen Version.
+      write_status failed "update to $version failed ($SWAP_ERR); the previous container is gone, the new one was kept" "$version"
+      ;;
+    *)
+      restore_tag "$prev_env_tag"
+      write_status failed "update to $version failed ($SWAP_ERR) and the rollback failed too; start the container ${name:-$SERVICE}$OLD_SUFFIX by hand" "$version"
+      ;;
+  esac
 }
 
 # Success: prune, report, flag a changed macvlan/ipvlan address.
 update_done() {
   # Keep only the new version and its predecessor; drop anything older.
   prune_old "$1" "$2"
-  ips_after=$(lan_ips "$(service_cid)")
+  ips_after=$(lan_ips "$(service_id)")
   if [ -n "$3" ] && [ -n "$ips_after" ] && [ "$3" != "$ips_after" ]; then
     write_status done "updated to $1, address changed: $3 -> $ips_after" "$1" "$3" "$ips_after"
   else
@@ -285,74 +986,99 @@ update_done() {
   fi
 }
 
-# Current JUSTDNS_TAG in the env file, empty when unset.
-get_tag() {
-  [ -f "$ENV_FILE" ] || return 0
-  sed -n 's/^JUSTDNS_TAG=//p' "$ENV_FILE" | tail -n 1
+# --- Selbstupdate des Sidecars --------------------------------------------------
+
+# Nach erfolgreichem Update: Sidecar auf dieselbe Version heben. Der neue Sidecar
+# entfernt den alten selbst (JUSTDNS_UPDATER_TAKEOVER). Fehlschlag: alter bleibt.
+self_update() {
+  [ "${JUSTDNS_UPDATER_SELFUPDATE:-1}" = 1 ] || return 0
+  self_info || { echo "self-update: own container not found, skipped"; return 0; }
+  repo="${SELF_IMAGE_REF%@*}"
+  case "${repo##*/}" in
+    *:*) repo="${repo%:*}" ;;
+  esac
+  ref="$repo:$1"
+  if ! timeout "$PULL_TIMEOUT" docker pull "$ref" >/dev/null 2>&1; then
+    echo "self-update: $ref not available, keeping the current updater"
+    return 0
+  fi
+  if ! api GET "/images/$ref/json"; then
+    return 0
+  fi
+  new_img=$(jq -r '.Id' "$RESP")
+  if [ "$new_img" = "$SELF_IMAGE_ID" ]; then
+    return 0
+  fi
+  if [ "$(jq -r --arg l "$TAKEOVER_LABEL" '.Config.Labels[$l] // empty' "$RESP")" != 1 ]; then
+    echo "self-update: $ref cannot take over, keeping the current updater"
+    docker image rm "$ref" >/dev/null 2>&1 || true
+    return 0
+  fi
+  if ! build_spec "$SELF_ID" "$ref" false "$WORK/self.json"; then
+    echo "self-update: $SPEC_ERR"
+    return 0
+  fi
+  # Name ohne Tausch-Zusatz, falls eine fruehere Uebernahme ihn nicht abgelegt hat.
+  base="${SELF_NAME%"$NEW_SUFFIX"}"
+  jq --arg id "$SELF_ID" --arg name "$base" '.create.Env = ([(.create.Env // [])[]
+      | select(startswith("JUSTDNS_UPDATER_TAKEOVER=") or startswith("JUSTDNS_UPDATER_NAME=") | not)]
+      + ["JUSTDNS_UPDATER_TAKEOVER=\($id)", "JUSTDNS_UPDATER_NAME=\($name)"]) | .create' \
+    "$WORK/self.json" > "$WORK/self-create.json"
+  remove_leftover "$base$NEW_SUFFIX" || return 0
+  if ! api POST "/containers/create?name=$(enc "$base$NEW_SUFFIX")" "$WORK/self-create.json"; then
+    echo "self-update: create failed: $(api_err)"
+    return 0
+  fi
+  next=$(jq -r '.Id' "$RESP")
+  count=$(jq '.connect | length' "$WORK/self.json")
+  idx=0
+  while [ "$idx" -lt "$count" ]; do
+    net=$(jq -r ".connect[$idx].name" "$WORK/self.json")
+    jq -c --arg id "$next" ".connect[$idx] | {Container: \$id, EndpointConfig: .config}" "$WORK/self.json" > "$WORK/con.json"
+    api POST "/networks/$(enc "$net")/connect" "$WORK/con.json" || true
+    idx=$((idx + 1))
+  done
+  echo "self-update: starting the updater $ref, it takes over from here"
+  if ! api POST "/containers/$next/start"; then
+    echo "self-update: start failed: $(api_err)"
+    remove_container "$next" || true
+    return 0
+  fi
+  # Der neue entfernt uns. Leben wir nach 90 s noch, hat er nicht uebernommen.
+  sleep 90
+  echo "self-update: the new updater did not take over, removing it"
+  remove_container "$next" || true
 }
 
-# Put the pre-update tag back; drop the line when there was none.
-restore_tag() {
-  if [ -n "$1" ]; then
-    set_tag "$1"
-  elif [ -f "$ENV_FILE" ]; then
-    if [ -n "$prev_tag" ] && [ "$prev_tag" != "$prev_ref" ]; then
-      set_tag "$prev_tag"
+# Beim Start eines neuen Sidecars: alten entfernen, dessen Namen uebernehmen.
+takeover() {
+  [ -n "${JUSTDNS_UPDATER_TAKEOVER:-}" ] || return 0
+  self_info || return 0
+  if [ "$JUSTDNS_UPDATER_TAKEOVER" != "$SELF_ID" ] &&
+    api GET "/containers/$(enc "$JUSTDNS_UPDATER_TAKEOVER")/json"; then
+    echo "taking over from the previous updater"
+    if remove_container "$JUSTDNS_UPDATER_TAKEOVER"; then
+      # Erst jetzt in .env: scheitert die Uebernahme, bleibt der alte Tag.
+      tag="${SELF_IMAGE_REF##*:}"
+      valid_version "$tag" && set_env_key JUSTDNS_UPDATER_TAG "$tag"
     else
-      sed -i '/^JUSTDNS_TAG=/d' "$ENV_FILE"
+      echo "takeover: could not remove the previous updater: $(api_err)"
     fi
   fi
-}
-
-# Poll the recreated container until healthy. No healthcheck: running counts.
-# Fails on unhealthy, exited/dead or timeout.
-wait_healthy() {
-  waited=0
-  while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
-    cid=$(compose ps -q "$SERVICE" 2>/dev/null | head -n 1)
-    if [ -n "$cid" ]; then
-      state=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || echo "missing missing")
-      run=${state%% *}
-      health=${state#* }
-      case "$run" in
-        exited|dead) return 1 ;;
-      esac
-      case "$health" in
-        healthy) return 0 ;;
-        unhealthy) return 1 ;;
-        none)
-          if [ "$run" = running ] && [ "$waited" -ge 15 ]; then
-            return 0
-          fi
-          ;;
-      esac
+  want="${JUSTDNS_UPDATER_NAME:-}"
+  if [ -n "$want" ] && [ "$SELF_NAME" != "$want" ]; then
+    if api POST "/containers/$SELF_ID/rename?name=$(enc "$want")"; then
+      SELF_NAME="$want"
+    else
+      echo "takeover: rename failed: $(api_err)"
     fi
-    sleep 5
-    waited=$((waited + 5))
-  done
-  return 1
-}
-
-# Features this updater understands, advertised in every heartbeat so the app can
-# tell an older sidecar apart from a current one. `rc` means valid_version accepts
-# a `-rcN` pre-release; without it the app knows not to queue a beta update this
-# sidecar would reject. `netports`: no port override on macvlan/ipvlan/host,
-# retry without it. `log`: writes updater.log for the support bundle. Append new
-# capability names here as they are added.
-if [ "$LOG_ON" = 1 ]; then
-  FEATURES='["rc","netports","log"]'
-else
-  FEATURES='["rc","netports"]'
-fi
-
-# Host daemon reachable with an API this CLI speaks (>= 1.40, Docker 19.03).
-daemon_ok() {
-  docker version --format '{{.Server.APIVersion}}' >/dev/null 2>&1
+  fi
 }
 
 echo "justdns-updater watching $UPDATE_DIR (image $IMAGE, service $SERVICE)"
 daemon_checked=0
 daemon_ready=0
+started=0
 while true; do
   # No heartbeat while the host daemon is unusable: the UI then shows the
   # manual update instead of queuing a request nothing can run. Rechecked ~5 min.
@@ -367,16 +1093,21 @@ while true; do
   fi
   daemon_checked=$((daemon_checked - 1))
   if [ "$daemon_ready" != 1 ]; then
+    rm -f "$WORK/beat-on"
     sleep "$INTERVAL"
     continue
   fi
-  # Write the heartbeat atomically (tmp + rename), like write_status: the app reads
-  # its contents for the feature list, so a reader must never catch a half-written
-  # file and mistake it for a sidecar without the capability.
-  beat_tmp="$UPDATE_DIR/updater.json.tmp"
-  if printf '{"ts":%s,"features":%s}\n' "$(now_ms)" "$FEATURES" > "$beat_tmp" 2>/dev/null; then
-    mv "$beat_tmp" "$UPDATE_DIR/updater.json" 2>/dev/null || true
+  if [ ! -f "$WORK/beat-on" ]; then
+    : > "$WORK/beat-on"
+    beat || true
   fi
+  if [ "$started" = 0 ]; then
+    started=1
+    takeover || true
+    recover_swap || true
+  fi
+  process_check || true
   process_request || true
+  publish_log || true
   sleep "$INTERVAL"
 done

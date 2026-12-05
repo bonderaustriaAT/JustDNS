@@ -4,6 +4,31 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc22] - 2026-12-05 (Beta)
+
+- Updater: das Update klont den laufenden Container über die Docker API statt `docker compose up`. Läuft mit
+  beliebigem Compose-Projektnamen, relativen Pfaden, `docker run`, Portainer, Unraid und Synology. Labels,
+  Bind-Mounts und anonyme Volumes bleiben erhalten.
+- Updater: bei macvlan und ipvlan behält der Container nach dem Update IP- und MAC-Adresse, auch ohne feste
+  `ipv4_address`. Behebt die Follower-Node auf macvlan, die beim Cluster-Update nicht zurückkam.
+- Updater: der alte Container bleibt (gestoppt, umbenannt), bis der neue gesund ist; ein Rollback holt ihn mit
+  derselben Adresse zurück. Ein durch Neustart unterbrochenes Update wird fertig oder rollt sich selbst zurück.
+- Updater: prüft vor jedem Update (Docker API, Container, Image, Plattenplatz) und hält mit dem Grund an, ohne
+  die laufende Version anzufassen.
+- Updater: aktualisiert sich nach einem erfolgreichen Update selbst auf dieselbe Version. Ein Updater von vor
+  dieser Version braucht einmal ein manuelles Erneuern (`docker compose pull updater && docker compose up -d
+  updater`).
+- Cluster-Update: die Hauptnode lässt zuerst jede Node prüfen; ein Problem auf einer Node stoppt den Lauf, bevor
+  eine Node aktualisiert wird, und steht in der Zeile dieser Node.
+- Updater: geht nie auf eine ältere Version zurück (`JUSTDNS_UPDATE_ALLOW_DOWNGRADE=1` erlaubt es); Heartbeat läuft
+  auch während Pull und Gesundheitsprüfung; Dateien in `/data/update` werden geschrieben, ohne Symlinks zu folgen.
+- Update-Prüfung: GitHub-Limit für Anfragen (403/429) wird erkannt: kein Fehler, letztes Ergebnis bleibt, Karte
+  zeigt die Zeit des nächsten Versuchs, bis zum Reset keine GitHub-API-Aufrufe (auch nicht über "Erneut prüfen"
+  oder Kanalwechsel). Tags kommen dann aus der ghcr-Registry, angeboten werden nur Builds, die sicher erfolgreich
+  waren. Optional `JUSTDNS_GITHUB_TOKEN` (5000/h) und ETag-Wiederverwendung.
+- Doku: Update-Leitfaden zu Installationen ohne offizielle Compose-Datei und den neuen Update-Schritten;
+  HA-Leitfaden zur Prüfung vor dem Cluster-Update.
+
 ## [0.56.0-rc21] - 2026-12-05 (Beta)
 
 - Support-Bundle: im Cluster kommen immer alle Nodes in das eine Bundle, ohne Auswahl. Protokoll, Journal,

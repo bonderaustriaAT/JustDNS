@@ -22,6 +22,7 @@ export const CLUSTER_PHASE_KEY: Record<ClusterUpdatePhase, MessageKey> = {
 /** Per-node cluster-update phase → message key. */
 export const CLUSTER_NODE_PHASE_KEY: Record<ClusterNodePhase, MessageKey> = {
   pending: "ha.cluster.node.pending",
+  checking: "ha.cluster.node.checking",
   updating: "ha.cluster.node.updating",
   restarting: "ha.cluster.node.restarting",
   healthy: "ha.cluster.node.healthy",
@@ -41,6 +42,12 @@ export function clusterNodeErrorText(
     return t("ha.cluster.hint.updateFailed", { reason });
   }
   if (node.hint === "timeout") return t("ha.cluster.hint.timeout");
+  if (node.hint === "precheck") {
+    const reason = (node.error ?? "")
+      .replace(/^pre-update check failed: /, "")
+      .replace(/; nothing was updated$/, "");
+    return t("ha.cluster.hint.precheck", { reason });
+  }
   if (node.hint === "addressChanged") {
     return t("ha.cluster.hint.addressChanged", { from: node.seenFrom ?? "?" });
   }

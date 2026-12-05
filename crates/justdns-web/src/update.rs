@@ -11,11 +11,18 @@
 //! The source is public GitHub tags: no token, works out of the box on any
 //! install whose repository is public. The changelog shown in the UI is the
 //! matching section of `CHANGELOG.md` at that tag.
+//!
+//! GitHub-Limit (ohne Token 60 Anfragen/h je oeffentlicher IP, geteilt mit dem
+//! ganzen Netz): erkannt an 403/429 + `x-ratelimit-remaining: 0` oder
+//! `retry-after`. Bis zum Reset keine API-Aufrufe, letztes Ergebnis bleibt.
+//! Tags dann aus der ghcr-Registry. Optional `JUSTDNS_GITHUB_TOKEN` (5000/h,
+//! dann sparen auch ETags: 304 zaehlt nur mit Token nicht).
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -39,6 +46,9 @@ const MAX_IMAGE_PROBES: usize = 5;
 const RELEASE_WORKFLOW: &str = "image.yml";
 /// A heartbeat newer than this means the updater sidecar is alive and watching.
 const UPDATER_FRESH: Duration = Duration::from_secs(120);
+/// Sperre nach GitHub-Limit: mindestens 1 min, hoechstens 65 min (Fenster 1 h).
+const MIN_LIMIT_WAIT_MS: u64 = 60 * 1000;
+const MAX_LIMIT_WAIT_MS: u64 = 65 * 60 * 1000;
 
 /// A semantic version `major.minor.patch`. Pre-release and build suffixes are
 /// rejected on parse, which is exactly how we filter release tags from the rest.
@@ -193,6 +203,10 @@ struct Cached {
     checked_at_ms: Option<u64>,
     /// The error from the last check, or `None` when it succeeded.
     error: Option<String>,
+    /// Kanal, fuer den `latest` ermittelt wurde.
+    channel: Option<UpdateChannel>,
+    /// GitHub-Limit aktiv bis (ms seit Epoch).
+    rate_limited_until_ms: Option<u64>,
 }
 
 /// A read-only view of the last check, for the API handler to shape into JSON.
@@ -206,13 +220,15 @@ pub struct UpdateCheck {
     pub error: Option<String>,
     /// The channel this node follows; what `latest` was selected from.
     pub channel: UpdateChannel,
+    /// GitHub-Limit erreicht: naechster Versuch ab (ms seit Epoch).
+    pub rate_limited_until_ms: Option<u64>,
 }
 
 /// Progress reported by the updater sidecar through `<update>/status.json`.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProgress {
-    /// `pulling`, `recreating`, `done` or `failed`.
+    /// `checking`, `pulling`, `recreating`, `done`, `failed` or `rolled_back`.
     pub phase: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -240,6 +256,54 @@ struct UpdateRequest<'a> {
     requested_at_ms: u64,
 }
 
+/// Was die App für eine Vorabprüfung schreibt (`<update>/check-request.json`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckRequest<'a> {
+    version: &'a str,
+    token: &'a str,
+    requested_at_ms: u64,
+}
+
+/// Ein Netz des JustDNS-Containers laut Vorabprüfung.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckNetwork {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub driver: String,
+    #[serde(default)]
+    pub ip: String,
+    /// IP ist fest oder wird beim Update festgeschrieben.
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+/// Ergebnis der Vorabprüfung des Sidecars (`<update>/check.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckReport {
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub target_version: String,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub problems: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub container: String,
+    #[serde(default)]
+    pub api: String,
+    #[serde(default)]
+    pub networks: Vec<CheckNetwork>,
+    #[serde(default)]
+    pub checked_at_ms: u64,
+}
+
 /// The sidecar's heartbeat (`<update>/updater.json`). Besides the timestamp it
 /// lists the capabilities this updater understands, so the app can tell a current
 /// sidecar from an older one. An older sidecar writes only `{"ts":…}`, so `features`
@@ -259,6 +323,83 @@ pub struct UpdateChecker {
     current_raw: String,
     data_dir: PathBuf,
     cache: RwLock<Cached>,
+    gh: GithubClient,
+}
+
+/// Zugriff auf die GitHub API: optionales Token, ETags, Sperre nach Limit.
+#[derive(Default)]
+struct GithubClient {
+    token: Option<String>,
+    /// URL -> (ETag, Body) der letzten 200-Antwort.
+    etags: Mutex<HashMap<String, (String, String)>>,
+    /// 0 = kein Limit, sonst Sperre bis (ms seit Epoch).
+    limited_until_ms: AtomicU64,
+    /// Letzte bekannte Release-Runs, fuer die Zeit des Limits.
+    last_runs: Mutex<Option<HashMap<String, bool>>>,
+}
+
+impl GithubClient {
+    fn from_env() -> Self {
+        Self {
+            token: std::env::var("JUSTDNS_GITHUB_TOKEN")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+            ..Self::default()
+        }
+    }
+
+    /// Sperre aktiv: bis wann.
+    fn limited_until(&self, now: u64) -> Option<u64> {
+        let until = self.limited_until_ms.load(Ordering::Relaxed);
+        (until > now).then_some(until)
+    }
+}
+
+/// Fehler einer GitHub-Anfrage.
+#[derive(Debug, PartialEq, Eq)]
+enum GhError {
+    /// Limit erreicht, Sperre bis (ms seit Epoch).
+    Limited(u64),
+    Other(String),
+}
+
+/// Ende der Sperre, wenn die Antwort ein GitHub-Limit ist. Ein gewoehnliches 403
+/// (ohne Limit-Header) ist kein Limit.
+fn rate_limit_until(
+    status: u16,
+    remaining: Option<&str>,
+    reset_s: Option<&str>,
+    retry_after_s: Option<&str>,
+    now: u64,
+) -> Option<u64> {
+    if status != 403 && status != 429 {
+        return None;
+    }
+    let retry = retry_after_s
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| now.saturating_add(s.saturating_mul(1000)));
+    let exhausted = remaining.is_some_and(|v| v.trim() == "0");
+    if retry.is_none() && !exhausted && status != 429 {
+        return None;
+    }
+    let at = retry
+        .or_else(|| {
+            reset_s
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(|s| s.saturating_mul(1000))
+        })
+        .unwrap_or(now + MAX_LIMIT_WAIT_MS);
+    Some(at.clamp(now + MIN_LIMIT_WAIT_MS, now + MAX_LIMIT_WAIT_MS))
+}
+
+/// Ob ein Tag angeboten wird. `strict` (Runs wegen Limit unbekannt): nur Tags mit
+/// bekanntem gruenem Lauf, sonst koennte ein Image vor Ende des Release-Laufs kommen.
+fn tag_gate(run: Option<bool>, strict: bool, image: impl FnOnce() -> Option<bool>) -> Option<bool> {
+    if run == Some(false) || (strict && run.is_none()) {
+        return Some(false);
+    }
+    release_state(run, image())
 }
 
 impl UpdateChecker {
@@ -285,6 +426,7 @@ impl UpdateChecker {
             repo,
             data_dir,
             cache: RwLock::new(Cached::default()),
+            gh: GithubClient::from_env(),
         }
     }
 
@@ -417,6 +559,7 @@ impl UpdateChecker {
             checked_at_ms: cached.checked_at_ms,
             error: cached.error,
             channel: self.channel(),
+            rate_limited_until_ms: cached.rate_limited_until_ms.filter(|until| *until > now_ms()),
         }
     }
 
@@ -425,7 +568,18 @@ impl UpdateChecker {
     /// never on the async runtime. Always records a timestamp; on failure it keeps
     /// the previous `latest`/`notes` and just stores the error.
     pub fn refresh(&self) -> UpdateCheck {
-        match self.fetch_latest(self.channel()) {
+        let channel = self.channel();
+        // Limit aktiv und Ergebnis fuer diesen Kanal da: gar nicht erst fragen
+        // (auch nicht ueber "Erneut pruefen" oder Kanalwechsel).
+        if let Some(until) = self.gh.limited_until(now_ms()) {
+            let mut cache = self.cache.write().expect("update cache not poisoned");
+            if cache.latest.is_some() && cache.channel == Some(channel) {
+                cache.rate_limited_until_ms = Some(until);
+                drop(cache);
+                return self.snapshot();
+            }
+        }
+        match self.fetch_latest(channel) {
             Ok((tag, notes)) => {
                 justdns_journal::transition(
                     justdns_journal::Area::Updater,
@@ -440,8 +594,24 @@ impl UpdateChecker {
                 cache.notes = notes;
                 cache.checked_at_ms = Some(now_ms());
                 cache.error = None;
+                cache.channel = Some(channel);
+                cache.rate_limited_until_ms = self.gh.limited_until(now_ms());
             }
-            Err(error) => {
+            Err(GhError::Limited(until)) => {
+                // Kein Fehler: GitHub bremst, das letzte gute Ergebnis bleibt.
+                debug!(until_ms = until, "GitHub rate limit, keeping the last result");
+                let mut cache = self.cache.write().expect("update cache not poisoned");
+                cache.checked_at_ms = Some(now_ms());
+                cache.rate_limited_until_ms = Some(until);
+                if cache.channel != Some(channel) {
+                    // Ergebnis des anderen Kanals nie anbieten.
+                    cache.latest = None;
+                    cache.notes = None;
+                    cache.release_url = None;
+                    cache.channel = Some(channel);
+                }
+            }
+            Err(GhError::Other(error)) => {
                 warn!(%error, "update check failed");
                 justdns_journal::transition(
                     justdns_journal::Area::Updater,
@@ -453,6 +623,7 @@ impl UpdateChecker {
                 let mut cache = self.cache.write().expect("update cache not poisoned");
                 cache.checked_at_ms = Some(now_ms());
                 cache.error = Some(error);
+                cache.rate_limited_until_ms = None;
             }
         }
         self.snapshot()
@@ -460,21 +631,28 @@ impl UpdateChecker {
 
     /// Fetch the highest release tag for `channel` and the changelog section for
     /// it. Stable considers only final releases; beta also considers `-rcN` tags.
-    fn fetch_latest(&self, channel: UpdateChannel) -> Result<(String, Option<String>), String> {
+    fn fetch_latest(&self, channel: UpdateChannel) -> Result<(String, Option<String>), GhError> {
         let tags_url = format!(
             "https://api.github.com/repos/{}/tags?per_page=100",
             self.repo
         );
-        let body = self.get(&tags_url)?;
-        let tags: Vec<Tag> =
-            serde_json::from_str(&body).map_err(|error| format!("bad tags response: {error}"))?;
+        let tags: Vec<String> = match self.gh_get(&tags_url) {
+            Ok(body) => serde_json::from_str::<Vec<Tag>>(&body)
+                .map_err(|error| GhError::Other(format!("bad tags response: {error}")))?
+                .into_iter()
+                .map(|tag| tag.name)
+                .collect(),
+            // Limit: Tags aus der Registry (dort liegen nur veroeffentlichte Images).
+            Err(GhError::Limited(until)) => self.registry_tags().ok_or(GhError::Limited(until))?,
+            Err(error) => return Err(error),
+        };
         let mut candidates: Vec<(Release, &String)> = tags
             .iter()
-            .filter_map(|tag| Release::parse(&tag.name).map(|parsed| (parsed, &tag.name)))
+            .filter_map(|tag| Release::parse(tag).map(|parsed| (parsed, tag)))
             .filter(|(parsed, _)| parsed.in_channel(channel))
             .collect();
         if candidates.is_empty() {
-            return Err("no release tags found".to_owned());
+            return Err(GhError::Other("no release tags found".to_owned()));
         }
         candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
         // Tag exists before its image is built: offer only a tag whose image is
@@ -482,16 +660,18 @@ impl UpdateChecker {
         // as published, so an odd network never hides updates for good.
         let names: Vec<&str> = candidates.iter().map(|(_, name)| name.as_str()).collect();
         // Image is tagged before sidecars and upgrade test: also wait for the run.
-        let runs = self.release_runs();
-        let latest = pick_published(&names, MAX_IMAGE_PROBES, |tag| {
+        let (runs, strict) = self.release_runs();
+        let latest = match pick_published(&names, MAX_IMAGE_PROBES, |tag| {
             let run = runs.as_ref().and_then(|r| r.get(tag).copied());
-            if run == Some(false) {
-                return Some(false);
-            }
-            release_state(run, self.image_published(tag))
-        })
-        .ok_or_else(|| "no release image published yet".to_owned())?
-        .to_owned();
+            tag_gate(run, strict, || self.image_published(tag))
+        }) {
+            Some(tag) => tag.to_owned(),
+            // Wegen Limit nichts sicher: als Limit melden, nicht als Fehler.
+            None => match self.gh.limited_until(now_ms()) {
+                Some(until) if strict => return Err(GhError::Limited(until)),
+                _ => return Err(GhError::Other("no release image published yet".to_owned())),
+            },
+        };
 
         // The changelog is best-effort: a missing or unreadable file must not hide
         // that an update exists.
@@ -503,22 +683,32 @@ impl UpdateChecker {
     }
 
     /// Recent release runs per tag: `true` = finished green. `None`: unknown.
-    fn release_runs(&self) -> Option<HashMap<String, bool>> {
+    /// Zweiter Wert `true` = Limit: letzte bekannte Runs, unbekannte Tags sperren.
+    fn release_runs(&self) -> (Option<HashMap<String, bool>>, bool) {
         let url = format!(
             "https://api.github.com/repos/{}/actions/workflows/{RELEASE_WORKFLOW}/runs?event=push&per_page=30",
             self.repo
         );
-        match self.get(&url) {
-            Ok(body) => parse_runs(&body),
-            Err(error) => {
+        match self.gh_get(&url) {
+            Ok(body) => {
+                let runs = parse_runs(&body);
+                if runs.is_some() {
+                    *self.gh.last_runs.lock().expect("runs cache not poisoned") = runs.clone();
+                }
+                (runs, false)
+            }
+            Err(GhError::Limited(_)) => {
+                (self.gh.last_runs.lock().expect("runs cache not poisoned").clone(), true)
+            }
+            Err(GhError::Other(error)) => {
                 debug!(%error, "release runs unavailable");
-                None
+                (None, false)
             }
         }
     }
 
-    /// Whether the image for `tag` is in the registry. `None`: unknown.
-    fn image_published(&self, tag: &str) -> Option<bool> {
+    /// Anonymer Pull-Token der Registry.
+    fn registry_token(&self) -> Option<String> {
         let agent = format!("justdns/{}", self.current_raw);
         let token_url = format!(
             "https://{REGISTRY}/token?scope=repository:{}:pull",
@@ -538,7 +728,35 @@ impl UpdateChecker {
             .take(64 * 1024)
             .read_to_string(&mut body)
             .ok()?;
-        let token: RegistryToken = serde_json::from_str(&body).ok()?;
+        serde_json::from_str::<RegistryToken>(&body).ok().map(|t| t.token)
+    }
+
+    /// Tags aus der Registry (ohne GitHub-API-Limit). `None`: nicht erreichbar.
+    fn registry_tags(&self) -> Option<Vec<String>> {
+        let token = self.registry_token()?;
+        let url = format!("https://{REGISTRY}/v2/{}/tags/list?n=1000", self.image);
+        let response = ureq::get(&url)
+            .config()
+            .timeout_global(Some(FETCH_TIMEOUT))
+            .build()
+            .header("User-Agent", &format!("justdns/{}", self.current_raw))
+            .header("Authorization", &format!("Bearer {token}"))
+            .call()
+            .ok()?;
+        let mut body = String::new();
+        response
+            .into_body()
+            .into_reader()
+            .take(MAX_FETCH_BYTES)
+            .read_to_string(&mut body)
+            .ok()?;
+        parse_registry_tags(&body)
+    }
+
+    /// Whether the image for `tag` is in the registry. `None`: unknown.
+    fn image_published(&self, tag: &str) -> Option<bool> {
+        let agent = format!("justdns/{}", self.current_raw);
+        let token = self.registry_token()?;
         let manifest_url = format!("https://{REGISTRY}/v2/{}/manifests/{tag}", self.image);
         let result = ureq::head(&manifest_url)
             .config()
@@ -546,7 +764,7 @@ impl UpdateChecker {
             .http_status_as_error(false)
             .build()
             .header("User-Agent", &agent)
-            .header("Authorization", &format!("Bearer {}", token.token))
+            .header("Authorization", &format!("Bearer {token}"))
             .header(
                 "Accept",
                 "application/vnd.oci.image.index.v1+json,                  application/vnd.docker.distribution.manifest.list.v2+json,                  application/vnd.oci.image.manifest.v1+json,                  application/vnd.docker.distribution.manifest.v2+json",
@@ -574,6 +792,74 @@ impl UpdateChecker {
         );
         let text = self.get(&url)?;
         Ok(changelog_section(&text, tag))
+    }
+
+    /// GET an die GitHub API: Sperre nach Limit, ETag, optionales Token.
+    fn gh_get(&self, url: &str) -> Result<String, GhError> {
+        let now = now_ms();
+        if let Some(until) = self.gh.limited_until(now) {
+            return Err(GhError::Limited(until));
+        }
+        let agent = format!("justdns/{}", self.current_raw);
+        let mut request = ureq::get(url)
+            .config()
+            .timeout_global(Some(FETCH_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .header("User-Agent", &agent)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(token) = &self.gh.token {
+            request = request.header("Authorization", &format!("Bearer {token}"));
+        }
+        let cached = self.gh.etags.lock().expect("etag cache not poisoned").get(url).cloned();
+        if let Some((etag, _)) = &cached {
+            request = request.header("If-None-Match", etag);
+        }
+        let response = request.call().map_err(|error| GhError::Other(error.to_string()))?;
+        let status = response.status().as_u16();
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        let etag = header("etag");
+        let limit = rate_limit_until(
+            status,
+            header("x-ratelimit-remaining").as_deref(),
+            header("x-ratelimit-reset").as_deref(),
+            header("retry-after").as_deref(),
+            now,
+        );
+        if status == 304 {
+            return cached
+                .map(|(_, body)| body)
+                .ok_or_else(|| GhError::Other("http status: 304".to_owned()));
+        }
+        if let Some(until) = limit {
+            self.gh.limited_until_ms.store(until, Ordering::Relaxed);
+            return Err(GhError::Limited(until));
+        }
+        if !(200..300).contains(&status) {
+            return Err(GhError::Other(format!("http status: {status}")));
+        }
+        let mut body = String::new();
+        response
+            .into_body()
+            .into_reader()
+            .take(MAX_FETCH_BYTES)
+            .read_to_string(&mut body)
+            .map_err(|error| GhError::Other(error.to_string()))?;
+        if let Some(etag) = etag {
+            self.gh
+                .etags
+                .lock()
+                .expect("etag cache not poisoned")
+                .insert(url.to_owned(), (etag, body.clone()));
+        }
+        Ok(body)
     }
 
     /// GET `url` as text, with a timeout, a size cap and a courteous User-Agent
@@ -621,6 +907,11 @@ impl UpdateChecker {
     /// the app refuses to queue a beta update the sidecar would silently reject
     /// (leaving a cluster rollout waiting on a node that never comes back).
     pub fn updater_supports_rc(&self) -> bool {
+        self.updater_supports("rc")
+    }
+
+    /// Sidecar meldet die Fähigkeit `feature` im Heartbeat (`rc`, `clone`, `check`, …).
+    pub fn updater_supports(&self, feature: &str) -> bool {
         if !self.updater_present() {
             return false;
         }
@@ -629,8 +920,57 @@ impl UpdateChecker {
             return false;
         };
         serde_json::from_str::<UpdaterHeartbeat>(&text)
-            .map(|beat| beat.features.iter().any(|feature| feature == "rc"))
+            .map(|beat| beat.features.iter().any(|known| known == feature))
             .unwrap_or(false)
+    }
+
+    /// Vorabprüfung beim Sidecar anfordern. Gleicher Token wartet schon: nichts tun.
+    pub fn request_check(&self, version: &str, token: &str) -> std::io::Result<()> {
+        let dir = self.update_dir();
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("check-request.json");
+        // Wartend oder schon in Arbeit (.running): nicht neu anfragen.
+        for name in ["check-request.json", "check-request.running"] {
+            if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
+                let waiting = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|value| value.get("token").and_then(|t| t.as_str()).map(str::to_owned));
+                if waiting.as_deref() == Some(token) {
+                    return Ok(());
+                }
+            }
+        }
+        let request = CheckRequest {
+            version,
+            token,
+            requested_at_ms: now_ms(),
+        };
+        let json = serde_json::to_vec_pretty(&request)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        let tmp = dir.join("check-request.json.tmp");
+        std::fs::write(&tmp, &json)?;
+        std::fs::rename(tmp, path)
+    }
+
+    /// Letztes Ergebnis der Vorabprüfung, falls vorhanden.
+    pub fn check_report(&self) -> Option<UpdateCheckReport> {
+        let text = std::fs::read_to_string(self.update_dir().join("check.json")).ok()?;
+        let mut report: UpdateCheckReport = serde_json::from_str(&text).ok()?;
+        // Sidecar-Text begrenzen, bevor er ins Journal und an die Hauptnode geht.
+        for list in [&mut report.problems, &mut report.warnings] {
+            list.truncate(10);
+            for line in list.iter_mut() {
+                if line.len() > 300 {
+                    let mut cut = 300;
+                    while !line.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    line.truncate(cut);
+                }
+            }
+        }
+        report.networks.truncate(16);
+        Some(report)
     }
 
     /// The sidecar's latest progress report, if any.
@@ -714,6 +1054,16 @@ fn parse_runs(body: &str) -> Option<HashMap<String, bool>> {
         out.entry(tag).or_insert(done);
     }
     Some(out)
+}
+
+/// Tag-Liste der Registry (`/v2/<image>/tags/list`).
+fn parse_registry_tags(body: &str) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct TagList {
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+    }
+    serde_json::from_str::<TagList>(body).ok()?.tags
 }
 
 /// One entry from the GitHub tags API; we only need the name.
@@ -821,6 +1171,127 @@ fn note_phase(progress: &UpdateProgress) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mini-HTTP-Server: beantwortet Anfragen der Reihe nach, merkt Header.
+    fn mock_server(replies: Vec<String>) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/tags", listener.local_addr().expect("addr"));
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let Ok((mut stream, _)) = listener.accept() else { return };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                log.lock().unwrap().push(String::from_utf8_lossy(&buf).to_lowercase());
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        (url, seen)
+    }
+
+    fn test_checker() -> UpdateChecker {
+        UpdateChecker {
+            repo: DEFAULT_REPO.to_owned(),
+            image: DEFAULT_REPO.to_lowercase(),
+            current_raw: "v0.43.2".to_owned(),
+            data_dir: std::env::temp_dir(),
+            cache: RwLock::new(Cached::default()),
+            gh: GithubClient::default(),
+        }
+    }
+
+    #[test]
+    fn github_304_reuses_the_last_body_and_limit_blocks_further_calls() {
+        let reset = now_ms() / 1000 + 600;
+        let (url, seen) = mock_server(vec![
+            "HTTP/1.1 200 OK\r\nETag: \"abc\"\r\nContent-Length: 5\r\nConnection: close\r\n\r\n[1,2]".to_owned(),
+            "HTTP/1.1 304 Not Modified\r\nETag: \"abc\"\r\nConnection: close\r\n\r\n".to_owned(),
+            format!("HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: {reset}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        ]);
+        let checker = test_checker();
+        assert_eq!(checker.gh_get(&url).as_deref(), Ok("[1,2]"));
+        // Zweite Anfrage schickt das ETag und bekommt den gemerkten Body.
+        assert_eq!(checker.gh_get(&url).as_deref(), Ok("[1,2]"));
+        assert!(seen.lock().unwrap()[1].contains("if-none-match: \"abc\""));
+        // Limit: Sperre bis Reset, danach keine Anfrage mehr.
+        assert_eq!(checker.gh_get(&url), Err(GhError::Limited(reset * 1000)));
+        assert_eq!(checker.gh_get(&url), Err(GhError::Limited(reset * 1000)));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        // Kein Token: kein Authorization-Header.
+        assert!(!seen.lock().unwrap()[0].contains("authorization"));
+    }
+
+    #[test]
+    fn github_token_is_sent_when_set() {
+        let (url, seen) = mock_server(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".to_owned(),
+        ]);
+        let mut checker = test_checker();
+        checker.gh.token = Some("t0k".to_owned());
+        assert_eq!(checker.gh_get(&url).as_deref(), Ok("[]"));
+        assert!(seen.lock().unwrap()[0].contains("authorization: bearer t0k"));
+    }
+
+    #[test]
+    fn rate_limit_is_told_apart_from_a_plain_forbidden() {
+        let now = 1_000_000_000_000;
+        // Gewoehnliches 403 ohne Limit-Header: kein Limit.
+        assert_eq!(rate_limit_until(403, Some("12"), Some("1000000300"), None, now), None);
+        assert_eq!(rate_limit_until(403, None, None, None, now), None);
+        assert_eq!(rate_limit_until(500, Some("0"), None, None, now), None);
+        // Erschoepft: Reset-Zeit.
+        assert_eq!(rate_limit_until(403, Some("0"), Some("1000000300"), None, now), Some(now + 300_000));
+        // retry-after gewinnt.
+        assert_eq!(rate_limit_until(429, Some("0"), Some("1000000300"), Some("90"), now), Some(now + 90_000));
+        // Begrenzt auf 1..65 min.
+        assert_eq!(rate_limit_until(403, Some("0"), Some("999999999"), None, now), Some(now + MIN_LIMIT_WAIT_MS));
+        assert_eq!(rate_limit_until(403, Some("0"), Some("9999999999"), None, now), Some(now + MAX_LIMIT_WAIT_MS));
+        // 429 ohne Header: Limit mit Hoechstwert.
+        assert_eq!(rate_limit_until(429, None, None, None, now), Some(now + MAX_LIMIT_WAIT_MS));
+    }
+
+    #[test]
+    fn limit_offers_only_tags_with_a_known_green_run() {
+        // Normal: unbekannter Lauf -> Image entscheidet.
+        assert_eq!(tag_gate(None, false, || Some(true)), Some(true));
+        // Limit: unbekannter Lauf sperrt, bekannt gruen geht.
+        assert_eq!(tag_gate(None, true, || Some(true)), Some(false));
+        assert_eq!(tag_gate(Some(true), true, || None), Some(true));
+        assert_eq!(tag_gate(Some(false), false, || Some(true)), Some(false));
+    }
+
+    #[test]
+    fn registry_tag_list_parses() {
+        assert_eq!(
+            parse_registry_tags(r#"{"name":"x/justdns","tags":["latest","v1.0.0","v1.1.0-rc1"]}"#),
+            Some(vec!["latest".to_owned(), "v1.0.0".to_owned(), "v1.1.0-rc1".to_owned()])
+        );
+        assert_eq!(parse_registry_tags(r#"{"name":"x"}"#), None);
+    }
+
+    #[test]
+    fn limit_keeps_the_last_result_without_asking_github() {
+        let checker = test_checker();
+        {
+            let mut cache = checker.cache.write().unwrap();
+            cache.latest = Some("v0.50.0".to_owned());
+            cache.channel = Some(checker.channel());
+        }
+        let until = now_ms() + 600_000;
+        checker.gh.limited_until_ms.store(until, Ordering::Relaxed);
+        let check = checker.refresh();
+        assert_eq!(check.latest.as_deref(), Some("v0.50.0"));
+        assert_eq!(check.error, None);
+        assert_eq!(check.rate_limited_until_ms, Some(until));
+    }
 
     #[test]
     fn offers_only_tags_whose_image_is_published() {
@@ -941,6 +1412,7 @@ mod tests {
             current_raw: "v0.43.2".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
+            gh: GithubClient::default(),
         };
         // No channel file yet and no env override in the test runner: stable.
         assert_eq!(checker.channel(), UpdateChannel::Stable);
@@ -971,6 +1443,7 @@ mod tests {
             current_raw: "v0.44.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
+            gh: GithubClient::default(),
         };
         let beat = update_dir.join("updater.json");
 
@@ -989,6 +1462,47 @@ mod tests {
         )
         .expect("write");
         assert!(checker.updater_supports_rc());
+        assert!(!checker.updater_supports("check"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_request_and_report_round_trip() {
+        let dir = std::env::temp_dir().join(format!("justdns-chk-{}", now_ms()));
+        let update_dir = dir.join("update");
+        let checker = UpdateChecker {
+            repo: DEFAULT_REPO.to_owned(),
+            image: DEFAULT_REPO.to_lowercase(),
+            current_raw: "v0.56.0".to_owned(),
+            data_dir: dir.clone(),
+            cache: RwLock::new(Cached::default()),
+            gh: GithubClient::default(),
+        };
+        assert!(checker.check_report().is_none());
+        checker.request_check("v0.57.0", "cu1").expect("request");
+        let path = update_dir.join("check-request.json");
+        let first = std::fs::read_to_string(&path).expect("written");
+        assert!(first.contains("\"token\": \"cu1\""));
+        // Gleicher Token: Datei bleibt unverändert.
+        checker.request_check("v0.57.0", "cu1").expect("again");
+        assert_eq!(std::fs::read_to_string(&path).expect("still"), first);
+
+        // Bericht vom Sidecar, unbekannte Felder egal, fehlende mit Vorgabe.
+        std::fs::write(
+            update_dir.join("check.json"),
+            r#"{"token":"cu1","targetVersion":"v0.57.0","ok":false,
+                "problems":["image not found"],"networks":[{"name":"lan","driver":"macvlan","ip":"10.0.0.5","fixed":true}],
+                "extra":1}"#,
+        )
+        .expect("write");
+        let report = checker.check_report().expect("report");
+        assert_eq!(report.token, "cu1");
+        assert!(!report.ok);
+        assert_eq!(report.problems, vec!["image not found".to_owned()]);
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.networks[0].driver, "macvlan");
+        assert!(report.networks[0].fixed);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1018,6 +1532,7 @@ mod tests {
             current_raw: "v0.44.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
+            gh: GithubClient::default(),
         };
         let backups = dir.join("backups");
         assert_eq!(
