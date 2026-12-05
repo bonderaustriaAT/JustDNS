@@ -169,7 +169,9 @@ aliases, devices, groups and schedules are in it too, as are failed certificate,
 backup and update actions, backup exports, throttled JustHome sign-ins, support
 bundles and "Reproduce an error", and creating or revoking API tokens (plus an
 address locked out after too many wrong tokens). A change made with a token shows the
-account as actor and the token's name in the details.
+account as actor; for changes to lists, allow rules, rewrites, aliases, devices, groups
+and schedules the details also name the token. Pause, resume and updates show the
+account only.
 Each row shows the time, the **actor**, the **action**, the **target** and whether it
 **succeeded**. Events without a signed-in user, such as a failed sign-in or a
 throttled login, show **system** as the actor and the attempted username as the

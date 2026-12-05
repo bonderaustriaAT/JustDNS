@@ -40,6 +40,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Users, roles & two-factor](guides/users-roles-mfa.md) | Add accounts, set what each may change, protect sign-ins with MFA, and create API tokens for integrations |
 | [Browser hardening](guides/browser-hardening.md) | The HTTP security headers the dashboard sends, on by default |
 | [System & diagnostics](guides/system-logs.md) | Support bundle, current problems, timeline, reproduce an error, runtime status and the diagnostic log |
+| [Home Assistant](guides/home-assistant.md) | Show and control JustDNS in Home Assistant with the HACS integration and an API token |
 | [Prometheus metrics](guides/metrics.md) | Expose operational figures at `/metrics` for an external monitoring stack |
 | [Scheduled reports](guides/reports.md) | Daily or weekly summaries of DNS activity, viewed in-app and downloaded as HTML or CSV |
 | [Notifications & alerts](guides/notifications.md) | Webhook alerts for a node going down, an update, an expiring certificate, a device spike or a watched country or network |

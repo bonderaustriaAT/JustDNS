@@ -80,6 +80,10 @@ Maschine: keine Konten, keine Cloud.
 - **Alles im Blick.** Ein Live-Dashboard und ein durchsuchbares Anfrage-Protokoll
   (was gefragt wurde, von welchem Gerät, wie es beantwortet wurde und worauf es
   auflöste).
+- **Home Assistant.** Eine HACS-Integration zeigt Anfragen, Blocks und den Zustand der
+  Nodes in Home Assistant und bringt Schutz-Schalter, Pause-Buttons und Dienste für
+  Automationen, angemeldet mit einem widerrufbaren API-Token. Siehe
+  [Home Assistant](docs/guides/home-assistant.de.md).
 - **Richtlinien pro Gerät & Gruppe.** Gib einem einzelnen Gerät oder einer ganzen
   Gruppe eigene Sperrlisten und Erlauben/Sperren-Regeln. Die Regeln stapeln sich —
   globale Vorgabe → Gruppe → Gerät — du stellst also nur ein, was abweicht.

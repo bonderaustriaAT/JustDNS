@@ -180,7 +180,9 @@ Gruppen und Zeitplänen stehen darin, ebenso fehlgeschlagene Zertifikats-, Backu
 Update-Aktionen, Backup-Exporte, gesperrte JustHome-Anmeldungen, Support-Bundles und
 "Fehler nachstellen", außerdem erstellte und widerrufene API-Tokens (und eine Adresse,
 die nach zu vielen falschen Tokens gesperrt wurde). Eine Änderung über einen Token
-zeigt das Konto als Akteur und den Namen des Tokens in den Details. Jede Zeile zeigt
+zeigt das Konto als Akteur; bei Listen, Freigaben, Umschreibungen, Aliasen, Geräten,
+Gruppen und Zeitplänen nennen die Details zusätzlich den Token. Pause, Fortsetzen und
+Updates zeigen nur das Konto. Jede Zeile zeigt
 die Zeit, den **Akteur**, die **Aktion**, das **Ziel** und ob sie **erfolgreich** war.
 Ereignisse ohne angemeldeten Benutzer, etwa eine fehlgeschlagene oder gedrosselte
 Anmeldung, zeigen **system** als Akteur und den versuchten Benutzernamen als Ziel. Die
