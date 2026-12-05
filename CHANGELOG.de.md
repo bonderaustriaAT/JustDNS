@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc12] - 2026-12-05 (Beta)
 
 - Suche (Alles entdecken, Strg/Cmd+K): JustHome und JustPort sind jetzt auffindbar, mit Link zur Anleitung.
 - Neues Konto-Menü rechts oben: Badge mit Anfangsbuchstabe, Benutzername + Rolle, Pfeil. Menü mit Name, Rolle +
