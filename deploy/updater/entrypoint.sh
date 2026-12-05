@@ -25,6 +25,8 @@ ENV_FILE="${JUSTDNS_ENV_FILE:-/project/.env}"
 INTERVAL="${JUSTDNS_UPDATE_POLL:-10}"
 # Seconds to wait for the new container to report healthy before rolling back.
 HEALTH_TIMEOUT="${JUSTDNS_UPDATE_HEALTH_TIMEOUT:-180}"
+# Upstream-Vergleich alt/neu nach "healthy" (Sekunden).
+UPSTREAM_TIMEOUT="${JUSTDNS_UPDATE_UPSTREAM_TIMEOUT:-90}"
 # Upper bound for one image pull.
 PULL_TIMEOUT="${JUSTDNS_UPDATE_PULL_TIMEOUT:-600}"
 # An override file we may drop next to the compose file to publish the block
@@ -449,6 +451,45 @@ wait_healthy() {
   return 1
 }
 
+# Upstream-Werte aus dem Health-Log einer Inspect-Datei, aelteste zuerst.
+# JSON ohne Feld "upstream" (aeltere Version) = "none", kein JSON = nichts.
+health_upstreams() {
+  jq -r '.State.Health.Log // [] | .[] | .Output // ""
+    | (try fromjson catch null) | objects | .upstream // "none"
+    | select(. == "ok" or . == "fail" or . == "unknown" or . == "none")' "$1" 2>/dev/null || true
+}
+
+# Neuen Container beobachten, solange der alte Upstreams erreichte.
+# 1 = mind. 3 x "fail" ohne ein "ok", 2 = Container beendet/ungesund.
+# Zeitgrenze, unbekannt oder Version ohne Feld = 0 (Update bleibt).
+wait_upstream() {
+  waited=0
+  while [ "$waited" -lt "$UPSTREAM_TIMEOUT" ]; do
+    if api GET "/containers/$1/json"; then
+      cp "$RESP" "$WORK/upn.json"
+      case "$(jq -r '.State.Status' "$WORK/upn.json")" in
+        exited|dead) return 2 ;;
+      esac
+      if [ "$(jq -r '.State.Health.Status // "none"' "$WORK/upn.json")" = unhealthy ]; then
+        return 2
+      fi
+      ups=$(health_upstreams "$WORK/upn.json")
+      if printf '%s\n' "$ups" | grep -qxE 'ok|none'; then
+        return 0
+      fi
+      fails=$(printf '%s\n' "$ups" | grep -cx fail || true)
+      if [ "${fails:-0}" -ge 3 ]; then
+        return 1
+      fi
+    elif [ "$API_CODE" = 404 ]; then
+      return 0
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  return 0
+}
+
 # Netze mit festgeschriebener IP/MAC am Container neu verbinden (Rollback).
 repin() {
   [ -f "$PIN_FILE" ] || return 0
@@ -593,7 +634,7 @@ swap_fail() {
 # Tausch: clone_swap <old-id> <spec> <version>
 # 0 = neuer gesund, 1 = nichts geaendert (Create scheiterte),
 # 2 = zurueckgerollt, 3 = Rollback gescheitert, 4 = alter weg, neuer behalten.
-# Grund in SWAP_ERR, SWAP_STEP = create|stop|rename|start|health.
+# Grund in SWAP_ERR, SWAP_STEP = create|stop|rename|start|health|upstream.
 SWAP_ERR=""
 SWAP_STEP=""
 SWAP_NEW=""
@@ -670,6 +711,22 @@ clone_swap() {
     api GET "/containers/$new/logs?stdout=1&stderr=1&tail=20" &&
       tr -cd '[:print:]\n' < "$RESP" | tail -n 20 | sed 's/^/new container: /' || true
     swap_fail "$old" "$new" "$name" || return $?
+  fi
+  # Alter erreichte Upstreams, neuer nicht: zurueck. Nur wenn beide es melden.
+  if [ "$(health_upstreams "$WORK/old.json" | tail -n 1)" = ok ]; then
+    SWAP_STEP="upstream"
+    up_rc=0
+    wait_upstream "$new" || up_rc=$?
+    case "$up_rc" in
+      1)
+        SWAP_ERR="DNS upstreams answer on the previous version but not on the new one"
+        swap_fail "$old" "$new" "$name" || return $?
+        ;;
+      2)
+        SWAP_ERR="the new container stopped or turned unhealthy after the health check"
+        swap_fail "$old" "$new" "$name" || return $?
+        ;;
+    esac
   fi
   remove_container "$old" || echo "could not remove the previous container $name$OLD_SUFFIX"
   clear_state

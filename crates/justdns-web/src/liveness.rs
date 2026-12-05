@@ -31,6 +31,8 @@ struct Inner {
     errors: BTreeMap<&'static str, String>,
     /// Critical components flagged down (fails `/api/health`).
     down: BTreeMap<&'static str, bool>,
+    /// Letzte Keepalive-Runde: Upstream antwortet. Nur Hinweis, nie `failing`.
+    upstream: Option<bool>,
 }
 
 /// Shared liveness registry. One per process, see [`global`].
@@ -45,6 +47,8 @@ pub struct Report {
     pub failing: Vec<&'static str>,
     /// Components with a recorded error (informational).
     pub errors: Vec<(&'static str, String)>,
+    /// Upstream-Erreichbarkeit, `None` = noch unbekannt.
+    pub upstream: Option<bool>,
 }
 
 /// One background loop, for diagnostics.
@@ -137,6 +141,11 @@ impl Liveness {
         self.lock().down.insert(name, down);
     }
 
+    /// Ergebnis der letzten Upstream-Runde (`None` = keine Upstreams).
+    pub fn set_upstream(&self, answered: Option<bool>) {
+        self.lock().upstream = answered;
+    }
+
     /// All loops with seconds since their last tick.
     pub fn loops(&self) -> Vec<LoopInfo> {
         let inner = self.lock();
@@ -183,7 +192,11 @@ impl Liveness {
             .iter()
             .map(|(name, error)| (*name, error.clone()))
             .collect();
-        Report { failing, errors }
+        Report {
+            failing,
+            errors,
+            upstream: inner.upstream,
+        }
     }
 }
 
@@ -290,6 +303,18 @@ mod tests {
         let report = liveness.report();
         assert_eq!(report.failing, vec!["stale"]);
         assert_eq!(report.errors.len(), 1);
+    }
+
+    #[test]
+    fn upstream_state_is_a_hint_only() {
+        let liveness = Liveness::default();
+        assert_eq!(liveness.report().upstream, None);
+        liveness.set_upstream(Some(false));
+        let report = liveness.report();
+        assert_eq!(report.upstream, Some(false));
+        assert!(report.failing.is_empty());
+        liveness.set_upstream(Some(true));
+        assert_eq!(liveness.report().upstream, Some(true));
     }
 
     #[test]

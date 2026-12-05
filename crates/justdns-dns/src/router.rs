@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use hickory_proto::ProtoError;
-use hickory_proto::op::DnsResponse;
+use hickory_proto::op::{DnsResponse, ResponseCode};
 use hickory_proto::rr::{Name, RecordType};
 
 use crate::client::UpstreamClient;
@@ -97,6 +97,9 @@ impl Resolve for UpstreamClient {
 /// query fails (SERVFAIL) instead of hanging the client.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// Zeitgrenze je Upstream beim Vorwaermen (Platz fuer TLS-Handshake).
+const WARM_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// A rule routing a domain (and its subdomains) to a specific resolver.
 struct Route<R> {
     suffix: Name,
@@ -173,15 +176,37 @@ impl Router<UpstreamClient> {
     /// real lookup after an idle stretch from a cold handshake into a warm
     /// round-trip. Errors are ignored — this is best-effort warming, not a query
     /// anyone is waiting on.
-    pub async fn warm(&self) {
+    ///
+    /// Ergebnis: `Some(true)` sobald ein Upstream antwortet, `None` ohne Upstreams.
+    pub async fn warm(&self) -> Option<bool> {
         let name = Name::root();
-        for client in &self.pool {
-            let _ = client.resolve(name.clone(), RecordType::NS).await;
-        }
+        let mut answered = None;
         for route in &self.routes {
-            let _ = route.resolver.resolve(name.clone(), RecordType::NS).await;
+            // Routen nur vorwaermen, zaehlen nicht (LAN-Weiterleitung != Internet).
+            let _ = tokio::time::timeout(
+                WARM_TIMEOUT,
+                route.resolver.resolve(name.clone(), RecordType::NS),
+            )
+            .await;
         }
+        for resolver in &self.pool {
+            // Je Upstream begrenzt, ein haengender stoppt die Runde nicht.
+            let result =
+                tokio::time::timeout(WARM_TIMEOUT, resolver.resolve(name.clone(), RecordType::NS))
+                    .await;
+            let ok = matches!(
+                result,
+                Ok(Ok(ref resolved)) if upstream_answered(resolved.response.response_code)
+            );
+            answered = Some(answered.unwrap_or(false) || ok);
+        }
+        answered
     }
+}
+
+/// Upstream hat geantwortet (NoError oder NXDomain, nicht SERVFAIL/REFUSED).
+fn upstream_answered(code: ResponseCode) -> bool {
+    matches!(code, ResponseCode::NoError | ResponseCode::NXDomain)
 }
 
 /// A router is itself a resolver: it answers a query by running its configured

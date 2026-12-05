@@ -10394,10 +10394,19 @@ struct HealthResponse {
     /// Stale critical loops or components flagged down; 503 when non-empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failing: Vec<&'static str>,
+    /// Upstream-Erreichbarkeit `ok`/`fail`/`unknown`. Nur Hinweis fuer den
+    /// Updater, beeinflusst den Statuscode nicht.
+    upstream: &'static str,
 }
 
 async fn health(State(status): State<Arc<RuntimeStatus>>) -> (StatusCode, Json<HealthResponse>) {
-    let failing = liveness::global().report().failing;
+    let report = liveness::global().report();
+    let failing = report.failing;
+    let upstream = match report.upstream {
+        Some(true) => "ok",
+        Some(false) => "fail",
+        None => "unknown",
+    };
     let code = if failing.is_empty() {
         StatusCode::OK
     } else {
@@ -10407,6 +10416,7 @@ async fn health(State(status): State<Arc<RuntimeStatus>>) -> (StatusCode, Json<H
         status: if failing.is_empty() { "ok" } else { "degraded" },
         uptime_secs: status.uptime_secs(),
         failing,
+        upstream,
     };
     (code, Json(body))
 }

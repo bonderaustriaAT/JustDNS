@@ -690,6 +690,8 @@ async fn run() -> ExitCode {
         version.clone(),
     );
 
+    spawn_dns_selftest(config.listen);
+
     tokio::select! {
         result = server.run(config.listen) => {
             if let Err(error) = result {
@@ -1437,7 +1439,12 @@ fn spawn_upstream_keepalive(router: SharedRouter) {
             let current = router.current();
             // Bounded, so one hung upstream cannot stall the loop.
             let round = async move {
-                let _ = tokio::time::timeout(KEEPALIVE_ROUND_TIMEOUT, current.warm()).await;
+                // Runde ueber Zeitgrenze: Stand bleibt (kein falsches "fail").
+                if let Ok(answered) =
+                    tokio::time::timeout(KEEPALIVE_ROUND_TIMEOUT, current.warm()).await
+                {
+                    liveness::global().set_upstream(answered);
+                }
             };
             match tokio::spawn(round).await {
                 Ok(()) => backoff = Duration::from_secs(1),
@@ -1451,6 +1458,48 @@ fn spawn_upstream_keepalive(router: SharedRouter) {
         }
     });
 }
+/// DNS-Selbsttest: fragt die eigenen Listener per UDP und TCP. Bleibt die
+/// Antwort aus, faellt `/api/health` (Komponente `dns`), Docker meldet den
+/// Container als unhealthy und der Updater rollt zurueck.
+fn spawn_dns_selftest(listen: std::net::SocketAddr) {
+    use justdns_dns::selftest::{self, Outcome, Tracker};
+    const NAME: &str = "dns";
+    const FIRST_PROBE: Duration = Duration::from_secs(3);
+    const INTERVAL: Duration = Duration::from_secs(10);
+    tokio::spawn(async move {
+        tokio::time::sleep(FIRST_PROBE).await;
+        let mut tracker = Tracker::default();
+        let mut reported_down = false;
+        loop {
+            let outcome = selftest::probe(listen).await;
+            let down = tracker.record(outcome == Outcome::Ok);
+            liveness::global().set_down(NAME, down);
+            if down != reported_down {
+                reported_down = down;
+                let detail = match &outcome {
+                    Outcome::Failed(reason) => {
+                        format!("DNS listener {listen} not answering: {reason}")
+                    }
+                    Outcome::Ok => format!("DNS listener {listen} answering again"),
+                };
+                if down {
+                    error!(%listen, %detail, "DNS self-test failed");
+                } else {
+                    info!(%listen, "DNS self-test ok again");
+                }
+                justdns_journal::transition(
+                    justdns_journal::Area::Dns,
+                    "selftest",
+                    !down,
+                    "selftest",
+                    detail,
+                );
+            }
+            tokio::time::sleep(INTERVAL).await;
+        }
+    });
+}
+
 /// Map the dashboard's upstream-selection mode to the DNS core's own enum.
 fn to_dns_mode(mode: justdns_config::UpstreamMode) -> justdns_dns::upstream::UpstreamMode {
     use justdns_config::UpstreamMode as Ui;

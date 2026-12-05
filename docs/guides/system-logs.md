@@ -203,7 +203,10 @@ These endpoints back the page:
   while everything runs. If a background task has stalled or a component is down, it
   answers **503** with `"status":"degraded"` and a `failing` list naming what is stuck.
   No version and no other internals, so it is safe to expose to a health checker. The
-  container's Docker `HEALTHCHECK` curls it every 30 seconds.
+  container's Docker `HEALTHCHECK` curls it every 30 seconds. `failing` names `dns`
+  when the own DNS listener stops answering its self-test. The field `upstream`
+  (`ok`, `fail`, `unknown`) says whether the DNS upstreams answered the last
+  keepalive round; it is a hint for the updater and never turns the answer into 503.
 - `GET /api/logs/system?level=&limit=` — **admin only**. Returns the recent events
   from the in-memory ring, newest first, optionally filtered to a minimum severity
   (200 by default, at most 2000).

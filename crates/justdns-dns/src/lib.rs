@@ -15,6 +15,7 @@ pub mod observer;
 pub mod pipeline;
 pub mod router;
 pub mod safesearch;
+pub mod selftest;
 pub mod server;
 pub mod tls;
 pub mod upstream;
