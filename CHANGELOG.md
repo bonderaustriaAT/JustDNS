@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [0.58.0] - unreleased
+## [0.57.0-rc10] - 2026-12-05 (Beta)
 
 - New module JustPort: short names for services in your home network, like `kino.justdns` instead of
   `192.168.20.40:8096`. Off until switched on under Settings > Modules.

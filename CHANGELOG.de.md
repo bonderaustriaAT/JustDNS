@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [0.58.0] - unveröffentlicht
+## [0.57.0-rc10] - 2026-12-05 (Beta)
 
 - Neues Modul JustPort: kurze Namen für Dienste im Heimnetz, etwa `kino.justdns` statt `192.168.20.40:8096`. Aus,
   bis es unter Einstellungen > Module eingeschaltet wird.
