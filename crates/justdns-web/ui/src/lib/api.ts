@@ -1762,6 +1762,12 @@ export interface UpdateInfo {
   /** Whether the running sidecar can pull pre-release (`-rc`) builds. False for an
    *  older sidecar, so the beta channel warns before a doomed update. */
   updaterRcCapable: boolean;
+  /** Sidecar pflegt sich selbst; false = alter Updater, einmal erneuern. */
+  updaterSelfUpdate?: boolean;
+  /** Container-ID dieses JustDNS (12 Hex-Zeichen). */
+  containerId?: string;
+  /** Unraid: kein Updater-Vorschlag. */
+  unraid?: boolean;
   defaultBackupPath: string;
   progress?: UpdateProgress;
   channel: UpdateChannel;
@@ -1816,6 +1822,11 @@ export interface HaStatus {
 export interface HaUpdaterState {
   present: boolean;
   rc: boolean;
+  /** Fehlt bei Nodes vor v0.56.1. */
+  selfupdate?: boolean;
+  /** Container-ID als Zahl (12 Hex-Zeichen). */
+  container?: number;
+  unraid?: boolean;
 }
 
 export interface HaChecksum {

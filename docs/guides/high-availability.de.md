@@ -320,8 +320,13 @@ Unter **Werkzeuge**:
   funktioniert. Die Probe endet von selbst und startet nur, wenn eine andere Node
   gerade abgleicht.
 
-Unter **Cluster-Update** aktualisiert die Hauptnode einen Follower nach dem anderen
-und sich selbst zuletzt. Während eine Node neu startet, zeigt ihre Zeile, wie lange
+Unter **Cluster-Update** listet die Hauptnode zuerst jede Node, deren Updater einmal
+von Hand erneuert werden muss (ein alter Updater von vor v0.56.0 oder gar keiner; das
+melden Nodes ab v0.57.0-rc2), jeweils mit Adresse und dem Befehl zum Kopieren. Den
+Befehl per SSH auf dem Host dieser Node ausführen; der Eintrag verschwindet, sobald
+der neue Updater läuft. Die Hauptnode aktualisiert einen Follower nach dem anderen
+und sich selbst zuletzt.
+Während eine Node neu startet, zeigt ihre Zeile, wie lange
 die Hauptnode noch wartet (höchstens 15 Minuten). Der Lauf hält früher an, die
 Hauptnode bleibt dann unverändert, wenn:
 

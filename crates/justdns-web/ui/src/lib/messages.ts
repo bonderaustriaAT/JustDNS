@@ -484,8 +484,24 @@ const de = {
   "update.channelActive": "Aktiv",
   "update.channelBetaWarn":
     "Beta bezieht Vorabversionen vor dem Stable-Release. Nur auf Test-Nodes verwenden.",
+  "updaterHint.title": "Updater einmal erneuern",
+  "updaterHint.titleCluster": "Updater auf {count} Node(s) einmal erneuern",
+  "updaterHint.intro":
+    "Danach hält sich der Updater bei jedem Update selbst aktuell. Befehl kopieren und per SSH auf dem Host der Node ausführen.",
+  "updaterHint.refresh":
+    "Der Updater ist alt und kann sich noch nicht selbst aktualisieren. Dieser Befehl findet Ordner und Projekt selbst, ein Compose-Plugin auf dem Host ist nicht nötig:",
+  "updaterHint.add":
+    "Kein Updater erreichbar, Updates gehen nur von Hand. Mit diesem Befehl laufen sie per Klick (docker run, Portainer, Synology):",
+  "updaterHint.after": "Der Hinweis verschwindet von selbst, sobald der neue Updater läuft (etwa eine Minute).",
+  "updaterHint.copy": "Kopieren",
+  "updaterHint.copied": "Kopiert",
+  "updaterHint.thisNode": "Diese Node",
+  "updaterHint.addName":
+    "Heißt dein JustDNS-Container nicht justdns und steht justdns im Befehl, setz dort seinen Namen ein. Gibt es schon einen gestoppten justdns-updater, vorher docker rm -f justdns-updater.",
+  "updaterHint.copyManual": "Befehl markiert, mit Strg+C kopieren.",
+  "updaterHint.sudo": "Braucht docker auf dem Host sudo (z. B. Synology), zuerst sudo -i ausführen.",
   "update.updaterTooOld":
-    "Der Updater-Sidecar auf dieser Node ist zu alt für Beta-Versionen (-rc) und lehnt sie ab. Bitte das Image justdns-updater neu ziehen und den Sidecar neu erstellen, sonst schlägt die Aktualisierung fehl.",
+    "Der Updater-Sidecar auf dieser Node ist zu alt für Beta-Versionen (-rc) und lehnt sie ab. Erneuere ihn einmal mit dem Befehl im Hinweis „Updater einmal erneuern“, sonst schlägt die Aktualisierung fehl.",
   "update.ipChanged":
     "Beim letzten Update hat sich die macvlan-Adresse geändert ({before} → {after}). Geräte, die JustDNS über die alte Adresse nutzen, erreichen es nicht mehr. Im Compose eine feste ipv4_address setzen, dann bleibt sie bei jedem Update gleich.",
   "pa.nav": "Seitenanalyse",
@@ -2233,13 +2249,13 @@ const de = {
   "ha.cluster.node.healthy": "gesund",
   "ha.cluster.node.skipped": "schon aktuell",
   "ha.cluster.node.failed": "fehlgeschlagen",
-  "ha.cluster.hint.noUpdater": "Auf dieser Node läuft kein Updater, darum gehen hier keine Ein-Klick-Updates. Das Update hält vor dieser Node an. Aktualisiere diese Node von Hand (Image neu ziehen, Container neu erstellen) oder richte den Updater-Sidecar ein und starte das Update dann erneut.",
+  "ha.cluster.hint.noUpdater": "Auf dieser Node läuft kein Updater, darum gehen hier keine Ein-Klick-Updates. Das Update hält vor dieser Node an. Stelle den Updater mit dem Befehl im Hinweis oben dazu oder aktualisiere diese Node von Hand und starte das Update dann erneut.",
   "ha.cluster.hint.updateFailed": "Das Update ist auf dieser Node fehlgeschlagen ({reason}). Die Hauptnode bleibt unverändert. Sieh im Updater-Log dieser Node nach (docker logs justdns-updater) und starte das Update dann erneut.",
   "ha.cluster.hint.timeout": "Die Node hat sich 15 Minuten lang nicht mit der neuen Version gemeldet. Die Hauptnode bleibt unverändert. Sieh im Updater-Log dieser Node nach (docker logs justdns-updater). Bei macvlan bekommt der Container nach dem Neustart oft eine neue IP: gib ihm eine feste ipv4_address.",
   "ha.cluster.hint.addressChanged": "Aktualisiert, aber unter der Cluster-Adresse nicht mehr erreichbar. Die Node meldet sich jetzt von {from}. Bei macvlan gib dem Container eine feste ipv4_address oder trag die neue Adresse im Cluster ein.",
   "ha.cluster.node.waitLeft": "wartet noch höchstens {minutes} Min.",
   "ha.cluster.hint.precheck": "Die Prüfung vor dem Update hat auf dieser Node ein Problem gefunden ({reason}). Es wurde keine Node angefasst. Behebe das und starte das Update dann erneut.",
-  "ha.cluster.hint.updaterNoRc": "Der Updater auf dieser Node ist zu alt für Beta-Versionen (-rc). Das Update hält vor dieser Node an. Ziehe das Image justdns-updater neu, erstelle den Sidecar neu und starte das Update dann erneut.",
+  "ha.cluster.hint.updaterNoRc": "Der Updater auf dieser Node ist zu alt für Beta-Versionen (-rc). Das Update hält vor dieser Node an. Erneuere den Updater mit dem Befehl im Hinweis oben und starte das Update dann erneut.",
 
   "blocking.title": "Schutz pausieren",
   "blocking.subtitle": "Blocklisten, Phishing-Schutz und NRD",
@@ -3465,8 +3481,24 @@ const en: Catalog = {
   "update.channelActive": "Active",
   "update.channelBetaWarn":
     "Beta pulls pre-release builds ahead of the stable release. Use on test nodes only.",
+  "updaterHint.title": "Refresh the updater once",
+  "updaterHint.titleCluster": "Refresh the updater once on {count} node(s)",
+  "updaterHint.intro":
+    "After that the updater keeps itself current with every update. Copy the command and run it over SSH on the node's host.",
+  "updaterHint.refresh":
+    "The updater is old and cannot update itself yet. This command finds the folder and project by itself, no Compose plugin needed on the host:",
+  "updaterHint.add":
+    "No updater reachable, updates only work by hand. This command turns on one-click updates (docker run, Portainer, Synology):",
+  "updaterHint.after": "This note goes away by itself once the new updater runs (about a minute).",
+  "updaterHint.copy": "Copy",
+  "updaterHint.copied": "Copied",
+  "updaterHint.thisNode": "This node",
+  "updaterHint.addName":
+    "If your JustDNS container is not called justdns and the command says justdns, put in its name. If a stopped justdns-updater already exists, run docker rm -f justdns-updater first.",
+  "updaterHint.copyManual": "Command selected, copy it with Ctrl+C.",
+  "updaterHint.sudo": "If docker needs sudo on the host (for example Synology), run sudo -i first.",
   "update.updaterTooOld":
-    "This node's updater sidecar is too old for beta (-rc) versions and rejects them. Pull a fresh justdns-updater image and recreate the sidecar, otherwise the update will fail.",
+    "This node's updater sidecar is too old for beta (-rc) versions and rejects them. Refresh it once with the command in the note \"Refresh the updater once\", otherwise the update will fail.",
   "update.ipChanged":
     "The last update changed the macvlan address ({before} → {after}). Devices using JustDNS through the old address can no longer reach it. Set a fixed ipv4_address in your compose so it stays the same across updates.",
   "pa.nav": "Page analysis",
@@ -5198,13 +5230,13 @@ const en: Catalog = {
   "ha.cluster.node.healthy": "healthy",
   "ha.cluster.node.skipped": "already current",
   "ha.cluster.node.failed": "failed",
-  "ha.cluster.hint.noUpdater": "This node has no updater running, so one-click updates do not work here. The update stops before this node. Update this node by hand (pull the image, recreate the container) or set up the updater sidecar, and then start the update again.",
+  "ha.cluster.hint.noUpdater": "This node has no updater running, so one-click updates do not work here. The update stops before this node. Add the updater with the command in the note above, or update this node by hand, and then start the update again.",
   "ha.cluster.hint.updateFailed": "The update failed on this node ({reason}). The main node stays as it is. Check the updater log on this node (docker logs justdns-updater) and then start the update again.",
   "ha.cluster.hint.timeout": "The node did not report back on the new version within 15 minutes. The main node stays as it is. Check the updater log on this node (docker logs justdns-updater). With macvlan the container often gets a new IP after a restart: give it a fixed ipv4_address.",
   "ha.cluster.hint.addressChanged": "Updated, but no longer reachable at its cluster address. The node now reports from {from}. With macvlan give the container a fixed ipv4_address or enter the new address in the cluster.",
   "ha.cluster.node.waitLeft": "waits at most {minutes} more min",
   "ha.cluster.hint.precheck": "The check before the update found a problem on this node ({reason}). No node was touched. Fix it and then start the update again.",
-  "ha.cluster.hint.updaterNoRc": "The updater on this node is too old for beta (-rc) versions. The update stops before this node. Pull the justdns-updater image again, recreate the sidecar and then start the update again.",
+  "ha.cluster.hint.updaterNoRc": "The updater on this node is too old for beta (-rc) versions. The update stops before this node. Refresh the updater with the command in the note above, then start the update again.",
 
   "blocking.title": "Pause protection",
   "blocking.subtitle": "Block lists, phishing protection and NRD",

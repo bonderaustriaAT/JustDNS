@@ -290,7 +290,11 @@ Under **Tools**:
   whether your devices really fall back. The drill ends by itself and only starts
   while another node is syncing.
 
-Under **Cluster update** the main node updates one follower after the other and
+Under **Cluster update** the main node first lists every node whose updater has to be
+refreshed by hand once (an old updater from before v0.56.0, or none at all; nodes on
+v0.57.0-rc2 or newer report this), each with its
+address and the command to copy. Run it over SSH on that node's host; the entry goes
+away once the new updater runs. The main node updates one follower after the other and
 itself last. While a node restarts, its row shows how long the main node still waits
 (at most 15 minutes). The run stops early, with the main node unchanged, when:
 

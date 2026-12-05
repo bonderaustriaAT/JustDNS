@@ -3,10 +3,20 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc3] - 2026-12-05 (Beta)
 
 - Upstreams: a port given in `JUSTDNS_UPSTREAMS` (`ip:port`) is kept. Before, the query always went to port 53
   and failed when the resolver listens elsewhere.
+
+## [0.57.0-rc2] - 2026-12-05 (Beta)
+
+- Updates: note "Refresh the updater once" on System & diagnostics, only when the updater has to be refreshed by
+  hand: an updater from before v0.56.0 (cannot update itself) or no updater at all (not on Unraid). One command to copy; it finds folder and Compose
+  project by itself and needs no Compose plugin on the host. The note goes away once the new updater runs.
+- Cluster update: the main node lists every node whose updater has to be refreshed, with address and command
+  (nodes on this version or newer report it).
+- Nodes report in the cluster whether their updater keeps itself current.
+- Docs: updates and HA guide point to the note instead of long manual steps.
 
 ## [0.57.0-rc1] - 2026-12-05 (Beta)
 

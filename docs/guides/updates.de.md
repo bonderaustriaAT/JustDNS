@@ -235,25 +235,16 @@ macht das Update selbst. `JUSTDNS_UPDATER_SELFUPDATE=0` schaltet das alles ab,
 `JUSTDNS_UPDATER_SYNC_SECS` stellt die Prüfung im Leerlauf ein (standardmäßig 600
 Sekunden).
 
-Ein Updater von vor v0.56.0 kann das noch nicht und braucht einmal ein Erneuern von
-Hand. Im Ordner mit deiner `docker-compose.yml`:
-
-```bash
-docker compose pull updater && docker compose up -d --no-deps updater
-```
-
-Ohne `docker compose` auf dem Host dasselbe über einen kurzlebigen Container, im
-selben Ordner ausgeführt:
-
-```bash
-P=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' justdns-updater); docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" docker:cli sh -c "docker compose -p $P pull updater && docker compose -p $P up -d --no-deps updater"
-```
-
-Im Beta-Kanal trägst du vorher `JUSTDNS_UPDATER_TAG=beta` in `.env` ein (`:beta` wandert
-mit jeder Vorabversion, `:latest` nur mit stabilen). Bei `docker run`, Portainer oder
-Unraid legst du den Updater-Container mit dem Image
-`ghcr.io/bonderaustriaat/justdns-updater:latest` (oder `:beta`) neu an, Volumes und
-Einstellungen bleiben gleich.
+**Wenn der Updater einmal von Hand erneuert werden muss.** Ein Updater von vor v0.56.0 kann sich noch
+nicht selbst aktualisieren, und eine Installation ohne Updater aktualisiert nur von
+Hand. In beiden Fällen zeigt das Dashboard auf der Seite **System & Diagnose** (Karte
+**Update**) den Hinweis „Updater einmal erneuern" mit dem einen Befehl zum Kopieren.
+Im Cluster listet die Hauptnode unter **Hochverfügbarkeit > Cluster-Update** jede
+Node, die das braucht (das melden Nodes ab v0.57.0-rc2; eine ältere Node erscheint
+nach ihrem nächsten Update). Unter Unraid wird kein Updater vorgeschlagen, Unraid
+verwaltet seine Container selbst. Den
+Befehl per SSH auf dem Host dieser Node ausführen; der Hinweis verschwindet von selbst,
+sobald der neue Updater läuft. Alle anderen müssen nichts tun.
 
 **Alte Images werden automatisch aufgeräumt.** Nach einem erfolgreichen Update
 behält das Sidecar genau das neue Image und seinen direkten Vorgänger und entfernt

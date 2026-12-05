@@ -223,14 +223,9 @@ hängt `ports` aneinander, deine anderen Ports bleiben also erhalten). Lösche d
 Override und erzeuge den Dienst neu, wenn du die Ports wieder los willst oder etwas
 anderes am Host 80/443 braucht.
 
-**Einmalige Ausnahme:** Eine Installation, deren Updater älter als diese Version ist,
-läuft noch mit dem alten Sidecar, der das noch nicht kann. Frisch ihn einmalig auf —
-
-```bash
-cd /opt/justdns && docker compose pull updater && docker compose up -d updater
-```
-
-— und ab dann erledigt jedes Update die Ports von selbst. Alternativ den Resolver mit
+**Einmalige Ausnahme:** Ein Updater von vor v0.56.0 kann das noch nicht. Das Dashboard
+zeigt dann den Hinweis „Updater einmal erneuern" mit einem Befehl zum Kopieren (siehe
+[Updates](updates.de.md)). Danach erledigt jedes Update die Ports von selbst. Alternativ den Resolver mit
 **`network_mode: host`** betreiben, wo 80/443 immer erreichbar sind und kein Mapping
 nötig ist; der Updater lässt deine Compose dann unangetastet.
 
