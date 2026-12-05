@@ -14,6 +14,64 @@ anderes als das **DNS-Protokoll** (was jedes Gerät nachgeschlagen hat), das als
 **Protokoll** im Abschnitt *Überblick* liegt und im
 [Leitfaden zum Protokoll](query-log.de.md) beschrieben ist.
 
+## Support-Bundle und aktuelle Probleme
+
+Unter der Update-Karte liegt die Karte **Support-Bundle**. Sie hilft, wenn etwas nicht
+läuft und du Hilfe brauchst (Discord oder GitHub-Issue).
+
+### Support-Bundle erstellen
+
+1. **Zeitraum** wählen: letzte 1, 6, 12 oder 24 Stunden (Standard 1 h).
+2. **Geräte anonymisieren** an lassen (Standard). Geräte-IPs, MAC-Adressen,
+   Gerätenamen, Benutzernamen und der Host-Name werden durch Platzhalter ersetzt.
+   Die IPs der Nodes, des Clusters und der Upstreams bleiben sichtbar, sie sind für
+   Netzwerkfehler nötig.
+3. Optional **Anfragen eines Geräts**: eine IPv4- oder IPv6-Adresse eintragen. Dann
+   kommen die DNS-Anfragen dieses Geräts der letzten Stunde dazu (höchstens 2000).
+   Die Domains bleiben lesbar, die Adresse wird beim Anonymisieren ersetzt.
+4. Optional **Andere Nodes mitnehmen** (nur im Cluster sichtbar): JustDNS holt die
+   Teile der anderen Nodes über den versiegelten Cluster-Weg. Ältere Nodes ohne diese
+   Funktion stehen im Bundle als "nicht verfügbar".
+5. **Support-Bundle erstellen** klicken. Die ZIP-Datei
+   `justdns-support-<node>-<zeit>.zip` wird sofort heruntergeladen.
+
+Passwörter, Schlüssel, Tokens, der Cluster-Schlüssel, Webhook-Adressen, das
+Metrics-Token, Cookies und Passwort-Hashes werden **immer** entfernt, auch mit
+ausgeschaltetem Anonymisieren. Das Erstellen ist nur für Admins und steht im
+[Audit-Log](users-roles-mfa.de.md) (`support.bundle`).
+
+### Aktuelle Probleme
+
+Darunter zeigt **Aktuelle Probleme** alles, was in den letzten 24 Stunden schiefging
+und noch nicht wieder in Ordnung ist, zum Beispiel ein Port, den die Block-Seite nicht
+belegen kann, ein ausgefallener Upstream oder ein fehlgeschlagener Listen-Abgleich.
+Ist das Problem behoben, verschwindet die Zeile von selbst. Jede Zeile lässt sich
+kopieren. "Keine offenen Probleme" heißt: alles in Ordnung.
+
+### Zeitleiste
+
+**Zeitleiste anzeigen** klappt alle Ereignisse der letzten 24 Stunden auf, neueste
+zuerst, wahlweise für einen **Bereich** (DNS-Listener, Upstreams, Listen, Cluster,
+Backup, Anmeldung und so weiter) und mit **Nur Probleme**. Die Zeitleiste ist für den
+Support gedacht: Normale Ereignisse wie ein Listen-Abgleich oder eine Anmeldung sind
+keine Probleme. Jede Zeile und die ganze Liste lassen sich kopieren.
+
+### Fehler nachstellen
+
+Tritt ein Fehler nur manchmal auf, schaltet **Fehler nachstellen** das Protokoll für
+2, 5, 10, 15 oder 30 Minuten auf *Debug*, mit Countdown. Stell den Fehler in dieser
+Zeit nach und erstell danach das Support-Bundle. Die Stufe geht von selbst zurück,
+auch wenn du die Seite schließt; **Jetzt beenden** stoppt früher. Wurde der Server mit
+`RUST_LOG` gestartet, ist die Funktion gesperrt. Start und Ende stehen im Audit-Log
+(`support.reproduce`, `support.reproduce.stop`).
+
+### Fehler aus der Oberfläche
+
+Stürzt eine Seite der Oberfläche ab, zeigt JustDNS einen Hinweis mit **Neu laden**,
+die Navigation bleibt nutzbar. Der Fehler wird (für angemeldete Benutzer) zusammen mit
+Skriptfehlern und Serverfehlern (HTTP 500) an den Server gemeldet. Er landet in der
+Zeitleiste unter *Oberfläche* und im Bundle als `ui-errors.json`.
+
 ## Laufzeit-Status
 
 Die Kacheln unter **Laufzeit-Status** sind eine Momentaufnahme, die sich alle zwei
@@ -101,8 +159,21 @@ Das Diagnose-Protokoll wird an drei Stellen zugleich geschrieben:
   einen **Neustart übersteht**. Im Container liegt sie unter `/data/logs` (auf dem
   eingehängten Volume), benannt `justdns.<datum>-<stunde>.log`.
 
-Standardmäßig bewahrt das Datei-Protokoll die **letzten 7 Tage** auf. Wie du das
-änderst oder abschaltest, steht unten.
+Standardmäßig bewahrt das Datei-Protokoll die **letzten 24 Stunden** auf, und der
+ganze Ordner bleibt unter 100 MB. Wie du das änderst oder abschaltest, steht unten.
+
+Im selben Ordner legt JustDNS noch ab:
+
+- `journal-<datum><stunde>.jsonl`: das Ereignis-Journal je Bereich (Zeitleiste und
+  aktuelle Probleme), ebenfalls 24 Stunden. Es wird beim Start wieder eingelesen, die
+  Zeitleiste übersteht also einen Neustart.
+- `startup-<zeit>.json`: ein Startbericht je Start (Version, Datenpfad, Listener,
+  aktive Module, freier Platz), die letzten 10 bleiben.
+- `crash-<zeit>.txt`: ein Absturzbericht, falls JustDNS abstürzt, die letzten 5
+  bleiben. Endet JustDNS unsauber (zum Beispiel durch einen OOM-Kill), steht das
+  beim nächsten Start im Journal.
+
+Der Updater schreibt sein eigenes Protokoll nach `/data/update/updater.log`.
 
 ---
 
@@ -132,7 +203,7 @@ persistiert; ein Neustart kehrt zur `RUST_LOG`-/Standardstufe zurück.
 
 ### Endpunkte
 
-Vier Endpunkte versorgen diese Seite:
+Diese Endpunkte versorgen die Seite:
 
 - `GET /api/health` – **unauthentifiziert**. Liefert `{"status":"ok","uptimeSecs":N}`,
   solange alles läuft. Hängt eine Hintergrundaufgabe oder ist eine Komponente aus,
@@ -150,6 +221,14 @@ Vier Endpunkte versorgen diese Seite:
 - `GET /api/diag` – **nur Admin**. Liefert die Status-Momentaufnahme hinter den
   Kacheln (Version, Laufzeit, Dienste, Abgleich, Cache- und Listengrößen, aktive
   Clients und die aktive Protokollstufe).
+- `GET /api/support/status`: **nur Admin**. Aktuelle Probleme und Ereigniszahlen je
+  Bereich; `GET /api/support/journal?area=&hours=&limit=` liefert die Zeitleiste.
+- `GET /api/support/bundle?hours=&anonymize=&device=&cluster=`: **nur Admin**. Das
+  Support-Bundle als ZIP.
+- `GET`/`POST`/`DELETE /api/support/reproduce`: **nur Admin**. Fehler nachstellen
+  lesen, starten (`{"minutes": 1-30}`) oder beenden.
+- `POST /api/diag/client-errors`: **angemeldet**. Fehler aus der Oberfläche,
+  gedrosselt je Benutzer.
 
 Die Version wird bewusst nur einem Admin (`/api/diag`) und einem Scraper mit dem
 [Metrics-Token](metrics.de.md) (`/metrics`) gezeigt, nie am offenen Health-Endpunkt,

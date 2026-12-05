@@ -13,6 +13,62 @@ This is the **system** log (how the server itself is doing). It is a different t
 from the **DNS log** (what each device looked up), which is the **Log** page in the
 *Overview* section and is covered in the [query-log guide](query-log.md).
 
+## Support bundle and current problems
+
+Below the update card sits the **Support bundle** card. It helps when something does
+not work and you need help (Discord or a GitHub issue).
+
+### Create a support bundle
+
+1. Pick the **time span**: last 1, 6, 12 or 24 hours (default 1 h).
+2. Leave **Anonymize devices** on (default). Device IPs, MAC addresses, device names,
+   user names and the host name are replaced by placeholders. The IPs of the nodes,
+   the cluster and the upstreams stay visible, they are needed for network errors.
+3. Optional **queries of one device**: enter an IPv4 or IPv6 address. The DNS queries
+   of that device of the last hour are added (at most 2000). Domains stay readable,
+   the address is replaced when anonymizing.
+4. Optional **Include other nodes** (only shown in a cluster): JustDNS fetches the
+   parts of the other nodes over the sealed cluster channel. Older nodes without this
+   feature show up in the bundle as "not available".
+5. Click **Create support bundle**. The ZIP file `justdns-support-<node>-<time>.zip`
+   downloads right away.
+
+Passwords, keys, tokens, the cluster key, webhook addresses, the metrics token,
+cookies and password hashes are **always** removed, even with anonymizing switched
+off. Creating a bundle is admin only and recorded in the
+[audit log](users-roles-mfa.md) (`support.bundle`).
+
+### Current problems
+
+Below, **Current problems** shows everything that went wrong in the last 24 hours and
+is not fixed yet, for example a port the block page cannot bind, an upstream that is
+down or a failed list refresh. Once the problem is fixed, the row disappears by
+itself. Every row can be copied. "No open problems" means: all fine.
+
+### Timeline
+
+**Show timeline** expands all events of the last 24 hours, newest first, optionally
+for one **area** (DNS listener, upstreams, lists, cluster, backup, sign-in and so on)
+and with **Problems only**. The timeline is meant for support: normal events such as
+a list refresh or a sign-in are not problems. Every row and the whole list can be
+copied.
+
+### Reproduce an error
+
+If an error only shows up now and then, **Reproduce an error** switches the log to
+*debug* for 2, 5, 10, 15 or 30 minutes, with a countdown. Reproduce the error in that
+time and create the support bundle afterwards. The level goes back on its own, even
+if you close the page; **Stop now** ends it early. If the server was started with
+`RUST_LOG`, the feature is locked. Start and end are recorded in the audit log
+(`support.reproduce`, `support.reproduce.stop`).
+
+### Errors from the web interface
+
+If a page of the web interface crashes, JustDNS shows a notice with **Reload**, and
+the navigation keeps working. The error is reported to the server (for signed-in
+users) together with script errors and server errors (HTTP 500). It shows up in the
+timeline under *Interface* and in the bundle as `ui-errors.json`.
+
 ## Runtime status
 
 The **Runtime status** tiles are a point-in-time snapshot, refreshed every two
@@ -93,8 +149,21 @@ The diagnostic log is written to three places at once:
   the container it lives under `/data/logs` (on the mounted volume), named
   `justdns.<date>-<hour>.log`.
 
-By default the on-disk log keeps the **last 7 days**. See below to change or disable
-it.
+By default the on-disk log keeps the **last 24 hours**, and the whole folder stays
+under 100 MB. See below to change or disable it.
+
+JustDNS also keeps in the same folder:
+
+- `journal-<date><hour>.jsonl`: the event journal per area (timeline and current
+  problems), also 24 hours. It is read back on start, so the timeline survives a
+  restart.
+- `startup-<time>.json`: a startup report per start (version, data path, listeners,
+  active modules, free space), the last 10 are kept.
+- `crash-<time>.txt`: a crash report if JustDNS crashes, the last 5 are kept. If
+  JustDNS ends uncleanly (for example an OOM kill), the next start notes it in the
+  journal.
+
+The updater writes its own log to `/data/update/updater.log`.
 
 ---
 
@@ -124,7 +193,7 @@ a restart returns to the `RUST_LOG`/default level.
 
 ### Endpoints
 
-Four endpoints back this page:
+These endpoints back the page:
 
 - `GET /api/health` — **unauthenticated**. Returns `{"status":"ok","uptimeSecs":N}`
   while everything runs. If a background task has stalled or a component is down, it
@@ -141,6 +210,14 @@ Four endpoints back this page:
 - `GET /api/diag` — **admin only**. Returns the runtime-status snapshot behind the
   tiles (version, uptime, listeners, feeds, cache and list sizes, active clients,
   and the active log level).
+- `GET /api/support/status`: **admin only**. Current problems and event counts per
+  area; `GET /api/support/journal?area=&hours=&limit=` returns the timeline.
+- `GET /api/support/bundle?hours=&anonymize=&device=&cluster=`: **admin only**. The
+  support bundle as ZIP.
+- `GET`/`POST`/`DELETE /api/support/reproduce`: **admin only**. Read, start
+  (`{"minutes": 1-30}`) or stop reproducing an error.
+- `POST /api/diag/client-errors`: **signed in**. Errors from the web interface,
+  throttled per user.
 
 The version is deliberately exposed only to an admin (`/api/diag`) and to a scraper
 holding the [metrics token](metrics.md) (`/metrics`), never on the open health

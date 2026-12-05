@@ -114,7 +114,10 @@ Each row lets you:
 **Audit log** in the sidebar's **System** group shows the recent security-relevant events,
 newest first: who signed in (and failed sign-ins), sign-outs, account and MFA
 changes, user management, settings changes and backup restores, plus other admin
-actions such as HA, certificate or update changes (shown by their technical name).
+actions such as HA, certificate or update changes. Changes to lists, rewrites,
+aliases, devices, groups and schedules are in it too, as are failed certificate,
+backup and update actions, backup exports, throttled JustHome sign-ins, support
+bundles and "Reproduce an error".
 Each row shows the time, the **actor**, the **action**, the **target** and whether it
 **succeeded**. Events without a signed-in user, such as a failed sign-in or a
 throttled login, show **system** as the actor and the attempted username as the
@@ -194,6 +197,7 @@ endpoints are open to the holder and only ever act on themselves.
 
 **Audit log.** Events are appended to `audit.log` on `/data` as one JSON object per
 line, bounded to the most recent 2000 entries so the file cannot grow without limit.
+When it is full, configuration entries go first; sign-in and account events are kept longer.
 Each node keeps its own audit log. It
 is rewritten atomically on each event and holds no secrets — only actor, action,
 target, outcome and a short non-secret detail. It is deliberately excluded from

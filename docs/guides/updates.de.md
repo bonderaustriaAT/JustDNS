@@ -162,6 +162,12 @@ ignoriert); gezeigt wird der passende Abschnitt der `CHANGELOG.md` zu diesem Tag
 ist öffentlich, daher funktioniert es ohne Token out of the box. Für einen Fork lässt
 sich das Repository per `JUSTDNS_UPDATE_REPO` übersteuern.
 
+**Erst wenn der Build fertig ist.** Ein neuer Tag wird erst angeboten, wenn sein
+Image-Build auf GitHub (Workflow `image.yml`: Image, Updater, Upgrade-Test, Docker Hub)
+komplett und erfolgreich durchgelaufen ist und das Image in der Registry liegt. Läuft
+der Build noch oder ist er fehlgeschlagen, bleibt die vorige Version das Angebot. Ist
+die GitHub-API nicht erreichbar, entscheidet wie bisher nur, ob das Image vorhanden ist.
+
 **Alles ist admin-only und auditiert.** Die `/api/update*`-Endpunkte erfordern die
 Admin-Rolle; das Starten eines Updates wird im [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren)
 festgehalten. Das Aufräumen alter Images ist die eigene Hauswirtschaft des Sidecars
