@@ -33,6 +33,7 @@ PULL_TIMEOUT="${JUSTDNS_UPDATE_PULL_TIMEOUT:-600}"
 # page's web ports (80/443), so a later `docker compose up` keeps them.
 OVERRIDE_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.override.yml"
 SPEC_JQ="${JUSTDNS_UPDATER_SPEC:-/usr/local/lib/justdns-updater/clone-spec.jq}"
+PRUNE_AWK="${JUSTDNS_UPDATER_PRUNE:-/usr/local/lib/justdns-updater/prune.awk}"
 # Swap-Zustand fuer die Wiederaufnahme nach Neustart des Sidecars/Hosts. Im
 # Dateisystem des Sidecars, nicht auf dem Datenvolume: die App darf dort
 # schreiben und soll dem Sidecar keine Container-IDs unterschieben koennen.
@@ -840,17 +841,38 @@ services:
 EOF
 }
 
-# Keep only the current and the immediately-previous image, removing everything
-# older. Errors (e.g. an in-use image) are ignored.
+# prune_repo <repo> <laufender Tag> [Vorgaenger]: laufendes Image + Vorgaenger
+# bleiben, alles andere der Repository geht, auch Images ohne Tag. Fehler (Image
+# in Benutzung) werden ignoriert.
+prune_repo() {
+  docker images "$1" --format '{{.Tag}} {{.ID}}' 2>/dev/null |
+    awk -v repo="$1" -v cur="$2" -v keep="${3:-}" -f "$PRUNE_AWK" |
+    while read -r ref; do
+      [ -n "$ref" ] || continue
+      docker image rm "$ref" >/dev/null 2>&1 || true
+    done
+}
+
+# Nach einem Update: neue Version + direkter Vorgaenger bleiben.
 prune_old() {
-  current="$1"
-  keep="$2"
-  docker images "$IMAGE" --format '{{.Tag}}' | sort -u | while read -r tag; do
-    [ -n "$tag" ] || continue
-    [ "$tag" = "$current" ] && continue
-    [ "$tag" = "$keep" ] && continue
-    docker image rm "$IMAGE:$tag" >/dev/null 2>&1 || true
-  done
+  prune_repo "$IMAGE" "$1" "$2"
+}
+
+# Beim Start: alte JustDNS- und Updater-Images aufraeumen, je laufendes Image +
+# Vorgaenger bleiben.
+housekeeping() {
+  hk_sid=$(service_id || true)
+  if [ -n "$hk_sid" ] && api GET "/containers/$hk_sid/json"; then
+    hk_ref=$(jq -r '.Config.Image // empty' "$RESP")
+    case "$hk_ref" in
+      "$IMAGE":*) prune_repo "$IMAGE" "${hk_ref#"$IMAGE":}" ;;
+    esac
+  fi
+  self_info || return 0
+  hk_repo="${SELF_IMAGE_REF%@*}"
+  case "${hk_repo##*/}" in
+    *:*) prune_repo "${hk_repo%:*}" "${hk_repo##*:}" ;;
+  esac
 }
 
 # --- Vorabpruefung -------------------------------------------------------------
@@ -1299,6 +1321,7 @@ while true; do
     started=1
     takeover || true
     recover_swap || true
+    housekeeping || true
   fi
   process_check || true
   process_request || true
