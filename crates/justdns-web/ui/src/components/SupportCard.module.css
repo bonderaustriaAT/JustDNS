@@ -235,23 +235,11 @@
   border-color: var(--signal-strong);
 }
 
-.copySmall:focus-visible,
-.input:focus-visible {
+.copySmall:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 
-.input {
-  min-block-size: 44px;
-  min-inline-size: 14em;
-  padding: 0 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-strong);
-  background: var(--field);
-  color: var(--text);
-  font: inherit;
-  font-family: var(--font-mono);
-}
 
 .block {
   display: flex;

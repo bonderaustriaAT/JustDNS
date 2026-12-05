@@ -11319,6 +11319,135 @@ mod tests {
             .push_test_peer("some-other-node", "http://10.0.0.9:8080");
     }
 
+    /// Support bundle of a three node cluster: primary peer, this node, one
+    /// peer down. Returns the files of the ZIP.
+    fn cluster_bundle(
+        anonymize: bool,
+        primary_part: serde_json::Value,
+    ) -> (AppState, std::collections::BTreeMap<String, String>) {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let mut settings = state.config.get();
+        settings.cluster.primary_node_id = "peer-primary-0001".to_owned();
+        state.config.set(settings).unwrap();
+        state.ha.set_enabled(true);
+        state
+            .ha
+            .push_test_peer("peer-primary-0001", "http://10.0.0.9:8080");
+        state
+            .ha
+            .push_test_peer("peer-down-0002", "http://10.0.0.10:8080");
+        let bundle = support::bundle::build_with(
+            &state,
+            support::bundle::Options {
+                hours: 1,
+                anonymize,
+            },
+            |peer: &ha::Peer| {
+                if peer.url.ends_with("10.0.0.9:8080") {
+                    Ok(primary_part.clone())
+                } else {
+                    Err("connection refused".to_owned())
+                }
+            },
+        )
+        .unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bundle.bytes)).unwrap();
+        let mut files = std::collections::BTreeMap::new();
+        for i in 0..zip.len() {
+            let mut file = zip.by_index(i).unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+            files.insert(file.name().to_owned(), text);
+        }
+        (state, files)
+    }
+
+    fn peer_part_v2() -> serde_json::Value {
+        serde_json::json!({
+            "partFormat": 2,
+            "summary": { "version": "0.56.0-rc9", "nodeName": "nas-2" },
+            "journal": {
+                "dns": [{ "area": "dns", "action": "upstream", "detail": "nas-2 slow" }],
+                "../evil": [{ "x": 1 }]
+            },
+            "systemLog": "2026-12-05T14:00:00Z  WARN dns: from 192.168.1.77 on nas-2\n",
+            "updaterLog": "2026-12-05T14:00:01Z updater idle\n",
+            "updater": { "files": { "updater.json": { "ts": "2026-12-05T14:00:01Z" } } },
+            "uiErrors": [],
+            "aliases": { "hosts": ["nas-2"], "devices": [], "users": [] }
+        })
+    }
+
+    #[tokio::test]
+    async fn support_bundle_has_a_folder_per_node() {
+        let (state, files) = cluster_bundle(true, peer_part_v2());
+        let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
+        assert_eq!(manifest["bundleFormat"], 2);
+        let nodes = manifest["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3);
+        // Primary first, then this node, then the follower that is down.
+        assert_eq!(nodes[0]["role"], "primary");
+        assert_eq!(nodes[0]["nodeId"], "peer-primary-0001");
+        assert_eq!(nodes[0]["reachable"], true);
+        assert_eq!(nodes[0]["version"], "0.56.0-rc9");
+        assert_eq!(nodes[0]["address"], "node-1");
+        assert_ne!(nodes[0]["name"], "nas-2", "peer name anonymized");
+        assert_eq!(nodes[1]["local"], true);
+        assert_eq!(nodes[1]["role"], "follower");
+        assert_eq!(nodes[1]["nodeId"], state.ha.node_id());
+        assert_eq!(nodes[2]["role"], "follower");
+        assert_eq!(nodes[2]["reachable"], false);
+        assert!(
+            nodes[2]["error"]
+                .as_str()
+                .unwrap()
+                .contains("connection refused")
+        );
+
+        let primary = nodes[0]["folder"].as_str().unwrap();
+        assert_eq!(primary, "nodes/1-primary-peer-pri");
+        let log = &files[&format!("{primary}/logs/system.log")];
+        assert!(log.contains("WARN dns"));
+        assert!(!log.contains("nas-2") && !log.contains("192.168.1.77"));
+        assert!(files.contains_key(&format!("{primary}/journal/dns.jsonl")));
+        assert!(files.contains_key(&format!("{primary}/updater/updater.log")));
+        assert!(files.contains_key(&format!("{primary}/state/updater.json")));
+        assert!(files.contains_key(&format!("{primary}/node.json")));
+        assert!(!files.keys().any(|k| k.contains("evil")));
+
+        let local = nodes[1]["folder"].as_str().unwrap();
+        assert!(files.contains_key(&format!("{local}/state/settings.json")));
+        assert!(files.contains_key(&format!("{local}/logs/system.log")));
+
+        // Down: only the node manifest, with the reason.
+        let down = nodes[2]["folder"].as_str().unwrap();
+        let in_down: Vec<_> = files.keys().filter(|k| k.starts_with(down)).collect();
+        assert_eq!(in_down, vec![&format!("{down}/node.json")]);
+        let info: serde_json::Value =
+            serde_json::from_str(&files[&format!("{down}/node.json")]).unwrap();
+        assert_eq!(info["reachable"], false);
+        assert!(!files.keys().any(|k| k.starts_with("queries/")));
+    }
+
+    #[tokio::test]
+    async fn support_bundle_reads_older_peer_parts() {
+        let part = serde_json::json!({
+            "summary": { "version": "0.55.0", "nodeName": "nas-2" },
+            "journal": {},
+            "log": ["2026-12-05T14:00:00Z  INFO old ring line"],
+            "uiErrors": []
+        });
+        let (_, files) = cluster_bundle(false, part);
+        let manifest: serde_json::Value = serde_json::from_str(&files["manifest.json"]).unwrap();
+        let primary = &manifest["nodes"][0];
+        assert_eq!(primary["address"], "http://10.0.0.9:8080");
+        assert_eq!(primary["name"], "nas-2");
+        let log = &files["nodes/1-primary-peer-pri/logs/system.log"];
+        assert!(log.starts_with("# older node version"));
+        assert!(log.contains("old ring line"));
+    }
+
     #[tokio::test]
     async fn integration_summary_hides_admin_parts_from_viewers() {
         let (store, _writer) = Store::in_memory(100).unwrap();

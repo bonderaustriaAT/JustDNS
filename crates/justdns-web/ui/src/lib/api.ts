@@ -1657,12 +1657,6 @@ export interface ReproduceView {
 }
 
 /** Extra parts of a support bundle. */
-export interface SupportBundleOptions {
-  /** Client IP for the query excerpt of the last hour. */
-  device?: string;
-  cluster?: boolean;
-}
-
 /** A downloaded support bundle. */
 export interface SupportBundle {
   blob: Blob;
@@ -2595,15 +2589,12 @@ export const api = {
    *  refresh, cache and list sizes, active clients. */
   diag: (signal?: AbortSignal) => getJson<DiagInfo>("/api/diag", signal),
   supportStatus: (signal?: AbortSignal) => getJson<SupportStatus>("/api/support/status", signal),
-  /** Build and fetch the support bundle ZIP for the last `hours`. */
+  /** Build and fetch the support bundle ZIP for the last `hours`; in a cluster with all nodes. */
   supportBundle: async (
     hours: number,
     anonymize: boolean,
-    options: SupportBundleOptions = {},
   ): Promise<SupportBundle> => {
     const params = new URLSearchParams({ hours: String(hours), anonymize: String(anonymize) });
-    if (options.device?.trim()) params.set("device", options.device.trim());
-    if (options.cluster) params.set("cluster", "true");
     const path = `/api/support/bundle?${params.toString()}`;
     const response = await fetch(path);
     if (!response.ok) {

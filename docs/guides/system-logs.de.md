@@ -26,14 +26,17 @@ läuft und du Hilfe brauchst (Discord oder GitHub-Issue).
    Gerätenamen, Benutzernamen und der Host-Name werden durch Platzhalter ersetzt.
    Die IPs der Nodes, des Clusters und der Upstreams bleiben sichtbar, sie sind für
    Netzwerkfehler nötig.
-3. Optional **Anfragen eines Geräts**: eine IPv4- oder IPv6-Adresse eintragen. Dann
-   kommen die DNS-Anfragen dieses Geräts der letzten Stunde dazu (höchstens 2000).
-   Die Domains bleiben lesbar, die Adresse wird beim Anonymisieren ersetzt.
-4. Optional **Andere Nodes mitnehmen** (nur im Cluster sichtbar): JustDNS holt die
-   Teile der anderen Nodes über den versiegelten Cluster-Weg. Ältere Nodes ohne diese
-   Funktion stehen im Bundle als "nicht verfügbar".
-5. **Support-Bundle erstellen** klicken. Die ZIP-Datei
+3. **Support-Bundle erstellen** klicken. Die ZIP-Datei
    `justdns-support-<node>-<zeit>.zip` wird sofort heruntergeladen.
+
+Im Cluster enthält das Bundle immer alle Nodes, eine Auswahl gibt es nicht. JustDNS
+holt Protokoll, Journal, Updater-Log und Updater-Status jeder anderen Node über den versiegelten
+Cluster-Weg und legt jede Node in einen eigenen Ordner unter `nodes/`, die Hauptnode
+zuerst, dann die Follower. Zu jeder Node beschreibt `node.json` die Node-ID, den
+Namen, die Rolle, die Version und ob die Node beim Erstellen erreichbar war. Ist eine
+Node nicht erreichbar, steht das mit dem Grund in ihrer `node.json`, das Bundle wird
+trotzdem erstellt. Zeitraum und Anonymisieren gelten für alle Nodes; beim
+Anonymisieren stehen in der Node-Liste statt der Adressen `node-1`, `node-2` usw.
 
 Passwörter, Schlüssel, Tokens, der Cluster-Schlüssel, Webhook-Adressen, das
 Metrics-Token, Cookies und Passwort-Hashes werden **immer** entfernt, auch mit
@@ -223,8 +226,8 @@ Diese Endpunkte versorgen die Seite:
   Clients und die aktive Protokollstufe).
 - `GET /api/support/status`: **nur Admin**. Aktuelle Probleme und Ereigniszahlen je
   Bereich; `GET /api/support/journal?area=&hours=&limit=` liefert die Zeitleiste.
-- `GET /api/support/bundle?hours=&anonymize=&device=&cluster=`: **nur Admin**. Das
-  Support-Bundle als ZIP.
+- `GET /api/support/bundle?hours=&anonymize=`: **nur Admin**. Das Support-Bundle als
+  ZIP, im Cluster mit allen Nodes.
 - `GET`/`POST`/`DELETE /api/support/reproduce`: **nur Admin**. Fehler nachstellen
   lesen, starten (`{"minutes": 1-30}`) oder beenden.
 - `POST /api/diag/client-errors`: **angemeldet**. Fehler aus der Oberfläche,
