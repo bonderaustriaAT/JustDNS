@@ -64,11 +64,12 @@ cluster settings, set **Main node address** in the integration's options.
 
 ## Good to know
 
-- **Figures** are those of the node you added, for the last 24 hours. The optional
-  sensors per device count the whole cluster.
-- **Updates:** on a single node, Home Assistant can install the update (with the usual
-  safety backup). In a cluster it only shows the new version and release notes; start
-  the cluster update in JustDNS so all nodes update in order.
+- **Figures** are those of the whole cluster for the last 24 hours, the same as on the
+  JustDNS overview, whichever node you added.
+- **Updates:** the update entity's **Install** updates JustDNS with the usual safety
+  backup. In a cluster it starts the cluster update on the main node, so all nodes update
+  one after another, the main node last. Needs an Administrator token and JustDNS
+  v0.56.0-rc20 or later.
 - **Who may press what:** the services are for Home Assistant administrators only.
   Switches and buttons can be pressed by every Home Assistant user who sees them on a
   dashboard, so keep them off dashboards children or guests use.

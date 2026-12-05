@@ -11358,6 +11358,7 @@ mod tests {
         assert!(seen.get("update").is_none());
         let seen = read(admin).await;
         assert!(seen["update"]["current"].is_string());
+        assert_eq!(seen["update"]["clusterRunning"], false);
     }
 
     #[tokio::test]

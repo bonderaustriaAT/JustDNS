@@ -4,6 +4,15 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc20] - 2026-12-05 (Beta)
+
+- Home Assistant: `GET /api/integration` liefert jetzt die letzten 24 Stunden des ganzen Clusters, dieselben
+  Zahlen wie die Übersicht, auf jeder Node. Vorher meldete jede Node nur ihre eigenen Anfragen.
+- API-Tokens: ein Administrator-Token darf das Cluster-Update starten (`POST /api/ha/cluster-update`), damit Home
+  Assistant alle Nodes der Reihe nach aktualisieren kann. `/api/integration` zeigt ein laufendes Cluster-Update.
+- Doku: neue Anleitung "Home Assistant" (Token, Installation über HACS oder Marketplace, Einrichtung, Cluster).
+  Der Audit-Log-Text sagt jetzt, bei welchen Token-Änderungen der Name des Tokens steht.
+
 ## [0.56.0-rc19] - 2026-12-05 (Beta)
 
 - Cluster-Update: meldet der Updater einer Node einen Fehlschlag oder Rollback, hält das Update sofort an und

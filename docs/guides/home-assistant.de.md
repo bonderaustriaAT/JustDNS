@@ -66,12 +66,12 @@ der Hauptnode** eintragen.
 
 ## Gut zu wissen
 
-- **Zahlen** gelten für die eingetragene Node und die letzten 24 Stunden. Die optionalen
-  Sensoren je Gerät zählen den ganzen Cluster.
-- **Updates:** Bei einer einzelnen Node kann Home Assistant das Update installieren (mit
-  der üblichen Sicherung). Im Cluster zeigt es nur die neue Version und die Release Notes;
-  das Cluster-Update in JustDNS starten, damit alle Nodes der Reihe nach aktualisiert
-  werden.
+- **Zahlen** gelten für den ganzen Cluster und die letzten 24 Stunden, wie in der
+  Übersicht von JustDNS, egal welche Node du einträgst.
+- **Updates:** **Installieren** an der Update-Entität aktualisiert JustDNS mit der
+  üblichen Sicherung. Im Cluster startet es das Cluster-Update auf der Hauptnode, alle
+  Nodes werden nacheinander aktualisiert, die Hauptnode zuletzt. Braucht einen
+  Administrator-Token und JustDNS v0.56.0-rc20 oder neuer.
 - **Wer was drücken darf:** Die Dienste dürfen nur Home-Assistant-Administratoren
   aufrufen. Schalter und Buttons kann jeder Home-Assistant-Benutzer drücken, der sie auf
   einem Dashboard sieht; halte sie von Dashboards fern, die Kinder oder Gäste nutzen.
