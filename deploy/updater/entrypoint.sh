@@ -45,6 +45,10 @@ OLD_SUFFIX="-update-old"
 NEW_SUFFIX="-update-new"
 # Image-Label: neuer Sidecar kann den alten abloesen.
 TAKEOVER_LABEL="at.justdns.updater.takeover"
+# Abstand, in dem der Updater im Leerlauf zur JustDNS-Version aufschliesst (s).
+SYNC_SECS="${JUSTDNS_UPDATER_SYNC_SECS:-600}"
+case "$SYNC_SECS" in ''|*[!0-9]*) SYNC_SECS=600 ;; esac
+[ "$SYNC_SECS" -ge 10 ] || SYNC_SECS=10
 
 WORK="$(mktemp -d /tmp/justdns-updater.XXXXXX)"
 mkdir -p "$UPDATE_DIR" "$STATE_DIR"
@@ -146,7 +150,10 @@ write_status() {
 
 # Accept a plain release version or a pre-release (vX.Y.Z-rcN) for the beta
 # channel, so nothing odd reaches docker.
-valid_version() { echo "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$'; }
+valid_version() {
+  case "$1" in *[!a-z0-9.-]*) return 1 ;; esac
+  printf '%s' "$1" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'
+}
 
 # Sortierschluessel einer Version; Release ohne -rc steht ueber seinen rcs.
 ver_key() {
@@ -168,7 +175,7 @@ ver_lt() {
 # `netports`: no port override on macvlan/ipvlan/host, retry without it. `log`:
 # updater.log. `clone`: Update per Klon ueber die Docker API. `check`:
 # Vorabpruefung ueber check-request.json. `selfupdate`: hebt sich selbst mit an.
-FEATURES='["rc","netports","clone","check","selfupdate"'
+FEATURES='["rc","netports","clone","check","selfupdate","selffirst"'
 [ "$LOG_ON" = 1 ] && FEATURES="$FEATURES"',"log"'
 FEATURES="$FEATURES]"
 
@@ -880,6 +887,13 @@ process_request() {
   [ -f "$req" ] || return 0
 
   version=$(jq -r '.version // empty' "$req" 2>/dev/null || true)
+  # Erst den Updater auf die Zielversion heben; der neue findet den Auftrag noch
+  # vor und fuehrt ihn mit seiner Logik aus. Klappt das nicht, macht dieser weiter.
+  if valid_version "$version"; then
+    self_first "$version" || true
+    # Der neue Updater hat den Auftrag schon genommen.
+    [ -f "$req" ] || return 0
+  fi
   # Consume the request first, so a bad one never loops forever.
   rm -f "$req"
 
@@ -988,17 +1002,18 @@ update_done() {
 
 # --- Selbstupdate des Sidecars --------------------------------------------------
 
-# Nach erfolgreichem Update: Sidecar auf dieselbe Version heben. Der neue Sidecar
-# entfernt den alten selbst (JUSTDNS_UPDATER_TAKEOVER). Fehlschlag: alter bleibt.
-self_update() {
-  [ "${JUSTDNS_UPDATER_SELFUPDATE:-1}" = 1 ] || return 0
+# Neuen Updater in Version $1 starten, er entfernt diesen (JUSTDNS_UPDATER_TAKEOVER).
+# Kehrt nur zurueck, wenn nichts zu tun war oder die Uebernahme scheiterte; bei
+# Erfolg endet dieser Container waehrend des Wartens. Fehlschlag: alter bleibt.
+self_replace() {
   self_info || { echo "self-update: own container not found, skipped"; return 0; }
   repo="${SELF_IMAGE_REF%@*}"
   case "${repo##*/}" in
     *:*) repo="${repo%:*}" ;;
   esac
   ref="$repo:$1"
-  if ! timeout "$PULL_TIMEOUT" docker pull "$ref" >/dev/null 2>&1; then
+  # Kurz halten: haengt die Registry, soll das eigentliche Update nicht warten.
+  if ! timeout "${JUSTDNS_UPDATER_SELF_PULL_TIMEOUT:-120}" docker pull "$ref" >/dev/null 2>&1; then
     echo "self-update: $ref not available, keeping the current updater"
     return 0
   fi
@@ -1013,6 +1028,16 @@ self_update() {
     echo "self-update: $ref cannot take over, keeping the current updater"
     docker image rm "$ref" >/dev/null 2>&1 || true
     return 0
+  fi
+  # Version im Image muss zum Tag passen und darf nicht aelter sein.
+  nv=$(jq -r '[.Config.Env // [] | .[] | select(startswith("JUSTDNS_UPDATER_VERSION="))
+      | ltrimstr("JUSTDNS_UPDATER_VERSION=")] | first // empty' "$RESP")
+  if valid_version "$nv"; then
+    ov=$(own_version)
+    if [ "$nv" != "$1" ] || { [ -n "$ov" ] && ver_lt "$nv" "$ov"; }; then
+      echo "self-update: $ref carries version $nv, keeping the current updater"
+      return 0
+    fi
   fi
   if ! build_spec "$SELF_ID" "$ref" false "$WORK/self.json"; then
     echo "self-update: $SPEC_ERR"
@@ -1050,20 +1075,121 @@ self_update() {
   remove_container "$next" || true
 }
 
+# Eigene Version: aus dem Image (JUSTDNS_UPDATER_VERSION), sonst Tag; leer wenn
+# unbekannt (lokaler Build ohne Version).
+own_version() {
+  if valid_version "${JUSTDNS_UPDATER_VERSION:-}"; then
+    echo "$JUSTDNS_UPDATER_VERSION"
+    return 0
+  fi
+  _v="${SELF_IMAGE_REF%@*}"
+  case "${_v##*/}" in
+    *:*) _v="${_v##*:}" ;;
+    *) _v="" ;;
+  esac
+  valid_version "$_v" && echo "$_v"
+  return 0
+}
+
+# Nach erfolgreichem Update: Sidecar auf dieselbe Version heben (falls nicht
+# schon vorher geschehen).
+self_update() {
+  [ "${JUSTDNS_UPDATER_SELFUPDATE:-1}" = 1 ] || return 0
+  [ "$(own_version)" = "$1" ] && return 0
+  self_replace "$1" || true
+}
+
+# Version des laufenden JustDNS: APP_VERSION aus dem Image, sonst Tag. Auch bei
+# :latest/:beta (Watchtower) bekannt.
+justdns_version() {
+  _sid=$(service_id 2>/dev/null || true)
+  [ -n "$_sid" ] || return 0
+  api GET "/containers/$_sid/json" || return 0
+  _v=$(jq -r '[.Config.Env // [] | .[] | select(startswith("APP_VERSION="))
+      | ltrimstr("APP_VERSION=")] | first // empty' "$RESP")
+  if ! valid_version "$_v"; then
+    _v=$(jq -r '.Config.Image // ""' "$RESP")
+    _v="${_v%@*}"
+    case "${_v##*/}" in
+      *:*) _v="${_v##*:}" ;;
+      *) _v="" ;;
+    esac
+  fi
+  valid_version "$_v" && echo "$_v"
+  return 0
+}
+
+# Vor einem Update: Updater zuerst auf die Zielversion heben. Pro Version nur ein
+# Versuch je Container, nie rueckwaerts.
+self_first() {
+  [ "${JUSTDNS_UPDATER_SELFUPDATE:-1}" = 1 ] || return 0
+  [ "$(cat "$STATE_DIR/self-first" 2>/dev/null)" = "$1" ] && return 0
+  self_info || return 0
+  printf '%s' "$1" > "$STATE_DIR/self-first"
+  own=$(own_version)
+  [ "$own" = "$1" ] && return 0
+  if [ -n "$own" ] && ! ver_lt "$own" "$1"; then
+    return 0
+  fi
+  # Nie unter den laufenden JustDNS-Stand (Auftrag kommt von der App).
+  cur=$(justdns_version)
+  if [ -n "$cur" ] && ver_lt "$1" "$cur"; then
+    return 0
+  fi
+  write_status checking "updating the updater to $1 first" "$1"
+  self_replace "$1" || true
+}
+
+# Im Leerlauf: JustDNS ist neuer als der Updater (z. B. von Hand aktualisiert),
+# dann Updater nachziehen. Version kommt vom Container, kein Registry-Lesen.
+SYNC_NEXT=0
+SYNC_TRIED=""
+SYNC_TRIED_AT=0
+idle_sync() {
+  [ "${JUSTDNS_UPDATER_SELFUPDATE:-1}" = 1 ] || return 0
+  _now=$(date +%s)
+  [ "$_now" -ge "$SYNC_NEXT" ] || return 0
+  SYNC_NEXT=$((_now + SYNC_SECS))
+  # Laufender Auftrag oder halber Tausch: nicht dazwischen.
+  [ -f "$UPDATE_DIR/request.json" ] && return 0
+  [ -f "$STATE_FILE" ] && return 0
+  tag=$(justdns_version)
+  valid_version "$tag" || return 0
+  # Fehlversuch: erst nach 6 h wieder (Registry kurz weg).
+  [ "$tag" = "$SYNC_TRIED" ] && [ "$_now" -lt $((SYNC_TRIED_AT + 21600)) ] && return 0
+  self_info || return 0
+  own=$(own_version)
+  [ "$own" = "$tag" ] && return 0
+  if [ -n "$own" ] && ! ver_lt "$own" "$tag"; then
+    return 0
+  fi
+  SYNC_TRIED="$tag"
+  SYNC_TRIED_AT="$_now"
+  echo "updater ${own:-(untagged)} is behind JustDNS $tag, updating itself"
+  self_replace "$tag" || true
+}
+
 # Beim Start eines neuen Sidecars: alten entfernen, dessen Namen uebernehmen.
 takeover() {
   [ -n "${JUSTDNS_UPDATER_TAKEOVER:-}" ] || return 0
   self_info || return 0
-  if [ "$JUSTDNS_UPDATER_TAKEOVER" != "$SELF_ID" ] &&
-    api GET "/containers/$(enc "$JUSTDNS_UPDATER_TAKEOVER")/json"; then
-    echo "taking over from the previous updater"
-    if remove_container "$JUSTDNS_UPDATER_TAKEOVER"; then
-      # Erst jetzt in .env: scheitert die Uebernahme, bleibt der alte Tag.
-      tag="${SELF_IMAGE_REF##*:}"
-      valid_version "$tag" && set_env_key JUSTDNS_UPDATER_TAG "$tag"
-    else
-      echo "takeover: could not remove the previous updater: $(api_err)"
-    fi
+  # Kein Tag in .env: setzt ein spaeteres compose up den Updater zurueck, zieht
+  # idle_sync ihn wieder nach.
+  if [ "$JUSTDNS_UPDATER_TAKEOVER" != "$SELF_ID" ]; then
+    _n=0
+    while :; do
+      if api GET "/containers/$(enc "$JUSTDNS_UPDATER_TAKEOVER")/json"; then
+        [ "$_n" = 0 ] && echo "taking over from the previous updater"
+        remove_container "$JUSTDNS_UPDATER_TAKEOVER" && break
+        [ $((_n % 30)) = 0 ] && echo "takeover: could not remove the previous updater: $(api_err)"
+      elif [ "$API_CODE" = 404 ]; then
+        break
+      fi
+      # Alter lebt noch: nichts anfassen, sonst laufen zwei Updater. Er entfernt
+      # diesen nach 90 s und macht selbst weiter.
+      _n=$((_n + 1))
+      sleep 5
+    done
   fi
   want="${JUSTDNS_UPDATER_NAME:-}"
   if [ -n "$want" ] && [ "$SELF_NAME" != "$want" ]; then
@@ -1108,6 +1234,7 @@ while true; do
   fi
   process_check || true
   process_request || true
+  idle_sync || true
   publish_log || true
   sleep "$INTERVAL"
 done

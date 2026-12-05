@@ -3,6 +3,21 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc23] - 2026-12-05 (Beta)
+
+- Updater: updates itself first. Before an update to a new version the updater starts its own image of that
+  version, which takes over and runs the update with the newest logic. If that fails, the current updater does
+  the update as before.
+- Updater: catches up when idle. About every ten minutes it compares its version with the running JustDNS
+  container and moves to the same version, also after an update by hand, with Portainer or Watchtower.
+- Updater: no longer pins `JUSTDNS_UPDATER_TAG` in `.env`; a later `docker compose up` that puts it back on
+  `:latest` is caught up again by itself. New setting `JUSTDNS_UPDATER_SYNC_SECS` (600 by default).
+- Updater: image carries its version (`JUSTDNS_UPDATER_VERSION`); never moves to an older updater or below the
+  running JustDNS. A new updater that cannot remove the old one waits instead of running in parallel.
+- Docs: `docker.md` lists the updater settings, health timeout default corrected to 180 s.
+- Docs: updates guide explains the self-maintaining updater and the one-time refresh for updaters before rc22,
+  with the version for beta installs and a way without `docker compose` on the host.
+
 ## [0.56.0-rc22] - 2026-12-05 (Beta)
 
 - Updater: the update clones the running container through the Docker API instead of `docker compose up`. Works

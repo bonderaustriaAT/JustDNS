@@ -211,14 +211,39 @@ step of the swap in its own container (`/var/lib/justdns-updater`). If the sidec
 restarts in the middle, the sidecar picks up from there on its next start: a new
 container that is running and healthy is kept, otherwise the old one is restored.
 
-**The updater updates itself.** After a successful update the sidecar pulls the
-updater image of the same version and starts it; the new updater removes the old
-one and takes over its name. With Compose, `JUSTDNS_UPDATER_TAG` in `.env` is pinned
-as well. If that image cannot be pulled or does not start, the current updater
-simply stays. `JUSTDNS_UPDATER_SELFUPDATE=0` turns this off. An updater from before
-this change cannot do that yet: pull the `justdns-updater` image once and recreate
-the sidecar (`docker compose pull updater && docker compose up -d updater`), from
-then on it keeps itself current.
+**The updater keeps itself current.** You never update the updater by hand:
+
+- *Updater first.* Before an update to a new version, the sidecar pulls the updater
+  image of that version and starts it. The new updater removes the old one, takes
+  over its name and runs the update with its own, newest logic.
+- *Catching up when idle.* About every ten minutes the sidecar compares its version
+  with the running JustDNS container. If JustDNS is newer (updated by hand, with
+  Portainer or Watchtower), the updater moves to the same version.
+
+Nothing is pinned in `.env` for this: if a later `docker compose up` puts the updater
+back on `:latest`, it catches up again by itself. Every updater image carries its
+version, so it never goes back to an older one and never moves below the running
+JustDNS. If the updater image cannot be pulled (two minutes at most) or the new one
+does not take over within 90 seconds, the current updater stays and does the update
+itself. `JUSTDNS_UPDATER_SELFUPDATE=0` turns all of this off,
+`JUSTDNS_UPDATER_SYNC_SECS` sets the idle check (600 seconds by default).
+
+An updater from before v0.56.0-rc22 cannot do that yet and needs one refresh by hand.
+On a beta install the version has to be given for this one command, because
+`:latest` only moves with stable releases; nothing is written to `.env`. On a stable
+install, leave out `JUSTDNS_UPDATER_TAG=...` (and `-e JUSTDNS_UPDATER_TAG=...` below).
+In the folder with your `docker-compose.yml`:
+
+```bash
+JUSTDNS_UPDATER_TAG=v0.56.0-rc23 docker compose pull updater && JUSTDNS_UPDATER_TAG=v0.56.0-rc23 docker compose up -d --no-deps updater
+```
+
+Without `docker compose` on the host, the same through a short-lived container, run
+in the same folder:
+
+```bash
+P=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' justdns-updater); docker run --rm -e JUSTDNS_UPDATER_TAG=v0.56.0-rc23 -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" docker:cli sh -c "docker compose -p $P pull updater && docker compose -p $P up -d --no-deps updater"
+```
 
 **Old images are pruned automatically.** After a successful update the sidecar
 keeps exactly the new image and its immediate predecessor and removes anything

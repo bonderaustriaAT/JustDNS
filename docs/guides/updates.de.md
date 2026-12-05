@@ -216,14 +216,40 @@ notiert jeden Schritt des Tauschs im eigenen Container (`/var/lib/justdns-update
 oder der Host mittendrin neu, macht das Sidecar beim nächsten Start dort weiter: Ein neuer
 Container, der läuft und gesund ist, bleibt, sonst kommt der alte zurück.
 
-**Der Updater aktualisiert sich selbst.** Nach einem erfolgreichen Update zieht das
-Sidecar das Updater-Image derselben Version und startet es; der neue Updater entfernt den
-alten und übernimmt seinen Namen. Bei Compose wird auch `JUSTDNS_UPDATER_TAG` in `.env`
-eingetragen. Lässt sich das Image nicht ziehen oder startet es nicht, bleibt einfach der
-bisherige Updater. `JUSTDNS_UPDATER_SELFUPDATE=0` schaltet das ab. Ein Updater von vor
-dieser Änderung kann das noch nicht: ziehe das Image `justdns-updater` einmal neu und
-erstelle das Sidecar neu (`docker compose pull updater && docker compose up -d updater`),
-ab dann hält er sich selbst aktuell.
+**Der Updater hält sich selbst aktuell.** Den Updater aktualisierst du nie von Hand:
+
+- *Updater zuerst.* Vor einem Update auf eine neue Version zieht das Sidecar das
+  Updater-Image dieser Version und startet es. Der neue Updater entfernt den alten,
+  übernimmt seinen Namen und führt das Update mit seiner eigenen, neuesten Logik aus.
+- *Nachziehen im Leerlauf.* Etwa alle zehn Minuten vergleicht das Sidecar seine Version
+  mit dem laufenden JustDNS-Container. Ist JustDNS neuer (von Hand, mit Portainer oder
+  Watchtower aktualisiert), zieht der Updater auf dieselbe Version nach.
+
+Dafür wird nichts in `.env` festgeschrieben: setzt ein späteres `docker compose up` den
+Updater auf `:latest` zurück, zieht er von selbst wieder nach. Jedes Updater-Image
+kennt seine Version, daher geht er nie auf eine ältere zurück und nie unter den
+laufenden JustDNS-Stand. Lässt sich das Updater-Image nicht ziehen (höchstens zwei Minuten)
+oder übernimmt der neue nicht binnen 90 Sekunden, bleibt der bisherige Updater und
+macht das Update selbst. `JUSTDNS_UPDATER_SELFUPDATE=0` schaltet das alles ab,
+`JUSTDNS_UPDATER_SYNC_SECS` stellt die Prüfung im Leerlauf ein (standardmäßig 600
+Sekunden).
+
+Ein Updater von vor v0.56.0-rc22 kann das noch nicht und braucht einmal ein Erneuern von
+Hand. Bei einer Beta-Installation muss die Version für diesen einen Befehl mitgegeben
+werden, weil `:latest` nur mit Stable-Ausgaben wandert; in `.env` wird nichts
+geschrieben. Bei einer Stable-Installation lässt du `JUSTDNS_UPDATER_TAG=...` (und unten
+`-e JUSTDNS_UPDATER_TAG=...`) weg. Im Ordner mit deiner `docker-compose.yml`:
+
+```bash
+JUSTDNS_UPDATER_TAG=v0.56.0-rc23 docker compose pull updater && JUSTDNS_UPDATER_TAG=v0.56.0-rc23 docker compose up -d --no-deps updater
+```
+
+Ohne `docker compose` auf dem Host dasselbe über einen kurzlebigen Container, im
+selben Ordner ausgeführt:
+
+```bash
+P=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' justdns-updater); docker run --rm -e JUSTDNS_UPDATER_TAG=v0.56.0-rc23 -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" docker:cli sh -c "docker compose -p $P pull updater && docker compose -p $P up -d --no-deps updater"
+```
 
 **Alte Images werden automatisch aufgeräumt.** Nach einem erfolgreichen Update
 behält das Sidecar genau das neue Image und seinen direkten Vorgänger und entfernt

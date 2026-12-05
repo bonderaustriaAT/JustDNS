@@ -192,7 +192,8 @@ case "$MODE" in
     docker build -q -t "$REG/justdns-updater:pr" deploy/updater >/dev/null
     docker push -q "$REG/justdns-updater:pr" >/dev/null
     # Variante mit anderer Image-ID fuer das Selbstupdate.
-    docker build -q --label at.justdns.test.variant=2 -t "$REG/justdns-updater:$TO" deploy/updater >/dev/null
+    docker build -q --label at.justdns.test.variant=2 --build-arg APP_VERSION="$TO" \
+      -t "$REG/justdns-updater:$TO" deploy/updater >/dev/null
     docker push -q "$REG/justdns-updater:$TO" >/dev/null
     echo "registry ready: $FROM $TO v99.0.0, updater :pr and :$TO"
     exit 0
@@ -381,10 +382,50 @@ EOF
     done
     [ "$ok" = 1 ] || die "updater did not take over"
     wait_beat justdns-updater
-    grep -qx "JUSTDNS_UPDATER_TAG=$TO" "$DIR/official/.env" || die ".env updater tag not updated"
+    # Nichts fest in .env.
+    grep -qx "JUSTDNS_UPDATER_TAG=pr" "$DIR/official/.env" || die ".env updater tag changed: $(cat "$DIR/official/.env")"
+    # Updater zuerst: nur die Ausgabe des neuen Containers kennt den Lauf.
+    docker logs justdns-updater 2>&1 | grep -q "taking over from the previous updater" ||
+      die "the new updater did not take over"
+    docker logs justdns-updater 2>&1 | grep -q "phase done ($TO)" ||
+      die "the update was not run by the new updater"
     [ "$(cd "$DIR/official" && docker compose ps -q updater)" = "$(docker inspect -f '{{.Id}}' justdns-updater)" ] ||
       die "compose lost the updater"
     [ "$(image_of justdns)" = "$IMAGE:$TO" ] || die "image $(image_of justdns)"
+    no_leftovers
+    ;;
+
+  idlesync)
+    # JustDNS laeuft, dann von Hand auf $TO: der Updater muss von selbst nachziehen.
+    cleanup
+    mkdir -p "$DIR"
+    docker run -d --name justdns -v uct-data:/data -v uct-keys:/keys \
+      -e JUSTDNS_DATA_DIR=/data -e JUSTDNS_SECRET_KEY_PATH=/keys/master.key "$IMAGE:$FROM" >/dev/null
+    docker run -d --name justdns-updater --label jd.test=1 \
+      -v /var/run/docker.sock:/var/run/docker.sock -v uct-data:/data \
+      -e JUSTDNS_IMAGE="$IMAGE" -e JUSTDNS_UPDATE_POLL=3 -e JUSTDNS_UPDATER_SYNC_SECS=10 \
+      "$REG/justdns-updater:pr" >/dev/null
+    wait_healthy justdns
+    wait_beat justdns-updater
+    # Erster Lauf ($FROM-Updater fehlt in der Registry): bleibt :pr.
+    sleep 15
+    [ "$(image_of justdns-updater)" = "$REG/justdns-updater:pr" ] || die "updater moved early: $(image_of justdns-updater)"
+    docker rm -f justdns >/dev/null
+    docker run -d --name justdns -v uct-data:/data -v uct-keys:/keys \
+      -e JUSTDNS_DATA_DIR=/data -e JUSTDNS_SECRET_KEY_PATH=/keys/master.key "$IMAGE:$TO" >/dev/null
+    ok=0
+    for _ in $(seq 1 60); do
+      if [ "$(image_of justdns-updater 2>/dev/null)" = "$REG/justdns-updater:$TO" ] &&
+        [ "$(docker inspect -f '{{.State.Running}}' justdns-updater 2>/dev/null)" = true ]; then
+        ok=1
+        break
+      fi
+      sleep 3
+    done
+    [ "$ok" = 1 ] || die "updater did not catch up with JustDNS"
+    wait_beat justdns-updater
+    [ "$(docker ps -a --format '{{.Names}}' | grep -c '^justdns-updater')" = 1 ] || die "more than one updater"
+    [ "$(image_of justdns)" = "$IMAGE:$TO" ] || die "JustDNS changed: $(image_of justdns)"
     no_leftovers
     ;;
 
@@ -434,7 +475,8 @@ EOF
     bmac=$(mac_of nodeb)
     docker run -d --name nodeb-updater --label jd.test=1 \
       -v /var/run/docker.sock:/var/run/docker.sock -v nodeb-data:/data \
-      -e JUSTDNS_IMAGE="$src" -e JUSTDNS_SERVICE=nodeb -e JUSTDNS_UPDATE_POLL=3 "$UPD" >/dev/null
+      -e JUSTDNS_IMAGE="$src" -e JUSTDNS_SERVICE=nodeb -e JUSTDNS_UPDATE_POLL=3 \
+      -e JUSTDNS_UPDATER_SELFUPDATE=0 "$UPD" >/dev/null
     # Node A: compose, eigener Projektname, Bridge, relativer Bind-Mount.
     cat > "$DIR/nodea/docker-compose.yml" <<EOF
 services:
@@ -461,6 +503,8 @@ services:
       JUSTDNS_IMAGE: $src
       JUSTDNS_SERVICE: justdns
       JUSTDNS_UPDATE_POLL: "3"
+      # Sonst uebernimmt der veroeffentlichte Updater und der PR-Stand bleibt ungetestet.
+      JUSTDNS_UPDATER_SELFUPDATE: "0"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - nodea-data:/data

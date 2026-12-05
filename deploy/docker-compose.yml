@@ -19,7 +19,8 @@
 # the target version; the updater clones the justdns container onto the new image
 # through the Docker API and pins JUSTDNS_TAG in .env, so a later
 # `docker compose up` stays on that version. The updater itself keeps running, so
-# it can report progress, and afterwards moves itself to the same version.
+# it can report progress. Before an update it moves itself to the target version
+# and catches up when idle, so it never needs updating by hand.
 name: justdns
 
 services:
