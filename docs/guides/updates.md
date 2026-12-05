@@ -135,7 +135,8 @@ docker run -d --name justdns-updater --restart unless-stopped \
   ghcr.io/bonderaustriaat/justdns-updater:latest
 ```
 
-Replace `justdns-data` with the volume (or host folder) mounted at `/data` in your
+On the beta channel use `justdns-updater:beta`. After that the updater keeps itself
+current. Replace `justdns-data` with the volume (or host folder) mounted at `/data` in your
 JustDNS container, and `justdns` in `JUSTDNS_CONTAINER` with the container's name
 (the name, not the ID: the ID changes with every update).
 Without `JUSTDNS_CONTAINER` the updater looks for the service `justdns` in its own
@@ -228,22 +229,25 @@ does not take over within 90 seconds, the current updater stays and does the upd
 itself. `JUSTDNS_UPDATER_SELFUPDATE=0` turns all of this off,
 `JUSTDNS_UPDATER_SYNC_SECS` sets the idle check (600 seconds by default).
 
-An updater from before v0.56.0-rc22 cannot do that yet and needs one refresh by hand.
-On a beta install the version has to be given for this one command, because
-`:latest` only moves with stable releases; nothing is written to `.env`. On a stable
-install, leave out `JUSTDNS_UPDATER_TAG=...` (and `-e JUSTDNS_UPDATER_TAG=...` below).
+An updater from before v0.56.0 cannot do that yet and needs one refresh by hand.
 In the folder with your `docker-compose.yml`:
 
 ```bash
-JUSTDNS_UPDATER_TAG=v0.56.0-rc23 docker compose pull updater && JUSTDNS_UPDATER_TAG=v0.56.0-rc23 docker compose up -d --no-deps updater
+docker compose pull updater && docker compose up -d --no-deps updater
 ```
 
 Without `docker compose` on the host, the same through a short-lived container, run
 in the same folder:
 
 ```bash
-P=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' justdns-updater); docker run --rm -e JUSTDNS_UPDATER_TAG=v0.56.0-rc23 -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" docker:cli sh -c "docker compose -p $P pull updater && docker compose -p $P up -d --no-deps updater"
+P=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' justdns-updater); docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" docker:cli sh -c "docker compose -p $P pull updater && docker compose -p $P up -d --no-deps updater"
 ```
+
+On the beta channel put `JUSTDNS_UPDATER_TAG=beta` in `.env` first (`:beta` moves with
+every pre-release, `:latest` only with stable ones). With `docker run`, Portainer or
+Unraid, recreate the updater container with the image
+`ghcr.io/bonderaustriaat/justdns-updater:latest` (or `:beta`), keeping its volumes and
+settings.
 
 **Old images are pruned automatically.** After a successful update the sidecar
 keeps exactly the new image and its immediate predecessor and removes anything

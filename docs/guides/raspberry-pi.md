@@ -12,11 +12,6 @@ image is the same as on any other server: Docker picks the matching variant by
 itself, and the one-click update works the same way. A 32-bit system (armhf) is
 **not** supported.
 
-> **Beta channel only for now.** The arm64 images exist since **v0.54.0-rc1**, a
-> pre-release. Until the next stable version (v0.54.0) you therefore install the beta
-> on the Pi. Step 7 shows how. Once v0.54.0 is out, the normal install is enough and
-> you can switch the channel back to Stable.
-
 > **No backups over NFS.** The Pi version (arm64) does not include NFS. On the Pi the
 > automatic backup works **only to a Samba/SMB share**, so the interface does not offer
 > NFS at all. Practically every NAS (Synology, QNAP, TrueNAS, Unraid, FRITZ!Box with USB
@@ -154,18 +149,16 @@ curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy
 curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy/.env.example -o .env
 ```
 
-While Pi support is in the beta channel only, set the beta version in `.env`. The
-stable images (`latest`) do not exist for arm64 yet:
+The `.env` as downloaded installs the stable version (`latest`), for amd64 and
+arm64 alike. For the beta channel instead, set both tags to `beta`:
 
 ```bash
 sed -i 's/^JUSTDNS_TAG=.*/JUSTDNS_TAG=beta/' .env
-sed -i 's/^JUSTDNS_UPDATER_TAG=.*/JUSTDNS_UPDATER_TAG=v0.54.0-rc1/' .env
+sed -i 's/^JUSTDNS_UPDATER_TAG=.*/JUSTDNS_UPDATER_TAG=beta/' .env
 ```
 
-`JUSTDNS_TAG=beta` always pulls the newest JustDNS pre-release,
-`JUSTDNS_UPDATER_TAG` the matching updater sidecar. Once v0.54.0 ships as stable,
-set `JUSTDNS_UPDATER_TAG=latest` and run `docker compose up -d` once, otherwise the
-sidecar stays on v0.54.0-rc1. Then start:
+The updater sidecar keeps itself current after that, nothing to pin by hand. Then
+start:
 
 ```bash
 docker compose up -d
@@ -243,7 +236,7 @@ its architecture.
 | Message | Cause and fix |
 |---|---|
 | `no matching manifest for linux/arm/v7` or `exec format error` | 32-bit system. Reinstall with Raspberry Pi OS Lite **(64-bit)**. |
-| `no matching manifest for linux/arm64` | An image without an arm64 variant, usually `latest` before v0.54.0. Set `.env` to the beta as in step 7. |
+| `no matching manifest for linux/arm64` | An old image without an arm64 variant (before v0.54.0). Pull again: `docker compose pull && docker compose up -d`. |
 | Backup error `NFS ist in dieser Version nicht enthalten` | The backup target is still set to NFS, for example because the setting came from a cluster with an x86 server. Switch to **Samba** under *Settings → Backup & restore*. |
 | `address already in use` on port 53 | Another service holds port 53, see step 6. |
 | Container keeps restarting, the log says `Out of memory` | Too little RAM. Shorten the retention, reduce lists or set `JUSTDNS_DUCKDB_MEMORY_MB` lower. |

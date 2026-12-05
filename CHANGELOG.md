@@ -3,6 +3,43 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0] - 2026-12-05
+
+Everything from the betas 0.56.0-rc1 to 0.56.0-rc23 in one stable release.
+
+- New: completely new dashboard **Horizont**. Light and dark theme, navigation bar with six areas, sub-pages as
+  tabs, "All areas" with `Ctrl K`, floating tab bar on phones. Fonts bundled, no Google Fonts anymore.
+- Overview: **day clock** of the last 24 hours (per hour or quarter hour, blocked inside, let through outside),
+  period selection by hover, click and drag. In a cluster all nodes or a single node.
+- Query log: every row explains its decision, "Allow for this device only" for blocked queries. Devices show
+  "x% blocked", lists show "x hits today".
+- High availability: tabs Nodes, History & diagnostics, Tools, Cluster update. Diagnostics verdict, sync history,
+  config compare, load per node, connection test and failover drill. Alert when sync fails for longer. A removed
+  node can be joined again, clear hints on failed joins.
+- Updates: full-screen view with progress, also for the cluster update; the dashboard reloads onto the new version
+  by itself. A version is offered only once its image build has finished green.
+- Updater: the update clones the running container through the Docker API. Works with any Compose project,
+  `docker run`, Portainer, Unraid and Synology; on macvlan and ipvlan IP and MAC address stay. The old container
+  stays until the new one is healthy, rollback and resume after a restart included. Checks before every update,
+  no downgrade.
+- Updater: **keeps itself current**. Before an update it moves to the target version, when idle it catches up with
+  the running JustDNS (also after an update by hand, Portainer or Watchtower). Nothing is pinned in `.env`.
+  Updaters from before this release need one manual refresh, see the updates guide.
+- Cluster update: every node is checked first, a problem stops the run before any node is touched; failures and
+  rollbacks are shown at once with the reason.
+- Update check: GitHub request limit is recognised, last result kept, tags then come from the registry. Optional
+  `JUSTDNS_GITHUB_TOKEN`.
+- Diagnostics: support bundle with all cluster nodes (anonymized), current problems, event journal and timeline per
+  feature, reproduce an error with debug log for a while, startup and crash reports, hourly log files (24 hours).
+- Page analysis: record one device for up to two minutes and see everything a page loads and what was blocked.
+- API tokens for scripts and Home Assistant, `GET /api/integration`, webhook `event` field, token may start the
+  cluster update. New Home Assistant guide.
+- Audit log covers many more changes; Discord invite in the dashboard.
+- Maintenance: Node 24, Debian 13.8, Docker CLI 29.10 in the updater (needs Docker 19.03 or newer on the host),
+  libraries updated.
+- Docs: no fixed updater versions anymore. The updater image gets a moving `:beta` tag; beta installs use
+  `JUSTDNS_UPDATER_TAG=beta`, stable installs `latest`. Raspberry Pi guide and README no longer say beta only.
+
 ## [0.56.0-rc23] - 2026-12-05 (Beta)
 
 - Updater: updates itself first. Before an update to a new version the updater starts its own image of that

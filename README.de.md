@@ -244,10 +244,6 @@ JustDNS läuft auf dem Raspberry Pi, und zwar mit einem **64-bit-Betriebssystem*
 `linux/arm64`, Docker holt automatisch die passende Variante, und das Update per
 Klick funktioniert wie überall. Ein 32-bit-System wird nicht unterstützt.
 
-> **Aktuell nur im Beta-Kanal** (seit v0.54.0-rc1). Bis v0.54.0 stabil erscheint,
-> setzt du in `.env` `JUSTDNS_TAG=beta` und `JUSTDNS_UPDATER_TAG=v0.54.0-rc1`; die
-> Anleitung unten zeigt jeden Schritt.
-
 | Modell | Einschätzung |
 |---|---|
 | Pi 5, Pi 500, CM5 | Empfohlen |

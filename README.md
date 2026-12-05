@@ -234,10 +234,6 @@ OS Lite (64-bit)). The images are published for `linux/amd64` and `linux/arm64`,
 Docker pulls the matching variant by itself, and the one-click update works as
 everywhere else. A 32-bit system is not supported.
 
-> **Beta channel only for now** (since v0.54.0-rc1). Until v0.54.0 ships as stable,
-> set `JUSTDNS_TAG=beta` and `JUSTDNS_UPDATER_TAG=v0.54.0-rc1` in `.env`; the guide
-> below shows every step.
-
 | Model | Verdict |
 |---|---|
 | Pi 5, Pi 500, CM5 | Recommended |
