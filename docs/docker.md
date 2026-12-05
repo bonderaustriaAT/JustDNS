@@ -138,7 +138,7 @@ in the working directory.
 | --- | --- | --- |
 | `JUSTDNS_SYSLOG` | on | Rotating diagnostic log file. `0`, `off`, `false` or `no` switches the file off. |
 | `JUSTDNS_SYSLOG_DIR` | `/data/logs` | Directory of the diagnostic log files. |
-| `JUSTDNS_SYSLOG_RETENTION` | `7` | Number of daily log files kept. |
+| `JUSTDNS_SYSLOG_RETENTION` | `24` | Hours of hourly log files kept (folder capped at 100 MB). |
 | `RUST_LOG` | `info` | Log filter (e.g. `justdns=debug`). |
 
 ### Security

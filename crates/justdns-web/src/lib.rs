@@ -71,10 +71,11 @@ mod notify;
 mod page_capture;
 mod privacy_module;
 mod reports;
+pub mod support;
 mod syslog;
 mod update;
 use syslog::LogRecord;
-pub use syslog::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus};
+pub use syslog::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus, filter_spec};
 use update::{UpdateChannel, UpdateChecker, UpdateProgress};
 
 /// Name of the cookie that carries the session token. HttpOnly and
@@ -659,6 +660,9 @@ pub async fn serve(
         });
     }
 
+    // Last sidecar phase into the journal (result of an update that restarted us).
+    let _ = app_state.update.progress();
+
     // Query-log retention. Independent of HA: the durable DuckDB log is pruned to
     // the configured window (`log_retention_days`) so it does not grow without
     // bound. The prune is queued to the store's writer, serialised with the writes
@@ -1019,6 +1023,9 @@ fn router(state: AppState) -> Router {
         // Raise or lower the live log verbosity (temporary; not persisted).
         .route("/api/logs/level", get(get_log_level).put(set_log_level))
         .route("/api/diag", get(diag))
+        .route("/api/support/bundle", get(support::api::download))
+        .route("/api/support/status", get(support::api::status))
+        .route("/api/support/journal", get(support::api::journal_events))
         // Seitenanalyse: one device, max two minutes, memory only.
         .route(
             "/api/diag/page-capture",
@@ -1168,6 +1175,7 @@ fn required_role(method: &Method, path: &str) -> Role {
         || path.starts_with("/api/certs")
         || path.starts_with("/api/access-requests")
         || path.starts_with("/api/notifications")
+        || path.starts_with("/api/support")
     {
         return Role::Admin;
     }
@@ -4040,7 +4048,7 @@ fn cert_usage(settings: &Settings, id: &str, default_id: Option<&str>) -> Vec<St
 }
 
 /// The full catalogue with usage, for the certificates page and the selectors.
-fn cert_list(state: &AppState) -> Result<Vec<CertListItem>, (StatusCode, String)> {
+pub(crate) fn cert_list(state: &AppState) -> Result<Vec<CertListItem>, (StatusCode, String)> {
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let settings = state.config.get();
     let default_id = store.default_id();
@@ -5770,8 +5778,24 @@ fn sync_peer_queries(state: &AppState, peer_node_id: &str, peer_url: &str) {
             if let Some(new_watermark) = state.store.ingest_remote(peer_node_id, &page.events) {
                 state.ha.set_query_watermark(peer_node_id, new_watermark);
             }
+            justdns_journal::transition(
+                justdns_journal::Area::Ha,
+                &format!("querylog:{peer_node_id}"),
+                true,
+                "querylog-pull",
+                format!("from {peer_node_id}: works again"),
+            );
         }
-        Err(error) => warn!(%error, peer = %peer_node_id, "peer query-log pull failed"),
+        Err(error) => {
+            warn!(%error, peer = %peer_node_id, "peer query-log pull failed");
+            justdns_journal::transition(
+                justdns_journal::Area::Ha,
+                &format!("querylog:{peer_node_id}"),
+                false,
+                "querylog-pull",
+                format!("from {peer_node_id}: {error}"),
+            );
+        }
     }
 }
 
@@ -5803,6 +5827,16 @@ fn sync_mesh(state: &AppState) {
         }
         match result {
             Ok(observation) => {
+                justdns_journal::transition(
+                    justdns_journal::Area::Ha,
+                    &format!("sync:{node_id}"),
+                    true,
+                    "sync",
+                    format!(
+                        "sync with {} ({node_id}) ok again, {duration_ms} ms",
+                        peer.url
+                    ),
+                );
                 state
                     .ha
                     .diag()
@@ -5810,6 +5844,13 @@ fn sync_mesh(state: &AppState) {
                 state.ha.record_sync(&node_id, Ok(()));
             }
             Err(error) => {
+                justdns_journal::transition(
+                    justdns_journal::Area::Ha,
+                    &format!("sync:{node_id}"),
+                    false,
+                    "sync",
+                    format!("sync with {} ({node_id}) failed: {error}", peer.url),
+                );
                 state
                     .ha
                     .diag()
@@ -5832,6 +5873,12 @@ fn ha_broadcast_depart(state: &AppState, node_id: &str, at_ms: u64, peers: &[ha:
     for peer in peers {
         if let Err(error) = state.ha.notify_depart(&peer.url, node_id, at_ms) {
             warn!(%error, peer = %peer.url, "could not announce node departure");
+            justdns_journal::warn(justdns_journal::Area::Ha, "depart-broadcast")
+                .detail(format!(
+                    "{} not told about removal of {node_id}: {error}",
+                    peer.url
+                ))
+                .record();
         }
     }
 }
@@ -5885,6 +5932,9 @@ fn ha_note_caller(state: &AppState, caller: &ha::PeerAuth) {
                 .ha
                 .note_announced(&caller.node_id, url, caller.self_at_ms);
             if !known && ha_knows_peer(state, &caller.node_id) {
+                justdns_journal::ok(justdns_journal::Area::Ha, "peer-joined")
+                    .detail(format!("{} ({}) joined", audit_url(url), caller.node_id))
+                    .record();
                 record(
                     state,
                     AuditEntry::success(format!("peer:{}", caller.node_id), "ha.peer.joined")
@@ -7039,6 +7089,12 @@ async fn ha_enable(
     if reopened {
         entry = entry.detail(HA_REOPENED);
     }
+    justdns_journal::info(
+        justdns_journal::Area::Ha,
+        if request.enabled { "enable" } else { "disable" },
+    )
+    .detail(if reopened { HA_REOPENED } else { "" })
+    .record();
     record(&state, entry);
     StatusCode::NO_CONTENT
 }
@@ -7221,6 +7277,12 @@ async fn ha_connect(
         Ok(hello) => hello,
         Err(error) => {
             let message = ha_friendly_error(&error);
+            justdns_journal::fail(justdns_journal::Area::Ha, "join")
+                .detail(format!(
+                    "{} ({mode_label}): {message}",
+                    audit_url(&request.url)
+                ))
+                .record();
             record(
                 &state,
                 AuditEntry::failure(&identity.username, "ha.connect")
@@ -7230,6 +7292,14 @@ async fn ha_connect(
             return Err((StatusCode::BAD_GATEWAY, message));
         }
     };
+    justdns_journal::ok(justdns_journal::Area::Ha, "join")
+        .detail(format!(
+            "{} node {} {} ({mode_label})",
+            audit_url(&request.url),
+            hello.node_id,
+            hello.version
+        ))
+        .record();
     record(
         &state,
         AuditEntry::success(&identity.username, "ha.connect")
@@ -7340,6 +7410,12 @@ async fn ha_disconnect(
             tokio::task::spawn_blocking(move || {
                 ha_broadcast_depart(&broadcast_state, &departed, at_ms, &others);
             });
+            justdns_journal::info(justdns_journal::Area::Ha, "remove-node")
+                .detail(format!(
+                    "node {node} removed from the cluster by {}",
+                    identity.username
+                ))
+                .record();
             record(
                 &state,
                 AuditEntry::success(&identity.username, "ha.disconnect"),
@@ -7413,7 +7489,7 @@ struct UpdateView {
     channel: UpdateChannel,
 }
 
-fn update_view(checker: &UpdateChecker) -> UpdateView {
+pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
     let check = checker.snapshot();
     UpdateView {
         current_version: check.current,
@@ -7471,6 +7547,27 @@ const UPDATE_BACKUP_PURPOSE: &str = "update-backup";
 /// username, or `ha:<node>` for a remote trigger). Does **not** write an audit
 /// entry — the caller does, so the action is named in its own terms.
 fn perform_update(
+    state: &AppState,
+    backup_path: &std::path::Path,
+    password: &str,
+    requested_by: &str,
+    target_override: Option<&str>,
+) -> Result<String, (StatusCode, String)> {
+    let result = perform_update_steps(state, backup_path, password, requested_by, target_override);
+    match &result {
+        Ok(target) => justdns_journal::ok(justdns_journal::Area::Updater, "start")
+            .detail(format!(
+                "backup written, sidecar asked for {target} (by {requested_by})"
+            ))
+            .record(),
+        Err((code, message)) => justdns_journal::fail(justdns_journal::Area::Updater, "start")
+            .detail(format!("refused ({code}): {message}"))
+            .record(),
+    }
+    result
+}
+
+fn perform_update_steps(
     state: &AppState,
     backup_path: &std::path::Path,
     password: &str,
@@ -7658,7 +7755,7 @@ async fn get_settings(identity: Identity, State(config): State<ConfigStore>) -> 
 /// Blank the write-only secret fields in a settings snapshot (the notification
 /// webhook URL and the Prometheus metrics token), for any copy that leaves the
 /// admin trust boundary.
-fn redact_settings_secrets(settings: &mut Settings) {
+pub(crate) fn redact_settings_secrets(settings: &mut Settings) {
     settings.notifications.webhook_url = String::new();
     settings.metrics_token = String::new();
     // The auto-backup share and backup passwords are write-only secrets too.

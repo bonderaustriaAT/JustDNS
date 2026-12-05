@@ -58,8 +58,10 @@ const LOG_RING_CAPACITY: usize = 5000;
 /// Default directory for the rotating diagnostic log — relative like the other
 /// data paths, set to `/data/logs` in the container.
 const DEFAULT_SYSLOG_DIR: &str = "logs";
-/// Default number of daily diagnostic-log files to keep.
-const DEFAULT_SYSLOG_RETENTION: usize = 7;
+/// Default hours of diagnostic log kept (one file per hour).
+const DEFAULT_SYSLOG_RETENTION: usize = 24;
+/// File log level: debug for JustDNS, per-connection paths stay at info.
+const FILE_LOG_SPEC: &str = "info,justdns=debug,justdns_web=debug,justdns_lists=debug,justdns_store=debug,justdns_journal=debug,justdns_dns=debug,justdns_dns::server=info,justdns_dns::doh=info,justdns_dns::blockpage=info";
 
 /// How often the subscribed external feeds are re-downloaded in the background.
 const FEED_REFRESH_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -97,6 +99,8 @@ const LOOP_STALE_AFTER: Duration = Duration::from_secs(5 * 60);
 const REBUILD_TASK: &str = "policy-rebuild";
 /// A single rebuild running longer than this fails `/api/health`.
 const REBUILD_STALE_AFTER: Duration = Duration::from_secs(15 * 60);
+/// Delay before the startup report, so listener binds are settled.
+const STARTUP_REPORT_DELAY: Duration = Duration::from_secs(15);
 /// The idle rebuild thread wakes this often to tick its liveness.
 const REBUILD_IDLE_TICK: Duration = Duration::from_secs(60);
 
@@ -105,7 +109,7 @@ async fn main() -> ExitCode {
     // Diagnostic logging comes up before anything else — before the main
     // configuration is even parsed — so a configuration error is itself captured
     // in the log ring and the rotating file. Its few settings are read straight
-    // from the environment here (default on, to ./logs, 7 daily files).
+    // from the environment here (default on, to ./logs, 24 hourly files).
     let log_dir = env::var("JUSTDNS_SYSLOG_DIR").unwrap_or_else(|_| DEFAULT_SYSLOG_DIR.to_owned());
     let log_retention = env::var("JUSTDNS_SYSLOG_RETENTION")
         .ok()
@@ -115,7 +119,21 @@ async fn main() -> ExitCode {
         .map(|value| !syslog_disabled(&value))
         .unwrap_or(true);
     let (log_buffer, _log_guard, log_level) = init_tracing(log_to_file, &log_dir, log_retention);
+    let retention = Duration::from_secs(log_retention.max(1) as u64 * 3600);
+    let file_dir = log_to_file.then(|| PathBuf::from(&log_dir));
+    if let Some(dir) = &file_dir {
+        justdns_journal::init(dir, retention);
+    }
+    justdns_web::support::configure(file_dir, early_data_dir(), log_buffer.clone(), retention);
     liveness::install_panic_hook();
+    // Version + run marker before the config: an unclean previous run is
+    // reported even when this start fails on the configuration.
+    let version = env::var("APP_VERSION")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    justdns_web::support::mark_running(&version);
+    let mut run_guard = RunGuard { clean: false };
 
     let config = match Config::from_env() {
         Ok(config) => config,
@@ -138,11 +156,11 @@ async fn main() -> ExitCode {
     // Live runtime status for the health and diagnostics endpoints. The version
     // is the release tag the image was built with (APP_VERSION), falling back to
     // the crate version for local builds.
-    let version = env::var("APP_VERSION")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let status = RuntimeStatus::new(version.clone());
+    justdns_journal::info(justdns_journal::Area::System, "start")
+        .detail(format!("version {version}"))
+        .record();
+    justdns_web::support::spawn_pruner();
 
     // Before any store opens: refuse data from a newer release, then stamp ours.
     let data_dir = config.data_dir.clone().unwrap_or_else(|| {
@@ -447,9 +465,21 @@ async fn main() -> ExitCode {
         &settings.encrypted_dns.hostname,
         &[],
     ) {
-        Ok(store) => Some(store),
+        Ok(store) => {
+            justdns_journal::ok(justdns_journal::Area::Tls, "cert-store")
+                .detail("certificate store ready")
+                .record();
+            Some(store)
+        }
         Err(error) => {
             error!(%error, dir = %config.certs_dir.display(), "cannot prepare the certificate store; DoT/DoH and the block page disabled");
+            justdns_journal::fail(justdns_journal::Area::Tls, "cert-store")
+                .detail(format!(
+                    "{} at {}: DoT/DoH, block page and JustHome portals are off",
+                    error,
+                    config.certs_dir.display()
+                ))
+                .record();
             None
         }
     };
@@ -459,9 +489,17 @@ async fn main() -> ExitCode {
             settings.encrypted_dns.dot_cert_id.clone(),
             settings.encrypted_dns.doh_cert_id.clone(),
         ) {
-            Ok(tls) => Some(tls),
+            Ok(tls) => {
+                justdns_journal::ok(justdns_journal::Area::Tls, "tls-init")
+                    .detail("DoT/DoH TLS ready")
+                    .record();
+                Some(tls)
+            }
             Err(error) => {
                 error!(%error, "cannot build the DoT/DoH TLS configs; encrypted endpoints disabled");
+                justdns_journal::fail(justdns_journal::Area::Tls, "tls-init")
+                    .detail(format!("{error}: DoT/DoH off"))
+                    .record();
                 None
             }
         }
@@ -632,6 +670,14 @@ async fn main() -> ExitCode {
         }
     };
 
+    spawn_startup_report(
+        &config,
+        &data_dir,
+        status.clone(),
+        config_store.clone(),
+        version.clone(),
+    );
+
     tokio::select! {
         result = server.run(config.listen) => {
             if let Err(error) = result {
@@ -654,7 +700,32 @@ async fn main() -> ExitCode {
     drop(store);
     let _ = tokio::time::timeout(Duration::from_secs(5), writer).await;
 
+    run_guard.clean = true;
     ExitCode::SUCCESS
+}
+
+/// Marks the end of the run in the journal: clean stop or exit with an error.
+struct RunGuard {
+    clean: bool,
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        if self.clean {
+            justdns_web::support::mark_stopped();
+        } else {
+            justdns_web::support::mark_failed_exit();
+        }
+    }
+}
+
+/// Data folder before the configuration is parsed (support files only).
+fn early_data_dir() -> PathBuf {
+    env::var("JUSTDNS_DATA_DIR")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Records a visitor's "ask to unblock this" from the block page into the access
@@ -778,6 +849,65 @@ impl RebuildTargets {
     }
 }
 
+/// Writes the startup report once the listeners had time to bind.
+fn spawn_startup_report(
+    config: &Config,
+    data_dir: &Path,
+    status: Arc<RuntimeStatus>,
+    config_store: ConfigStore,
+    version: String,
+) {
+    let listen = serde_json::json!({
+        "dns": config.listen.to_string(),
+        "web": config.web_listen.to_string(),
+        "dot": config.dot_listen.to_string(),
+        "doh": config.doh_listen.to_string(),
+        "blockpageHttp": config.blockpage_http_listen.to_string(),
+        "blockpageHttps": config.blockpage_https_listen.to_string(),
+    });
+    let data_dir = data_dir.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("startup-report".into())
+        .spawn(move || {
+            std::thread::sleep(STARTUP_REPORT_DELAY);
+            let (udp, tcp, dot, doh) = status.listeners();
+            let settings = config_store.get();
+            let extra = serde_json::json!({
+                "listen": listen,
+                "listeners": { "udp": udp, "tcp": tcp, "dot": dot, "doh": doh },
+                "dataDir": data_dir.display().to_string(),
+                "dataFreeBytes": free_bytes(&data_dir),
+                "modules": {
+                    "blockPage": settings.block_page.enabled,
+                    "dot": settings.encrypted_dns.dot_enabled,
+                    "doh": settings.encrypted_dns.doh_enabled,
+                },
+            });
+            justdns_web::support::write_startup_report(&version, extra);
+        });
+    if let Err(error) = spawned {
+        warn!(%error, "startup report not written");
+    }
+}
+
+/// Free space of the file system holding `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: valid C string and out pointer.
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        (rc == 0).then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Hand freed heap back to the OS. glibc keeps it otherwise, so RAM stayed up
 /// after switching large lists off until a restart.
 fn release_freed_memory() {
@@ -814,7 +944,16 @@ impl RebuildQueue {
                 let error = done
                     .is_none()
                     .then(|| "rebuild panicked, see the log".to_owned());
+                let outcome = if error.is_some() {
+                    justdns_journal::Outcome::Fail
+                } else {
+                    justdns_journal::Outcome::Ok
+                };
                 liveness::global().set_error(REBUILD_TASK, error);
+                justdns_journal::entry(justdns_journal::Area::Policy, "rebuild", outcome)
+                    .detail(format!("{work:?}"))
+                    .took(started)
+                    .record();
                 info!(
                     ?work,
                     took_ms = started.elapsed().as_millis() as u64,
@@ -1033,6 +1172,9 @@ fn spawn_feed_refresh(lists: ListStore, status: Arc<RuntimeStatus>) {
                 }
                 Err(error) => {
                     warn!(%error, "feed refresh task panicked");
+                    justdns_journal::fail(justdns_journal::Area::Lists, "refresh")
+                        .detail(format!("refresh task panicked: {error}"))
+                        .record();
                     status.record_feed_refresh(Some(error.to_string()));
                 }
             }
@@ -1065,6 +1207,11 @@ fn log_feed_outcomes(outcomes: &[justdns_lists::RefreshOutcome], full: bool) {
         match (&outcome.error, outcome.count) {
             (Some(error), _) => {
                 warn!(id = %outcome.id, error = %error, "feed refresh failed");
+                justdns_journal::fail(justdns_journal::Area::Lists, "feed")
+                    .key(outcome.id.clone())
+                    .detail(format!("{}: {error}", outcome.id))
+                    .force()
+                    .record();
             }
             (None, Some(entries)) => {
                 info!(
@@ -1074,60 +1221,83 @@ fn log_feed_outcomes(outcomes: &[justdns_lists::RefreshOutcome], full: bool) {
                     took_ms = ?outcome.duration_ms,
                     "feed refreshed"
                 );
-                if let Some(previous) = outcome.previous {
-                    if feed_shrank(previous, entries) {
+                // One event per feed and refresh, shrink as warning of the same action.
+                let shrank = outcome
+                    .previous
+                    .filter(|previous| feed_shrank(*previous, entries));
+                let entry = match shrank {
+                    Some(previous) => {
                         warn!(
                             id = %outcome.id,
                             entries,
                             previous,
                             "feed shrank sharply; the source may be broken"
                         );
+                        justdns_journal::warn(justdns_journal::Area::Lists, "feed")
+                            .detail(format!(
+                                "{}: {previous} -> {entries} entries, shrank sharply",
+                                outcome.id
+                            ))
+                            .force()
                     }
+                    None => justdns_journal::ok(justdns_journal::Area::Lists, "feed")
+                        .detail(format!("{}: {entries} entries", outcome.id)),
+                };
+                let entry = entry.key(outcome.id.clone()).force();
+                match outcome.duration_ms {
+                    Some(ms) => entry.ms(ms).record(),
+                    None => entry.record(),
                 }
             }
             (None, None) => {}
         }
     }
 }
-/// Build the `tracing` subscriber: the stdout layer (kept), the in-memory ring
-/// that backs the System-Logs page, and — unless disabled — a daily-rotating
-/// file on the data volume kept to `retention` files. Returns the shared log
-/// ring and, when the file sink is active, the appender's flush guard, which the
-/// caller must hold for the program's lifetime.
+/// Build the `tracing` subscriber: stdout + in-memory ring (live level), and
+/// unless disabled an hourly file on the data volume, `retention` files kept.
+/// File gets its own, more verbose filter. Returns the ring, the flush guard
+/// of the file writer and the level control.
 fn init_tracing(
     to_file: bool,
     dir: &str,
     retention: usize,
 ) -> (LogBuffer, Option<WorkerGuard>, Arc<LogLevelControl>) {
-    // Honour an explicit RUST_LOG, else default to info. When one is set we label
-    // the live verbosity "custom" so the UI shows it is operator-driven rather
-    // than one of the Normal/Debug/Trace presets.
+    // Explicit RUST_LOG wins, label "custom".
     let env_value = env::var("RUST_LOG").ok().filter(|value| !value.is_empty());
-    let env_filter = env_value
+    let live_filter = env_value
         .as_deref()
         .and_then(|value| EnvFilter::try_new(value).ok())
         .unwrap_or_else(|| EnvFilter::new("info"));
+    // File keeps its own spec, also with RUST_LOG set.
+    let file_spec = FILE_LOG_SPEC.to_owned();
     let buffer = LogBuffer::new(LOG_RING_CAPACITY);
 
-    // The rotating file sink is optional: if the directory cannot be prepared we
-    // carry on with stdout + ring rather than failing to start. Boxed so both
-    // branches share one layer type.
+    let (live_layer, live_handle) = tracing_subscriber::reload::Layer::new(live_filter);
+    let (file_filter, file_handle) =
+        tracing_subscriber::reload::Layer::new(EnvFilter::new(&file_spec));
+
+    // Optional file sink: on error carry on with stdout + ring.
     let (file_layer, guard): (
         Option<Box<dyn Layer<Registry> + Send + Sync>>,
         Option<WorkerGuard>,
     ) = if to_file {
         match tracing_appender::rolling::Builder::new()
-            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .rotation(tracing_appender::rolling::Rotation::HOURLY)
             .filename_prefix("justdns")
             .filename_suffix("log")
-            .max_log_files(retention)
+            .max_log_files(retention.max(1))
             .build(dir)
         {
             Ok(appender) => {
-                let (writer, guard) = tracing_appender::non_blocking(appender);
+                // Small queue: bounded memory when the disk stalls.
+                let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+                    .buffered_lines_limit(8_192)
+                    .lossy(true)
+                    .finish(appender);
                 let layer = tracing_subscriber::fmt::layer()
                     .with_ansi(false)
                     .with_writer(writer)
+                    .with_filter(file_filter)
                     .boxed();
                 (Some(layer), Some(guard))
             }
@@ -1140,34 +1310,42 @@ fn init_tracing(
         (None, None)
     };
 
-    // Wrap the global `EnvFilter` in a reload layer so an admin can raise the
-    // verbosity at runtime from the System page (via `/api/logs/level`) without a
-    // restart. The handle's `reload` rebuilds tracing's callsite-interest cache,
-    // so raising the level actually starts emitting previously-disabled events.
-    let (filter_layer, reload_handle) = tracing_subscriber::reload::Layer::new(env_filter);
-
-    // The optional boxed file layer is added first, directly onto the registry,
-    // so its subscriber type is `Registry` (matching the `Box<dyn Layer<Registry>>`
-    // above). The global `EnvFilter` gates every layer regardless of position.
+    // No file layer: its filter is gone, reloads would fail.
+    let file_handle = file_layer.is_some().then_some(file_handle);
+    // Per-layer filters: file stays verbose while stdout + ring follow the UI level.
     tracing_subscriber::registry()
         .with(file_layer)
-        .with(filter_layer)
-        .with(tracing_subscriber::fmt::layer())
-        .with(RingLayer::new(buffer.clone()))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .and_then(RingLayer::new(buffer.clone()))
+                .with_filter(live_layer),
+        )
         .init();
 
-    // Hand the web layer a closure that swaps in a freshly parsed filter, so the
-    // reload handle's concrete (and unnameable) type stays contained here.
     let initial = if env_value.is_some() {
         "custom"
     } else {
         "normal"
     };
+    let normal_spec = justdns_web::filter_spec("normal").unwrap_or_default();
     let log_level = LogLevelControl::new(
         initial,
         Box::new(move |spec| {
             let filter = EnvFilter::try_new(spec).map_err(|error| error.to_string())?;
-            reload_handle
+            live_handle
+                .reload(filter)
+                .map_err(|error| error.to_string())?;
+            // File never drops below its own spec.
+            let file = if spec == normal_spec {
+                file_spec.as_str()
+            } else {
+                spec
+            };
+            let Some(file_handle) = &file_handle else {
+                return Ok(());
+            };
+            let filter = EnvFilter::try_new(file).map_err(|error| error.to_string())?;
+            file_handle
                 .reload(filter)
                 .map_err(|error| error.to_string())
         }),

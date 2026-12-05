@@ -28,7 +28,7 @@ use hyper_util::rt::TokioIo;
 use std::io;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::net::{self, IdleTimeout};
 use crate::pipeline::Pipeline;
@@ -67,7 +67,7 @@ where
                 match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                     Ok(Ok(stream)) => stream,
                     Ok(Err(error)) => {
-                        warn!(%peer, %error, "DoH TLS handshake failed");
+                        crate::limited_warn!("DoH TLS handshake failed", %peer, %error);
                         return;
                     }
                     Err(_) => {

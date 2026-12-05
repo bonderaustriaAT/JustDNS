@@ -648,10 +648,18 @@ pub fn run_once(state: &AppState) -> Result<(), String> {
             {
                 if let Err(error) = transport.delete(&stale) {
                     warn!(%error, file = %stale, "config backup: could not prune old file");
+                    justdns_journal::warn(justdns_journal::Area::Backup, "prune")
+                        .detail(format!("{stale}: {error}"))
+                        .record();
                 }
             }
         }
-        Err(error) => warn!(%error, "config backup: could not list share for pruning"),
+        Err(error) => {
+            warn!(%error, "config backup: could not list share for pruning");
+            justdns_journal::warn(justdns_journal::Area::Backup, "prune")
+                .detail(format!("share not listable: {error}"))
+                .record();
+        }
     }
     Ok(())
 }
@@ -726,16 +734,30 @@ pub fn spawn_scheduler(state: AppState) {
                     // Record the attempt before the heavy run, so a crash mid-backup
                     // cannot leave the backup "due" and make the next start loop.
                     mark_attempt(&state);
+                    let started = std::time::Instant::now();
                     match run_once(&state) {
                         Ok(()) => {
                             failures = 0;
                             record_result(&state, true, String::new());
                             info!("config backup uploaded to share");
+                            justdns_journal::ok(justdns_journal::Area::Backup, "run")
+                                .detail(format!(
+                                    "scheduled backup uploaded ({:?} {}/{})",
+                                    cfg.protocol, cfg.host, cfg.share
+                                ))
+                                .took(started)
+                                .record();
                         }
                         Err(error) => {
                             failures = failures.saturating_add(1);
                             record_result(&state, false, error.clone());
                             warn!(%error, failures, "config backup failed; retrying sooner");
+                            justdns_journal::fail(justdns_journal::Area::Backup, "run")
+                                .detail(format!(
+                                    "scheduled backup failed ({failures} in a row): {error}"
+                                ))
+                                .took(started)
+                                .record();
                         }
                     }
                 }

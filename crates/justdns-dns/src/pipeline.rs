@@ -601,11 +601,11 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 // sets a verdict while validation is on, so with it off the Bogus
                 // branch stays inert and no verdict is recorded.
                 if resolved.dnssec == Some(DnssecStatus::Bogus) {
-                    tracing::warn!(
+                    crate::limited_warn!(
+                        "DNSSEC validation failed (Bogus), refusing with SERVFAIL",
                         name = %query.name(),
                         record_type = %query.query_type(),
-                        resolver = resolved.resolver.as_deref().unwrap_or("?"),
-                        "DNSSEC validation failed (Bogus) — refusing with SERVFAIL",
+                        resolver = resolved.resolver.as_deref().unwrap_or("?")
                     );
                     response.metadata.response_code = ResponseCode::ServFail;
                 } else {

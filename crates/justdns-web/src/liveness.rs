@@ -47,6 +47,33 @@ pub struct Report {
     pub errors: Vec<(&'static str, String)>,
 }
 
+/// One background loop, for diagnostics.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopInfo {
+    pub name: &'static str,
+    pub secs_since_tick: u64,
+    pub critical_gap_secs: Option<u64>,
+    pub overdue: bool,
+    pub panics: u64,
+}
+
+/// Journal area of a liveness component.
+fn area_of(name: &str) -> justdns_journal::Area {
+    use justdns_journal::Area;
+    if name.starts_with("blockpage") {
+        Area::Blockpage
+    } else if name == "tls" {
+        Area::Tls
+    } else if name.contains("rebuild") {
+        Area::Policy
+    } else if name.starts_with("dot") || name.starts_with("doh") || name.starts_with("dns") {
+        Area::Dns
+    } else {
+        Area::System
+    }
+}
+
 /// The process-wide registry.
 pub fn global() -> &'static Liveness {
     static GLOBAL: OnceLock<Liveness> = OnceLock::new();
@@ -90,6 +117,10 @@ impl Liveness {
 
     /// Set or clear the last error of a component.
     pub fn set_error(&self, name: &'static str, error: Option<String>) {
+        let detail = error
+            .clone()
+            .unwrap_or_else(|| format!("{name} running again"));
+        justdns_journal::transition(area_of(name), name, error.is_none(), name, detail);
         let mut inner = self.lock();
         match error {
             Some(error) => {
@@ -104,6 +135,26 @@ impl Liveness {
     /// Flag a critical component (e.g. the DNS listener) down or up.
     pub fn set_down(&self, name: &'static str, down: bool) {
         self.lock().down.insert(name, down);
+    }
+
+    /// All loops with seconds since their last tick.
+    pub fn loops(&self) -> Vec<LoopInfo> {
+        let inner = self.lock();
+        let now = Instant::now();
+        inner
+            .loops
+            .iter()
+            .map(|(name, state)| {
+                let since = now.duration_since(state.last_tick).as_secs();
+                LoopInfo {
+                    name,
+                    secs_since_tick: since,
+                    critical_gap_secs: state.critical_gap.map(|g| g.as_secs()),
+                    overdue: state.critical_gap.is_some_and(|g| since > g.as_secs()),
+                    panics: state.panics,
+                }
+            })
+            .collect()
     }
 
     /// The current health snapshot.
@@ -192,12 +243,10 @@ pub fn install_panic_hook() {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_default();
-        error!(
-            thread = thread.name().unwrap_or("unnamed"),
-            %location,
-            panic = %panic_message(info.payload()),
-            "panic"
-        );
+        let name = thread.name().unwrap_or("unnamed");
+        let message = panic_message(info.payload());
+        error!(thread = name, %location, panic = %message, "panic");
+        crate::support::write_crash(name, &location, &message);
     }));
 }
 

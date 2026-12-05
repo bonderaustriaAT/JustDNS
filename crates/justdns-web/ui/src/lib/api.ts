@@ -1591,6 +1591,45 @@ export interface DiagLists {
   custom: number;
 }
 
+/** One journal event of a feature area (`/api/support/*`). */
+export interface JournalEvent {
+  atMs: number;
+  area: string;
+  action: string;
+  outcome: "ok" | "info" | "warn" | "fail";
+  durationMs?: number;
+  detail?: string;
+  /** Subject: peer, upstream, portal entry, feed. */
+  key?: string;
+  count?: number;
+  lastMs?: number;
+}
+
+/** Events and problems of one area in the last 24 h. */
+export interface JournalAreaSummary {
+  area: string;
+  events: number;
+  problems: number;
+  lastProblem?: JournalEvent | null;
+}
+
+/** `/api/support/status`: current problems and per-area counts. */
+export interface SupportStatus {
+  problems: JournalEvent[];
+  areas: JournalAreaSummary[];
+  fileLog: boolean;
+  liveness: {
+    failing: string[];
+    errors: { component: string; error: string }[];
+  };
+}
+
+/** A downloaded support bundle. */
+export interface SupportBundle {
+  blob: Blob;
+  fileName: string;
+}
+
 /** The runtime diagnostics snapshot served by `/api/diag` (admin only): the
  *  running version and uptime, which listeners are up, the last feed refresh,
  *  the response-cache size, the loaded list sizes and the active-client count.
@@ -2483,6 +2522,21 @@ export const api = {
   /** The runtime diagnostics snapshot: version, uptime, listeners, last feed
    *  refresh, cache and list sizes, active clients. */
   diag: (signal?: AbortSignal) => getJson<DiagInfo>("/api/diag", signal),
+  supportStatus: (signal?: AbortSignal) => getJson<SupportStatus>("/api/support/status", signal),
+  /** Build and fetch the support bundle ZIP for the last `hours`. */
+  supportBundle: async (hours: number, anonymize: boolean): Promise<SupportBundle> => {
+    const path = `/api/support/bundle?hours=${hours}&anonymize=${anonymize}`;
+    const response = await fetch(path);
+    if (!response.ok) {
+      if (response.status === 401) onUnauthorized?.();
+      const detail = await response.text().catch(() => "");
+      throw new ApiError(response.status, detail || `HTTP ${response.status}`, detail);
+    }
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const fileName = match?.[1] ?? `justdns-support-${hours}h.zip`;
+    return { blob: await response.blob(), fileName };
+  },
   /** Seitenanalyse: state and rows of this node's capture. */
   pageCapture: (signal?: AbortSignal) => getJson<PageCapture>("/api/diag/page-capture", signal),
   startPageCapture: (client: string, seconds?: number) =>

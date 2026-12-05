@@ -117,6 +117,11 @@ run_update() {
   [ "$phase" = done ] || die "update ended in phase '${phase:-none}'"
   ref=$(docker inspect -f '{{.Config.Image}}' justdns)
   [ "$ref" = "$IMAGE:$TO" ] || die "running $ref, expected $IMAGE:$TO"
+  # Updater with the log feature: its log must hold the run.
+  if printf '%s' "$beat" | jq -e '.features | index("log")' >/dev/null 2>&1; then
+    docker exec justdns-updater grep -q "phase done ($TO)" /data/update/updater.log \
+      || die "updater.log misses the run to $TO"
+  fi
 }
 
 case "$MODE" in

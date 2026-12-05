@@ -28,6 +28,37 @@ OVERRIDE_FILE="$(dirname "$COMPOSE_FILE")/docker-compose.override.yml"
 
 mkdir -p "$UPDATE_DIR"
 
+# Mirror all output with a UTC time stamp into $UPDATE_DIR/updater.log, so the
+# support bundle can include it. At LOG_MAX_BYTES the file moves to .1 (one old
+# copy kept), so it never grows past twice that.
+LOG_FILE="$UPDATE_DIR/updater.log"
+LOG_MAX_BYTES="${JUSTDNS_UPDATE_LOG_MAX:-1048576}"
+LOG_ON=0
+start_log() {
+  fifo="$(mktemp -u /tmp/justdns-updater-log.XXXXXX)" || return 0
+  mkfifo "$fifo" 2>/dev/null || return 0
+  (
+    # Never exit early: a dead reader would block the updater.
+    set +e
+    while IFS= read -r line || [ -n "$line" ]; do
+      stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+      printf '%s %s\n' "$stamp" "$line"
+      printf '%s %s\n' "$stamp" "$line" 2>/dev/null >> "$LOG_FILE"
+      size=$(wc -c 2>/dev/null < "$LOG_FILE" || echo 0)
+      if [ "${size:-0}" -gt "$LOG_MAX_BYTES" ]; then
+        mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null
+      fi
+    done < "$fifo"
+  ) &
+  log_pid=$!
+  exec > "$fifo" 2>&1
+  rm -f "$fifo"
+  LOG_ON=1
+  # On exit: close the pipe, let the reader write the last lines.
+  trap 'exec >&- 2>&-; wait "$log_pid" 2>/dev/null' EXIT
+}
+start_log
+
 now_ms() { echo "$(( $(date +%s) * 1000 ))"; }
 
 # Write status.json atomically: phase, message, target version, optional IP
@@ -42,6 +73,7 @@ write_status() {
 {"phase":"$1","message":"$2","targetVersion":"$3","updatedAtMs":$(now_ms)$extra}
 EOF
   mv "$tmp" "$UPDATE_DIR/status.json"
+  echo "phase $1 ($3): $2"
 }
 
 # Accept a plain release version or a pre-release (vX.Y.Z-rcN) for the beta
@@ -305,8 +337,13 @@ wait_healthy() {
 # tell an older sidecar apart from a current one. `rc` means valid_version accepts
 # a `-rcN` pre-release; without it the app knows not to queue a beta update this
 # sidecar would reject. `netports`: no port override on macvlan/ipvlan/host,
-# retry without it. Append new capability names here as they are added.
-FEATURES='["rc","netports"]'
+# retry without it. `log`: writes updater.log for the support bundle. Append new
+# capability names here as they are added.
+if [ "$LOG_ON" = 1 ]; then
+  FEATURES='["rc","netports","log"]'
+else
+  FEATURES='["rc","netports"]'
+fi
 
 # Host daemon reachable with an API this CLI speaks (>= 1.40, Docker 19.03).
 daemon_ok() {

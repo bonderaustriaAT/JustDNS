@@ -195,6 +195,10 @@ where
                 Some(result) => result,
                 None => {
                     listening(true);
+                    justdns_journal::ok(listener_area(name), "listen-up")
+                        .key(name)
+                        .detail(format!("{name} listening on {addr}"))
+                        .record();
                     liveness.set_error(name, None);
                     backoff = Duration::from_secs(1);
                     (&mut task.0).await
@@ -207,11 +211,20 @@ where
                 Err(error) => format!("listener task failed: {error}"),
             };
             error!(listener = name, %addr, error = %reason, retry_in = ?backoff, "listener down; retrying");
-            liveness.set_error(name, Some(reason));
+            liveness.set_error(name, Some(format!("{reason} (address {addr})")));
             tokio::time::sleep(backoff).await;
             backoff = justdns_web::liveness::next_backoff(backoff);
         }
     })
+}
+
+/// Journal area of a supervised listener.
+fn listener_area(name: &str) -> justdns_journal::Area {
+    if name.starts_with("blockpage") {
+        justdns_journal::Area::Blockpage
+    } else {
+        justdns_journal::Area::Dns
+    }
 }
 
 /// The running block-page tasks and the certificate they were last built with.
@@ -313,6 +326,17 @@ impl BlockPageSupervisor {
         // name still warns (we hold no certificate for it) and then redirects — the
         // same, unavoidable behaviour as without a proxy.
         let listen = settings.enabled || portals_active;
+        justdns_journal::info(justdns_journal::Area::Blockpage, "apply")
+            .detail(format!(
+                "block page {}, JustHome portals {}, listeners {}, server ipv4 {:?} ipv6 {:?}, cert {}",
+                if settings.enabled { "on" } else { "off" },
+                if portals_active { "active" } else { "inactive" },
+                if listen { "wanted" } else { "off" },
+                settings.server_ipv4,
+                settings.server_ipv6,
+                settings.cert_id.as_deref().unwrap_or("default"),
+            ))
+            .record();
         self.reconcile(&mut state, listen, listen);
     }
 
@@ -332,7 +356,12 @@ impl BlockPageSupervisor {
     fn rebuild_cert(&self, cert_id: Option<&str>) {
         match self.store.build_config(cert_id, ALPN_HTTPS) {
             Ok(config) => self.https_tls.store(Arc::new(config)),
-            Err(error) => error!(%error, "could not build the block-page HTTPS certificate"),
+            Err(error) => {
+                error!(%error, "could not build the block-page HTTPS certificate");
+                justdns_journal::fail(justdns_journal::Area::Blockpage, "https-cert")
+                    .detail(error.to_string())
+                    .record();
+            }
         }
     }
 
@@ -364,7 +393,11 @@ impl BlockPageSupervisor {
                 if let Some(portal) = &self.portal {
                     portal.set_listening(false);
                 }
+                justdns_web::liveness::global().set_error("blockpage-http", None);
                 info!("disabled the block-page HTTP listener");
+                justdns_journal::info(justdns_journal::Area::Blockpage, "listen-stop")
+                    .detail("blockpage-http stopped")
+                    .record();
             }
             _ => {}
         }
@@ -396,7 +429,11 @@ impl BlockPageSupervisor {
                 if let Some(task) = state.https.take() {
                     task.abort();
                 }
+                justdns_web::liveness::global().set_error("blockpage-https", None);
                 info!("disabled the block-page HTTPS listener");
+                justdns_journal::info(justdns_journal::Area::Blockpage, "listen-stop")
+                    .detail("blockpage-https stopped")
+                    .record();
             }
             _ => {}
         }

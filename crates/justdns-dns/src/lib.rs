@@ -9,6 +9,7 @@ pub mod cert_store;
 pub mod client;
 pub mod doh;
 pub mod forward;
+pub mod log_limit;
 pub mod net;
 pub mod observer;
 pub mod pipeline;

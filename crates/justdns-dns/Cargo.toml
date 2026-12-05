@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+justdns-journal = { path = "../justdns-journal" }
 justdns-filter = { path = "../justdns-filter" }
 justdns-rewrite = { path = "../justdns-rewrite" }
 justdns-clients = { path = "../justdns-clients" }

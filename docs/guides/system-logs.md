@@ -89,9 +89,9 @@ The diagnostic log is written to three places at once:
 - **Standard output** — as before, for `docker logs` and your container platform.
 - **In memory**: a rolling buffer of the most recent 5000 events, which is what the
   System & diagnostics page shows. It is cleared on restart.
-- **A file on disk** — a rotating daily file, so the log **survives a restart**. In
+- **A file on disk**: hourly rotating files (24 hours kept), so the log **survives a restart**. In
   the container it lives under `/data/logs` (on the mounted volume), named
-  `justdns.<date>.log`.
+  `justdns.<date>-<hour>.log`.
 
 By default the on-disk log keeps the **last 7 days**. See below to change or disable
 it.
@@ -107,7 +107,7 @@ The file sink is controlled by three environment variables, read at startup:
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `JUSTDNS_SYSLOG_DIR` | `logs` (the image sets `/data/logs`) | Directory for the rotating log files. |
-| `JUSTDNS_SYSLOG_RETENTION` | `7` | How many daily files to keep; older ones are deleted. |
+| `JUSTDNS_SYSLOG_RETENTION` | `24` | How many hourly files to keep; older ones are deleted. The whole log folder stays below 100 MB. |
 | `JUSTDNS_SYSLOG` | *(on)* | Set to `off`, `0`, `false` or `no` to switch the **file** sink off. |
 
 Turning the file sink off still leaves the in-memory buffer (and so the System & diagnostics page)
@@ -151,6 +151,6 @@ endpoint, so an unauthenticated caller cannot fingerprint the build.
 The log capture is a small `tracing` layer that appends each event to a bounded,
 shared ring buffer; the same buffer is handed to the web layer so the API reads what
 the rest of the process writes. The rotating file is a separate `tracing-appender`
-layer (daily rotation, ANSI disabled). The runtime status is a cheap shared handle
+layer (hourly rotation, ANSI disabled). The runtime status is a cheap shared handle
 the binary updates as listeners come up and feeds refresh, which the diagnostics
 endpoint reads on demand — nothing is polled or recomputed per request.

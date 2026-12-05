@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+justdns-journal = { path = "../justdns-journal" }
 justdns-rewrite = { path = "../justdns-rewrite" }
 axum = "0.8.4"
 axum-extra = { version = "0.12", features = ["cookie"] }
@@ -42,6 +43,8 @@ libnfs = { version = "0.1.1", optional = true }
 # features that define them, so none are requested here. Pinned to libnfs's minor
 # so the types unify.
 nix = { version = "0.25", optional = true }
+regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode-perl"] }
+zip = { version = "7.4.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [features]
 # Compile the in-process NFS transport. Needs libnfs-dev + libclang at build

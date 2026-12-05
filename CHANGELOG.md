@@ -3,6 +3,26 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc12] - 2026-12-05 (Beta)
+
+- Support bundle (System & diagnostics): one button packs the last 1, 6, 12 or 24 hours of all features into a
+  ZIP that downloads right away. Passwords, keys, tokens and the webhook address are removed, device addresses,
+  MAC addresses, device names, user names and the host name are replaced by placeholders (can be switched off). Admins only, audit logged.
+- Current problems (System & diagnostics): open problems of the last 24 hours per feature, for example a port
+  that is taken, an upstream that does not answer, a JustHome entry that is not reachable or a failed list.
+  Each line can be copied.
+- Event journal per feature (DNS, TLS, upstreams, block page, JustHome, lists, rules, updater, cluster, backup,
+  system): state changes and errors with time and duration, kept across restarts.
+- Diagnostic log file: hourly files, 24 hours kept, at most 100 MB in total, older files are removed. More detail
+  in the file (debug for JustDNS) while the console stays at the chosen level. `JUSTDNS_SYSLOG_RETENTION` now
+  counts hours (default 24). Old daily files are removed automatically.
+- Startup report on every start (version, network, listeners, free space) with the changes since the last start.
+- Crash report on a panic and a hint after an unclean stop (for example out of memory or a host reboot).
+- Updater: writes its own log to `/data/update/updater.log` (1 MB, one older copy). Takes effect after pulling the
+  new updater image (`justdns-updater`) and recreating the sidecar.
+- Bundle viewer for Windows (`tools/bundle-viewer`): opens a support bundle and says in plain language what is
+  wrong and where, every finding can be copied.
+
 ## [0.56.0-rc11] - 2026-12-04 (Beta)
 
 - Overview: the sync status counts only current cluster members. A node that left or was removed no longer shows

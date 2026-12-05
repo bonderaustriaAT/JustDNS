@@ -49,6 +49,9 @@ pub struct UpstreamClient {
     healthy: AtomicBool,
     /// Consecutive failure count feeding the health flip above.
     failures: AtomicUsize,
+    /// First answer of this client reported to the journal (clears an old
+    /// failure after a rebuild or restart).
+    reported: AtomicBool,
 }
 
 /// How many consecutive failures mark an upstream unhealthy. Small, so a real
@@ -112,6 +115,7 @@ impl UpstreamClient {
             label: Arc::from(upstream.label()),
             healthy: AtomicBool::new(true),
             failures: AtomicUsize::new(0),
+            reported: AtomicBool::new(false),
         }
     }
 
@@ -130,8 +134,18 @@ impl UpstreamClient {
     /// marked unhealthy, log the recovery once.
     fn note_reachable(&self) {
         self.failures.store(0, Ordering::Relaxed);
-        if !self.healthy.swap(true, Ordering::Relaxed) {
+        let recovered = !self.healthy.swap(true, Ordering::Relaxed);
+        if recovered {
             tracing::info!(upstream = %self.label, "upstream recovered");
+        }
+        if recovered || !self.reported.swap(true, Ordering::Relaxed) {
+            justdns_journal::transition(
+                justdns_journal::Area::Upstream,
+                &self.label,
+                true,
+                "health",
+                format!("{} recovered", self.label),
+            );
         }
     }
 
@@ -146,6 +160,16 @@ impl UpstreamClient {
                 consecutive = streak,
                 error,
                 "upstream not responding; marked unhealthy"
+            );
+            justdns_journal::transition(
+                justdns_journal::Area::Upstream,
+                &self.label,
+                false,
+                "health",
+                format!(
+                    "{} not responding after {streak} tries: {error}",
+                    self.label
+                ),
             );
         }
     }
@@ -226,11 +250,11 @@ impl UpstreamClient {
                     // so it counts as reachable. The verdict is security-relevant
                     // and rare, so warn once here (not per CD retry).
                     self.note_reachable();
-                    tracing::warn!(
+                    crate::limited_warn!(
+                        "DNSSEC validation failed (bogus); answer refused",
                         name = %name,
                         record = %record_type,
-                        upstream = %self.label,
-                        "DNSSEC validation failed (bogus); answer refused"
+                        upstream = %self.label
                     );
                     return servfail_response(name, record_type)
                         .map(|response| (response, Some(DnssecStatus::Bogus)));
