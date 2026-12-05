@@ -30,7 +30,7 @@ const DRILL_RUNNING = "a drill is already running";
 const PEER_TOO_OLD = "node runs an older version without this feature";
 
 type T = ReturnType<typeof useI18n>["t"];
-type CheckState = "ok" | "warn" | "fail" | "skip";
+type CheckState = "ok" | "warn" | "fail" | "skip" | "info";
 
 export interface Check {
   id: string;
@@ -294,20 +294,21 @@ export function buildChecks(
   const single = coverage ? coverage.total - coverage.protected : 0;
   checks.push({
     id: "failover",
-    state: !coverage || !coverage.total ? "skip" : single ? "warn" : "ok",
+    // Geräte nehmen die erste DNS-Adresse, wechseln nur bei Ausfall: kein Befund
+    state: !coverage || !coverage.total ? "skip" : single ? "info" : "ok",
     label: t("ha.dx.check.failover"),
     detail:
       !coverage || !coverage.total
         ? t("ha.dx.check.failoverNone")
         : single
-          ? t("ha.dx.check.failoverWarn", { n: single, total: coverage.total })
+          ? t("ha.dx.check.failoverInfo", { n: single, total: coverage.total })
           : t("ha.dx.check.failoverOk", { n: coverage.total }),
   });
 
   return checks;
 }
 
-const STATE_RANK: Record<CheckState, number> = { fail: 3, warn: 2, ok: 1, skip: 0 };
+const STATE_RANK: Record<CheckState, number> = { fail: 3, warn: 2, ok: 1, info: 0, skip: 0 };
 
 function Verdict({ checks, pending }: { checks: Check[]; pending: boolean }) {
   const { t } = useI18n();
@@ -414,7 +415,6 @@ function Kpis({
         <span className={styles.k}>{t("ha.dx.kpi.coverage")}</span>
         <span
           className={styles.num}
-          data-tone={coverage && coverage.protected < coverage.total ? "warn" : undefined}
         >
           {coverage && coverage.total
             ? t("ha.dx.kpi.of", { a: nf.format(coverage.protected), b: nf.format(coverage.total) })
@@ -550,7 +550,7 @@ function CoverageCard({
         <p className={styles.good}>{t("ha.dx.coverage.allGood", { n: nf.format(coverage.total) })}</p>
       ) : (
         <>
-          <div className={styles.risk}>
+          <div className={styles.note}>
             {[...byNode].map(([id, n]) => (
               <p key={id}>
                 <b>{t("ha.dx.coverage.risk", { n: nf.format(n), node: name(id) })}</b>
