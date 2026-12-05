@@ -148,7 +148,7 @@ pub(crate) fn build(state: &AppState, options: Options) -> Result<Bundle, String
         files: Vec::new(),
     };
 
-    // Summary first: the viewer reads it for the overview.
+    // Summary first: overview for readers of the bundle.
     let mut summary = summary(state, since);
     redactor.json(&mut summary);
     w.json("summary.json", &summary)?;

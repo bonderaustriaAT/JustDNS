@@ -42,8 +42,6 @@ Format Jahr-Monat-Tag.
   Host-Neustart).
 - Updater: schreibt ein eigenes Log nach `/data/update/updater.log` (1 MB, eine ältere Kopie). Greift nach dem
   Ziehen des neuen Updater-Images (`justdns-updater`) und Neuerstellen des Sidecars.
-- Bundle-Viewer für Windows (`tools/bundle-viewer`): öffnet ein Support-Bundle und sagt in einfachen Worten, was
-  wo nicht stimmt, jeder Befund lässt sich kopieren.
 
 ## [0.56.0-rc11] - 2026-12-04 (Beta)
 
