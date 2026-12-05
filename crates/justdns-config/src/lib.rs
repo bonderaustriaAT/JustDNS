@@ -15,7 +15,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use justdns_secret::{Sealer, is_sealed};
@@ -836,6 +836,9 @@ impl Default for PrivacyModule {
     }
 }
 
+/// Vorgabe-TTL der Block-Antworten (Sekunden).
+pub const DEFAULT_BLOCK_TTL_SECS: u32 = 10;
+
 /// The settings the dashboard shows and edits. Field names are serialised in
 /// camelCase to match the UI's JSON directly. `#[serde(default)]` lets a file
 /// written by an older build load even when newer fields are missing.
@@ -877,6 +880,9 @@ pub struct Settings {
     /// What a blocked name is answered with: the null IP (the default) or
     /// NXDOMAIN. Wired live — a change takes effect on the next query.
     pub block_response: BlockResponse,
+    /// TTL (Sekunden) jeder Block-Antwort, auch SOA-Minimum bei NODATA/NXDOMAIN.
+    /// Live, Vorgabe 10, max. 3600.
+    pub block_ttl_secs: u32,
     /// How many seconds since a client's last query still counts it as "active"
     /// on the devices view. Read when that view is rendered, so a change takes
     /// effect at once; defaults to five minutes.
@@ -968,6 +974,7 @@ impl Default for Settings {
             log_retention_days: 7,
             instance_name: "JustDNS".to_owned(),
             block_response: BlockResponse::NullIp,
+            block_ttl_secs: DEFAULT_BLOCK_TTL_SECS,
             active_window_secs: 300,
             encrypted_dns: EncryptedDns::default(),
             timezone: "UTC".to_owned(),
@@ -1036,6 +1043,8 @@ struct Inner {
     /// True when a blocked name is answered with the null IP, false for NXDOMAIN.
     /// The DNS pipeline reads it per query, so the mode flips without a restart.
     block_null_ip: Arc<AtomicBool>,
+    /// TTL der Block-Antworten, pro Anfrage gelesen.
+    block_ttl: Arc<AtomicU32>,
     /// True when answered queries are recorded to the query log, false to keep no
     /// record. The query observer reads it per query, so the switch takes effect
     /// without a restart.
@@ -1114,6 +1123,7 @@ impl ConfigStore {
                     settings.block_response,
                     BlockResponse::NullIp
                 ))),
+                block_ttl: Arc::new(AtomicU32::new(settings.block_ttl_secs)),
                 query_log: Arc::new(AtomicBool::new(settings.query_log)),
                 blocking_pause_until: Arc::new(AtomicU64::new(0)),
                 drain_until: Arc::new(AtomicU64::new(0)),
@@ -1202,6 +1212,9 @@ impl ConfigStore {
             Ordering::Relaxed,
         );
         self.inner
+            .block_ttl
+            .store(settings.block_ttl_secs, Ordering::Relaxed);
+        self.inner
             .query_log
             .store(settings.query_log, Ordering::Relaxed);
         *self.inner.settings.write().expect("config lock poisoned") = settings.clone();
@@ -1262,6 +1275,11 @@ impl ConfigStore {
     /// the null IP, false with NXDOMAIN. The DNS pipeline reads it per query.
     pub fn block_null_ip_flag(&self) -> Arc<AtomicBool> {
         self.inner.block_null_ip.clone()
+    }
+
+    /// TTL der Block-Antworten (Sekunden), live.
+    pub fn block_ttl_value(&self) -> Arc<AtomicU32> {
+        self.inner.block_ttl.clone()
     }
 
     /// The shared flag gating the query log: true records each answered query,
@@ -1905,6 +1923,24 @@ mod tests {
         next.block_response = BlockResponse::NxDomain;
         store.set(next).unwrap();
         assert!(!flag.load(Ordering::Relaxed), "flag follows the setting");
+    }
+
+    #[test]
+    fn block_ttl_defaults_and_follows_the_setting() {
+        assert_eq!(Settings::default().block_ttl_secs, 10);
+        let (_dir, path) = temp_path();
+        std::fs::write(&path, r#"{"ipv6":true}"#).unwrap();
+        let store = ConfigStore::load(&path, Settings::default(), sealer()).unwrap();
+        assert_eq!(store.get().block_ttl_secs, 10);
+        let ttl = store.block_ttl_value();
+        assert_eq!(ttl.load(Ordering::Relaxed), 10);
+
+        let mut next = store.get();
+        next.block_ttl_secs = 60;
+        store.set(next).unwrap();
+        assert_eq!(ttl.load(Ordering::Relaxed), 60);
+        let json = serde_json::to_string(&store.get()).unwrap();
+        assert!(json.contains("\"blockTtlSecs\":60"), "{json}");
     }
 
     #[test]

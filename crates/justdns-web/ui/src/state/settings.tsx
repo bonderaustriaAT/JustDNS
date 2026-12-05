@@ -61,6 +61,7 @@ const SERVER_DEFAULTS: ServerSettings = {
   logRetentionDays: 7,
   instanceName: "JustDNS",
   blockResponse: "null-ip",
+  blockTtlSecs: 10,
   activeWindowSecs: 300,
   timezone: "UTC",
   requireMfa: false,

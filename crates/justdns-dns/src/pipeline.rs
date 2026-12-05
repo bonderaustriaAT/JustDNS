@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use futures_util::future::{BoxFuture, Shared};
 use hickory_proto::ProtoError;
 use hickory_proto::op::DnsResponse;
 use hickory_proto::op::{Edns, Message, MessageType, OpCode, Query, ResponseCode};
-use hickory_proto::rr::rdata::{A, AAAA, CNAME, SRV};
+use hickory_proto::rr::rdata::{A, AAAA, CNAME, SOA, SRV};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 use justdns_filter::{IpBlocker, PhishingDetector, PhishingHit, PhishingMode, PolicyEngine};
 use justdns_rewrite::{Rewriter, SrvRecord};
@@ -39,9 +39,10 @@ const MAX_NEGATIVE_TTL: u64 = 3600;
 /// TTL on a locally rewritten answer. Short, since a LAN mapping can change and
 /// the lookup is cheap enough to repeat; long enough to spare a flood of repeats.
 const REWRITE_TTL: u32 = 300;
-/// TTL on a null-IP answer for a blocked name. Short, so switching a block off
-/// (or allowing the name) takes effect almost at once.
-const BLOCK_TTL: u32 = 10;
+/// Vorgabe-TTL der Block-Antworten. Kurz, damit Freigaben sofort greifen.
+pub const DEFAULT_BLOCK_TTL: u32 = 10;
+/// Obergrenze der Block-TTL.
+pub const MAX_BLOCK_TTL: u32 = 3600;
 /// UDP payload size advertised in the EDNS OPT of a reply (DNS flag day 2020).
 const EDNS_PAYLOAD: u16 = 1232;
 
@@ -75,6 +76,8 @@ pub struct PipelineOptions {
     /// means the block page is off and `block_null_ip` decides the answer. A
     /// shared, swappable slot so the binary can flip it live from the settings.
     pub block_page: Arc<ArcSwapOption<BlockPageTarget>>,
+    /// TTL (Sekunden) jeder Block-Antwort, live; gekappt auf [`MAX_BLOCK_TTL`].
+    pub block_ttl: Arc<AtomicU32>,
     /// Whether DNSSEC validation is on. The validating is done entirely by the
     /// upstream client (it sets the DO bit, reads the AD flag, and confirms Bogus
     /// with a checking-disabled retry) and the per-query verdict rides out on the
@@ -133,6 +136,7 @@ impl PipelineOptions {
             uncloak_cname: Arc::new(AtomicBool::new(false)),
             block_null_ip: Arc::new(AtomicBool::new(false)),
             block_page: Arc::new(ArcSwapOption::empty()),
+            block_ttl: Arc::new(AtomicU32::new(DEFAULT_BLOCK_TTL)),
             dnssec_validate: Arc::new(AtomicBool::new(false)),
             pause_until: Arc::new(AtomicU64::new(0)),
             drain_until: Arc::new(AtomicU64::new(0)),
@@ -691,13 +695,26 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     /// page redirect when it is on, else the null IP, else NXDOMAIN. The caller
     /// clears any upstream records first.
     fn write_block_answer(&self, query: &Query, response: &mut Message) {
+        let ttl = self.block_ttl();
+        response.authorities.clear();
         if let Some(target) = self.options.block_page.load_full() {
-            self.answer_blocked_redirect(query, response, &target);
+            self.answer_blocked_redirect(query, response, &target, ttl);
         } else if self.options.block_null_ip.load(Ordering::Relaxed) {
-            self.answer_blocked_null_ip(query, response);
+            self.answer_blocked_null_ip(query, response, ttl);
         } else {
             response.metadata.response_code = ResponseCode::NXDomain;
         }
+        // NODATA/NXDOMAIN: SOA, damit Clients nur `ttl` lang negativ cachen.
+        if response.answers.is_empty() {
+            response.add_authority(block_soa(query.name(), ttl));
+        }
+    }
+
+    fn block_ttl(&self) -> u32 {
+        self.options
+            .block_ttl
+            .load(Ordering::Relaxed)
+            .min(MAX_BLOCK_TTL)
     }
 
     /// When uncloaking is on, inspect the CNAME targets in the assembled answer
@@ -796,21 +813,21 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     /// for an AAAA query, and NODATA (NOERROR with no answer) for any other type.
     /// The client then fails to connect to the blocked host at once, which apps
     /// and video players handle more gracefully than a retried NXDOMAIN.
-    fn answer_blocked_null_ip(&self, query: &Query, response: &mut Message) {
+    fn answer_blocked_null_ip(&self, query: &Query, response: &mut Message, ttl: u32) {
         response.metadata.response_code = ResponseCode::NoError;
         let name = query.name().clone();
         match query.query_type() {
             RecordType::A => {
                 response.add_answer(Record::from_rdata(
                     name,
-                    BLOCK_TTL,
+                    ttl,
                     RData::A(A(Ipv4Addr::UNSPECIFIED)),
                 ));
             }
             RecordType::AAAA => {
                 response.add_answer(Record::from_rdata(
                     name,
-                    BLOCK_TTL,
+                    ttl,
                     RData::AAAA(AAAA(Ipv6Addr::UNSPECIFIED)),
                 ));
             }
@@ -837,6 +854,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         query: &Query,
         response: &mut Message,
         target: &BlockPageTarget,
+        ttl: u32,
     ) {
         response.metadata.response_code = ResponseCode::NoError;
         let name = query.name().clone();
@@ -845,14 +863,14 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             // answer empty (NODATA) rather than returning 0.0.0.0.
             RecordType::A => {
                 if let Some(ip) = target.v4 {
-                    response.add_answer(Record::from_rdata(name, BLOCK_TTL, RData::A(A(ip))));
+                    response.add_answer(Record::from_rdata(name, ttl, RData::A(A(ip))));
                 }
             }
             // Only answer AAAA with a real configured IPv6. Without one, leave the
             // answer empty (NODATA) so the client falls back to the IPv4 block page.
             RecordType::AAAA => {
                 if let Some(ip) = target.v6 {
-                    response.add_answer(Record::from_rdata(name, BLOCK_TTL, RData::AAAA(AAAA(ip))));
+                    response.add_answer(Record::from_rdata(name, ttl, RData::AAAA(AAAA(ip))));
                 }
             }
             _ => {}
@@ -1051,6 +1069,25 @@ fn apply_cached(response: &mut Message, hit: CachedResponse) {
             response.metadata.response_code = code;
         }
     }
+}
+
+/// SOA für leere Block-Antworten: TTL und Minimum = `ttl` (RFC 2308).
+fn block_soa(name: &Name, ttl: u32) -> Record {
+    let host = |s: &str| Name::from_ascii(s).expect("static name");
+    let timer = i32::try_from(ttl.max(1)).unwrap_or(i32::MAX);
+    Record::from_rdata(
+        name.clone(),
+        ttl,
+        RData::SOA(SOA::new(
+            host("ns.justdns.invalid."),
+            host("hostmaster.justdns.invalid."),
+            1,
+            timer,
+            timer,
+            timer,
+            ttl,
+        )),
+    )
 }
 
 /// The TTL to cache a negative answer for: the SOA minimum from the authority
@@ -1978,6 +2015,59 @@ mod tests {
             1,
             "an expired pause blocks again, no new upstream call"
         );
+    }
+
+    #[tokio::test]
+    async fn block_ttl_is_live_and_empty_blocks_carry_a_soa() {
+        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34)));
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
+        let ttl = Arc::new(AtomicU32::new(DEFAULT_BLOCK_TTL));
+        let null_ip = Arc::new(AtomicBool::new(true));
+        let options = PipelineOptions {
+            block_null_ip: null_ip.clone(),
+            block_ttl: ttl.clone(),
+            ..PipelineOptions::default()
+        };
+        let pipe = Pipeline::new(DnsCache::new(100), router, options)
+            .with_policy_engine(block_ads_engine());
+        let soa_minimum = |m: &Message| {
+            m.authorities.iter().find_map(|r| match &r.data {
+                RData::SOA(soa) => Some((r.ttl, soa.minimum)),
+                _ => None,
+            })
+        };
+
+        let a = pipe
+            .handle(&request("ads.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(a.answers[0].ttl, 10, "Vorgabe 10 s");
+        assert!(a.authorities.is_empty(), "Antwort mit Adresse ohne SOA");
+
+        ttl.store(60, Ordering::Relaxed);
+        let a = pipe
+            .handle(&request("ads.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(a.answers[0].ttl, 60, "live");
+
+        // NODATA (TXT) und NXDOMAIN: SOA mit Minimum = TTL.
+        let txt = pipe
+            .handle(&request("ads.example.", RecordType::TXT), CLIENT)
+            .await;
+        assert!(txt.answers.is_empty());
+        assert_eq!(soa_minimum(&txt), Some((60, 60)));
+        null_ip.store(false, Ordering::Relaxed);
+        let nx = pipe
+            .handle(&request("ads.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(nx.response_code, ResponseCode::NXDomain);
+        assert_eq!(soa_minimum(&nx), Some((60, 60)));
+
+        // Obergrenze.
+        ttl.store(999_999, Ordering::Relaxed);
+        let nx = pipe
+            .handle(&request("ads.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(soa_minimum(&nx), Some((MAX_BLOCK_TTL, MAX_BLOCK_TTL)));
     }
 
     #[tokio::test]

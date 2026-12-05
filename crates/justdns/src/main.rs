@@ -449,6 +449,7 @@ async fn run() -> ExitCode {
             uncloak_cname: config_store.uncloak_cname_flag(),
             block_null_ip: config_store.block_null_ip_flag(),
             block_page: block_page_target.clone(),
+            block_ttl: config_store.block_ttl_value(),
             dnssec_validate: dnssec_validate.clone(),
             pause_until: config_store.blocking_pause_flag(),
             drain_until: config_store.drain_flag(),

@@ -171,6 +171,8 @@ export interface ServerSettings {
   instanceName: string;
   /// What a blocked name is answered with: the null IP (default) or NXDOMAIN.
   blockResponse: BlockResponse;
+  /// TTL in seconds on every block answer (default 10, max 3600).
+  blockTtlSecs: number;
   /// How many seconds since a client's last query still counts it as "active"
   /// on the devices view.
   activeWindowSecs: number;
