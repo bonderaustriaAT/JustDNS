@@ -12,6 +12,7 @@
 //! install whose repository is public. The changelog shown in the UI is the
 //! matching section of `CHANGELOG.md` at that tag.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -34,6 +35,8 @@ const MAX_FETCH_BYTES: u64 = 2 * 1024 * 1024;
 const REGISTRY: &str = "ghcr.io";
 /// Newest release tags checked for a published image per refresh.
 const MAX_IMAGE_PROBES: usize = 5;
+/// Release workflow; a tag is offered only after its run finished green.
+const RELEASE_WORKFLOW: &str = "image.yml";
 /// A heartbeat newer than this means the updater sidecar is alive and watching.
 const UPDATER_FRESH: Duration = Duration::from_secs(120);
 
@@ -478,9 +481,17 @@ impl UpdateChecker {
         // published, else the pull fails. Unknown (registry unreachable) counts
         // as published, so an odd network never hides updates for good.
         let names: Vec<&str> = candidates.iter().map(|(_, name)| name.as_str()).collect();
-        let latest = pick_published(&names, MAX_IMAGE_PROBES, |tag| self.image_published(tag))
-            .ok_or_else(|| "no release image published yet".to_owned())?
-            .to_owned();
+        // Image is tagged before sidecars and upgrade test: also wait for the run.
+        let runs = self.release_runs();
+        let latest = pick_published(&names, MAX_IMAGE_PROBES, |tag| {
+            let run = runs.as_ref().and_then(|r| r.get(tag).copied());
+            if run == Some(false) {
+                return Some(false);
+            }
+            release_state(run, self.image_published(tag))
+        })
+        .ok_or_else(|| "no release image published yet".to_owned())?
+        .to_owned();
 
         // The changelog is best-effort: a missing or unreadable file must not hide
         // that an update exists.
@@ -489,6 +500,21 @@ impl UpdateChecker {
             None
         });
         Ok((latest, notes))
+    }
+
+    /// Recent release runs per tag: `true` = finished green. `None`: unknown.
+    fn release_runs(&self) -> Option<HashMap<String, bool>> {
+        let url = format!(
+            "https://api.github.com/repos/{}/actions/workflows/{RELEASE_WORKFLOW}/runs?event=push&per_page=30",
+            self.repo
+        );
+        match self.get(&url) {
+            Ok(body) => parse_runs(&body),
+            Err(error) => {
+                debug!(%error, "release runs unavailable");
+                None
+            }
+        }
     }
 
     /// Whether the image for `tag` is in the registry. `None`: unknown.
@@ -656,6 +682,40 @@ fn pick_published<'a>(
         .copied()
 }
 
+/// Run state wins over the image probe; both unknown counts as published.
+fn release_state(run: Option<bool>, image: Option<bool>) -> Option<bool> {
+    match (run, image) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), _) => Some(true),
+        (None, image) => image,
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkflowRuns {
+    workflow_runs: Vec<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowRun {
+    head_branch: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+}
+
+/// Newest run per tag (API lists newest first): done = completed + success.
+fn parse_runs(body: &str) -> Option<HashMap<String, bool>> {
+    let runs: WorkflowRuns = serde_json::from_str(body).ok()?;
+    let mut out = HashMap::new();
+    for run in runs.workflow_runs {
+        let Some(tag) = run.head_branch else { continue };
+        let done = run.status.as_deref() == Some("completed")
+            && run.conclusion.as_deref() == Some("success");
+        out.entry(tag).or_insert(done);
+    }
+    Some(out)
+}
+
 /// One entry from the GitHub tags API; we only need the name.
 #[derive(Deserialize)]
 struct Tag {
@@ -772,6 +832,38 @@ mod tests {
         assert_eq!(pick_published(&tags, 5, |_| None), Some("v1.2.0-rc2"));
         // Nothing published within the probe limit.
         assert_eq!(pick_published(&tags, 2, |_| Some(false)), None);
+    }
+
+    #[test]
+    fn waits_for_the_full_release_run() {
+        let body = r#"{"total_count":4,"workflow_runs":[
+            {"head_branch":"v1.2.0-rc2","status":"in_progress","conclusion":null},
+            {"head_branch":"v1.2.0-rc1","status":"completed","conclusion":"success"},
+            {"head_branch":"v1.1.0","status":"completed","conclusion":"failure"},
+            {"head_branch":"v1.1.0","status":"completed","conclusion":"success"}
+        ]}"#;
+        let runs = parse_runs(body).expect("parsed");
+        assert_eq!(runs.get("v1.2.0-rc2"), Some(&false));
+        assert_eq!(runs.get("v1.2.0-rc1"), Some(&true));
+        // Newest run counts: failed rerun hides the tag.
+        assert_eq!(runs.get("v1.1.0"), Some(&false));
+        assert!(parse_runs("not json").is_none());
+
+        // Image tagged, run still going: not offered.
+        assert_eq!(release_state(Some(false), Some(true)), Some(false));
+        assert_eq!(release_state(Some(true), Some(true)), Some(true));
+        // Run green but image gone: not offered.
+        assert_eq!(release_state(Some(true), Some(false)), Some(false));
+        // Tag older than the run list or API down: image probe decides.
+        assert_eq!(release_state(None, Some(true)), Some(true));
+        assert_eq!(release_state(None, None), None);
+        assert_eq!(release_state(Some(true), None), Some(true));
+
+        let tags = ["v1.2.0-rc2", "v1.2.0-rc1"];
+        let picked = pick_published(&tags, 5, |tag| {
+            release_state(runs.get(tag).copied(), Some(true))
+        });
+        assert_eq!(picked, Some("v1.2.0-rc1"));
     }
 
     #[test]
