@@ -12,7 +12,7 @@
 <p align="center"><em>Schau dir fast alles direkt im Browser an. Ohne Installation, ohne Einrichtung.</em></p>
 
 [![Release](https://img.shields.io/github/v/tag/bonderaustriaAT/JustDNS?label=release&sort=semver&color=2ea043)](https://github.com/bonderaustriaAT/JustDNS/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/bonderaustriaAT/JustDNS/image.yml?branch=main&label=build)](https://github.com/bonderaustriaAT/JustDNS/actions/workflows/image.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/bonderaustriaAT/JustDNS/image.yml?event=push&label=build)](https://github.com/bonderaustriaAT/JustDNS/actions/workflows/image.yml)
 [![Container](https://img.shields.io/badge/container-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/bonderaustriaAT/JustDNS/pkgs/container/justdns)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org)
