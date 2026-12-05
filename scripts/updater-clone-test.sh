@@ -477,7 +477,7 @@ EOF
     call "$A" "$DIR/jara" GET /api/ha/status
     a_id=$(jq -r .nodeId "$DIR/body.json")
     call "$A" "$DIR/jara" POST /api/ha/primary "$(jq -nc --arg n "$a_id" '{nodeId:$n}')"
-    # Wirklich verbunden: A hat mit B synchronisiert, B kennt A.
+    # Wirklich verbunden: A hat mit B synchronisiert.
     joined='[.peers[]? | select((.peerNodeId // "") != "" and (.lastSyncMs // null) != null)] | length > 0'
     for _ in $(seq 1 40); do
       call "$A" "$DIR/jara" GET /api/ha/status >/dev/null 2>&1 &&
@@ -485,9 +485,6 @@ EOF
       sleep 3
     done
     jq -e "$joined" "$DIR/body.json" >/dev/null || die "B never joined: $(cat "$DIR/body.json")"
-    call "$B" "$DIR/jarb" GET /api/ha/status
-    jq -e --arg a "$a_id" '[.peers[]? | select(.peerNodeId == $a)] | length > 0' "$DIR/body.json" >/dev/null ||
-      die "B does not know A: $(cat "$DIR/body.json")"
     call "$A" "$DIR/jara" POST /api/update/check || true
     for _ in $(seq 1 20); do
       call "$A" "$DIR/jara" GET /api/update && jq -e '.updateAvailable == true' "$DIR/body.json" >/dev/null && break

@@ -113,7 +113,11 @@ now_ms() { echo "$(( $(date +%s) * 1000 ))"; }
 LOG_PUBLISHED=""
 publish_log() {
   [ "$LOG_ON" = 1 ] || return 0
-  _sig="$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0):$(wc -c < "$LOG_FILE.1" 2>/dev/null || echo 0)"
+  _a=0
+  _b=0
+  [ -f "$LOG_FILE" ] && _a=$(wc -c < "$LOG_FILE")
+  [ -f "$LOG_FILE.1" ] && _b=$(wc -c < "$LOG_FILE.1")
+  _sig="$_a:$_b"
   [ "$_sig" = "$LOG_PUBLISHED" ] && return 0
   [ -f "$LOG_FILE" ] && { put_file "$UPDATE_DIR/updater.log" < "$LOG_FILE" || true; }
   [ -f "$LOG_FILE.1" ] && { put_file "$UPDATE_DIR/updater.log.1" < "$LOG_FILE.1" || true; }
@@ -173,6 +177,7 @@ beat() {
   set +e
   while [ -d "$WORK" ]; do
     [ -f "$WORK/beat-on" ] && beat
+    publish_log
     sleep "$INTERVAL"
   done
 ) >/dev/null 2>&1 &
@@ -441,10 +446,11 @@ repin() {
     jq -c ".[$idx]" "$PIN_FILE" > "$WORK/pin1.json"
     net=$(jq -r '.name' "$WORK/pin1.json")
     idx=$((idx + 1))
-    # Schon richtig (z. B. laufender alter Container): nicht anfassen.
+    # Laeuft und ist schon richtig: nicht anfassen. Gestoppt immer neu pinnen,
+    # sonst vergibt Docker beim Start eine neue MAC.
     if jq -e --slurpfile p "$WORK/pin1.json" --arg net "$net" '
         (.NetworkSettings.Networks[$net] // null) as $ep | ($p[0].config // {}) as $w
-        | $ep != null
+        | (.State.Running == true) and $ep != null
           and ((($w.IPAMConfig // {}).IPv4Address // "") as $x | $x == "" or $x == ($ep.IPAddress // ""))
           and ((($w.IPAMConfig // {}).IPv6Address // "") as $x | $x == "" or $x == ($ep.GlobalIPv6Address // ""))
           and (($w.MacAddress // "") as $x | $x == "" or $x == ($ep.MacAddress // ""))' \
