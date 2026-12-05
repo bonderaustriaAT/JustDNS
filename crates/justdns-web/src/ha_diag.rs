@@ -441,6 +441,7 @@ pub fn area_of(collection: &str) -> Option<&'static str> {
         "subscription" => "lists",
         "allow" | "block" | "rewrite" => "rules",
         "justport" => "justport",
+        "zone" => "justzone",
         "device" | "alias" | "group" => "devices",
         "schedule" => "schedules",
         "user" => "users",

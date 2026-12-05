@@ -53,6 +53,8 @@ Leere läuft.
   schnell und verlässt nie dein Netzwerk).
 - Ein Rewrite gewinnt über jede Sperre: Sperrlisten, Dienste, Zeitpläne,
   Phishing-Schutz und die Fehlersuch-Pause berühren es nie.
+- Für Wildcards, TTL je Eintrag oder CNAME gibt es das Modul [JustZone](justzone.de.md).
+  Ein Rewrite geht jeder Zone vor und eignet sich so als Ausnahme unter einer Wildcard.
 
 ---
 

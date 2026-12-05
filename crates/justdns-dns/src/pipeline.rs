@@ -23,6 +23,7 @@ use hickory_proto::rr::rdata::{A, AAAA, CNAME, SOA, SRV};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 use justdns_filter::{IpBlocker, PhishingDetector, PhishingHit, PhishingMode, PolicyEngine};
 use justdns_rewrite::{Rewriter, SrvRecord};
+use justdns_zone::{Answer as ZoneAnswer, Lookup as ZoneLookup, MAX_CHAIN, Zones};
 
 use crate::cache::{CacheHit, CacheKey, CachedEntry, CachedResponse, DnsCache};
 use crate::forward::{CompiledRule, Forwarder};
@@ -167,6 +168,8 @@ struct Answered {
     forward: Option<ForwardTrace>,
     /// Key of the list behind a name or CNAME block.
     block_list: Option<Arc<str>>,
+    /// JustZone entry that answered, for the trace.
+    zone: Option<String>,
 }
 
 impl Answered {
@@ -180,6 +183,7 @@ impl Answered {
             block_stage: None,
             forward: None,
             block_list: None,
+            zone: None,
         }
     }
 
@@ -192,6 +196,7 @@ impl Answered {
             block_stage: Some(stage),
             forward: None,
             block_list: None,
+            zone: None,
         }
     }
 
@@ -213,6 +218,7 @@ impl Answered {
             block_stage: None,
             forward: None,
             block_list: None,
+            zone: None,
         }
     }
 
@@ -235,6 +241,8 @@ pub struct Pipeline<R> {
     rewriter: Option<Arc<Rewriter>>,
     /// Conditional Forwarding rules, consulted right after the rewrites.
     forwarder: Option<Arc<Forwarder>>,
+    /// JustZone, after rewrites and module names.
+    zones: Option<Arc<Zones>>,
     /// Upstream lookups in flight, per key: concurrent misses and refreshes for
     /// the same name share one upstream query. Bounded by the listeners'
     /// in-flight limits, each entry removed when its lookup ends.
@@ -253,6 +261,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             phishing: None,
             rewriter: None,
             forwarder: None,
+            zones: None,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             dnssec_seen: AtomicBool::new(options.dnssec_validate.load(Ordering::Relaxed)),
             options,
@@ -299,6 +308,13 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     #[must_use]
     pub fn with_forwarder(mut self, forwarder: Arc<Forwarder>) -> Self {
         self.forwarder = Some(forwarder);
+        self
+    }
+
+    /// Answer names in JustZone zones locally.
+    #[must_use]
+    pub fn with_zones(mut self, zones: Arc<Zones>) -> Self {
+        self.zones = Some(zones);
         self
     }
 
@@ -461,6 +477,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 block_list: answered.block_list.clone(),
                 paused: self.blocking_paused(),
                 forward: answered.forward.clone(),
+                zone: answered.zone.clone(),
             });
         }
         // Background PTR naming for the log; never waits.
@@ -496,6 +513,11 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 self.answer_srv(query, response, &records, rewriter);
                 return Answered::local(AnswerSource::Rewrite);
             }
+        }
+
+        // JustZone: trusted like a rewrite, so no filter below applies.
+        if let Some(found) = self.zones.as_ref().and_then(|zones| zones.lookup(name)) {
+            return self.answer_zone(query, response, client, found).await;
         }
 
         // A troubleshooting pause disables every block below (policy, phishing and
@@ -563,12 +585,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             None => CacheKey::new(query.name(), query.query_type()),
         };
 
-        // Answers cached under the other DNSSEC setting are dropped, so a
-        // switch to validation never serves an unvalidated cached answer.
-        let validate = self.options.dnssec_validate.load(Ordering::Relaxed);
-        if self.dnssec_seen.swap(validate, Ordering::Relaxed) != validate {
-            self.cache.clear();
-        }
+        self.sync_dnssec();
 
         if let Some(hit) = self.cache.get(&key).await {
             let CacheHit {
@@ -909,6 +926,168 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             }
             _ => {}
         }
+    }
+
+    /// Address records of `ips` for `qtype` under `owner`.
+    fn add_addresses(
+        &self,
+        response: &mut Message,
+        owner: &Name,
+        qtype: RecordType,
+        ips: &[IpAddr],
+        ttl: u32,
+    ) {
+        let ipv6 = self.options.ipv6_enabled.load(Ordering::Relaxed);
+        for ip in ips {
+            let rdata = match (qtype, ip) {
+                (RecordType::A, IpAddr::V4(v4)) => RData::A(A(*v4)),
+                (RecordType::AAAA, IpAddr::V6(v6)) if ipv6 => RData::AAAA(AAAA(*v6)),
+                _ => continue,
+            };
+            response.add_answer(Record::from_rdata(owner.clone(), ttl, rdata));
+        }
+    }
+
+    /// Answer from a JustZone entry. Addresses: A/AAAA, other types NODATA.
+    /// CNAME: the CNAME, then the target from rewrite, zone or upstream
+    /// (unfiltered, cached, Conditional Forwarding applies).
+    async fn answer_zone(
+        &self,
+        query: &Query,
+        response: &mut Message,
+        client: IpAddr,
+        found: ZoneLookup,
+    ) -> Answered {
+        response.metadata.response_code = ResponseCode::NoError;
+        let qtype = query.query_type();
+        let mut owner = query.name().clone();
+        let mut answered = Answered::local(AnswerSource::Rewrite);
+        let mut detail: Option<String> = None;
+        let mut next = Some(found);
+        let mut depth = 0;
+        while let Some(found) = next.take() {
+            depth += 1;
+            if depth > MAX_CHAIN + 1 {
+                break;
+            }
+            let hit = match found {
+                ZoneLookup::NoData(zone) => {
+                    detail.get_or_insert_with(|| format!("JustZone: {zone}"));
+                    break;
+                }
+                ZoneLookup::NxDomain(zone) => {
+                    response.metadata.response_code = ResponseCode::NXDomain;
+                    detail.get_or_insert_with(|| format!("JustZone: {zone}"));
+                    break;
+                }
+                ZoneLookup::Entry(hit) => hit,
+            };
+            match &hit.answer {
+                ZoneAnswer::Address { ips, aliases } => {
+                    detail.get_or_insert_with(|| format!("JustZone: {}", hit.owner));
+                    let mut all = ips.clone();
+                    if let Some(rewriter) = &self.rewriter {
+                        for alias in aliases {
+                            for ip in rewriter.alias_ips(alias).unwrap_or_default() {
+                                if !all.contains(&ip) {
+                                    all.push(ip);
+                                }
+                            }
+                        }
+                    }
+                    self.add_addresses(response, &owner, qtype, &all, hit.ttl);
+                }
+                ZoneAnswer::Cname(target) => {
+                    detail.get_or_insert_with(|| format!("JustZone: {} → {target}", hit.owner));
+                    let Ok(target_name) = Name::from_ascii(format!("{target}.")) else {
+                        break;
+                    };
+                    response.add_answer(Record::from_rdata(
+                        owner.clone(),
+                        hit.ttl,
+                        RData::CNAME(CNAME(target_name.clone())),
+                    ));
+                    if qtype == RecordType::CNAME {
+                        break;
+                    }
+                    if let Some(ips) = self.rewriter.as_ref().and_then(|r| r.lookup(target)) {
+                        self.add_addresses(response, &target_name, qtype, &ips, REWRITE_TTL);
+                        break;
+                    }
+                    if let Some(found) = self.zones.as_ref().and_then(|z| z.lookup(target)) {
+                        owner = target_name;
+                        next = Some(found);
+                        continue;
+                    }
+                    answered = self
+                        .resolve_zone_target(target_name, qtype, client, response)
+                        .await;
+                }
+            }
+        }
+        answered.zone = detail;
+        answered
+    }
+
+    /// Answers cached under the other DNSSEC setting are dropped, so a switch
+    /// to validation never serves an unvalidated cached answer.
+    fn sync_dnssec(&self) {
+        let validate = self.options.dnssec_validate.load(Ordering::Relaxed);
+        if self.dnssec_seen.swap(validate, Ordering::Relaxed) != validate {
+            self.cache.clear();
+        }
+    }
+
+    /// Resolve a JustZone CNAME target outside every zone: cache, then upstream
+    /// or its Conditional Forwarding rule. No block list, no response-IP check.
+    async fn resolve_zone_target(
+        &self,
+        target: Name,
+        qtype: RecordType,
+        client: IpAddr,
+        response: &mut Message,
+    ) -> Answered {
+        let mut answered = Answered::local(AnswerSource::Rewrite);
+        if qtype == RecordType::AAAA && !self.options.ipv6_enabled.load(Ordering::Relaxed) {
+            return answered;
+        }
+        let rule = self.forwarder.as_ref().and_then(|forwarder| {
+            forwarder.lookup(&target.to_ascii().to_ascii_lowercase(), client)
+        });
+        let key = match &rule {
+            Some(rule) => CacheKey::scoped(&target, qtype, rule.cache_scope.clone()),
+            None => CacheKey::new(&target, qtype),
+        };
+        self.sync_dnssec();
+        if let Some(hit) = self.cache.get(&key).await {
+            apply_cached(response, hit.response);
+            if hit.needs_refresh {
+                self.spawn_refresh(key, target, qtype, rule.clone());
+            }
+            answered.resolver = rule.map(|rule| rule.log_label.clone());
+            return answered;
+        }
+        match self.flight(key, target, qtype, rule.clone()).await {
+            Ok(resolved) if resolved.dnssec == Some(DnssecStatus::Bogus) => {
+                response.answers.clear();
+                response.metadata.response_code = ResponseCode::ServFail;
+            }
+            Ok(resolved) => {
+                response.metadata.response_code = resolved.response.response_code;
+                for record in &resolved.response.answers {
+                    response.add_answer(record.clone());
+                }
+                answered.resolver = match &rule {
+                    Some(rule) => Some(rule.log_label.clone()),
+                    None => resolved.resolver,
+                };
+            }
+            Err(_) => {
+                response.answers.clear();
+                response.metadata.response_code = ResponseCode::ServFail;
+            }
+        }
+        answered
     }
 
     /// Answer a module-owned SRV name: SRV records for an SRV query, the
@@ -2794,5 +2973,180 @@ mod tests {
             assert_eq!(first_a(&other_again), Some(Ipv4Addr::new(1, 1, 1, 1)));
             assert_eq!(router_calls.load(Ordering::Relaxed), 1);
         }
+    }
+
+    fn zones_for_test() -> Arc<Zones> {
+        use justdns_zone::{RecordKind, Unknown, Zone, ZoneRecord};
+        let rec = |label: &str, kind: RecordKind, ip: Option<Ipv4Addr>, target: &str| ZoneRecord {
+            label: label.to_owned(),
+            kind,
+            ips: ip.map(IpAddr::V4).into_iter().collect(),
+            aliases: Vec::new(),
+            target: target.to_owned(),
+            ttl: None,
+            enabled: true,
+            note: String::new(),
+        };
+        let zones = Arc::new(Zones::new());
+        zones.set(&[
+            Zone {
+                name: "home.example".to_owned(),
+                enabled: true,
+                default_ttl: 60,
+                unknown: Unknown::Forward,
+                note: String::new(),
+                records: vec![
+                    rec(
+                        "nas",
+                        RecordKind::Address,
+                        Some(Ipv4Addr::new(192, 168, 20, 5)),
+                        "",
+                    ),
+                    rec(
+                        "*.apps",
+                        RecordKind::Address,
+                        Some(Ipv4Addr::new(192, 168, 20, 7)),
+                        "",
+                    ),
+                    rec("www", RecordKind::Cname, None, "example.com"),
+                    rec("box", RecordKind::Cname, None, "nas.home.example"),
+                ],
+            },
+            Zone {
+                name: "lan".to_owned(),
+                enabled: true,
+                default_ttl: 30,
+                unknown: Unknown::Nxdomain,
+                note: String::new(),
+                records: vec![],
+            },
+        ]);
+        zones
+    }
+
+    #[tokio::test]
+    async fn zone_answers_address_wildcard_and_nxdomain_locally() {
+        let observer = Arc::new(Recording::default());
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let pipe = pipe
+            .with_zones(zones_for_test())
+            .with_observer(observer.clone());
+
+        let nas = pipe
+            .handle(&request("nas.home.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(
+            nas.answers[0].data,
+            RData::A(A(Ipv4Addr::new(192, 168, 20, 5)))
+        );
+        assert_eq!(nas.answers[0].ttl, 60);
+
+        let app = pipe
+            .handle(
+                &request("grafana.apps.home.example.", RecordType::A),
+                CLIENT,
+            )
+            .await;
+        assert_eq!(
+            app.answers[0].data,
+            RData::A(A(Ipv4Addr::new(192, 168, 20, 7)))
+        );
+
+        // Owned name, missing type: NODATA.
+        let txt = pipe
+            .handle(&request("nas.home.example.", RecordType::TXT), CLIENT)
+            .await;
+        assert_eq!(txt.response_code, ResponseCode::NoError);
+        assert!(txt.answers.is_empty());
+
+        let nx = pipe
+            .handle(&request("tv.lan.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(nx.response_code, ResponseCode::NXDomain);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            0,
+            "zone answers never forward"
+        );
+
+        // Unknown name in a forwarding zone goes upstream.
+        pipe.handle(&request("tv.home.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        let seen = observer.seen.lock().unwrap();
+        assert_eq!(seen[0].source, AnswerSource::Rewrite);
+        assert_eq!(seen[0].zone.as_deref(), Some("JustZone: nas.home.example"));
+        assert_eq!(
+            seen[1].zone.as_deref(),
+            Some("JustZone: *.apps.home.example")
+        );
+        assert_eq!(seen[3].zone.as_deref(), Some("JustZone: lan"));
+        assert!(seen[4].zone.is_none());
+    }
+
+    #[tokio::test]
+    async fn zone_cname_resolves_target_unfiltered_and_locally() {
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            options_with_ip_block("93.184.216.34\n"),
+        );
+        let pipe = pipe.with_zones(zones_for_test());
+
+        // External target: CNAME plus the upstream answer, response-IP block skipped.
+        let www = pipe
+            .handle(&request("www.home.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(www.response_code, ResponseCode::NoError);
+        assert_eq!(
+            www.answers[0].data,
+            RData::CNAME(CNAME(Name::from_ascii("example.com.").unwrap()))
+        );
+        assert_eq!(
+            www.answers[1].data,
+            RData::A(A(Ipv4Addr::new(93, 184, 216, 34)))
+        );
+        // Second time from the cache.
+        pipe.handle(&request("www.home.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        // Target in a zone: resolved locally.
+        let boxed = pipe
+            .handle(&request("box.home.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(boxed.answers.len(), 2);
+        assert_eq!(
+            boxed.answers[1].data,
+            RData::A(A(Ipv4Addr::new(192, 168, 20, 5)))
+        );
+
+        // CNAME query: only the CNAME.
+        let only = pipe
+            .handle(&request("www.home.example.", RecordType::CNAME), CLIENT)
+            .await;
+        assert_eq!(only.answers.len(), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn rewrite_wins_over_zone() {
+        use justdns_rewrite::Rewrite;
+        let rewriter = Arc::new(Rewriter::new());
+        rewriter.set(&[Rewrite {
+            name: "nas.home.example".to_owned(),
+            ips: vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9))],
+            aliases: Vec::new(),
+            enabled: true,
+        }]);
+        let (pipe, _) = pipeline(Reply::Fail, PipelineOptions::default());
+        let pipe = pipe.with_rewriter(rewriter).with_zones(zones_for_test());
+        let nas = pipe
+            .handle(&request("nas.home.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(nas.answers[0].data, RData::A(A(Ipv4Addr::new(10, 0, 0, 9))));
     }
 }

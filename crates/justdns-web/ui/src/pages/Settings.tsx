@@ -2661,6 +2661,47 @@ function JustPortModuleTile({
   );
 }
 
+/** The JustZone module: switch, zone count, link. */
+function JustZoneModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const on = modules.justZone?.enabled ?? false;
+  const [zones, setZones] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!on) return;
+    const controller = new AbortController();
+    api
+      .justZone(controller.signal)
+      .then((view) => setZones(view.zones.length))
+      .catch(() => setZones(null));
+    return () => controller.abort();
+  }, [on]);
+
+  return (
+    <ModuleRow
+      icon={ICONS.justzone}
+      name={t("settings.module.zone.name")}
+      desc={t("settings.module.zone.desc")}
+      on={on}
+      to="/justzone"
+      chip={
+        zones === null
+          ? null
+          : zones === 1
+            ? t("settings.module.zone.zonesOne")
+            : t("settings.module.zone.zones", { n: zones })
+      }
+      onToggle={(v) => onChange({ ...modules, justZone: { enabled: v } })}
+    />
+  );
+}
+
 function ModulesSection() {
   const { t } = useI18n();
   const { settings, update } = useDraftSettings();
@@ -2679,6 +2720,7 @@ function ModulesSection() {
         <ForwardingModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustHomeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustPortModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+        <JustZoneModuleTile modules={modules} onChange={(next) => update("modules", next)} />
       </Card>
     </Group>
   );

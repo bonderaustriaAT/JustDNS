@@ -110,6 +110,8 @@ pub struct Rewriter {
     managed: ArcSwap<ManagedTable>,
     /// Per module parts, source of `managed`. Writers only.
     parts: Mutex<BTreeMap<String, ManagedPart>>,
+    /// Address objects by name, for JustZone entries that point at them.
+    aliases: ArcSwap<HashMap<String, Vec<IpAddr>>>,
 }
 
 impl Rewriter {
@@ -119,7 +121,26 @@ impl Rewriter {
             table: ArcSwap::from_pointee(RewriteTable::default()),
             managed: ArcSwap::from_pointee(ManagedTable::default()),
             parts: Mutex::new(BTreeMap::new()),
+            aliases: ArcSwap::from_pointee(HashMap::new()),
         }
+    }
+
+    /// Current addresses of address object `name`.
+    pub fn alias_ips(&self, name: &str) -> Option<Vec<IpAddr>> {
+        self.aliases.load().get(name).cloned()
+    }
+
+    /// Names of all address objects.
+    pub fn alias_names(&self) -> Vec<String> {
+        self.aliases.load().keys().cloned().collect()
+    }
+
+    /// Replace the address objects other modules resolve against.
+    pub fn set_aliases<I>(&self, aliases: I)
+    where
+        I: IntoIterator<Item = (String, Vec<IpAddr>)>,
+    {
+        self.aliases.store(Arc::new(aliases.into_iter().collect()));
     }
 
     /// The addresses `name` resolves to locally, or `None` if it has no rewrite.

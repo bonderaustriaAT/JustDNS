@@ -607,6 +607,7 @@ mod tests {
             block_list: None,
             paused: false,
             forward: None,
+            zone: None,
         }
     }
 

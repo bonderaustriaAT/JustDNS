@@ -122,6 +122,13 @@ fn build_trace(record: &QueryRecord) -> (Option<ReasonCategory>, QueryTrace) {
 
     // A local rewrite is trusted and skips every gate.
     if record.source == AnswerSource::Rewrite {
+        if let Some(zone) = &record.zone {
+            steps.push(step(
+                TraceStage::Source,
+                TraceOutcome::Info,
+                Some(zone.clone()),
+            ));
+        }
         steps.push(step(
             TraceStage::Answer,
             TraceOutcome::Info,
@@ -287,7 +294,24 @@ mod tests {
             block_stage: Some(BlockStage::NameBlock),
             paused: false,
             forward: None,
+            zone: None,
         }
+    }
+
+    #[test]
+    fn zone_answer_names_the_entry() {
+        let mut record = sample();
+        record.source = AnswerSource::Rewrite;
+        record.block_stage = None;
+        record.zone = Some("JustZone: *.home.example".to_owned());
+        let (reason, trace) = build_trace(&record);
+        assert_eq!(reason, None);
+        assert_eq!(trace.steps[0].stage, TraceStage::Source);
+        assert_eq!(
+            trace.steps[0].detail.as_deref(),
+            Some("JustZone: *.home.example")
+        );
+        assert_eq!(trace.steps[1].stage, TraceStage::Answer);
     }
 
     #[test]

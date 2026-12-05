@@ -9,6 +9,7 @@ license.workspace = true
 justdns-journal = { path = "../justdns-journal" }
 justdns-filter = { path = "../justdns-filter" }
 justdns-rewrite = { path = "../justdns-rewrite" }
+justdns-zone = { path = "../justdns-zone" }
 justdns-clients = { path = "../justdns-clients" }
 justdns-config = { path = "../justdns-config" }
 arc-swap = "1.7.1"

@@ -285,6 +285,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "justport",
   },
   {
+    id: "justzone",
+    category: "nav.sectionRules",
+    titleKey: "feat.justzone.title",
+    descKey: "feat.justzone.desc",
+    route: "/justzone",
+    roles: ["admin"],
+    guide: "justzone",
+    since: "0.57.0",
+    keywords: {
+      de: ["justzone", "zone", "lokale zone", "wildcard", "cname", "ttl", "home.arpa", "modul"],
+      en: ["justzone", "zone", "local zone", "wildcard", "cname", "ttl", "home.arpa", "module"],
+    },
+    icon: "justzone",
+  },
+  {
     id: "access",
     category: "nav.sectionSystem",
     titleKey: "feat.access.title",

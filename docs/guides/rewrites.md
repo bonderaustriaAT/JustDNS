@@ -52,6 +52,8 @@ you which rewrite still points at it, so you never leave a rewrite dangling.
   leaves your network).
 - A rewrite wins over every block: block lists, services, schedules, phishing
   protection and the troubleshooting pause never touch it.
+- For wildcards, TTL per entry or CNAME there is the [JustZone](justzone.md) module. A
+  rewrite comes before every zone, so it also works as an exception below a wildcard.
 
 ---
 

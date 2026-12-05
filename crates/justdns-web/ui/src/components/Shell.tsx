@@ -41,6 +41,7 @@ function useAreas(accessPending: number): Area[] {
   const homeOn =
     useJustHomeAvailable() === true && (settings.modules?.justHome?.enabled ?? false);
   const portOn = settings.modules?.justPort?.enabled ?? false;
+  const zoneOn = settings.modules?.justZone?.enabled ?? false;
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
@@ -80,6 +81,7 @@ function useAreas(accessPending: number): Area[] {
           : []),
         ...(homeOn ? [{ to: "/justhome", icon: "justhome", labelKey: "nav.justhome" as MessageKey }] : []),
         ...(portOn ? [{ to: "/justport", icon: "justport", labelKey: "nav.justport" as MessageKey }] : []),
+        ...(zoneOn ? [{ to: "/justzone", icon: "justzone", labelKey: "nav.justzone" as MessageKey }] : []),
       ],
     },
     {
@@ -617,7 +619,8 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/einstellungen") ||
     path.startsWith("/zertifikate") ||
     path.startsWith("/justhome") ||
-    path.startsWith("/justport");
+    path.startsWith("/justport") ||
+    path.startsWith("/justzone");
   // Followers are read-only everywhere except the HA page.
   const follower = !isPrimary && !path.startsWith("/ha");
   const readOnly = follower || (needsEdit && !canEdit) || (needsAdmin && !isAdmin);

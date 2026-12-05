@@ -18,6 +18,7 @@ justdns-filter = { path = "../justdns-filter" }
 justdns-geoip = { path = "../justdns-geoip" }
 justdns-lists = { path = "../justdns-lists" }
 justdns-rewrite = { path = "../justdns-rewrite" }
+justdns-zone = { path = "../justdns-zone" }
 justdns-schedule = { path = "../justdns-schedule" }
 justdns-store = { path = "../justdns-store" }
 justdns-web = { path = "../justdns-web" }

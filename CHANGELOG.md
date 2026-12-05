@@ -3,8 +3,25 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc13] - 2026-12-05 (Beta)
 
+- New module JustZone: your own zones in the home network, such as `home.example` or `home.arpa`. Off until it is
+  switched on under Settings > Modules.
+  - Wildcards: `*.home.example` matches every subdomain, `*.apps` everything below `apps`. Exact entry before
+    wildcard, longer wildcard before shorter, longest zone wins.
+  - Entries with IPs and address objects (A/AAAA) or as CNAME, TTL per entry, default TTL per zone (60 s).
+  - Unknown names per zone passed on or NXDOMAIN. Missing type = empty answer.
+  - CNAME targets in zones or rewrites resolved locally, otherwise via upstream + Conditional Forwarding, without
+    block lists and response IP filter ("unfiltered" tag).
+  - The zone itself and names between zone and entry answer NODATA instead of NXDOMAIN.
+  - Order: rewrite, JustHome/JustPort, JustZone, Conditional Forwarding, filters, upstream.
+  - Page under Devices with zones as accordion, "Test a name" field, note when a rewrite hides an entry.
+- Decision trace in the query log names the JustZone entry.
+- Address objects: a rename follows into zones, delete is refused while a zone uses it.
+- Zones in their own file `zones.json` (`JUSTDNS_ZONES_PATH`), synced per zone in a cluster, part of the backup.
+  Nothing to do on update.
+- API `/api/justzone*`, writes admin only, changes in the audit log.
+- Docs: new JustZone guide.
 - Settings → Cache: new setting "TTL of blocked answers", default 10 seconds, 0 to 3600.
 - NXDOMAIN and empty block answers (NODATA) now carry a SOA with this TTL as minimum, devices no longer cache them
   by their own default.

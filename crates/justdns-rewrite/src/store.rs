@@ -426,6 +426,11 @@ fn publish(rewriter: &Rewriter, rewrites: &[Rewrite], aliases: &[Alias]) {
             (rewrite.name.clone(), ips)
         });
     rewriter.set_resolved(resolved);
+    rewriter.set_aliases(
+        aliases
+            .iter()
+            .map(|alias| (alias.name.clone(), alias.ips.clone())),
+    );
 }
 
 /// Append `ip` to `ips` unless it is already there.

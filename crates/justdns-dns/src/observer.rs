@@ -107,6 +107,8 @@ pub struct QueryRecord {
     pub paused: bool,
     /// Set when a Conditional Forwarding rule handled the query.
     pub forward: Option<ForwardTrace>,
+    /// JustZone entry that answered (`JustZone: *.home.example`).
+    pub zone: Option<String>,
 }
 
 /// Which forwarding rule answered, for the decision trace.
