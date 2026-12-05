@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc11] - 2026-12-05 (Beta)
+
+- Updater now also removes old updater images and untagged images, after every update and on every start. The
+  running image + its direct predecessor stay, for JustDNS and the updater alike.
+
 ## [0.57.0-rc10] - 2026-12-05 (Beta)
 
 - New module JustPort: short names for services in your home network, like `kino.justdns` instead of

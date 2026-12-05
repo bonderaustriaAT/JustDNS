@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc11] - 2026-12-05 (Beta)
+
+- Updater räumt jetzt auch alte Updater-Images und Images ohne Tag weg, nach jedem Update und bei jedem Start.
+  Laufendes Image + direkter Vorgänger bleiben, je für JustDNS und Updater.
+
 ## [0.57.0-rc10] - 2026-12-05 (Beta)
 
 - Neues Modul JustPort: kurze Namen für Dienste im Heimnetz, etwa `kino.justdns` statt `192.168.20.40:8096`. Aus,

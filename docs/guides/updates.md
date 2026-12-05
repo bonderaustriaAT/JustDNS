@@ -85,7 +85,7 @@ single nodes or the whole cluster in a safe order.
 Nothing to do. After a successful update the host keeps exactly two images, the
 version you just installed and the one before it, so a manual rollback is always one
 step away while older images are cleared automatically. The updater prunes them right
-after the update; there is no button to press.
+after the update and on each of its own starts, there is no button to press.
 
 ### Rolling back by hand
 
@@ -261,10 +261,12 @@ On Unraid no updater is suggested, Unraid manages its containers itself. Run the
 the note goes away by itself once the new updater runs. Everyone else has nothing to
 do.
 
-**Old images are pruned automatically.** After a successful update the sidecar
-keeps exactly the new image and its immediate predecessor and removes anything
-older, so the host never accumulates stale images yet a one-step rollback is always
-available. There is nothing for the admin to decide or click.
+**Old images are pruned automatically.** After a successful update and on every start
+the sidecar keeps exactly the running JustDNS image and its immediate predecessor, and
+the same for the updater image. Everything else goes, untagged images included (such as
+an old `:latest` after a new pull). So the host never accumulates stale images, yet a
+one-step rollback is always available. An image a container still uses stays. There is
+nothing for the admin to decide or click.
 
 **Only a version crosses the boundary.** The request carries just a release
 version string (validated as `vX.Y.Z`, or `vX.Y.Z-rcN` for the beta channel). The

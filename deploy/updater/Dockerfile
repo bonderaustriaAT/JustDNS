@@ -12,6 +12,7 @@ FROM docker:29.10-cli
 RUN apk add --no-cache jq curl
 
 COPY clone-spec.jq /usr/local/lib/justdns-updater/clone-spec.jq
+COPY prune.awk /usr/local/lib/justdns-updater/prune.awk
 COPY entrypoint.sh /usr/local/bin/justdns-updater
 RUN chmod +x /usr/local/bin/justdns-updater
 

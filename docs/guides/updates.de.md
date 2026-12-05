@@ -87,9 +87,9 @@ aktualisieren.
 ### Nach dem Update
 
 Nichts zu tun. Nach einem erfolgreichen Update liegen auf dem Host genau zwei Images,
-die eben installierte Version und die davor —, ein manuelles Zurückrollen ist also stets
-einen Schritt entfernt, während ältere Images automatisch verschwinden. Der Updater räumt
-sie direkt nach dem Update auf; es gibt keinen Knopf zu drücken.
+die eben installierte Version und die davor. Ein manuelles Zurückrollen ist also stets
+einen Schritt entfernt, ältere Images verschwinden automatisch. Der Updater räumt sie
+direkt nach dem Update und bei jedem eigenen Start auf, es gibt keinen Knopf zu drücken.
 
 ### Von Hand zurückrollen
 
@@ -268,11 +268,12 @@ verwaltet seine Container selbst. Den
 Befehl per SSH auf dem Host dieser Node ausführen; der Hinweis verschwindet von selbst,
 sobald der neue Updater läuft. Alle anderen müssen nichts tun.
 
-**Alte Images werden automatisch aufgeräumt.** Nach einem erfolgreichen Update
-behält das Sidecar genau das neue Image und seinen direkten Vorgänger und entfernt
-alles Ältere — so sammeln sich auf dem Host keine veralteten Images an, und ein
-Zurückrollen in einem Schritt ist trotzdem jederzeit möglich. Der Admin muss nichts
-entscheiden oder anklicken.
+**Alte Images werden automatisch aufgeräumt.** Nach einem erfolgreichen Update und bei
+jedem Start behält das Sidecar vom JustDNS-Image genau das laufende und seinen direkten
+Vorgänger, beim Updater-Image ebenso. Alles andere geht weg, auch Images ohne Tag (etwa
+ein altes `:latest` nach erneutem Pull). So sammeln sich auf dem Host keine veralteten
+Images an, und ein Zurückrollen in einem Schritt ist trotzdem jederzeit möglich. Ein Image,
+das noch ein Container nutzt, bleibt liegen. Der Admin muss nichts entscheiden oder anklicken.
 
 **Nur eine Version überquert die Grenze.** Die Anforderung trägt lediglich eine
 Release-Version (als `vX.Y.Z` geprüft, für den Beta-Kanal auch `vX.Y.Z-rcN`). Das Sidecar
