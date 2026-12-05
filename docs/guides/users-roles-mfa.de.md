@@ -141,7 +141,8 @@ Konto gerade hat: Wird deine Rolle gesenkt oder das Konto gelöscht, gilt das so
 auch für alle seine Tokens. Ein neues Passwort lässt die Tokens bestehen; widerrufe
 sie einzeln, falls einer in falsche Hände geraten sein könnte. Konten, Benutzer,
 Tokens, HA und Backups lassen sich mit einem Token nicht verwalten; davon darf er nur
-`GET /api/account` und die HA-Anzeigen (Status, Diagnose) lesen. Bis zu 20 Tokens pro Konto.
+`GET /api/account` und die HA-Anzeigen (Status, Diagnose) lesen und das Cluster-Update
+starten. Bis zu 20 Tokens pro Konto.
 
 Im Cluster werden Tokens auf der Hauptnode erstellt und widerrufen und gelten nach
 dem nächsten Abgleich auf allen Nodes. Integrationen, die pausieren, den Cache leeren
@@ -158,13 +159,14 @@ Aufrufe, die ein Skript typischerweise braucht:
 | `POST /api/lists/refresh` | Bearbeiter | Blocklisten sofort aktualisieren |
 | `POST /api/blocking/pause` mit `{"seconds": 300}` | Administrator | Schutz pausieren (1 Sekunde bis 24 Stunden) |
 | `POST /api/blocking/resume` | Administrator | Pause vorzeitig beenden |
+| `POST /api/ha/cluster-update` mit `{}` | Administrator | Den ganzen Cluster der Reihe nach aktualisieren (nur Hauptnode) |
 
 Ein falscher oder widerrufener Token bekommt **401**, eine fehlende Rolle oder ein
 Schreibzugriff auf einer Folgenode **403** und eine Adresse mit zu vielen falschen
 Tokens **429**.
 
 `GET /api/integration` liefert Version, Node-Name, ob dies die Hauptnode ist und wo
-sie liegt, den Pause-Status, die letzten 24 Stunden dieser Node (Anfragen, geblockt,
+sie liegt, den Pause-Status, die letzten 24 Stunden des ganzen Clusters wie in der Übersicht (Anfragen, geblockt,
 aus dem Cache, Median, aktive Geräte, meistgeblockte Domain) und die Anzahl aktueller
 Probleme. Mit einem Administrator-Token kommen der Update-Stand und die anderen Nodes
 des Clusters mit ihrem Abgleich dazu.
@@ -180,7 +182,9 @@ Gruppen und Zeitplänen stehen darin, ebenso fehlgeschlagene Zertifikats-, Backu
 Update-Aktionen, Backup-Exporte, gesperrte JustHome-Anmeldungen, Support-Bundles und
 "Fehler nachstellen", außerdem erstellte und widerrufene API-Tokens (und eine Adresse,
 die nach zu vielen falschen Tokens gesperrt wurde). Eine Änderung über einen Token
-zeigt das Konto als Akteur und den Namen des Tokens in den Details. Jede Zeile zeigt
+zeigt das Konto als Akteur; bei Listen, Freigaben, Umschreibungen, Aliasen, Geräten,
+Gruppen und Zeitplänen nennen die Details zusätzlich den Token. Pause, Fortsetzen und
+Updates zeigen nur das Konto. Jede Zeile zeigt
 die Zeit, den **Akteur**, die **Aktion**, das **Ziel** und ob sie **erfolgreich** war.
 Ereignisse ohne angemeldeten Benutzer, etwa eine fehlgeschlagene oder gedrosselte
 Anmeldung, zeigen **system** als Akteur und den versuchten Benutzernamen als Ziel. Die

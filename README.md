@@ -74,6 +74,9 @@ leaves your box: no accounts, no cloud.
   endpoints, network-wide.
 - **See everything.** A live dashboard and a searchable query log (what was
   asked, by which device, how it was answered, and what it resolved to).
+- **Home Assistant.** A HACS integration shows queries, blocks and node state in Home
+  Assistant and adds a protection switch, pause buttons and services for automations,
+  signed in with a revocable API token. See [Home Assistant](docs/guides/home-assistant.md).
 - **Per-device & per-group policies.** Give a single device or a whole group its
   own block lists and allow/block rules. Rules stack — global default → group →
   device — so you only set what differs.

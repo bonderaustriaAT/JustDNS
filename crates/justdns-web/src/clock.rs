@@ -480,8 +480,8 @@ pub(crate) async fn stats_range(
     Ok(Json(response))
 }
 
-/// This node's own last 24 h (same cache as `stats_range`).
-pub(crate) async fn local_day(state: &AppState) -> Result<DaySummary, StatusCode> {
+/// Last 24 h of the whole cluster, as the overview shows it (same cache as `stats_range`).
+pub(crate) async fn cluster_day(state: &AppState) -> Result<DaySummary, StatusCode> {
     let caches = &state.clock_cache.0;
     if let Some(day) = caches.day.get(&()) {
         return Ok(day);
@@ -493,7 +493,7 @@ pub(crate) async fn local_day(state: &AppState) -> Result<DaySummary, StatusCode
     let params = RangeParams {
         from: None,
         to: None,
-        node: Some("local".to_owned()),
+        node: Some("all".to_owned()),
     };
     let Json(range) = stats_range(State(state.clone()), Query(params)).await?;
     let day = DaySummary {
@@ -508,7 +508,7 @@ pub(crate) async fn local_day(state: &AppState) -> Result<DaySummary, StatusCode
     Ok(day)
 }
 
-/// Figures of [`local_day`].
+/// Figures of [`cluster_day`].
 #[derive(Clone)]
 pub(crate) struct DaySummary {
     pub(crate) total: u64,

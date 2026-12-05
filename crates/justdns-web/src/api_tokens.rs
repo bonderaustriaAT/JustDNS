@@ -192,10 +192,12 @@ fn role_name(role: Role) -> &'static str {
 /// Paths a token may not use: account and user management, HA changes (sync
 /// key, peers carry the account store) and backups stay session-only, so a
 /// leaked token cannot mint tokens, change passwords or MFA, or copy accounts.
+/// Exception: starting the cluster update (admin, same as a single update).
 pub(crate) fn blocked_for_token(method: &axum::http::Method, path: &str) -> bool {
     let under = |root: &str| path == root || path.starts_with(&format!("{root}/"));
     let read_own = path == "/api/account" && method == axum::http::Method::GET;
-    let ha_write = under("/api/ha") && method != axum::http::Method::GET;
+    let cluster_update = path == "/api/ha/cluster-update";
+    let ha_write = under("/api/ha") && method != axum::http::Method::GET && !cluster_update;
     ((under("/api/account") || under("/api/users")) && !read_own)
         || ha_write
         || under("/api/backup")
@@ -222,5 +224,9 @@ mod tests {
         assert!(blocked_for_token(&Method::PUT, "/api/ha/key"));
         assert!(!blocked_for_token(&Method::GET, "/api/ha/status"));
         assert!(blocked_for_token(&Method::POST, "/api/backup"));
+        assert!(!blocked_for_token(&Method::POST, "/api/ha/cluster-update"));
+        assert!(!blocked_for_token(&Method::GET, "/api/ha/cluster-update"));
+        assert!(blocked_for_token(&Method::POST, "/api/ha/cluster-update/x"));
+        assert!(blocked_for_token(&Method::POST, "/api/ha/nodes/a/update"));
     }
 }

@@ -132,7 +132,8 @@ your account, but never with more than its own role and never more than your
 account has right now: lowering your role or deleting the account limits or stops
 all its tokens. Changing your password keeps your tokens; revoke them separately if
 one may have leaked. A token cannot manage accounts, users, tokens, HA or backups;
-of those it may only read `GET /api/account` and the HA views (status, diagnostics). Up to 20 tokens per
+of those it may only read `GET /api/account` and the HA views (status, diagnostics), and start the
+cluster update. Up to 20 tokens per
 account.
 
 In a cluster tokens are created and revoked on the main node and work on every node
@@ -149,12 +150,13 @@ Calls a script typically needs:
 | `POST /api/lists/refresh` | Editor | Update the block lists now |
 | `POST /api/blocking/pause` with `{"seconds": 300}` | Administrator | Pause protection (1 second up to 24 hours) |
 | `POST /api/blocking/resume` | Administrator | End a pause early |
+| `POST /api/ha/cluster-update` with `{}` | Administrator | Update the whole cluster in order (main node only) |
 
 A wrong or revoked token answers **401**, a missing role or a write on a follower
 **403**, and **429** once an address sent too many wrong tokens.
 
 `GET /api/integration` returns the version, node name, whether this is the main node
-and where it is, the pause state, this node's last 24 hours (queries, blocked, from
+and where it is, the pause state, the whole cluster's last 24 hours as on the overview (queries, blocked, from
 cache, median, active devices, most blocked domain) and the number of current
 problems. With an Administrator token it also contains the update state and the
 other cluster nodes with their sync state.
@@ -169,7 +171,9 @@ aliases, devices, groups and schedules are in it too, as are failed certificate,
 backup and update actions, backup exports, throttled JustHome sign-ins, support
 bundles and "Reproduce an error", and creating or revoking API tokens (plus an
 address locked out after too many wrong tokens). A change made with a token shows the
-account as actor and the token's name in the details.
+account as actor; for changes to lists, allow rules, rewrites, aliases, devices, groups
+and schedules the details also name the token. Pause, resume and updates show the
+account only.
 Each row shows the time, the **actor**, the **action**, the **target** and whether it
 **succeeded**. Events without a signed-in user, such as a failed sign-in or a
 throttled login, show **system** as the actor and the attempted username as the

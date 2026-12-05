@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use justdns_auth::Role;
 use serde::Serialize;
 
-use super::{AppState, Identity, clock, cluster_role, now_ms};
+use super::{AppState, Identity, clock, cluster_role, lock_cluster, now_ms};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -58,6 +58,8 @@ struct Update {
     available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     release_url: Option<String>,
+    /// Cluster update running (started on the main node).
+    cluster_running: bool,
 }
 
 #[derive(Serialize)]
@@ -79,7 +81,7 @@ pub(crate) async fn summary(
     State(state): State<AppState>,
     identity: Identity,
 ) -> Result<Json<Summary>, StatusCode> {
-    let day = clock::local_day(&state).await?;
+    let day = clock::cluster_day(&state).await?;
     let now = now_ms();
     let role = cluster_role(&state);
     let admin = identity.role.at_least(Role::Admin);
@@ -90,6 +92,7 @@ pub(crate) async fn summary(
             latest: check.latest,
             available: check.update_available,
             release_url: check.release_url,
+            cluster_running: lock_cluster(&state).is_active(),
         }
     });
     let ha = state.ha.status();
