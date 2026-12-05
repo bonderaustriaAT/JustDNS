@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc17] - 2026-12-05 (Beta)
+
+- Day clock: the clock shows the last 24 hours, yesterday starts after the hand. Those rays are now fainter and
+  the label reads for example "yesterday 15:00 to 16:00". Before, the previous day looked like the future.
+- Docs: the overview guide describes the current dashboard and the day clock.
+
 ## [0.56.0-rc16] - 2026-12-05 (Beta)
 
 - High availability: the "Failover" check point is now called "Devices per node" and is only a note (grey dot)
