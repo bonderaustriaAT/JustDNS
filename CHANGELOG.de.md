@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc14] - 2026-12-05 (Beta)
+
+- Support-Karte: die Zähler "Bereiche (24 h)" sind weg, normale Ereignisse sahen wie Probleme aus. Die
+  Zeitleiste ist zugeklappt und öffnet sich über "Zeitleiste anzeigen", der Bereich wird per Auswahl gewählt.
+
 ## [0.56.0-rc13] - 2026-12-05 (Beta)
 
 - Zeitleiste je Funktion (System & Diagnose): alle Ereignisse der letzten 24 Stunden, Filter je Bereich und

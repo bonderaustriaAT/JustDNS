@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc14] - 2026-12-05 (Beta)
+
+- Support card: the "Areas (24 h)" counters are gone, normal events looked like problems. The timeline is
+  collapsed and opens with "Show timeline", the area is picked from a list.
+
 ## [0.56.0-rc13] - 2026-12-05 (Beta)
 
 - Timeline per feature (System & diagnostics): all events of the last 24 hours, filter per area and
