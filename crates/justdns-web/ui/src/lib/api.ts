@@ -292,6 +292,53 @@ export interface ModulesSettings {
   conditionalForwarding?: ConditionalForwardingModuleSettings;
   /** JustHome portals. Absent on an older server: treat as off. */
   justHome?: JustHomeModuleSettings;
+  /** JustPort short names. Absent on an older server: treat as off. */
+  justPort?: JustPortModuleSettings;
+}
+
+/** The JustPort module switch. */
+export interface JustPortModuleSettings {
+  enabled: boolean;
+}
+
+/** What a JustPort name is for. Matches the Rust `PortKind`. */
+export type PortKind = "web" | "minecraft" | "other";
+
+/** One JustPort short name. Matches the Rust `PortEntry`. */
+export interface PortEntry {
+  /** Single label, the address is `<name>.<domain>`. */
+  name: string;
+  kind: PortKind;
+  /** URL for web, `ip[:port]` otherwise (normalised by the server). */
+  target: string;
+  enabled: boolean;
+}
+
+/** `GET /api/justport`. */
+export interface PortView {
+  enabled: boolean;
+  domain: string;
+  serverIpv4: string;
+  serverIpv6: string;
+  /** The shared port-80 listener is up. */
+  listening: boolean;
+  maxEntries: number;
+  entries: PortEntry[];
+  /** Names a DNS rewrite or JustHome portal shadows. */
+  conflicts: string[];
+}
+
+/** Reachability of one entry; `reachable` null = nothing to probe. */
+export interface PortReach {
+  reachable: boolean | null;
+  latencyMs?: number;
+}
+
+/** `GET /api/justport/status`. */
+export interface PortStatusView {
+  reach: Record<string, PortReach>;
+  /** Absent without a cluster. */
+  cluster?: { nodes: number; same: number };
 }
 
 /** The JustHome module switch. */
@@ -2101,6 +2148,14 @@ async function postJson<Res>(path: string, body: unknown): Promise<Res> {
 }
 
 export const api = {
+  /** JustPort: module state, node address and all short names. */
+  justPort: (signal?: AbortSignal) => getJson<PortView>("/api/justport", signal),
+  justPortStatus: (signal?: AbortSignal) => getJson<PortStatusView>("/api/justport/status", signal),
+  createPortEntry: (entry: PortEntry) => sendJson<PortEntry>("POST", "/api/justport/entries", entry),
+  updatePortEntry: (name: string, entry: PortEntry) =>
+    sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(name)}`, entry),
+  deletePortEntry: (name: string) =>
+    sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
   /** JustHome: availability, the detected server address and all portals. */
   home: (signal?: AbortSignal) => getJson<HomeView>("/api/home", signal),
   createHomePortal: (portal: Omit<HomePortal, "id">) =>

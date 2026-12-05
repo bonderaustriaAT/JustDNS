@@ -440,6 +440,7 @@ pub fn area_of(collection: &str) -> Option<&'static str> {
         "settings" | "blockPage" | "cluster" => "settings",
         "subscription" => "lists",
         "allow" | "block" | "rewrite" => "rules",
+        "justport" => "justport",
         "device" | "alias" | "group" => "devices",
         "schedule" => "schedules",
         "user" => "users",

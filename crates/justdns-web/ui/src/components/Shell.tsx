@@ -40,6 +40,7 @@ function useAreas(accessPending: number): Area[] {
   const cfOn = settings.modules?.conditionalForwarding?.enabled ?? false;
   const homeOn =
     useJustHomeAvailable() === true && (settings.modules?.justHome?.enabled ?? false);
+  const portOn = settings.modules?.justPort?.enabled ?? false;
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
@@ -78,6 +79,7 @@ function useAreas(accessPending: number): Area[] {
           ? [{ to: "/conditional-forwarding", icon: "forwarding", labelKey: "nav.forwarding" as MessageKey }]
           : []),
         ...(homeOn ? [{ to: "/justhome", icon: "justhome", labelKey: "nav.justhome" as MessageKey }] : []),
+        ...(portOn ? [{ to: "/justport", icon: "justport", labelKey: "nav.justport" as MessageKey }] : []),
       ],
     },
     {
@@ -474,7 +476,10 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/rewrites") ||
     path.startsWith("/conditional-forwarding");
   const needsAdmin =
-    path.startsWith("/einstellungen") || path.startsWith("/zertifikate") || path.startsWith("/justhome");
+    path.startsWith("/einstellungen") ||
+    path.startsWith("/zertifikate") ||
+    path.startsWith("/justhome") ||
+    path.startsWith("/justport");
   // Followers are read-only everywhere except the HA page.
   const follower = !isPrimary && !path.startsWith("/ha");
   const readOnly = follower || (needsEdit && !canEdit) || (needsAdmin && !isAdmin);

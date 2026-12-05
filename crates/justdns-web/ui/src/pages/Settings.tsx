@@ -2620,6 +2620,47 @@ function JustHomeModuleTile({
   );
 }
 
+/** The JustPort module: switch, entry count, link. */
+function JustPortModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const on = modules.justPort?.enabled ?? false;
+  const [entries, setEntries] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!on) return;
+    const controller = new AbortController();
+    api
+      .justPort(controller.signal)
+      .then((view) => setEntries(view.entries.length))
+      .catch(() => setEntries(null));
+    return () => controller.abort();
+  }, [on]);
+
+  return (
+    <ModuleRow
+      icon={ICONS.justport}
+      name={t("settings.module.port.name")}
+      desc={t("settings.module.port.desc")}
+      on={on}
+      to="/justport"
+      chip={
+        entries === null
+          ? null
+          : entries === 1
+            ? t("settings.module.port.entriesOne")
+            : t("settings.module.port.entries", { n: entries })
+      }
+      onToggle={(v) => onChange({ ...modules, justPort: { enabled: v } })}
+    />
+  );
+}
+
 function ModulesSection() {
   const { t } = useI18n();
   const { settings, update } = useDraftSettings();
@@ -2637,6 +2678,7 @@ function ModulesSection() {
         />
         <ForwardingModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustHomeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+        <JustPortModuleTile modules={modules} onChange={(next) => update("modules", next)} />
       </Card>
     </Group>
   );

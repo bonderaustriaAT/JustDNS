@@ -19,10 +19,10 @@ use futures_util::future::{BoxFuture, Shared};
 use hickory_proto::ProtoError;
 use hickory_proto::op::DnsResponse;
 use hickory_proto::op::{Edns, Message, MessageType, OpCode, Query, ResponseCode};
-use hickory_proto::rr::rdata::{A, AAAA, CNAME};
+use hickory_proto::rr::rdata::{A, AAAA, CNAME, SRV};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
 use justdns_filter::{IpBlocker, PhishingDetector, PhishingHit, PhishingMode, PolicyEngine};
-use justdns_rewrite::Rewriter;
+use justdns_rewrite::{Rewriter, SrvRecord};
 
 use crate::cache::{CacheHit, CacheKey, CachedEntry, CachedResponse, DnsCache};
 use crate::forward::{CompiledRule, Forwarder};
@@ -487,6 +487,11 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 self.answer_rewrite(query, response, &ips);
                 return Answered::local(AnswerSource::Rewrite);
             }
+            // JustPort SRV names (e.g. `_minecraft._tcp.mc.justdns`).
+            if let Some(records) = rewriter.lookup_srv(name) {
+                self.answer_srv(query, response, &records, rewriter);
+                return Answered::local(AnswerSource::Rewrite);
+            }
         }
 
         // A troubleshooting pause disables every block below (policy, phishing and
@@ -885,6 +890,45 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Answer a module-owned SRV name: SRV records for an SRV query, the
+    /// targets' local addresses as additionals, NODATA for any other type.
+    fn answer_srv(
+        &self,
+        query: &Query,
+        response: &mut Message,
+        records: &[SrvRecord],
+        rewriter: &Rewriter,
+    ) {
+        response.metadata.response_code = ResponseCode::NoError;
+        if query.query_type() != RecordType::SRV {
+            return;
+        }
+        let ipv6 = self.options.ipv6_enabled.load(Ordering::Relaxed);
+        for record in records {
+            let Ok(target) = Name::from_ascii(format!("{}.", record.target)) else {
+                continue;
+            };
+            response.add_answer(Record::from_rdata(
+                query.name().clone(),
+                REWRITE_TTL,
+                RData::SRV(SRV::new(
+                    record.priority,
+                    record.weight,
+                    record.port,
+                    target.clone(),
+                )),
+            ));
+            for ip in rewriter.lookup(&record.target).unwrap_or_default() {
+                let rdata = match ip {
+                    IpAddr::V4(v4) => RData::A(A(v4)),
+                    IpAddr::V6(v6) if ipv6 => RData::AAAA(AAAA(v6)),
+                    IpAddr::V6(_) => continue,
+                };
+                response.add_additional(Record::from_rdata(target.clone(), REWRITE_TTL, rdata));
+            }
         }
     }
 
@@ -2174,6 +2218,62 @@ mod tests {
             1,
             "the second serve is from cache, not a second upstream call"
         );
+    }
+
+    #[tokio::test]
+    async fn managed_srv_answers_with_port_and_target_address() {
+        use hickory_proto::rr::rdata::SRV;
+        use justdns_rewrite::{Rewriter, SrvRecord};
+
+        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34)));
+        let calls = mock.calls.clone();
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
+        let rewriter = Arc::new(Rewriter::new());
+        let ip = Ipv4Addr::new(192, 168, 20, 30);
+        rewriter.set_managed("port", [("mc.justdns".to_owned(), vec![IpAddr::V4(ip)])]);
+        rewriter.set_managed_srv(
+            "port",
+            [(
+                "_minecraft._tcp.mc.justdns".to_owned(),
+                SrvRecord {
+                    priority: 0,
+                    weight: 5,
+                    port: 25566,
+                    target: "mc.justdns".to_owned(),
+                },
+            )],
+        );
+        let pipe = Pipeline::new(DnsCache::new(100), router, PipelineOptions::default())
+            .with_rewriter(rewriter);
+
+        let srv = pipe
+            .handle(
+                &request("_minecraft._tcp.mc.justdns.", RecordType::SRV),
+                CLIENT,
+            )
+            .await;
+        assert_eq!(srv.response_code, ResponseCode::NoError);
+        assert_eq!(
+            srv.answers[0].data,
+            RData::SRV(SRV::new(
+                0,
+                5,
+                25566,
+                Name::from_ascii("mc.justdns.").unwrap()
+            ))
+        );
+        assert_eq!(srv.additionals[0].data, RData::A(A(ip)));
+
+        // Other types on the SRV name: NODATA, never forwarded.
+        let a = pipe
+            .handle(
+                &request("_minecraft._tcp.mc.justdns.", RecordType::A),
+                CLIENT,
+            )
+            .await;
+        assert_eq!(a.response_code, ResponseCode::NoError);
+        assert!(a.answers.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

@@ -542,7 +542,18 @@ async fn run() -> ExitCode {
         audit.clone(),
         rewriter.clone(),
     );
-    let portal: justdns_dns::blockpage::SharedPortal = Some(home.clone());
+    // JustPort short names: own file, redirect handler on the same listener.
+    let port = justdns_web::justport::PortService::load(
+        &config.justport_path,
+        config_store.clone(),
+        rewriter.clone(),
+        home.clone(),
+    );
+    let portal: justdns_dns::blockpage::SharedPortal =
+        Some(Arc::new(justdns_dns::blockpage::PortalChain::new(vec![
+            home.clone(),
+            port.clone(),
+        ])));
     // The block-page web server. Like DoT/DoH it is optional and supervised; it
     // also owns the pipeline's redirect target so a blocked name points at it.
     let block_page = certs.clone().map(|store| {
@@ -554,9 +565,25 @@ async fn run() -> ExitCode {
             config.blockpage_http_listen,
             config.blockpage_https_listen,
             &settings.block_page,
-            home.active(),
+            home.active() || port.active(),
         )
     });
+    // An entry change can start or stop the web listener.
+    {
+        let block_page = block_page.clone();
+        let home = home.clone();
+        let weak = Arc::downgrade(&port);
+        let config_store = config_store.clone();
+        port.set_on_change(Box::new(move || {
+            let (Some(block_page), Some(port)) = (&block_page, weak.upgrade()) else {
+                return;
+            };
+            block_page.apply(
+                &config_store.get().block_page,
+                home.active() || port.active(),
+            );
+        }));
+    }
 
     // Reconfigure the live engine on every settings change: rebuild the router
     // from the new profile/mode/encryption, retune the cache, and rebuild the
@@ -569,6 +596,7 @@ async fn run() -> ExitCode {
         let supervisor = supervisor.clone();
         let block_page = block_page.clone();
         let home = home.clone();
+        let port = port.clone();
         let dnssec_validate = dnssec_validate.clone();
         let rebuilds = rebuilds.clone();
         let forwarder = forwarder.clone();
@@ -588,7 +616,7 @@ async fn run() -> ExitCode {
             if let Some(supervisor) = &supervisor {
                 supervisor.apply(&settings.encrypted_dns);
             }
-            let portals_active = home.refresh(settings);
+            let portals_active = home.refresh(settings) | port.refresh();
             if let Some(block_page) = &block_page {
                 block_page.apply(&settings.block_page, portals_active);
             }
@@ -699,7 +727,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone()) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone()) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;

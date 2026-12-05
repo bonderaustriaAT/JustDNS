@@ -3,6 +3,22 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.58.0] - unreleased
+
+- New module JustPort: short names for services in your home network, like `kino.justdns` instead of
+  `192.168.20.40:8096`. Off until switched on under Settings > Modules.
+  - Web page: the name points at the node, port 80 answers with `302` to target + path + query. HTTPS for JustPort
+    names is closed before any certificate, the browser falls back to HTTP.
+  - Minecraft Java: the name points at the target IP, an SRV record `_minecraft._tcp` carries the port.
+  - Other: the name points at the IP, the port is still needed.
+  - Page with list, the way in three steps and a check (name, reachability, cluster).
+- DNS: local answers can now carry SRV records (before only A/AAAA).
+- Port 80 listener also runs with the block page off as soon as JustPort has web page names.
+- Entries in their own file `justport.json` (`JUSTDNS_JUSTPORT_PATH`), synced per entry in a cluster, part of the
+  backup. Nothing to do on update.
+- JustHome portals and JustPort names can no longer overwrite each other.
+- Docs: new JustPort guide.
+
 ## [0.57.0-rc9] - 2026-12-05 (Beta)
 
 - Security: zip library 7.4 to 9.9, closes the known zip advisories. JustDNS only writes zip files (support

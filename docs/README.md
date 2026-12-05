@@ -30,6 +30,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Access requests](guides/access-requests.md) | Let a blocked device ask for a site to be unblocked, and release it per device, group or everyone |
 | [Conditional forwarding](guides/conditional-forwarding.md) | Send zones and networks to your own DNS servers (router, company, Tailscale), with names in the log |
 | [JustHome](guides/justhome.md) | Start pages for your home network with their own address, designed right on the page, dock, login and reachability |
+| [JustPort](guides/justport.md) | Short names like kino.justdns instead of IP and port: redirect for web pages, SRV for Minecraft |
 | [Devices](guides/devices.md) | Give your network's clients friendly names |
 | [Per-device & per-group policies](guides/policies.md) | Give a device or a group its own filtering rules |
 | [Schedules](guides/schedules.md) | Pause or tighten filtering on a recurring weekly timetable |
