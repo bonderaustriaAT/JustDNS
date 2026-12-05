@@ -32,6 +32,7 @@ import {
   useClusterUpdate,
 } from "../lib/useClusterUpdate";
 import { ClusterUpdateFocus } from "../components/ClusterUpdateFocus";
+import { UpdaterHint, containerHex, type UpdaterHintNode } from "../components/UpdaterHint";
 import { RestoreDownload } from "../components/RestoreDownload";
 
 /** Server text for a 404 from the other node. */
@@ -659,10 +660,45 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
   );
 }
 
+/** Updater-Zustand aller Nodes für den Hinweis auf der Hauptnode. */
+function hintNodes(
+  status: HaStatus,
+  insights: HaInsights | null,
+  t: ReturnType<typeof useI18n>["t"],
+): UpdaterHintNode[] {
+  if (!insights) return [];
+  const own = insights.own.updater;
+  const nodes: UpdaterHintNode[] = [
+    {
+      key: status.nodeId,
+      label: status.selfUrl ? `${t("updaterHint.thisNode")} · ${hostOf(status.selfUrl)}` : t("updaterHint.thisNode"),
+      present: own.present,
+      selfUpdate: own.selfupdate,
+      containerId: containerHex(own.container),
+      unraid: own.unraid,
+    },
+  ];
+  for (const peer of status.peers) {
+    const peerLive = peer.peerNodeId ? insights.peers[peer.peerNodeId] : undefined;
+    const live = peerLive?.updater;
+    // Ohne aktuelle Meldung (oder Node gerade nicht erreichbar): kein Hinweis.
+    if (!live || peerLive?.failingSinceMs !== undefined) continue;
+    nodes.push({
+      key: peer.peerNodeId ?? peer.url,
+      label: hostOf(peer.url),
+      present: live.present,
+      selfUpdate: live.selfupdate,
+      containerId: containerHex(live.container),
+      unraid: live.unraid,
+    });
+  }
+  return nodes;
+}
+
 /** Update the whole cluster in order from the primary: a background update check,
  *  a password-confirmed start (typed twice), then live per-node progress. Shown
  *  only on the primary, when there are peers. */
-function ClusterUpdatePanel() {
+function ClusterUpdatePanel({ status, insights }: { status: HaStatus; insights: HaInsights | null }) {
   const { t } = useI18n();
   const cu = useClusterUpdate();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -710,6 +746,7 @@ function ClusterUpdatePanel() {
         </button>
       </div>
       <p className={styles.summarySub}>{t("ha.cluster.updateHint")}</p>
+      {!cu.running && <UpdaterHint nodes={hintNodes(status, insights, t)} />}
 
       {upToDate && <p className={styles.summarySub}>{t("update.upToDate")}</p>}
       {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
@@ -962,7 +999,7 @@ function Cluster({
         (status.peers.length === 0 ? (
           <p className={styles.hint}>{t("ha.tool.drill.needPeer")}</p>
         ) : status.isPrimary ? (
-          <ClusterUpdatePanel />
+          <ClusterUpdatePanel status={status} insights={insights} />
         ) : (
           <p className={styles.hint}>{t("ha.dx.updateOnlyPrimary")}</p>
         ))}

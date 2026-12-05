@@ -17,6 +17,7 @@ import { focusFirst, trapTab } from "../lib/focus";
 import { reloadToNewVersion } from "../lib/swUpdate";
 import { ClusterUpdateProgress } from "./ClusterUpdateProgress";
 import { ClusterUpdateFocus } from "./ClusterUpdateFocus";
+import { UpdaterHint, updaterNeed } from "./UpdaterHint";
 import {
   FocusBox,
   FocusSteps,
@@ -121,6 +122,34 @@ export function UpdateCard() {
       controller.abort();
     };
   }, []);
+
+  // Hinweis „Updater erneuern" offen: Status alle 20 s nachladen (ohne GitHub),
+  // damit er nach dem Befehl von selbst verschwindet.
+  const hintOpen =
+    !!info &&
+    flow.kind === "idle" &&
+    updaterNeed({
+      key: "self",
+      present: info.updaterPresent,
+      selfUpdate: info.updaterSelfUpdate,
+      unraid: info.unraid,
+    }) !== null;
+  useEffect(() => {
+    if (!hintOpen) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      api
+        .getUpdate(controller.signal)
+        .then((next) => setInfo(next))
+        .catch(() => {
+          /* nächster Versuch */
+        });
+    }, 20_000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [hintOpen]);
 
   // Load the cached status once on mount, then trigger a fresh check if the
   // cached result is stale — arriving on the System page should always show
@@ -392,6 +421,20 @@ export function UpdateCard() {
             </>
           ) : null}
         </p>
+        {info && (
+          <UpdaterHint
+            nodes={[
+              {
+                key: "self",
+                present: info.updaterPresent,
+                selfUpdate: info.updaterSelfUpdate,
+                containerId: info.containerId,
+                unraid: info.unraid,
+                dataDir: info.defaultBackupPath.split("/backups/")[0] || "/data",
+              },
+            ]}
+          />
+        )}
       </section>
     );
   }
@@ -401,6 +444,15 @@ export function UpdateCard() {
   // The instance's real data directory, read off the suggested backup path, so
   // the hint is accurate even when JUSTDNS_DATA_DIR is not the default /data.
   const dataDir = info.defaultBackupPath.split("/backups/")[0] || "/data";
+
+  const selfHint = {
+    key: "self",
+    present: info.updaterPresent,
+    selfUpdate: info.updaterSelfUpdate,
+    containerId: info.containerId,
+    unraid: info.unraid,
+    dataDir,
+  };
 
   const lastChecked = info.checkedAtMs
     ? new Date(info.checkedAtMs).toLocaleString(locale)
@@ -500,12 +552,14 @@ export function UpdateCard() {
             })}
           </p>
         ) : null}
-        {info.channel === "beta" && info.updaterPresent && !info.updaterRcCapable ? (
+        {info.channel === "beta" && info.updaterPresent && !info.updaterRcCapable && info.updaterSelfUpdate !== false ? (
           <p className={styles.channelBlock} role="alert">
             {t("update.updaterTooOld")}
           </p>
         ) : null}
       </div>
+
+      {flow.kind === "idle" && <UpdaterHint nodes={[selfHint]} />}
 
       {/* Running / done / failed take over the body; otherwise the status. */}
       {flow.kind === "running" ? (

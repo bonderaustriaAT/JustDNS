@@ -629,13 +629,22 @@ pub struct HelloUpdate {
 }
 
 /// Updater sidecar state a node reports in its hello.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloUpdater {
     /// Sidecar heartbeat is fresh.
     pub present: bool,
     /// Sidecar can pull pre-release (-rc) versions.
     pub rc: bool,
+    /// Sidecar pflegt sich selbst (`selfupdate`); fehlt bei Nodes vor v0.57.0-rc2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selfupdate: Option<bool>,
+    /// Container-ID des JustDNS-Containers (Hostname, 12 Hex-Zeichen als Zahl).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<u64>,
+    /// Node laeuft unter Unraid (dockerMan), dort kein Updater-Vorschlag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unraid: bool,
 }
 
 /// The decrypted contents of an `X-Ha-Auth` token.
@@ -2077,9 +2086,23 @@ mod tests {
             hello.updater,
             Some(HelloUpdater {
                 present: true,
-                rc: false
+                rc: false,
+                ..Default::default()
             })
         );
+        let full = HelloUpdater {
+            present: true,
+            rc: true,
+            selfupdate: Some(true),
+            container: Some(0x000a_1b2c_3d4e),
+            unraid: false,
+        };
+        let text = serde_json::to_string(&full).unwrap();
+        assert_eq!(
+            text,
+            r#"{"present":true,"rc":true,"selfupdate":true,"container":43405557070}"#
+        );
+        assert_eq!(serde_json::from_str::<HelloUpdater>(&text).unwrap(), full);
     }
     use serde_json::json;
 

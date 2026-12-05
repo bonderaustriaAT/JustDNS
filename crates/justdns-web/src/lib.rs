@@ -6339,10 +6339,7 @@ async fn ha_hello(
         &ha::Hello {
             node_id: state.ha.node_id(),
             version: state.status.version().to_owned(),
-            updater: Some(ha::HelloUpdater {
-                present: state.update.updater_present(),
-                rc: state.update.updater_supports_rc(),
-            }),
+            updater: Some(own_updater(&state)),
             now_ms: Some(now_ms()),
             update: state.update.progress().map(|progress| ha::HelloUpdate {
                 phase: progress.phase.chars().take(32).collect(),
@@ -6389,16 +6386,24 @@ async fn ha_snapshot(
     )
 }
 
+/// Updater-Zustand dieses Nodes für Hello, Snapshot und Diagnose.
+pub(crate) fn own_updater(state: &AppState) -> ha::HelloUpdater {
+    ha::HelloUpdater {
+        present: state.update.updater_present(),
+        rc: state.update.updater_supports_rc(),
+        selfupdate: Some(state.update.updater_supports("selfupdate")),
+        container: update::container_id(),
+        unraid: update::on_unraid(),
+    }
+}
+
 /// Laufzeitwerte dieses Nodes für Snapshot und Diagnose.
 fn ha_node_meta(state: &AppState) -> ha::NodeMeta {
     let now = now_ms();
     ha::NodeMeta {
         now_ms: now,
         started_ms: now.saturating_sub(state.status.uptime_secs() * 1000),
-        updater: Some(ha::HelloUpdater {
-            present: state.update.updater_present(),
-            rc: state.update.updater_supports_rc(),
-        }),
+        updater: Some(own_updater(state)),
         draining_until_ms: state.config.drain_until_ms(),
     }
 }
@@ -8265,6 +8270,13 @@ struct UpdateView {
     /// an older sidecar, so the beta channel can warn before a doomed update instead
     /// of leaving the request to fail silently.
     updater_rc_capable: bool,
+    /// Sidecar pflegt sich selbst; `false` = alter Updater, einmal erneuern.
+    updater_self_update: bool,
+    /// Container-ID dieses JustDNS (Hostname), für den Befehl zum Dazustellen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    container_id: Option<String>,
+    /// Unraid: kein Updater-Vorschlag.
+    unraid: bool,
     default_backup_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<UpdateProgress>,
@@ -8287,6 +8299,9 @@ pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
         error: check.error,
         updater_present: checker.updater_present(),
         updater_rc_capable: checker.updater_supports_rc(),
+        updater_self_update: checker.updater_supports("selfupdate"),
+        container_id: update::container_id().map(|id| format!("{id:012x}")),
+        unraid: update::on_unraid(),
         default_backup_path: checker.default_backup_path(),
         progress: checker.progress(),
         channel: check.channel,
@@ -12192,14 +12207,17 @@ mod tests {
         let ready = ha::HelloUpdater {
             present: true,
             rc: true,
+            ..Default::default()
         };
         let no_rc = ha::HelloUpdater {
             present: true,
             rc: false,
+            ..Default::default()
         };
         let missing = ha::HelloUpdater {
             present: false,
             rc: false,
+            ..Default::default()
         };
         // Older node without updater state: unknown, not blocked.
         assert_eq!(updater_blocker(None, "v0.56.0-rc4"), None);

@@ -229,25 +229,15 @@ does not take over within 90 seconds, the current updater stays and does the upd
 itself. `JUSTDNS_UPDATER_SELFUPDATE=0` turns all of this off,
 `JUSTDNS_UPDATER_SYNC_SECS` sets the idle check (600 seconds by default).
 
-An updater from before v0.56.0 cannot do that yet and needs one refresh by hand.
-In the folder with your `docker-compose.yml`:
-
-```bash
-docker compose pull updater && docker compose up -d --no-deps updater
-```
-
-Without `docker compose` on the host, the same through a short-lived container, run
-in the same folder:
-
-```bash
-P=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' justdns-updater); docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" docker:cli sh -c "docker compose -p $P pull updater && docker compose -p $P up -d --no-deps updater"
-```
-
-On the beta channel put `JUSTDNS_UPDATER_TAG=beta` in `.env` first (`:beta` moves with
-every pre-release, `:latest` only with stable ones). With `docker run`, Portainer or
-Unraid, recreate the updater container with the image
-`ghcr.io/bonderaustriaat/justdns-updater:latest` (or `:beta`), keeping its volumes and
-settings.
+**An updater that needs refreshing by hand.** An updater from before v0.56.0 cannot update
+itself yet, and an install without an updater only updates by hand. In both cases
+the dashboard shows a note "Refresh the updater once" on the **System & diagnostics**
+page (card **Update**), with the one command to copy. In a cluster the main node lists
+every node that needs it under **High availability > Cluster update** (nodes on
+v0.57.0-rc2 or newer report this; an older node shows up after its next update).
+On Unraid no updater is suggested, Unraid manages its containers itself. Run the command over SSH on that node's host;
+the note goes away by itself once the new updater runs. Everyone else has nothing to
+do.
 
 **Old images are pruned automatically.** After a successful update the sidecar
 keeps exactly the new image and its immediate predecessor and removes anything

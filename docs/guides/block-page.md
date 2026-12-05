@@ -208,14 +208,9 @@ without touching your own Compose (Compose concatenates `ports`, so your other p
 stay). Delete that override and recreate if you ever want the ports gone, or if
 something else on the host needs 80/443.
 
-**One-time exception:** an install whose updater predates this release is still
-running the old sidecar, which cannot do this yet. Refresh it once —
-
-```bash
-cd /opt/justdns && docker compose pull updater && docker compose up -d updater
-```
-
-— and from then on every update handles the ports on its own. Alternatively, run the
+**One-time exception:** an updater from before v0.56.0 cannot do this yet. The
+dashboard then shows the note "Refresh the updater once" with one command to copy
+(see [Updates](updates.md)). After that every update handles the ports on its own. Alternatively, run the
 resolver with **`network_mode: host`**, where 80/443 are always reachable and no
 mapping is needed; the updater then leaves your Compose untouched.
 
