@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc12] - 2026-12-05 (Beta)
 
 - Search (explore, Ctrl/Cmd+K): JustHome and JustPort can now be found, with a link to their guide.
 - New account menu top right: badge with initial, username + role, arrow. Menu with name, role + rights,
