@@ -12,7 +12,7 @@
 #   rollback       wie macvlan, Ziel kaputt: Rollback, IP und MAC bleiben
 #   selfupdate     Sidecar hebt sich nach dem Update selbst auf <to>
 #   upstream       Ziel gesund, aber ohne Upstream (alter mit): Rollback
-#   precheck       check-request.json: ok fuer <to>, Problem fuer fehlendes Image
+#   precheck       check-request.json: ok fuer <to>, Problem fuer fehlendes Image (v98.0.0, nie anlegen)
 #   cluster <src-image> <from>
 #                  echtes Cluster-Update: Node A compose/Bridge, Node B docker run
 #                  auf macvlan mit dynamischer IP, Sidecar aus diesem Stand
@@ -190,8 +190,8 @@ case "$MODE" in
     printf 'FROM %s\nHEALTHCHECK --interval=3s --timeout=2s --start-period=1s --retries=2 CMD false\n' "$IMAGE:$TO" |
       docker build -q -t "$IMAGE:v99.0.0" - >/dev/null
     docker push -q "$IMAGE:v99.0.0" >/dev/null
-    # Upstream-Vergleich: v97 meldet Upstream ok, v98 gesund aber Upstream fail.
-    for pair in v97.0.0:ok v98.0.0:fail; do
+    # Upstream-Vergleich: v96 meldet Upstream ok, v97 gesund aber Upstream fail.
+    for pair in v96.0.0:ok v97.0.0:fail; do
       tag="${pair%%:*}"
       up="${pair#*:}"
       cat <<EOF | docker build -q -t "$IMAGE:$tag" - >/dev/null
@@ -207,7 +207,7 @@ EOF
     docker build -q --label at.justdns.test.variant=2 --build-arg APP_VERSION="$TO" \
       -t "$REG/justdns-updater:$TO" deploy/updater >/dev/null
     docker push -q "$REG/justdns-updater:$TO" >/dev/null
-    echo "registry ready: $FROM $TO v97.0.0 v98.0.0 v99.0.0, updater :pr and :$TO"
+    echo "registry ready: $FROM $TO v96.0.0 v97.0.0 v99.0.0, updater :pr and :$TO"
     exit 0
     ;;
 
@@ -306,22 +306,22 @@ EOF
     docker run -d --name justdns -p 127.0.0.1:18080:8080 \
       -v uct-data:/data -v uct-keys:/keys \
       -e JUSTDNS_DATA_DIR=/data -e JUSTDNS_SECRET_KEY_PATH=/keys/master.key \
-      "$IMAGE:v97.0.0" >/dev/null
+      "$IMAGE:v96.0.0" >/dev/null
     wait_healthy justdns
     docker inspect -f '{{json .State.Health.Log}}' justdns | jq -e 'map(.Output | fromjson? | objects | .upstream) | index("ok")' >/dev/null ||
-      die "v97 health log has no upstream ok: $(docker inspect -f '{{json .State.Health.Log}}' justdns)"
+      die "v96 health log has no upstream ok: $(docker inspect -f '{{json .State.Health.Log}}' justdns)"
     docker run -d --name justdns-updater --label jd.test=1 \
       -v /var/run/docker.sock:/var/run/docker.sock -v uct-data:/data \
       -e JUSTDNS_IMAGE="$IMAGE" -e JUSTDNS_UPDATE_POLL=3 -e JUSTDNS_UPDATER_SELFUPDATE=0 \
       -e JUSTDNS_UPDATE_HEALTH_TIMEOUT=60 -e JUSTDNS_UPDATE_UPSTREAM_TIMEOUT=60 "$UPD" >/dev/null
     wait_beat justdns-updater
-    request justdns-updater v98.0.0
+    request justdns-updater v97.0.0
     status=$(final_status justdns-updater)
     echo "status: $status"
     [ "$(printf '%s' "$status" | jq -r .phase)" = rolled_back ] || die "phase is not rolled_back"
     printf '%s' "$status" | grep -q "upstreams" || die "rollback reason is not the upstream check"
     wait_healthy justdns
-    [ "$(image_of justdns)" = "$IMAGE:v97.0.0" ] || die "not back on v97.0.0: $(image_of justdns)"
+    [ "$(image_of justdns)" = "$IMAGE:v96.0.0" ] || die "not back on v96.0.0: $(image_of justdns)"
     no_leftovers
     ;;
 
