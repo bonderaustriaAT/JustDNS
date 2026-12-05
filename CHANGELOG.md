@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc15] - 2026-12-05 (Beta)
+
+- Update: a new version is offered only once its image build on GitHub has fully finished green (updater,
+  upgrade test, Docker Hub). While it runs or after it failed, the previous version stays the offer.
+
 ## [0.56.0-rc14] - 2026-12-05 (Beta)
 
 - Support card: the "Areas (24 h)" counters are gone, normal events looked like problems. The timeline is

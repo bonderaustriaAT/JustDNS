@@ -122,7 +122,10 @@ Jede Zeile erlaubt dir:
 neueste zuerst: wer sich angemeldet hat (und fehlgeschlagene Anmeldungen),
 Abmeldungen, Konto- und MFA-Änderungen, Benutzerverwaltung, Einstellungs­änderungen
 und eingespielte Backups, dazu weitere Admin-Aktionen wie Änderungen an HA,
-Zertifikaten oder Updates (mit ihrem technischen Namen angezeigt). Jede Zeile zeigt
+Zertifikaten oder Updates. Auch Änderungen an Listen, Umschreibungen, Aliasen, Geräten,
+Gruppen und Zeitplänen stehen darin, ebenso fehlgeschlagene Zertifikats-, Backup- und
+Update-Aktionen, Backup-Exporte, gesperrte JustHome-Anmeldungen, Support-Bundles und
+"Fehler nachstellen". Jede Zeile zeigt
 die Zeit, den **Akteur**, die **Aktion**, das **Ziel** und ob sie **erfolgreich** war.
 Ereignisse ohne angemeldeten Benutzer, etwa eine fehlgeschlagene oder gedrosselte
 Anmeldung, zeigen **system** als Akteur und den versuchten Benutzernamen als Ziel. Die
@@ -204,7 +207,8 @@ Audit-Log brauchen Administrator. Die Selbstbedienungs-Endpunkte fürs eigene Ko
 sind für den Inhaber offen und wirken nur auf ihn selbst.
 
 **Audit-Log.** Ereignisse werden an `audit.log` auf `/data` angehängt, ein
-JSON-Objekt pro Zeile, begrenzt auf die jüngsten 2000 Einträge, damit die Datei nicht
+JSON-Objekt pro Zeile, begrenzt auf die jüngsten 2000 Einträge (ist es voll, fallen zuerst
+Konfigurationseinträge weg, Anmelde- und Kontoereignisse bleiben länger), damit die Datei nicht
 grenzenlos wächst. Jede Node führt ihr eigenes Audit-Log. Sie wird bei jedem Ereignis atomar neu geschrieben und enthält
 keine Geheimnisse – nur Akteur, Aktion, Ziel, Ergebnis und ein kurzes, geheimnisloses
 Detail. Sie ist bewusst von Backups ausgenommen.

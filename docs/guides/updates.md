@@ -156,6 +156,12 @@ shown is the matching section of `CHANGELOG.md` at that tag. Both are public, so
 works out of the box with no token. Override the repository with
 `JUSTDNS_UPDATE_REPO` for a fork.
 
+**Only once the build is done.** A new tag is offered only after its image build on
+GitHub (workflow `image.yml`: image, updater, upgrade test, Docker Hub) has finished
+green and the image is in the registry. While the build runs or after it failed, the
+previous version stays the offer. If the GitHub API cannot be reached, only the image
+check decides, as before.
+
 **All of it is admin-only and audited.** The `/api/update*` endpoints require the
 Admin role; starting an update is recorded in the [audit log](users-roles-mfa.md#the-audit-log-administrators). Pruning
 old images is the sidecar's own housekeeping and needs no endpoint.

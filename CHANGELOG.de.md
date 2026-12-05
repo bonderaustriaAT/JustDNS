@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc15] - 2026-12-05 (Beta)
+
+- Update: eine neue Version wird erst angeboten, wenn ihr Image-Build auf GitHub komplett und erfolgreich
+  fertig ist (Updater, Upgrade-Test, Docker Hub). Läuft er noch oder ist er fehlgeschlagen, bleibt die vorige
+  Version das Angebot.
+
 ## [0.56.0-rc14] - 2026-12-05 (Beta)
 
 - Support-Karte: die Zähler "Bereiche (24 h)" sind weg, normale Ereignisse sahen wie Probleme aus. Die
