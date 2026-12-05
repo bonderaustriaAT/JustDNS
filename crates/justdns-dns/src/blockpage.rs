@@ -51,8 +51,9 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::ServerConfig;
+use rustls::server::Acceptor;
 use tokio::net::TcpListener;
-use tokio_rustls::TlsAcceptor;
+use tokio_rustls::LazyConfigAcceptor;
 use tracing::debug;
 
 use crate::net::{self, IdleTimeout};
@@ -120,10 +121,63 @@ pub trait PortalHandler: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PortalResponse> + Send + '_>>;
     /// Whether the shared HTTP listener is up (it also serves the block page).
     fn set_listening(&self, _up: bool) {}
+    /// Whether a TLS handshake for `sni` is dropped before any certificate is
+    /// sent, so a browser's HTTPS-first try falls back to HTTP (JustPort).
+    fn refuse_tls(&self, _sni: &str) -> bool {
+        false
+    }
 }
 
 /// The portal handler shared with the serving tasks, if one is wired.
 pub type SharedPortal = Option<Arc<dyn PortalHandler>>;
+
+/// Several portal handlers behind one listener (JustHome, JustPort). The first
+/// that claims a host serves it.
+pub struct PortalChain(Vec<Arc<dyn PortalHandler>>);
+
+impl PortalChain {
+    pub fn new(handlers: Vec<Arc<dyn PortalHandler>>) -> Self {
+        Self(handlers)
+    }
+
+    fn claimant(&self, host: &str) -> Option<&Arc<dyn PortalHandler>> {
+        self.0.iter().find(|handler| handler.claims(host))
+    }
+}
+
+impl PortalHandler for PortalChain {
+    fn claims(&self, host: &str) -> bool {
+        self.claimant(host).is_some()
+    }
+
+    fn serve(
+        &self,
+        request: PortalRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PortalResponse> + Send + '_>> {
+        match self.claimant(&request.host) {
+            Some(handler) => handler.serve(request),
+            None => Box::pin(async {
+                PortalResponse {
+                    status: 404,
+                    content_type: "text/plain; charset=utf-8",
+                    headers: Vec::new(),
+                    body: Bytes::from_static(b"not found"),
+                }
+            }),
+        }
+    }
+
+    fn set_listening(&self, up: bool) {
+        for handler in &self.0 {
+            handler.set_listening(up);
+        }
+    }
+
+    fn refuse_tls(&self, sni: &str) -> bool {
+        self.claimant(sni)
+            .is_some_and(|handler| handler.refuse_tls(sni))
+    }
+}
 
 /// The operator-set text and routing for the block page.
 #[derive(Clone, Debug)]
@@ -250,7 +304,7 @@ pub async fn serve_https(
     let limit = net::connection_limit();
     loop {
         let (stream, peer, permit) = net::accept(&listener, &limit).await;
-        let acceptor = TlsAcceptor::from(tls.load_full());
+        let config = tls.load_full();
         let content = content.clone();
         let sink = sink.clone();
         let portal = portal.clone();
@@ -258,19 +312,39 @@ pub async fn serve_https(
         tokio::spawn(async move {
             let _permit = permit;
             let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
-            let stream =
-                match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
-                    Ok(Ok(stream)) => stream,
-                    // A client aborting at the certificate warning is routine.
-                    Ok(Err(error)) => {
-                        debug!(%peer, %error, "block-page TLS handshake failed");
-                        return;
-                    }
-                    Err(_) => {
-                        debug!(%peer, "block-page TLS handshake timed out");
-                        return;
-                    }
-                };
+            let refuse = portal.clone();
+            let handshake = async move {
+                let start = LazyConfigAcceptor::new(Acceptor::default(), stream).await?;
+                let sni = start
+                    .client_hello()
+                    .server_name()
+                    .map(bare_host)
+                    .unwrap_or_default();
+                if refuse
+                    .as_ref()
+                    .is_some_and(|portal| portal.refuse_tls(&sni))
+                {
+                    return Ok(None);
+                }
+                start.into_stream(config).await.map(Some)
+            };
+            let stream = match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, handshake).await {
+                Ok(Ok(Some(stream))) => stream,
+                // JustPort name: close before any certificate, the browser retries on HTTP.
+                Ok(Ok(None)) => {
+                    debug!(%peer, "block-page TLS refused for a JustPort name");
+                    return;
+                }
+                // A client aborting at the certificate warning is routine.
+                Ok(Err(error)) => {
+                    debug!(%peer, %error, "block-page TLS handshake failed");
+                    return;
+                }
+                Err(_) => {
+                    debug!(%peer, "block-page TLS handshake timed out");
+                    return;
+                }
+            };
             let service = service_fn(move |req| {
                 let content = content.clone();
                 let sink = sink.clone();
@@ -860,6 +934,111 @@ fn escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Claims one host, refuses TLS for it.
+    struct OnePort(&'static str);
+
+    impl PortalHandler for OnePort {
+        fn claims(&self, host: &str) -> bool {
+            host == self.0
+        }
+        fn serve(
+            &self,
+            request: PortalRequest,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PortalResponse> + Send + '_>>
+        {
+            let body = Bytes::from(format!("{}:{}", self.0, request.path));
+            Box::pin(async move {
+                PortalResponse {
+                    status: 302,
+                    content_type: "text/plain",
+                    headers: vec![("location", "http://10.0.0.1:8096/".to_owned())],
+                    body,
+                }
+            })
+        }
+        fn refuse_tls(&self, sni: &str) -> bool {
+            sni == self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn chain_dispatches_to_the_claiming_handler() {
+        let chain = PortalChain::new(vec![
+            Arc::new(OnePort("home.justdns")),
+            Arc::new(OnePort("kino.justdns")),
+        ]);
+        assert!(chain.claims("kino.justdns"));
+        assert!(!chain.claims("other.justdns"));
+        assert!(chain.refuse_tls("kino.justdns"));
+        assert!(!chain.refuse_tls("other.justdns"));
+        let answer = chain
+            .serve(PortalRequest {
+                method: "GET".into(),
+                path: "/web".into(),
+                query: String::new(),
+                host: "kino.justdns".into(),
+                cookie: None,
+                accept_language: None,
+                body: Bytes::new(),
+                client: IpAddr::from([127, 0, 0, 1]),
+                https: false,
+            })
+            .await;
+        assert_eq!(answer.body, Bytes::from("kino.justdns:/web"));
+    }
+
+    #[tokio::test]
+    async fn https_refuses_a_justport_name_before_the_certificate() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+
+        let cert = rcgen::generate_simple_self_signed(vec![
+            "home.justdns".to_owned(),
+            "kino.justdns".to_owned(),
+        ])
+        .unwrap();
+        let der = CertificateDer::from(cert.cert.der().to_vec());
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+        let server =
+            crate::cert_store::build_config(vec![der.clone()], key, &[b"http/1.1"]).unwrap();
+        let tls: SharedTls = Arc::new(ArcSwap::from_pointee(server));
+        let content: SharedContent = Arc::new(ArcSwap::from_pointee(content(None)));
+        let portal: SharedPortal = Some(Arc::new(OnePort("kino.justdns")));
+        let addr = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        tokio::spawn(serve_https(addr, content, tls, None, portal));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(der).unwrap();
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let client = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client));
+        let connect = |name: &'static str| {
+            let connector = connector.clone();
+            async move {
+                let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+                connector
+                    .connect(ServerName::try_from(name).unwrap(), tcp)
+                    .await
+            }
+        };
+        assert!(
+            connect("kino.justdns").await.is_err(),
+            "JustPort name refused"
+        );
+        assert!(
+            connect("home.justdns").await.is_ok(),
+            "other names handshake"
+        );
+    }
+
     #[test]
     fn bare_host_drops_port_case_and_dot() {
         use super::bare_host;

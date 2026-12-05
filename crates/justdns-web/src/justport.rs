@@ -1,0 +1,1053 @@
+// SPDX-FileCopyrightText: 2026 JustDNS contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! JustPort: short names for home services, `kino.justdns` instead of
+//! `192.168.20.40:8096`.
+//!
+//! * Web service: the name resolves to this node, the block-page listener
+//!   answers with a 302 to the target plus path and query. HTTPS for the name
+//!   is refused before any certificate, so an HTTPS-first browser falls back
+//!   to HTTP.
+//! * Minecraft: the name resolves to the target IP, the port comes by SRV
+//!   (`_minecraft._tcp.<name>`).
+//! * Other: the name resolves to the target IP, the port stays.
+//!
+//! Entries live in their own file (`justport.json`), not in the settings blob,
+//! and sync per entry across a cluster.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path as FsPath, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::time::{Duration, Instant};
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, Uri};
+use axum::response::{IntoResponse, Json, Response};
+use justdns_audit::AuditEntry;
+use justdns_config::ConfigStore;
+use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
+use justdns_rewrite::{Rewriter, SrvRecord};
+use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
+
+use super::home::{HomeService, PORTAL_DOMAIN};
+use super::{AppState, Identity, record};
+
+/// Owner key in the rewriter's managed names.
+pub const OWNER: &str = "port";
+/// Upper bound on entries (RAM, UI).
+pub const MAX_ENTRIES: usize = 200;
+const MAX_TARGET: usize = 512;
+const MINECRAFT_PORT: u16 = 25565;
+const STATUS_TTL: Duration = Duration::from_secs(20);
+
+/// Probe time, probed entry list, result.
+type StatusCache = (Instant, Arc<Vec<PortEntry>>, HashMap<String, Reach>);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// What a short name is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortKind {
+    /// Browser: redirect.
+    Web,
+    /// Minecraft Java: SRV.
+    Minecraft,
+    /// Name only, port stays.
+    Other,
+}
+
+/// One short name, as stored and synced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortEntry {
+    /// Single label, the address is `<name>.justdns`.
+    pub name: String,
+    pub kind: PortKind,
+    /// Normalised target: URL for web, `ip[:port]` otherwise.
+    pub target: String,
+    #[serde(default = "enabled_default")]
+    pub enabled: bool,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+/// A parsed target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// `scheme://authority` and a path (`""` or starting with `/`).
+    Web {
+        base: String,
+        path: String,
+        host: String,
+        port: u16,
+    },
+    /// An address and an optional port.
+    Addr { ip: IpAddr, port: Option<u16> },
+}
+
+impl Target {
+    /// Where a reachability probe connects.
+    fn probe(&self) -> Option<(String, u16)> {
+        match self {
+            Target::Web { host, port, .. } => Some((host.clone(), *port)),
+            Target::Addr { ip, port } => port.map(|port| (ip.to_string(), port)),
+        }
+    }
+}
+
+/// The full address of a short name.
+pub fn host_of(name: &str) -> String {
+    format!("{name}.{PORTAL_DOMAIN}")
+}
+
+/// Normalise a typed name: lowercase, trimmed, `.justdns` dropped.
+pub fn normalise_name(raw: &str) -> String {
+    let name = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    let suffix = format!(".{PORTAL_DOMAIN}");
+    name.strip_suffix(&suffix).unwrap_or(&name).to_owned()
+}
+
+/// Parse a typed target for `kind`. Returns the normalised text and the target.
+pub fn parse_target(kind: PortKind, raw: &str) -> Result<(String, Target), String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("target is required".into());
+    }
+    if raw.len() > MAX_TARGET {
+        return Err("target is too long".into());
+    }
+    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("target must not contain spaces".into());
+    }
+    match kind {
+        PortKind::Web => parse_web(raw),
+        PortKind::Minecraft => parse_addr(raw, Some(MINECRAFT_PORT)),
+        PortKind::Other => parse_addr(raw, None),
+    }
+}
+
+fn parse_web(raw: &str) -> Result<(String, Target), String> {
+    let with_scheme = if raw.contains("://") {
+        raw.to_owned()
+    } else {
+        format!("http://{raw}")
+    };
+    if with_scheme.contains('#') || with_scheme.contains('?') {
+        return Err("target must not contain ? or #".into());
+    }
+    let uri: Uri = with_scheme
+        .parse()
+        .map_err(|_| "target is not a valid address".to_owned())?;
+    let scheme = uri.scheme_str().unwrap_or_default().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("target must start with http:// or https://".into());
+    }
+    let authority = uri
+        .authority()
+        .ok_or_else(|| "target has no host".to_owned())?;
+    if authority.as_str().contains('@') {
+        return Err("target must not contain a user name".into());
+    }
+    let host = authority
+        .host()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host.parse::<IpAddr>().is_err() && !justdns_rewrite::valid_host(&host) {
+        return Err("target host is not valid".into());
+    }
+    if host == PORTAL_DOMAIN || host.ends_with(&format!(".{PORTAL_DOMAIN}")) {
+        return Err("target must not be a .justdns name".into());
+    }
+    // Only `host` or `host:digits`.
+    let rest = authority
+        .as_str()
+        .strip_prefix(authority.host())
+        .unwrap_or("?");
+    let port_ok = rest.is_empty()
+        || rest
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if !port_ok || (!rest.is_empty() && authority.port_u16().is_none()) {
+        return Err("target port is not valid".into());
+    }
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    let port = authority.port_u16().unwrap_or(default_port);
+    if port == 0 {
+        return Err("target port is not valid".into());
+    }
+    let host_text = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.clone()
+    };
+    let base = if port == default_port {
+        format!("{scheme}://{host_text}")
+    } else {
+        format!("{scheme}://{host_text}:{port}")
+    };
+    let path = match uri.path() {
+        "/" | "" => String::new(),
+        path => path.to_owned(),
+    };
+    Ok((
+        format!("{base}{path}"),
+        Target::Web {
+            base,
+            path,
+            host,
+            port,
+        },
+    ))
+}
+
+fn parse_addr(raw: &str, default_port: Option<u16>) -> Result<(String, Target), String> {
+    if raw.contains("://") || raw.contains('/') {
+        return Err("target must be an IP address with an optional port".into());
+    }
+    let (ip, port) = if let Ok(socket) = raw.parse::<SocketAddr>() {
+        (socket.ip(), Some(socket.port()))
+    } else {
+        let bare = raw.trim_start_matches('[').trim_end_matches(']');
+        let ip = bare
+            .parse::<IpAddr>()
+            .map_err(|_| "target must be an IP address with an optional port".to_owned())?;
+        (ip, default_port)
+    };
+    if port == Some(0) {
+        return Err("target port is not valid".into());
+    }
+    if ip.is_unspecified() || ip.is_multicast() {
+        return Err("target IP is not usable".into());
+    }
+    let text = match (ip, port) {
+        (IpAddr::V6(v6), Some(port)) => format!("[{v6}]:{port}"),
+        (ip, Some(port)) => format!("{ip}:{port}"),
+        (ip, None) => ip.to_string(),
+    };
+    Ok((text, Target::Addr { ip, port }))
+}
+
+/// Validate and normalise one entry (syntax only).
+pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String> {
+    let name = normalise_name(&entry.name);
+    if !justdns_rewrite::valid_alias_name(&name) {
+        return Err("name: letters, digits and hyphen only, no dots".into());
+    }
+    let (target, parsed) = parse_target(entry.kind, &entry.target)?;
+    Ok((
+        PortEntry {
+            name,
+            kind: entry.kind,
+            target,
+            enabled: entry.enabled,
+        },
+        parsed,
+    ))
+}
+
+/// The redirect address for a request `path` and `query`.
+pub fn location(base: &str, target_path: &str, path: &str, query: &str) -> String {
+    let mut out = String::from(base);
+    if target_path.is_empty() {
+        out.push_str(if path.is_empty() { "/" } else { path });
+    } else if path.is_empty() || path == "/" {
+        out.push_str(target_path);
+    } else {
+        out.push_str(target_path.trim_end_matches('/'));
+        out.push_str(path);
+    }
+    if !query.is_empty() {
+        out.push('?');
+        out.push_str(query);
+    }
+    out
+}
+
+#[derive(Default)]
+struct Table {
+    active: bool,
+    /// Host → (base, path) of enabled web entries.
+    web: HashMap<String, (String, String)>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Stored {
+    #[serde(default)]
+    entries: Vec<PortEntry>,
+}
+
+/// File form read entry by entry: one unknown entry keeps the rest.
+#[derive(Deserialize)]
+struct StoredRaw {
+    #[serde(default)]
+    entries: Vec<serde_json::Value>,
+}
+
+/// Reachability of one entry.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reach {
+    /// `None` when there is nothing to probe (no port).
+    pub reachable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+}
+
+/// The JustPort service: entries, the live table and the redirect handler.
+pub struct PortService {
+    path: PathBuf,
+    config: ConfigStore,
+    rewriter: Arc<Rewriter>,
+    home: Arc<HomeService>,
+    entries: RwLock<Arc<Vec<PortEntry>>>,
+    table: RwLock<Arc<Table>>,
+    /// Serialises read-modify-write of the file.
+    write: Mutex<()>,
+    /// Serialises `refresh`, which always reads the newest state.
+    refreshing: Mutex<()>,
+    web_up: std::sync::atomic::AtomicBool,
+    status: tokio::sync::Mutex<Option<StatusCache>>,
+    /// Re-runs the listener reconcile after an entry change (set by the binary).
+    on_change: OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+/// Store error: HTTP status and message.
+pub type PortError = (StatusCode, String);
+
+fn bad(message: impl Into<String>) -> PortError {
+    (StatusCode::UNPROCESSABLE_ENTITY, message.into())
+}
+
+impl PortService {
+    /// Load `path` (missing = empty). A broken file is moved aside, never lost.
+    pub fn load(
+        path: impl Into<PathBuf>,
+        config: ConfigStore,
+        rewriter: Arc<Rewriter>,
+        home: Arc<HomeService>,
+    ) -> Arc<Self> {
+        let path = path.into();
+        let entries = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<StoredRaw>(&bytes) {
+                Ok(stored) => clean(
+                    stored
+                        .entries
+                        .into_iter()
+                        .filter_map(|value| match serde_json::from_value(value) {
+                            Ok(entry) => Some(entry),
+                            Err(error) => {
+                                warn!(%error, "JustPort entry unreadable, skipped");
+                                None
+                            }
+                        })
+                        .collect(),
+                ),
+                Err(error) => {
+                    let aside = path.with_extension(format!("json.broken-{}", super::now_ms()));
+                    warn!(%error, aside = %aside.display(), "JustPort file unreadable, moved aside");
+                    let _ = std::fs::rename(&path, &aside);
+                    Vec::new()
+                }
+            },
+            Err(_) => Vec::new(),
+        };
+        let this = Arc::new(Self {
+            path,
+            config,
+            rewriter,
+            home,
+            entries: RwLock::new(Arc::new(entries)),
+            table: RwLock::new(Arc::new(Table::default())),
+            write: Mutex::new(()),
+            refreshing: Mutex::new(()),
+            web_up: std::sync::atomic::AtomicBool::new(false),
+            status: tokio::sync::Mutex::new(None),
+            on_change: OnceLock::new(),
+        });
+        this.refresh();
+        this
+    }
+
+    /// Hook run after an entry change, e.g. to reconcile the listeners.
+    pub fn set_on_change(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.on_change.set(hook);
+    }
+
+    /// The stored entries.
+    pub fn snapshot(&self) -> Vec<PortEntry> {
+        self.entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rewriter_lookup(&self, name: &str) -> Option<Vec<IpAddr>> {
+        self.rewriter.lookup(name)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rewriter_set_manual(&self, name: &str, ip: IpAddr) {
+        self.rewriter.set_resolved([(name.to_owned(), vec![ip])]);
+    }
+
+    /// Whether the module serves anything that needs the web listener.
+    pub fn active(&self) -> bool {
+        self.table().active
+    }
+
+    fn table(&self) -> Arc<Table> {
+        self.table
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Rebuild the managed names, SRV records and redirect table. Returns
+    /// whether the web listener is needed.
+    pub fn refresh(&self) -> bool {
+        let _guard = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let settings = self.config.get();
+        let enabled = settings.modules.just_port.enabled;
+        let entries = self.snapshot();
+        let node = self.home.node_ips(&settings);
+        let mut names: Vec<(String, Vec<IpAddr>)> = Vec::new();
+        let mut srv: Vec<(String, SrvRecord)> = Vec::new();
+        let mut web = HashMap::new();
+        if enabled {
+            for entry in entries.iter().filter(|e| e.enabled) {
+                let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
+                    continue;
+                };
+                let host = host_of(&entry.name);
+                match (entry.kind, target) {
+                    (PortKind::Web, Target::Web { base, path, .. }) => {
+                        names.push((host.clone(), node.clone()));
+                        web.insert(host, (base, path));
+                    }
+                    (PortKind::Minecraft, Target::Addr { ip, port }) => {
+                        names.push((host.clone(), vec![ip]));
+                        srv.push((
+                            format!("_minecraft._tcp.{host}"),
+                            SrvRecord {
+                                priority: 0,
+                                weight: 5,
+                                port: port.unwrap_or(MINECRAFT_PORT),
+                                target: host,
+                            },
+                        ));
+                    }
+                    (_, Target::Addr { ip, .. }) => names.push((host, vec![ip])),
+                    _ => {}
+                }
+            }
+        }
+        let count = names.len();
+        self.rewriter.set_managed(OWNER, names);
+        self.rewriter.set_managed_srv(OWNER, srv);
+        let active = enabled && !web.is_empty() && !node.is_empty();
+        let was = self.table();
+        *self.table.write().unwrap_or_else(PoisonError::into_inner) =
+            Arc::new(Table { active, web });
+        if !enabled && !was.active && was.web.is_empty() {
+            return active;
+        }
+        justdns_journal::info(justdns_journal::Area::Home, "justport-refresh")
+            .detail(format!(
+                "JustPort {}: {count} names, web names point to {node:?}",
+                if enabled { "on" } else { "off" },
+            ))
+            .record();
+        active
+    }
+
+    /// Replace all entries (HA sync, backup restore). Invalid ones are skipped.
+    pub fn replace(&self, entries: Vec<PortEntry>) -> Result<(), PortError> {
+        let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = clean(entries);
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut current = self.snapshot();
+        current.sort_by(|a, b| a.name.cmp(&b.name));
+        if entries == current {
+            return Ok(());
+        }
+        self.store(entries)
+    }
+
+    /// Create (`old` = `None`) or update the entry named `old`.
+    pub fn save(&self, old: Option<&str>, entry: &PortEntry) -> Result<PortEntry, PortError> {
+        let (entry, _) = normalise_entry(entry).map_err(bad)?;
+        let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = self.snapshot();
+        let index = match old {
+            Some(old) => {
+                let old = normalise_name(old);
+                Some(
+                    entries
+                        .iter()
+                        .position(|e| e.name == old)
+                        .ok_or((StatusCode::NOT_FOUND, "unknown short name".to_owned()))?,
+                )
+            }
+            None => None,
+        };
+        if entries
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.name == entry.name && Some(i) != index)
+        {
+            return Err(bad("this name is already used by JustPort"));
+        }
+        let host = host_of(&entry.name);
+        let renamed = index.is_none_or(|i| entries[i].name != entry.name);
+        if renamed
+            && self
+                .config
+                .get()
+                .home
+                .portals
+                .iter()
+                .any(|p| p.host == host)
+            || self.rewriter.managed_by_other(OWNER, &host)
+        {
+            return Err(bad("this name is already used by a JustHome portal"));
+        }
+        if renamed && self.rewriter.has_manual(&host) {
+            return Err(bad("this name already has a DNS rewrite"));
+        }
+        match index {
+            Some(index) => entries[index] = entry.clone(),
+            None => {
+                if entries.len() >= MAX_ENTRIES {
+                    return Err(bad(format!("at most {MAX_ENTRIES} short names")));
+                }
+                entries.push(entry.clone());
+            }
+        }
+        self.store(entries)?;
+        Ok(entry)
+    }
+
+    /// Remove the entry `name`. Returns whether it existed.
+    pub fn remove(&self, name: &str) -> Result<Option<PortEntry>, PortError> {
+        let name = normalise_name(name);
+        let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut entries = self.snapshot();
+        let Some(index) = entries.iter().position(|e| e.name == name) else {
+            return Ok(None);
+        };
+        let removed = entries.remove(index);
+        self.store(entries)?;
+        Ok(Some(removed))
+    }
+
+    fn store(&self, mut entries: Vec<PortEntry>) -> Result<(), PortError> {
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        write_atomic(
+            &self.path,
+            &Stored {
+                entries: entries.clone(),
+            },
+        )
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        *self.entries.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(entries);
+        self.refresh();
+        if let Some(hook) = self.on_change.get() {
+            hook();
+        }
+        Ok(())
+    }
+
+    /// Reachability per entry name, cached for a short while.
+    pub async fn reach(&self) -> HashMap<String, Reach> {
+        let mut cache = self.status.lock().await;
+        let current = self
+            .entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        // Cache only for the same entry list.
+        if let Some((at, of, map)) = cache.as_ref()
+            && at.elapsed() < STATUS_TTL
+            && Arc::ptr_eq(of, &current)
+        {
+            return map.clone();
+        }
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut map = HashMap::new();
+        for entry in current.iter().filter(|e| e.enabled).cloned() {
+            let probe = parse_target(entry.kind, &entry.target)
+                .ok()
+                .and_then(|(_, target)| target.probe());
+            let Some((host, port)) = probe else {
+                map.insert(
+                    entry.name,
+                    Reach {
+                        reachable: None,
+                        latency_ms: None,
+                    },
+                );
+                continue;
+            };
+            let own = self.rewriter.lookup(&host).unwrap_or_default();
+            tasks.spawn(async move {
+                let latency = super::home::probe_with(&host, &own, port, CHECK_TIMEOUT).await;
+                (entry.name, latency)
+            });
+        }
+        while let Some(Ok((name, latency))) = tasks.join_next().await {
+            map.insert(
+                name,
+                Reach {
+                    reachable: Some(latency.is_some()),
+                    latency_ms: latency,
+                },
+            );
+        }
+        *cache = Some((Instant::now(), current, map.clone()));
+        map
+    }
+
+    fn redirect(&self, request: &PortalRequest) -> PortalResponse {
+        let table = self.table();
+        let Some((base, path)) = table.web.get(&request.host) else {
+            return PortalResponse {
+                status: 404,
+                content_type: "text/plain; charset=utf-8",
+                headers: Vec::new(),
+                body: Bytes::from_static(b"not found"),
+            };
+        };
+        let to = location(base, path, &request.path, &request.query);
+        let shown = html_escape(&to);
+        PortalResponse {
+            status: 302,
+            content_type: "text/html; charset=utf-8",
+            headers: vec![
+                ("location", to),
+                ("cache-control", "no-store".to_owned()),
+                ("referrer-policy", "no-referrer".to_owned()),
+            ],
+            body: Bytes::from(format!(
+                "<!doctype html><meta charset=\"utf-8\"><title>JustPort</title><a href=\"{shown}\">{shown}</a>\n"
+            )),
+        }
+    }
+}
+
+impl PortalHandler for PortService {
+    fn claims(&self, host: &str) -> bool {
+        let table = self.table();
+        table.active && table.web.contains_key(host)
+    }
+
+    fn serve(
+        &self,
+        request: PortalRequest,
+    ) -> Pin<Box<dyn Future<Output = PortalResponse> + Send + '_>> {
+        let answer = self.redirect(&request);
+        Box::pin(async move { answer })
+    }
+
+    fn set_listening(&self, up: bool) {
+        self.web_up.store(up, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn refuse_tls(&self, sni: &str) -> bool {
+        self.claims(sni)
+    }
+}
+
+/// Valid entries only, first of each name wins, capped.
+fn clean(entries: Vec<PortEntry>) -> Vec<PortEntry> {
+    let mut out: Vec<PortEntry> = Vec::new();
+    for entry in entries {
+        match normalise_entry(&entry) {
+            Ok((entry, _)) if !out.iter().any(|e| e.name == entry.name) => out.push(entry),
+            Ok(_) => {}
+            Err(error) => warn!(name = %entry.name, %error, "JustPort entry skipped"),
+        }
+    }
+    out
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn write_atomic(path: &FsPath, stored: &Stored) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(stored).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&json)?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard API
+// ---------------------------------------------------------------------------
+
+fn error(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(serde_json::json!({ "error": message.into() }))).into_response()
+}
+
+/// `GET /api/justport`
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PortView {
+    enabled: bool,
+    domain: &'static str,
+    server_ipv4: String,
+    server_ipv6: String,
+    listening: bool,
+    max_entries: usize,
+    entries: Vec<PortEntry>,
+    /// Names a manual rewrite or JustHome portal now shadows.
+    conflicts: Vec<String>,
+}
+
+fn view(state: &AppState) -> PortView {
+    let settings = state.config.get();
+    let port = &state.port;
+    let node = port.home.node_ips(&settings);
+    let entries = port.snapshot();
+    let portals: Vec<&str> = settings
+        .home
+        .portals
+        .iter()
+        .map(|p| p.host.as_str())
+        .collect();
+    let conflicts = entries
+        .iter()
+        .filter(|e| {
+            let host = host_of(&e.name);
+            port.rewriter.has_manual(&host) || portals.contains(&host.as_str())
+        })
+        .map(|e| e.name.clone())
+        .collect();
+    PortView {
+        enabled: settings.modules.just_port.enabled,
+        domain: PORTAL_DOMAIN,
+        server_ipv4: node
+            .iter()
+            .find(|ip| ip.is_ipv4())
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        server_ipv6: node
+            .iter()
+            .find(|ip| ip.is_ipv6())
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        listening: port.web_up.load(std::sync::atomic::Ordering::Relaxed),
+        max_entries: MAX_ENTRIES,
+        entries,
+        conflicts,
+    }
+}
+
+pub(crate) async fn get_port(State(state): State<AppState>) -> Json<PortView> {
+    Json(view(&state))
+}
+
+/// `POST /api/justport/entries`
+pub(crate) async fn create_entry(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(body): Json<PortEntry>,
+) -> Response {
+    match state.port.save(None, &body) {
+        Ok(entry) => {
+            record(
+                &state,
+                AuditEntry::success(&identity.username, "justport.create")
+                    .target(&entry.name)
+                    .detail(format!("{} -> {}", host_of(&entry.name), entry.target)),
+            );
+            info!(name = %entry.name, "JustPort name created");
+            (StatusCode::CREATED, Json(entry)).into_response()
+        }
+        Err((status, message)) => {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "justport.create")
+                    .detail(format!("HTTP {}: {message}", status.as_u16())),
+            );
+            error(status, message)
+        }
+    }
+}
+
+/// `PUT /api/justport/entries/{name}`
+pub(crate) async fn update_entry(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(name): Path<String>,
+    Json(body): Json<PortEntry>,
+) -> Response {
+    match state.port.save(Some(&name), &body) {
+        Ok(entry) => {
+            record(
+                &state,
+                AuditEntry::success(&identity.username, "justport.update")
+                    .target(&entry.name)
+                    .detail(format!("{} -> {}", host_of(&entry.name), entry.target)),
+            );
+            Json(entry).into_response()
+        }
+        Err((status, message)) => {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "justport.update")
+                    .target(&name)
+                    .detail(format!("HTTP {}: {message}", status.as_u16())),
+            );
+            error(status, message)
+        }
+    }
+}
+
+/// `DELETE /api/justport/entries/{name}`
+pub(crate) async fn delete_entry(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(name): Path<String>,
+) -> Response {
+    match state.port.remove(&name) {
+        Ok(Some(entry)) => {
+            record(
+                &state,
+                AuditEntry::success(&identity.username, "justport.delete")
+                    .target(&entry.name)
+                    .detail(host_of(&entry.name)),
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(None) => {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "justport.delete")
+                    .target(&name)
+                    .detail("HTTP 404: unknown short name"),
+            );
+            error(StatusCode::NOT_FOUND, "unknown short name")
+        }
+        Err((status, message)) => {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "justport.delete")
+                    .target(&name)
+                    .detail(format!("HTTP {}: {message}", status.as_u16())),
+            );
+            error(status, message)
+        }
+    }
+}
+
+/// Cluster agreement on the JustPort entries.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClusterReach {
+    nodes: usize,
+    same: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusView {
+    reach: HashMap<String, Reach>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cluster: Option<ClusterReach>,
+}
+
+/// `GET /api/justport/status`
+pub(crate) async fn get_status(State(state): State<AppState>) -> Json<StatusView> {
+    let reach = state.port.reach().await;
+    let cluster = if state.ha.enabled() {
+        let own = state
+            .ha
+            .local_checksums()
+            .get("justport")
+            .map(|sum| sum.hash.clone())
+            .unwrap_or_default();
+        let live = state.ha.diag().live();
+        let peers = state.ha.status().peers;
+        let same = peers
+            .iter()
+            .filter_map(|peer| peer.peer_node_id.as_ref())
+            .filter(|id| {
+                live.get(*id).is_some_and(|peer| {
+                    peer.checksums
+                        .get("justport")
+                        .map(|sum| sum.hash.as_str())
+                        .unwrap_or("")
+                        == own
+                })
+            })
+            .count();
+        Some(ClusterReach {
+            nodes: peers.len() + 1,
+            same: same + 1,
+        })
+    } else {
+        None
+    };
+    Json(StatusView { reach, cluster })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn web(raw: &str) -> Target {
+        parse_target(PortKind::Web, raw).unwrap().1
+    }
+
+    #[test]
+    fn web_targets_parse_and_normalise() {
+        let (text, target) = parse_target(PortKind::Web, "192.168.20.40:8096").unwrap();
+        assert_eq!(text, "http://192.168.20.40:8096");
+        assert_eq!(
+            target,
+            Target::Web {
+                base: "http://192.168.20.40:8096".into(),
+                path: String::new(),
+                host: "192.168.20.40".into(),
+                port: 8096
+            }
+        );
+        let (text, _) = parse_target(PortKind::Web, "HTTPS://NAS.lan:443/web/").unwrap();
+        assert_eq!(text, "https://nas.lan/web/");
+        let (text, _) = parse_target(PortKind::Web, "http://[fd00::5]:8080").unwrap();
+        assert_eq!(text, "http://[fd00::5]:8080");
+        for bad in [
+            "",
+            "ftp://x.lan",
+            "javascript:alert(1)",
+            "http://nas.lan:abc",
+            "http://user@nas.lan",
+            "http://nas.lan/?a=1",
+            "http://nas.lan/#x",
+            "http://bad_host",
+            "http://nas.lan:0",
+            "kino.justdns",
+            "http://Kino.JustDNS/",
+            "a b",
+        ] {
+            assert!(parse_target(PortKind::Web, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn addr_targets_parse() {
+        let (text, target) = parse_target(PortKind::Minecraft, "192.168.20.30").unwrap();
+        assert_eq!(text, "192.168.20.30:25565");
+        assert!(matches!(
+            target,
+            Target::Addr {
+                port: Some(25565),
+                ..
+            }
+        ));
+        let (text, _) = parse_target(PortKind::Minecraft, "192.168.20.30:25566").unwrap();
+        assert_eq!(text, "192.168.20.30:25566");
+        let (text, _) = parse_target(PortKind::Other, "192.168.20.12").unwrap();
+        assert_eq!(text, "192.168.20.12");
+        let (text, _) = parse_target(PortKind::Other, "[fd00::1]:22").unwrap();
+        assert_eq!(text, "[fd00::1]:22");
+        for bad in [
+            "mc.lan:25565",
+            "http://1.2.3.4",
+            "0.0.0.0",
+            "1.2.3.4:0",
+            "224.0.0.1",
+        ] {
+            assert!(parse_target(PortKind::Minecraft, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn names_normalise() {
+        assert_eq!(normalise_name(" Kino.JustDNS. "), "kino");
+        let entry = PortEntry {
+            name: "kino.lan".into(),
+            kind: PortKind::Web,
+            target: "1.2.3.4:80".into(),
+            enabled: true,
+        };
+        assert!(normalise_entry(&entry).is_err(), "dots refused");
+    }
+
+    #[test]
+    fn location_keeps_path_and_query() {
+        let Target::Web { base, path, .. } = web("192.168.20.40:8096") else {
+            unreachable!()
+        };
+        assert_eq!(
+            location(&base, &path, "/", ""),
+            "http://192.168.20.40:8096/"
+        );
+        assert_eq!(
+            location(&base, &path, "/web/index.html", "a=1"),
+            "http://192.168.20.40:8096/web/index.html?a=1"
+        );
+        let Target::Web { base, path, .. } = web("https://nas.lan:5001/app/") else {
+            unreachable!()
+        };
+        assert_eq!(location(&base, &path, "/", ""), "https://nas.lan:5001/app/");
+        assert_eq!(
+            location(&base, &path, "/x", "q"),
+            "https://nas.lan:5001/app/x?q"
+        );
+    }
+
+    #[test]
+    fn clean_drops_invalid_and_duplicates() {
+        let entries = vec![
+            PortEntry {
+                name: "kino".into(),
+                kind: PortKind::Web,
+                target: "1.2.3.4:8096".into(),
+                enabled: true,
+            },
+            PortEntry {
+                name: "Kino".into(),
+                kind: PortKind::Web,
+                target: "1.2.3.5:8096".into(),
+                enabled: true,
+            },
+            PortEntry {
+                name: "bad".into(),
+                kind: PortKind::Minecraft,
+                target: "http://x".into(),
+                enabled: true,
+            },
+        ];
+        let cleaned = clean(entries);
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0].target, "http://1.2.3.4:8096");
+    }
+}

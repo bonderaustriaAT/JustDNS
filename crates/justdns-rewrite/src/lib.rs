@@ -18,9 +18,9 @@ mod store;
 
 pub use store::{RewriteError, RewriteStore, RewritesView};
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
@@ -77,13 +77,39 @@ struct RewriteTable {
     by_name: HashMap<String, Vec<IpAddr>>,
 }
 
+/// One SRV answer a module serves (JustPort): port and target host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SrvRecord {
+    pub priority: u16,
+    pub weight: u16,
+    pub port: u16,
+    /// Target host, normalised.
+    pub target: String,
+}
+
+/// What one module owns: address names and SRV names.
+#[derive(Clone, Debug, Default)]
+struct ManagedPart {
+    by_name: HashMap<String, Vec<IpAddr>>,
+    srv: HashMap<String, Vec<SrvRecord>>,
+}
+
+/// All module-owned names, merged for the lookup.
+#[derive(Debug, Default)]
+struct ManagedTable {
+    by_name: HashMap<String, Vec<IpAddr>>,
+    srv: HashMap<String, Vec<SrvRecord>>,
+}
+
 /// The live rewrite table the DNS pipeline reads on every query. Lock-free: an
 /// edit builds a new table and swaps it in, so a lookup never waits on a writer.
 #[derive(Debug, Default)]
 pub struct Rewriter {
     table: ArcSwap<RewriteTable>,
-    /// Names other modules own (JustHome portals). A manual rewrite wins.
-    managed: ArcSwap<RewriteTable>,
+    /// Names other modules own (JustHome, JustPort), merged. A manual rewrite wins.
+    managed: ArcSwap<ManagedTable>,
+    /// Per module parts, source of `managed`. Writers only.
+    parts: Mutex<BTreeMap<String, ManagedPart>>,
 }
 
 impl Rewriter {
@@ -91,7 +117,8 @@ impl Rewriter {
     pub fn new() -> Self {
         Self {
             table: ArcSwap::from_pointee(RewriteTable::default()),
-            managed: ArcSwap::from_pointee(RewriteTable::default()),
+            managed: ArcSwap::from_pointee(ManagedTable::default()),
+            parts: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -106,9 +133,10 @@ impl Rewriter {
         self.managed.load().by_name.get(&normalised).cloned()
     }
 
-    /// Replace the module-owned names. Kept apart from the manual table, so a
-    /// rewrite save never drops them and they never show up as manual rewrites.
-    pub fn set_managed<I>(&self, entries: I)
+    /// Replace the names module `owner` serves. Kept apart from the manual table,
+    /// so a rewrite save never drops them and they never show up as manual
+    /// rewrites. Other modules' names stay.
+    pub fn set_managed<I>(&self, owner: &str, entries: I)
     where
         I: IntoIterator<Item = (String, Vec<IpAddr>)>,
     {
@@ -117,7 +145,59 @@ impl Rewriter {
             .map(|(name, ips)| (normalise(&name), ips))
             .filter(|(_, ips)| !ips.is_empty())
             .collect();
-        self.managed.store(Arc::new(RewriteTable { by_name }));
+        self.update_part(owner, |part| part.by_name = by_name);
+    }
+
+    /// Replace the SRV names module `owner` serves (full owner name, e.g.
+    /// `_minecraft._tcp.mc.justdns`).
+    pub fn set_managed_srv<I>(&self, owner: &str, entries: I)
+    where
+        I: IntoIterator<Item = (String, SrvRecord)>,
+    {
+        let mut srv: HashMap<String, Vec<SrvRecord>> = HashMap::new();
+        for (name, mut record) in entries {
+            record.target = normalise(&record.target);
+            srv.entry(normalise(&name)).or_default().push(record);
+        }
+        self.update_part(owner, |part| part.srv = srv);
+    }
+
+    /// The SRV records module-owned `name` answers with, if any.
+    pub fn lookup_srv(&self, name: &str) -> Option<Vec<SrvRecord>> {
+        self.managed.load().srv.get(&normalise(name)).cloned()
+    }
+
+    /// Whether `name` is served by a module other than `owner`.
+    pub fn managed_by_other(&self, owner: &str, name: &str) -> bool {
+        let name = normalise(name);
+        self.parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(key, part)| key != owner && part.by_name.contains_key(&name))
+    }
+
+    fn update_part(&self, owner: &str, change: impl FnOnce(&mut ManagedPart)) {
+        let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        change(parts.entry(owner.to_owned()).or_default());
+        parts.retain(|_, part| !part.by_name.is_empty() || !part.srv.is_empty());
+        // First owner (sorted) wins a name clash; the API refuses clashes anyway.
+        let mut merged = ManagedTable::default();
+        for part in parts.values() {
+            for (name, ips) in &part.by_name {
+                merged
+                    .by_name
+                    .entry(name.clone())
+                    .or_insert_with(|| ips.clone());
+            }
+            for (name, records) in &part.srv {
+                merged
+                    .srv
+                    .entry(name.clone())
+                    .or_insert_with(|| records.clone());
+            }
+        }
+        self.managed.store(Arc::new(merged));
     }
 
     /// Whether `name` has a manual rewrite (enabled), ignoring managed names.
@@ -245,11 +325,14 @@ mod tests {
         let rewriter = Rewriter::new();
         let lan = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 5));
         let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-        rewriter.set_managed([
-            ("Home.LAN.".to_owned(), vec![lan]),
-            ("nas.home".to_owned(), vec![lan]),
-            ("empty.lan".to_owned(), Vec::new()),
-        ]);
+        rewriter.set_managed(
+            "home",
+            [
+                ("Home.LAN.".to_owned(), vec![lan]),
+                ("nas.home".to_owned(), vec![lan]),
+                ("empty.lan".to_owned(), Vec::new()),
+            ],
+        );
         rewriter.set(&[Rewrite {
             name: "nas.home".to_owned(),
             ips: vec![other],
@@ -261,8 +344,43 @@ mod tests {
         assert!(rewriter.lookup("empty.lan").is_none());
         assert!(rewriter.has_manual("nas.home"));
         assert!(!rewriter.has_manual("home.lan"));
-        rewriter.set_managed(Vec::new());
+        rewriter.set_managed("home", Vec::new());
         assert!(rewriter.lookup("home.lan").is_none());
+    }
+
+    #[test]
+    fn managed_owners_do_not_clobber_each_other() {
+        let rewriter = Rewriter::new();
+        let a = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 5));
+        let b = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 6));
+        rewriter.set_managed("home", [("home.justdns".to_owned(), vec![a])]);
+        rewriter.set_managed("port", [("kino.justdns".to_owned(), vec![b])]);
+        assert_eq!(rewriter.lookup("home.justdns"), Some(vec![a]));
+        assert_eq!(rewriter.lookup("kino.justdns"), Some(vec![b]));
+        assert!(rewriter.managed_by_other("port", "home.justdns"));
+        assert!(!rewriter.managed_by_other("home", "home.justdns"));
+        rewriter.set_managed("home", Vec::new());
+        assert!(rewriter.lookup("home.justdns").is_none());
+        assert_eq!(rewriter.lookup("kino.justdns"), Some(vec![b]));
+    }
+
+    #[test]
+    fn managed_srv_is_served_and_replaced() {
+        let rewriter = Rewriter::new();
+        let record = SrvRecord {
+            priority: 0,
+            weight: 5,
+            port: 25566,
+            target: "MC.justdns.".to_owned(),
+        };
+        rewriter.set_managed_srv("port", [("_minecraft._tcp.mc.justdns".to_owned(), record)]);
+        let got = rewriter
+            .lookup_srv("_Minecraft._tcp.MC.justdns.")
+            .expect("srv served");
+        assert_eq!(got[0].port, 25566);
+        assert_eq!(got[0].target, "mc.justdns");
+        rewriter.set_managed_srv("port", Vec::new());
+        assert!(rewriter.lookup_srv("_minecraft._tcp.mc.justdns").is_none());
     }
 
     #[test]

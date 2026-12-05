@@ -66,6 +66,7 @@ mod ha_diag;
 mod ha_tools;
 pub mod home;
 mod integration;
+pub mod justport;
 pub mod liveness;
 pub use page_capture::global as page_capture;
 mod metrics;
@@ -407,6 +408,8 @@ struct AppState {
     forward_tests: forwarding::TestLimiter,
     /// JustHome portals.
     home: Arc<home::HomeService>,
+    /// JustPort short names.
+    port: Arc<justport::PortService>,
     /// Short-lived cache for `/api/stats/clock`.
     clock_cache: clock::ClockCache,
 }
@@ -555,6 +558,7 @@ pub async fn serve(
     // already uses for the account and settings stores.
     sealer: justdns_secret::Sealer,
     home: Arc<home::HomeService>,
+    port: Arc<justport::PortService>,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
     // protocol the updater sidecar watches. The periodic check runs on its own
@@ -628,6 +632,7 @@ pub async fn serve(
         forwarder,
         forward_tests: forwarding::TestLimiter::default(),
         home,
+        port,
         clock_cache: clock::ClockCache::default(),
     };
     app_state.home.spawn_checks();
@@ -915,6 +920,13 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/forwarding/templates", get(forwarding::get_templates))
         .route(FORWARD_TEST_PATH, post(forwarding::test_rule))
+        .route("/api/justport", get(justport::get_port))
+        .route("/api/justport/status", get(justport::get_status))
+        .route("/api/justport/entries", post(justport::create_entry))
+        .route(
+            "/api/justport/entries/{name}",
+            put(justport::update_entry).delete(justport::delete_entry),
+        )
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))
@@ -1223,6 +1235,10 @@ fn required_role(method: &Method, path: &str) -> Role {
     // JustHome decides who may open which portal: an administrator's job.
     let is_write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     if path.starts_with("/api/home") && (is_write || path.ends_with("/designer")) {
+        return Role::Admin;
+    }
+    // JustPort names point the network at chosen targets.
+    if path.starts_with("/api/justport") && is_write {
         return Role::Admin;
     }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
@@ -4475,6 +4491,9 @@ struct Backup {
     /// before schedules existed (version 1 without this field) still restores.
     #[serde(default)]
     schedules: Vec<Schedule>,
+    /// JustPort short names. Defaults to empty for older backups.
+    #[serde(default)]
+    justport: Vec<justport::PortEntry>,
 }
 
 /// The download-backup request body: the password the file is encrypted with.
@@ -4614,12 +4633,13 @@ async fn restore_backup_inner(
         )
     })?;
 
-    let (config, lists, rewrites, clients, schedules) = (
+    let (config, lists, rewrites, clients, schedules, port) = (
         &state.config,
         &state.lists,
         &state.rewrites,
         &state.clients,
         &state.schedules,
+        &state.port,
     );
     if backup.app != BACKUP_APP || backup.kind != BACKUP_KIND {
         return Err((
@@ -4642,6 +4662,7 @@ async fn restore_backup_inner(
     let prev_clients = clients.snapshot();
     let prev_groups = clients.snapshot_groups();
     let prev_schedules = schedules.snapshot();
+    let prev_port = state.port.snapshot();
     let prev_lists = lists.snapshot();
     let prev_settings = config.get();
 
@@ -4669,6 +4690,7 @@ async fn restore_backup_inner(
         schedules
             .replace(backup.schedules)
             .map_err(schedule_error)?;
+        port.replace(backup.justport)?;
         lists.replace(backup.lists).map_err(list_error)?;
         config
             .update(|current| *current = backup.settings)
@@ -4682,6 +4704,7 @@ async fn restore_backup_inner(
         let _ = rewrites.replace_all(prev_rewrites, prev_aliases);
         let _ = clients.replace(prev_clients, prev_groups);
         let _ = schedules.replace(prev_schedules);
+        let _ = port.replace(prev_port);
         let _ = lists.replace(prev_lists);
         // Keep backup run status written meanwhile, roll back the rest.
         let _ = config.update(|current| {
@@ -5123,6 +5146,7 @@ fn build_backup(state: &AppState) -> Backup {
         clients: state.clients.snapshot(),
         groups: state.clients.snapshot_groups(),
         schedules: state.schedules.snapshot(),
+        justport: state.port.snapshot(),
     }
 }
 
@@ -5157,7 +5181,9 @@ fn autofill_block_page_ips(state: &AppState) {
     };
 
     // JustHome portal names point at the same address.
-    let home_on = state.home.available() && state.config.get().modules.just_home.enabled;
+    let modules = state.config.get().modules;
+    let home_on =
+        (state.home.available() && modules.just_home.enabled) || modules.just_port.enabled;
     let fill = |block_page: &mut justdns_config::BlockPage| -> bool {
         if !block_page.enabled && !home_on {
             return false;
@@ -5312,6 +5338,9 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for alias in state.rewrites.alias_snapshot() {
         put("alias", &alias.name.clone(), serde_json::to_value(alias));
     }
+    for entry in state.port.snapshot() {
+        put("justport", &entry.name.clone(), serde_json::to_value(entry));
+    }
     for device in state.clients.snapshot() {
         put(
             "device",
@@ -5386,7 +5415,7 @@ fn ha_refresh(state: &AppState) -> (BTreeMap<String, ha::Collection>, ha::Ledger
 }
 
 /// Collections this build knows how to apply.
-const HA_KNOWN_COLLECTIONS: [&str; 16] = [
+const HA_KNOWN_COLLECTIONS: [&str; 17] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5397,6 +5426,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 16] = [
     "subscription",
     "rewrite",
     "alias",
+    "justport",
     "device",
     "group",
     "schedule",
@@ -5429,6 +5459,9 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
             .is_ok_and(|sub| sub.kind != justdns_lists::ListKind::Unknown),
         "rewrite" => ok::<Rewrite>(value),
         "alias" => ok::<Alias>(value),
+        // Invalid here = foreign, kept for newer nodes instead of a tombstone.
+        "justport" => serde_json::from_value::<justport::PortEntry>(value.clone())
+            .is_ok_and(|entry| justport::normalise_entry(&entry).is_ok()),
         "device" => ok::<Device>(value),
         "group" => ok::<Group>(value),
         "schedule" => ok::<Schedule>(value),
@@ -5776,6 +5809,12 @@ fn ha_apply(
         .rewrites
         .replace_all(rewrites, aliases)
         .map_err(|error| error.to_string())?;
+
+    let port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
+    state
+        .port
+        .replace(port_entries)
+        .map_err(|(_, message)| message)?;
 
     let devices: Vec<Device> = ha_collect(collections, "device")?;
     let groups: Vec<Group> = ha_collect(collections, "group")?;
@@ -7594,7 +7633,11 @@ fn precheck_blocker(check: &NodeCheck) -> Option<String> {
 /// Vorabprüfung auf allen Nodes (`None` als Adresse = diese Node). Blockiert eine,
 /// wird der Lauf mit Grund je Node abgebrochen. Ältere Nodes/Sidecars ohne
 /// Prüfung laufen wie bisher weiter.
-fn run_cluster_precheck(state: &AppState, target: &str, nodes: &[(String, Option<String>)]) -> bool {
+fn run_cluster_precheck(
+    state: &AppState,
+    target: &str,
+    nodes: &[(String, Option<String>)],
+) -> bool {
     let token = format!("cu{}", now_ms());
     for (node_id, _) in nodes {
         set_cluster_node_phase(state, node_id, NodeUpdatePhase::Checking, None);
@@ -7617,7 +7660,9 @@ fn run_cluster_precheck(state: &AppState, target: &str, nodes: &[(String, Option
                             serde_json::from_value::<NodeCheck>(value).unwrap_or_else(|error| {
                                 // Neuere Node mit unbekannter Antwort: ohne Prüfung weiter.
                                 justdns_journal::warn(justdns_journal::Area::Ha, "cluster-update")
-                                    .detail(format!("{node_id}: unknown check answer, skipped ({error})"))
+                                    .detail(format!(
+                                        "{node_id}: unknown check answer, skipped ({error})"
+                                    ))
                                     .record();
                                 NodeCheck::Unsupported
                             })
@@ -7640,13 +7685,17 @@ fn run_cluster_precheck(state: &AppState, target: &str, nodes: &[(String, Option
             }
         }
         // Ein Problem reicht: nicht auf langsame Nodes warten.
-        let early = results.values().any(|check| precheck_blocker(check).is_some());
+        let early = results
+            .values()
+            .any(|check| precheck_blocker(check).is_some());
         if early || results.len() == nodes.len() || Instant::now() >= deadline {
             break;
         }
         std::thread::sleep(CLUSTER_PRECHECK_POLL);
     }
-    let early = results.values().any(|check| precheck_blocker(check).is_some());
+    let early = results
+        .values()
+        .any(|check| precheck_blocker(check).is_some());
     let mut blocked = false;
     for (node_id, _) in nodes {
         let reason = match results.get(node_id) {
@@ -11014,11 +11063,23 @@ mod tests {
         let config = test_config();
         let users = test_users();
         let audit = test_audit();
+        static PORT_COUNTER: AtomicU32 = AtomicU32::new(0);
+        let rewriter = Arc::new(justdns_rewrite::Rewriter::new());
         let home = home::HomeService::new(
             config.clone(),
             users.clone(),
             audit.clone(),
-            Arc::new(justdns_rewrite::Rewriter::new()),
+            rewriter.clone(),
+        );
+        let port = justport::PortService::load(
+            std::env::temp_dir().join(format!(
+                "justdns-web-justport-{}-{}.json",
+                std::process::id(),
+                PORT_COUNTER.fetch_add(1, Ordering::Relaxed)
+            )),
+            config.clone(),
+            rewriter,
+            home.clone(),
         );
         AppState {
             store,
@@ -11062,6 +11123,7 @@ mod tests {
             forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
             forward_tests: forwarding::TestLimiter::default(),
             home,
+            port,
             clock_cache: clock::ClockCache::default(),
         }
     }
@@ -12205,7 +12267,9 @@ mod tests {
             "report": {"token": "cu1", "ok": true}
         }))
         .unwrap();
-        assert!(matches!(done, NodeCheck::Done { ref report } if report.ok && report.token == "cu1"));
+        assert!(
+            matches!(done, NodeCheck::Done { ref report } if report.ok && report.token == "cu1")
+        );
         assert!(check_token_ok("cu1733400000000"));
         assert!(!check_token_ok(""));
         assert!(!check_token_ok("a/b"));
@@ -16373,6 +16437,228 @@ mod tests {
         assert_eq!(lists[0]["count"], 2);
         assert_eq!(lists[1]["list"], "ads");
         assert_eq!(lists[1]["count"], 1);
+    }
+
+    mod justport_api {
+        use super::*;
+        use justdns_dns::blockpage::{PortalHandler, PortalRequest};
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn admin_state() -> (AppState, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            let cookie = cookie_for(&state, "admin");
+            state
+                .config
+                .update(|s| {
+                    s.modules.just_port.enabled = true;
+                    s.block_page.server_ipv4 = "192.168.1.5".into();
+                })
+                .unwrap();
+            state.port.refresh();
+            (state, cookie)
+        }
+
+        fn entry(name: &str, target: &str) -> justport::PortEntry {
+            justport::PortEntry {
+                name: name.into(),
+                kind: justport::PortKind::Web,
+                target: target.into(),
+                enabled: true,
+            }
+        }
+
+        #[test]
+        fn invalid_synced_entries_stay_foreign() {
+            let good = serde_json::to_value(entry("kino", "1.2.3.4:8096")).unwrap();
+            let bad = serde_json::to_value(entry("kino", "http://x.justdns")).unwrap();
+            assert!(ha_entity_readable("justport", &good));
+            assert!(!ha_entity_readable("justport", &bad));
+        }
+
+        #[tokio::test]
+        async fn replace_ignores_order_and_keeps_names_sorted() {
+            let (state, _) = admin_state();
+            let a = entry("a", "1.2.3.4:80");
+            let b = entry("b", "1.2.3.5:80");
+            state.port.replace(vec![b.clone(), a.clone()]).unwrap();
+            let names: Vec<String> = state.port.snapshot().into_iter().map(|e| e.name).collect();
+            assert_eq!(names, ["a", "b"]);
+            // Same set, other order: nothing to store.
+            state.port.replace(vec![b, a]).unwrap();
+            assert_eq!(state.port.snapshot()[0].name, "a");
+        }
+
+        #[tokio::test]
+        async fn existing_entry_stays_editable_after_a_rewrite_appears() {
+            let (state, _) = admin_state();
+            state
+                .port
+                .save(None, &entry("kino", "1.2.3.4:8096"))
+                .unwrap();
+            state
+                .port
+                .rewriter_set_manual("kino.justdns", "10.0.0.9".parse().unwrap());
+            let mut off = entry("kino", "1.2.3.4:8096");
+            off.enabled = false;
+            assert!(state.port.save(Some("kino"), &off).is_ok());
+            assert!(state.port.save(None, &entry("kino2", "1.2.3.4:1")).is_ok());
+        }
+
+        #[tokio::test]
+        async fn entries_redirect_sync_and_back_up() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(
+                    Method::POST,
+                    "/api/justport/entries",
+                    &cookie,
+                    r#"{"name":"Kino","kind":"web","target":"192.168.1.40:8096/web/","enabled":true}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            assert_eq!(
+                state.port.rewriter_lookup("kino.justdns"),
+                Some(vec!["192.168.1.5".parse().unwrap()])
+            );
+
+            // Redirect keeps path and query.
+            assert!(state.port.claims("kino.justdns"));
+            assert!(state.port.refuse_tls("kino.justdns"));
+            let answer = state
+                .port
+                .serve(PortalRequest {
+                    method: "GET".into(),
+                    path: "/".into(),
+                    query: "x=1".into(),
+                    host: "kino.justdns".into(),
+                    cookie: None,
+                    accept_language: None,
+                    body: axum::body::Bytes::new(),
+                    client: "192.168.1.20".parse().unwrap(),
+                    https: false,
+                })
+                .await;
+            assert_eq!(answer.status, 302);
+            assert!(
+                answer
+                    .headers
+                    .iter()
+                    .any(|(k, v)| *k == "location" && v == "http://192.168.1.40:8096/web/?x=1")
+            );
+
+            // Same name twice refused.
+            let res = send(
+                &app,
+                json_req(
+                    Method::POST,
+                    "/api/justport/entries",
+                    &cookie,
+                    r#"{"name":"kino","kind":"other","target":"192.168.1.41","enabled":true}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+            // Synced as its own collection.
+            let collections = ha_collections(&state);
+            assert!(collections["justport"].contains_key("kino"));
+            assert!(ha_entity_readable(
+                "justport",
+                &collections["justport"]["kino"]
+            ));
+
+            // Backed up.
+            let backup = build_backup(&state);
+            assert_eq!(backup.justport.len(), 1);
+
+            // Module off: name gone, no redirect.
+            state
+                .config
+                .update(|s| s.modules.just_port.enabled = false)
+                .unwrap();
+            state.port.refresh();
+            assert!(state.port.rewriter_lookup("kino.justdns").is_none());
+            assert!(!state.port.claims("kino.justdns"));
+
+            // Delete.
+            let res = send(
+                &app,
+                json_req(Method::DELETE, "/api/justport/entries/kino", &cookie, ""),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.port.snapshot().is_empty());
+        }
+
+        #[tokio::test]
+        async fn viewers_read_but_cannot_write() {
+            let (state, _admin) = admin_state();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            let cookie = cookie_for(&state, "bob");
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(
+                    Method::POST,
+                    "/api/justport/entries",
+                    &cookie,
+                    r#"{"name":"kino","kind":"web","target":"192.168.1.40:8096","enabled":true}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let res = send(
+                &app,
+                Request::get("/api/justport")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        #[tokio::test]
+        async fn justhome_and_justport_names_do_not_overlap() {
+            let (state, cookie) = admin_state();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(
+                    Method::POST,
+                    "/api/justport/entries",
+                    &cookie,
+                    r#"{"name":"home","kind":"web","target":"192.168.1.40:8096","enabled":true}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            // A portal named Home must not take home.justdns.
+            let portal = r#"{"name":"Home","host":"home.justdns","access":"public","users":[],"sections":[]}"#;
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/home/portals", &cookie, portal),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
     }
 
     mod home_api {

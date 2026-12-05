@@ -123,6 +123,7 @@ in the working directory.
 | `JUSTDNS_LISTS_PATH` | `/data/lists.json` | Own lists and subscriptions. |
 | `JUSTDNS_LISTS_CACHE` | `/data/lists-cache` | Cache of downloaded feeds. |
 | `JUSTDNS_REWRITES_PATH` | `/data/rewrites.json` | DNS rewrites. |
+| `JUSTDNS_JUSTPORT_PATH` | `/data/justport.json` | JustPort short names. |
 | `JUSTDNS_CLIENTS_PATH` | `/data/clients.json` | Devices and groups. |
 | `JUSTDNS_SCHEDULES_PATH` | `/data/schedules.json` | Schedules. |
 | `JUSTDNS_AUDIT_PATH` | `/data/audit.log` | Security audit log. |

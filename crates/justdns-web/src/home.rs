@@ -763,6 +763,7 @@ impl HomeService {
         };
         let ips = self.effective_ips(settings);
         self.rewriter.set_managed(
+            "home",
             by_host
                 .keys()
                 .map(|host| (host.clone(), ips.clone()))
@@ -810,6 +811,10 @@ impl HomeService {
 
     /// The addresses portal names resolve to: the configured server address,
     /// else the detected one.
+    pub(crate) fn node_ips(&self, settings: &Settings) -> Vec<IpAddr> {
+        self.effective_ips(settings)
+    }
+
     fn effective_ips(&self, settings: &Settings) -> Vec<IpAddr> {
         let configured = server_ips(settings);
         if !configured.is_empty() {
@@ -1002,15 +1007,25 @@ fn url_target(url: &str) -> Option<(String, u16)> {
 
 /// TCP connect time in ms, `None` when unreachable.
 async fn probe(host: &str, own: &[IpAddr], port: u16) -> Option<u64> {
+    probe_with(host, own, port, CHECK_TIMEOUT).await
+}
+
+/// TCP connect time in ms within `timeout`, `None` when unreachable.
+pub(crate) async fn probe_with(
+    host: &str,
+    own: &[IpAddr],
+    port: u16,
+    timeout: Duration,
+) -> Option<u64> {
     let started = Instant::now();
     let result = if own.is_empty() {
-        tokio::time::timeout(CHECK_TIMEOUT, tokio::net::TcpStream::connect((host, port))).await
+        tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host, port))).await
     } else {
         let addrs: Vec<std::net::SocketAddr> = own
             .iter()
             .map(|ip| std::net::SocketAddr::new(*ip, port))
             .collect();
-        tokio::time::timeout(CHECK_TIMEOUT, tokio::net::TcpStream::connect(&addrs[..])).await
+        tokio::time::timeout(timeout, tokio::net::TcpStream::connect(&addrs[..])).await
     };
     match result {
         Ok(Ok(_)) => Some(started.elapsed().as_millis() as u64),
@@ -1832,6 +1847,15 @@ pub(crate) async fn put_server(
     Json(view(&state)).into_response()
 }
 
+/// Whether a JustPort entry (on or off) owns `host`.
+fn justport_uses(state: &AppState, host: &str) -> bool {
+    state
+        .port
+        .snapshot()
+        .iter()
+        .any(|entry| super::justport::host_of(&entry.name) == host)
+}
+
 fn save_portal(
     state: &AppState,
     id: Option<&str>,
@@ -1874,7 +1898,9 @@ fn save_portal(
             body.host = match index {
                 Some(index) => portals[index].host.clone(),
                 None => auto_host(&body.name, |host| {
-                    others.iter().any(|p| p.host == host) || state.home.rewriter.has_manual(host)
+                    others.iter().any(|p| p.host == host)
+                        || state.home.rewriter.has_manual(host)
+                        || justport_uses(state, host)
                 }),
             };
         }
@@ -1885,6 +1911,14 @@ fn save_portal(
                 return;
             }
         };
+        let renamed = index.is_none_or(|i| portals[i].host != portal.host);
+        if renamed && justport_uses(state, &portal.host) {
+            outcome = Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "this address is already used by JustPort".to_owned(),
+            ));
+            return;
+        }
         let mut next = others.clone();
         next.push(portal.clone());
         if image_total(&next) > MAX_IMAGE_TOTAL {

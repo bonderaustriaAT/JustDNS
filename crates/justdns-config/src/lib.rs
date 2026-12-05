@@ -564,6 +564,16 @@ pub struct Modules {
     pub conditional_forwarding: ConditionalForwardingModule,
     /// JustHome: homelab start pages served by this node.
     pub just_home: JustHomeModule,
+    /// JustPort: short names for home services (redirect or SRV).
+    pub just_port: JustPortModule,
+}
+
+/// The JustPort module switch. Off by default; while off no JustPort name
+/// resolves and nothing is redirected.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustPortModule {
+    pub enabled: bool,
 }
 
 /// The JustHome module switch. Off by default; while off no portal is served
