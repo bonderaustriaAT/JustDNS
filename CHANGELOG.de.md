@@ -4,6 +4,17 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc2] - 2026-12-05 (Beta)
+
+- Updates: Hinweis „Updater einmal erneuern" unter System & Diagnose, nur wenn der Updater von Hand erneuert werden
+  muss: ein Updater von vor v0.56.0 (kann sich nicht selbst aktualisieren) oder gar keiner (nicht unter Unraid). Ein Befehl zum Kopieren; er findet
+  Ordner und Compose-Projekt selbst und braucht kein Compose-Plugin auf dem Host. Der Hinweis verschwindet, sobald der
+  neue Updater läuft.
+- Cluster-Update: die Hauptnode listet jede Node, deren Updater erneuert werden muss, mit Adresse und Befehl (das
+  melden Nodes ab dieser Version).
+- Nodes melden im Cluster, ob ihr Updater sich selbst aktuell hält.
+- Doku: Update- und HA-Leitfaden verweisen auf den Hinweis statt auf lange Schritte von Hand.
+
 ## [0.57.0-rc1] - 2026-12-05 (Beta)
 
 - Speicher: JustDNS braucht deutlich weniger RAM, ohne Funktion zu verlieren und ohne langsamere Antworten.

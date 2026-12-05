@@ -304,6 +304,28 @@ pub struct UpdateCheckReport {
     pub checked_at_ms: u64,
 }
 
+/// Container-ID aus dem Hostnamen (Docker setzt ihn auf die kurze ID, 12 Hex).
+/// `None` bei eigenem Hostnamen oder außerhalb von Docker.
+pub fn container_id() -> Option<u64> {
+    static ID: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| {
+        let name = std::fs::read_to_string("/etc/hostname").ok()?;
+        parse_container_id(name.trim())
+    })
+}
+
+/// Unraid (dockerMan) setzt `HOST_OS=Unraid` in jedem Container.
+pub fn on_unraid() -> bool {
+    std::env::var("HOST_OS").is_ok_and(|os| os.eq_ignore_ascii_case("unraid"))
+}
+
+fn parse_container_id(name: &str) -> Option<u64> {
+    if name.len() != 12 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    u64::from_str_radix(name, 16).ok()
+}
+
 /// The sidecar's heartbeat (`<update>/updater.json`). Besides the timestamp it
 /// lists the capabilities this updater understands, so the app can tell a current
 /// sidecar from an older one. An older sidecar writes only `{"ts":…}`, so `features`
@@ -1430,6 +1452,16 @@ mod tests {
         assert!(!is_prerelease("v0.45.0"));
         assert!(!is_prerelease("v1.2.3"));
         assert!(!is_prerelease("latest"));
+    }
+
+    #[test]
+    fn container_id_is_twelve_hex_chars() {
+        assert_eq!(parse_container_id("0a1b2c3d4e5f"), Some(0x0a1b_2c3d_4e5f));
+        assert_eq!(parse_container_id("justdns"), None);
+        assert_eq!(parse_container_id("0A1B2C3D4E5F"), None);
+        assert_eq!(parse_container_id("0a1b2c3d4e5f0"), None);
+        assert_eq!(parse_container_id(""), None);
+        assert_eq!(format!("{:012x}", parse_container_id("000a1b2c3d4e").unwrap()), "000a1b2c3d4e");
     }
 
     #[test]

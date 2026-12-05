@@ -110,10 +110,7 @@ fn own_info(state: &AppState) -> OwnInfo {
         node_id: state.ha.node_id(),
         version: state.status.version().to_owned(),
         started_ms: now.saturating_sub(state.status.uptime_secs() * 1000),
-        updater: ha::HelloUpdater {
-            present: state.update.updater_present(),
-            rc: state.update.updater_supports_rc(),
-        },
+        updater: crate::own_updater(state),
         checksums: state.ha.local_checksums(),
         draining_until_ms: state.config.drain_until_ms(),
     }

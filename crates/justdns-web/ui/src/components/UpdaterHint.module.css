@@ -1,0 +1,94 @@
+.box {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+  color: var(--text);
+}
+
+.title {
+  margin: 0;
+  font-size: 0.933rem;
+  font-weight: 600;
+}
+
+.text,
+.foot {
+  margin: 0;
+  font-size: 0.867rem;
+  line-height: 1.5;
+}
+
+.foot {
+  color: var(--text-muted);
+}
+
+.list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: 6px;
+}
+
+.node {
+  font-size: 0.867rem;
+}
+
+.commandRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.command {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--surface-sunken);
+  border-radius: var(--radius);
+  font: 0.8rem / 1.6 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.copy {
+  flex: none;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.copy:hover {
+  background: var(--surface-sunken);
+}
+
+.copyState {
+  flex-basis: 100%;
+  min-height: 1em;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.copyState:empty {
+  display: none;
+}
+
+.copy:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
