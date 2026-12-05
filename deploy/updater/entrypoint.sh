@@ -105,6 +105,13 @@ on_exit() {
   rm -rf "$WORK"
 }
 trap on_exit EXIT
+# Neuer Sidecar (Selbstupdate, Neuanlage): bisheriges Log aus /data/update
+# uebernehmen. Nur echte Dateien, kein Symlink, begrenzt.
+for _f in updater.log updater.log.1; do
+  if [ ! -e "$STATE_DIR/$_f" ] && [ -f "$UPDATE_DIR/$_f" ] && [ ! -L "$UPDATE_DIR/$_f" ]; then
+    head -c "${JUSTDNS_UPDATE_LOG_MAX:-1048576}" "$UPDATE_DIR/$_f" > "$STATE_DIR/$_f" 2>/dev/null || true
+  fi
+done
 start_log
 
 now_ms() { echo "$(( $(date +%s) * 1000 ))"; }
@@ -504,6 +511,10 @@ rollback_swap() {
   if [ -n "$2" ] && ! remove_container "$2"; then
     echo "rollback: could not remove the new container: $(api_err)"
   fi
+  if rollback_clone "$1" "$3"; then
+    clear_state
+    return 0
+  fi
   if [ "$cur" != "$3" ] && ! api POST "/containers/$1/rename?name=$(enc "$3")"; then
     echo "rollback: rename failed: $(api_err)"
     # DNS trotzdem wieder hoch, aber als Fehlschlag melden: Name muss von Hand zurueck.
@@ -520,6 +531,44 @@ rollback_swap() {
   fi
   clear_state
   wait_healthy "$1" || echo "rollback: previous container not healthy yet"
+  return 0
+}
+
+# Alten Stand als Klon mit fester IP/MAC zurueckholen: rollback_clone <old> <name>.
+# Docker (ab 25) gibt einem gestoppten Container beim Start eine neue MAC, ein
+# nachtraegliches connect haelt sie nicht fest; ein Create mit MAC je Netz schon.
+# 0 = Klon laeuft unter <name>, alter geloescht; 1 = nichts geaendert.
+rollback_clone() {
+  [ "$MODERN" = true ] || return 1
+  [ -f "$PIN_FILE" ] || return 1
+  jq -e 'any(.[]; (.config.MacAddress // "") != "")' "$PIN_FILE" >/dev/null 2>&1 || return 1
+  api GET "/containers/$1/json" || return 1
+  [ "$(jq -r '.State.Running' "$RESP")" = true ] && return 1
+  [ "$(jq -r '.Name | ltrimstr("/")' "$RESP")" = "$2" ] && return 1
+  img_ref=$(jq -r '.Config.Image // empty' "$RESP")
+  img_id=$(jq -r '.Image' "$RESP")
+  # Tag zeigt inzwischen woanders hin: Image-ID nehmen.
+  if [ -z "$img_ref" ] || ! api GET "/images/$img_ref/json" ||
+    [ "$(jq -r '.Id' "$RESP")" != "$img_id" ]; then
+    img_ref="$img_id"
+  fi
+  build_spec "$1" "$img_ref" false "$WORK/rb-spec.json" || return 1
+  jq --slurpfile p "$PIN_FILE" '.create | reduce $p[0][] as $x (.;
+      if .NetworkingConfig.EndpointsConfig[$x.name] != null
+      then .NetworkingConfig.EndpointsConfig[$x.name] += $x.config else . end)' \
+    "$WORK/rb-spec.json" > "$WORK/rb-create.json" || return 1
+  if ! api POST "/containers/create?name=$(enc "$2")" "$WORK/rb-create.json"; then
+    echo "rollback: clone of the previous container failed: $(api_err)"
+    return 1
+  fi
+  rb=$(jq -r '.Id' "$RESP")
+  if ! api POST "/containers/$rb/start"; then
+    echo "rollback: clone of the previous container did not start: $(api_err)"
+    remove_container "$rb" || true
+    return 1
+  fi
+  remove_container "$1" || echo "rollback: could not remove $2$OLD_SUFFIX"
+  wait_healthy "$rb" || echo "rollback: previous version not healthy yet"
   return 0
 }
 

@@ -109,9 +109,14 @@ image_of() { docker inspect -f '{{.Config.Image}}' "$1"; }
 ip_of() { docker inspect -f "{{with index .NetworkSettings.Networks \"$NET\"}}{{.IPAddress}}{{end}}" "$1"; }
 mac_of() { docker inspect -f "{{with index .NetworkSettings.Networks \"$NET\"}}{{.MacAddress}}{{end}}" "$1"; }
 
+# Sidecar loescht den alten Container erst nach seiner eigenen Gesundheitspruefung.
 no_leftovers() {
-  left=$(docker ps -a --format '{{.Names}}' | grep -E -- '-update-(old|new)$' || true)
-  [ -z "$left" ] || die "leftover containers: $left"
+  for _ in $(seq 1 30); do
+    left=$(docker ps -a --format '{{.Names}}' | grep -E -- '-update-(old|new)$' || true)
+    [ -z "$left" ] && return 0
+    sleep 3
+  done
+  die "leftover containers: $left"
 }
 
 macvlan_net() {
@@ -171,7 +176,12 @@ case "$MODE" in
     for _ in $(seq 1 20); do curl -fs http://localhost:5000/v2/ >/dev/null && break; sleep 1; done
     for t in "$FROM" "$TO"; do
       # Einzel-Plattform neu bauen: Push eines halb geladenen Multi-Arch-Index scheitert.
-      docker pull -q --platform linux/amd64 "$src:$t" >/dev/null
+      # ghcr bricht gelegentlich ab (EOF): wiederholen.
+      for try in 1 2 3 4; do
+        docker pull -q --platform linux/amd64 "$src:$t" >/dev/null && break
+        [ "$try" = 4 ] && die "pull $src:$t failed"
+        sleep $((try * 5))
+      done
       printf 'FROM %s\n' "$src:$t" | docker build -q --platform linux/amd64 -t "$IMAGE:$t" - >/dev/null
       docker push -q "$IMAGE:$t" >/dev/null
     done
