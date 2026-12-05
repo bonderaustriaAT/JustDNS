@@ -3,6 +3,19 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc18] - 2026-12-05 (Beta)
+
+- API tokens: under Account you can create tokens for scripts and integrations such as Home Assistant (confirmed
+  with your password, plus a code with two-factor). A token has at most the role you pick and never more than the
+  account, is shown only once and can be revoked any time. It cannot manage accounts, users, HA or backups. Admins
+  see and revoke tokens under Users.
+- New: `GET /api/integration` returns everything for a dashboard in one call (version, main node, pause, figures of
+  the last 24 hours, problems, and for admins the update state and nodes).
+- Notifications: the generic webhook format now also carries an `event` field (for example `node_down`, `update`,
+  `phishing`), so automations can react without parsing the text.
+- Audit log: created and revoked tokens, addresses locked out after wrong tokens, and changes made with a token
+  showing its name.
+
 ## [0.56.0-rc17] - 2026-12-05 (Beta)
 
 - Day clock: the clock shows the last 24 hours, yesterday starts after the hand. Those rays are now fainter and

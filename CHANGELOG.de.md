@@ -4,6 +4,19 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc18] - 2026-12-05 (Beta)
+
+- API-Tokens: unter Konto lassen sich Tokens für Skripte und Integrationen wie Home Assistant erstellen
+  (Bestätigung mit Passwort, bei Zwei-Faktor mit Code). Ein Token hat höchstens die gewählte Rolle und nie mehr
+  als das Konto, wird nur einmal angezeigt und lässt sich jederzeit widerrufen. Konten, Benutzer, HA und Backups
+  lassen sich damit nicht verwalten. Admins sehen und widerrufen Tokens unter Benutzer.
+- Neu: `GET /api/integration` liefert alles für ein Dashboard in einem Aufruf (Version, Hauptnode, Pause, Zahlen
+  der letzten 24 Stunden, Probleme, für Admins Update-Stand und Nodes).
+- Benachrichtigungen: das generische Webhook-Format enthält zusätzlich das Feld `event` (zum Beispiel `node_down`,
+  `update`, `phishing`), damit Automationen ohne Textauswertung reagieren können.
+- Audit-Log: erstellte und widerrufene Tokens, gesperrte Adressen nach falschen Tokens, Änderungen über einen Token
+  mit dessen Namen.
+
 ## [0.56.0-rc17] - 2026-12-05 (Beta)
 
 - Tagesuhr: die Uhr zeigt die letzten 24 Stunden, nach dem Zeiger beginnt gestern. Diese Strahlen sind jetzt
