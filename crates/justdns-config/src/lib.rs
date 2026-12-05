@@ -877,6 +877,10 @@ pub struct Settings {
     pub custom_upstreams_enabled: bool,
     /// The user's own resolvers, used when `custom_upstreams_enabled` is on.
     pub custom_upstreams: Vec<CustomUpstream>,
+    /// Selbst aufloesen: rekursiv ab den Root-Servern statt Weiterleitung.
+    pub recursive_enabled: bool,
+    /// Rekursiv: bei Fehlern auf die Upstreams ausweichen.
+    pub recursive_fallback: bool,
     /// Answer AAAA queries instead of returning empty NODATA. Wired live.
     pub ipv6: bool,
     /// Record handled queries for the log view.
@@ -978,6 +982,8 @@ impl Default for Settings {
             speed_profile: SpeedProfile::Balanced,
             custom_upstreams_enabled: false,
             custom_upstreams: Vec::new(),
+            recursive_enabled: false,
+            recursive_fallback: false,
             ipv6: false,
             query_log: true,
             log_retention_days: 7,
@@ -1655,6 +1661,24 @@ mod tests {
         assert_eq!(settings.speed_profile, SpeedProfile::Speed);
         // Fields added later also fall back to their defaults.
         assert_eq!(settings.instance_name, "JustDNS");
+    }
+
+    #[test]
+    fn recursive_mode_defaults_off_and_round_trips() {
+        let old: Settings = serde_json::from_str(r#"{"ipv6":true}"#).unwrap();
+        assert!(!old.recursive_enabled, "aeltere Config: aus");
+        assert!(!old.recursive_fallback, "Fallback standardmaessig aus");
+
+        let on = Settings {
+            recursive_enabled: true,
+            recursive_fallback: true,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(json.contains("\"recursiveEnabled\":true"));
+        assert!(json.contains("\"recursiveFallback\":true"));
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, on);
     }
 
     #[test]

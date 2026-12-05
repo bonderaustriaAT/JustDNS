@@ -233,14 +233,20 @@ impl LogLevelControl {
 /// crates while leaving dependencies at info, so the extra detail is about
 /// JustDNS rather than a flood from hickory, rustls and friends.
 pub fn filter_spec(level: &str) -> Result<String, String> {
-    let spec = match level {
-        "normal" => "info",
-        "debug" => "info,justdns=debug,justdns_dns=debug,justdns_lists=debug,justdns_web=debug",
-        "trace" => "info,justdns=trace,justdns_dns=trace,justdns_lists=trace,justdns_web=trace",
-        other => return Err(format!("unknown log level: {other:?}")),
-    };
-    Ok(spec.to_string())
+    match level {
+        "normal" => Ok(format!("info,{QUIET_DEPS}")),
+        "debug" => Ok(format!(
+            "info,justdns=debug,justdns_dns=debug,justdns_lists=debug,justdns_web=debug,{QUIET_DEPS}"
+        )),
+        "trace" => Ok(
+            "info,justdns=trace,justdns_dns=trace,justdns_lists=trace,justdns_web=trace".to_owned(),
+        ),
+        other => Err(format!("unknown log level: {other:?}")),
+    }
 }
+
+/// Recursor und Netz-Layer melden Fremdserver-Eigenheiten als WARN; Ausfaelle meldet JustDNS selbst.
+pub const QUIET_DEPS: &str = "hickory_resolver::recursor=error,hickory_resolver::name_server_pool=off,hickory_net::udp=error,hickory_net::dnssec=error";
 
 /// The last subscribed-feed refresh: when it ran and whether it failed.
 #[derive(Clone, Default)]
@@ -382,8 +388,9 @@ mod tests {
 
     #[test]
     fn filter_spec_maps_known_levels_and_rejects_others() {
-        assert_eq!(filter_spec("normal").unwrap(), "info");
+        assert_eq!(filter_spec("normal").unwrap(), format!("info,{QUIET_DEPS}"));
         assert!(filter_spec("debug").unwrap().contains("justdns_dns=debug"));
+        assert!(filter_spec("debug").unwrap().contains(QUIET_DEPS));
         assert!(filter_spec("trace").unwrap().contains("justdns=trace"));
         assert!(filter_spec("loud").is_err());
     }

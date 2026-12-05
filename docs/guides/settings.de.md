@@ -78,6 +78,10 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
 
 ## Upstream-Resolver
 
+- **Selbst auflösen**: **Rekursiv auflösen** fragt die Root-Server und die zuständigen
+  Nameserver selbst, statt an Upstream-Resolver weiterzuleiten. **Bei Fehlern auf
+  Upstreams ausweichen** (standardmäßig aus) lässt die Resolver unten einspringen, wenn
+  die eigene Auflösung scheitert. Siehe [Rekursive Auflösung](recursive-dns.de.md).
 - **Eigene Resolver verwenden**: schalte dies an, um eigene Resolver statt der
   Profil-Server zu nutzen. Jeder Eintrag hat eine Adresse, eine Übertragungsart
   (Klartext-DNS, DNS-over-TLS (DoT) oder DNS-over-HTTPS (DoH)) und einen optionalen

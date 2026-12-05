@@ -56,6 +56,8 @@ const SERVER_DEFAULTS: ServerSettings = {
   speedProfile: "balanced",
   customUpstreamsEnabled: false,
   customUpstreams: [],
+  recursiveEnabled: false,
+  recursiveFallback: false,
   ipv6: false,
   queryLog: true,
   logRetentionDays: 7,

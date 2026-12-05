@@ -428,9 +428,14 @@ async fn run() -> ExitCode {
     if config.dnssec_enabled {
         info!("DNSSEC validation enabled — signed answers are verified, Bogus is refused");
     }
-    let shared_router = SharedRouter::new(Router::from_config(
+    // Recursor lebt ueber Router-Umbauten hinweg (Caches bleiben warm).
+    let recursive = Arc::new(justdns_dns::recursive::RecursiveClient::new(
+        dnssec_validate.clone(),
+    ));
+    let shared_router = SharedRouter::new(Router::from_config_shared(
         &upstreams_for(&settings, overridden, &pinned),
         dnssec_validate.clone(),
+        &recursive,
     ));
     spawn_upstream_keepalive(shared_router.clone());
     // The cache's tuning is published behind a shared handle so the same profile
@@ -610,6 +615,7 @@ async fn run() -> ExitCode {
         let port = port.clone();
         let zones = zones.clone();
         let dnssec_validate = dnssec_validate.clone();
+        let recursive = recursive.clone();
         let rebuilds = rebuilds.clone();
         let forwarder = forwarder.clone();
         let forward_clients = clients.clone();
@@ -653,7 +659,15 @@ async fn run() -> ExitCode {
                 }
             }
             let upstreams = upstreams_for(settings, overridden, &pinned);
-            router.store(Router::from_config(&upstreams, dnssec_validate.clone()));
+            router.store(Router::from_config_shared(
+                &upstreams,
+                dnssec_validate.clone(),
+                &recursive,
+            ));
+            if !settings.recursive_enabled {
+                // Abgeschaltet: offenes Problem schliessen, beim naechsten Einschalten frisch.
+                recursive.reset();
+            }
             tuning.store(Arc::new(cache_tuning_for(settings.speed_profile)));
             // Policies and the phishing detector (brands, modes, NRD on/off) are
             // queued for the rebuild thread, which reads the latest settings.
@@ -1367,9 +1381,11 @@ fn init_tracing(
     let live_filter = env_value
         .as_deref()
         .and_then(|value| EnvFilter::try_new(value).ok())
-        .unwrap_or_else(|| EnvFilter::new("info"));
+        .unwrap_or_else(|| {
+            EnvFilter::new(justdns_web::filter_spec("normal").unwrap_or_else(|_| "info".to_owned()))
+        });
     // File keeps its own spec, also with RUST_LOG set.
-    let file_spec = FILE_LOG_SPEC.to_owned();
+    let file_spec = format!("{FILE_LOG_SPEC},{}", justdns_web::QUIET_DEPS);
     let buffer = LogBuffer::new(LOG_RING_CAPACITY);
 
     let (live_layer, live_handle) = tracing_subscriber::reload::Layer::new(live_filter);
@@ -1618,6 +1634,18 @@ fn map_custom(entry: &CustomUpstream) -> Option<Upstream> {
 /// used, with the encryption toggle choosing DoT vs plaintext. The mode always
 /// chooses how the resolvers are combined.
 fn upstreams_for(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> UpstreamConfig {
+    let mut config = forward_upstreams(settings, overridden, pinned);
+    // Rekursiv: Upstream-Liste bleibt nur als Fallback-Pool.
+    if settings.recursive_enabled {
+        config.recursive = Some(justdns_dns::upstream::RecursiveMode {
+            fallback: settings.recursive_fallback,
+        });
+    }
+    config
+}
+
+/// Upstream-Pool fuer die Weiterleitung (ohne rekursiven Modus).
+fn forward_upstreams(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> UpstreamConfig {
     let mode = to_dns_mode(settings.upstream_mode);
 
     if settings.custom_upstreams_enabled {
@@ -1633,6 +1661,7 @@ fn upstreams_for(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> 
                 mode,
                 upstreams: custom,
                 rules: Vec::new(),
+                recursive: None,
             };
         }
     }
@@ -1650,6 +1679,7 @@ fn upstreams_for(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> 
         mode,
         upstreams,
         rules: Vec::new(),
+        recursive: None,
     }
 }
 

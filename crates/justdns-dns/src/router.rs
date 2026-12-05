@@ -20,6 +20,7 @@ use hickory_proto::rr::{Name, RecordType};
 
 use crate::client::UpstreamClient;
 use crate::observer::DnssecStatus;
+use crate::recursive::RecursiveClient;
 use crate::upstream::{UpstreamConfig, UpstreamMode};
 
 /// A resolved answer together with which resolver produced it and its DNSSEC
@@ -93,9 +94,63 @@ impl Resolve for UpstreamClient {
     }
 }
 
+impl Resolve for RecursiveClient {
+    async fn resolve(&self, name: Name, record_type: RecordType) -> Result<Resolved, ProtoError> {
+        let (response, dnssec) = self.query(name, record_type).await?;
+        Ok(Resolved::new(response, Some(self.label()), dnssec))
+    }
+
+    fn is_healthy(&self) -> bool {
+        RecursiveClient::is_healthy(self)
+    }
+}
+
+/// Ein Resolver im Live-Router: Upstream oder rekursiv ab den Roots.
+pub enum Backend {
+    Upstream(UpstreamClient),
+    Recursive(Arc<RecursiveClient>),
+}
+
+impl Resolve for Backend {
+    async fn resolve(&self, name: Name, record_type: RecordType) -> Result<Resolved, ProtoError> {
+        match self {
+            Backend::Upstream(client) => Resolve::resolve(client, name, record_type).await,
+            Backend::Recursive(client) => {
+                Resolve::resolve(client.as_ref(), name, record_type).await
+            }
+        }
+    }
+
+    fn is_healthy(&self) -> bool {
+        match self {
+            Backend::Upstream(client) => client.is_healthy(),
+            Backend::Recursive(client) => client.is_healthy(),
+        }
+    }
+}
+
+impl Backend {
+    /// Vorwaermen; rekursiv mit Zufallsname, der zugleich die Erreichbarkeit setzt.
+    async fn warm(&self) -> bool {
+        match self {
+            Backend::Upstream(client) => matches!(
+                Resolve::resolve(client, Name::root(), RecordType::NS).await,
+                Ok(ref resolved) if upstream_answered(resolved.response.response_code)
+            ),
+            Backend::Recursive(client) => client.probe().await,
+        }
+    }
+}
+
 /// Upper bound on one routed lookup across every upstream tried; past it the
 /// query fails (SERVFAIL) instead of hanging the client.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Rekursiv: kalte Ketten brauchen mehrere Runden, plus Zeit fuer den Fallback.
+/// Rekursiv ohne Fallback: 1 s Platz + 10 s Aufloesung + Reserve.
+const RECURSIVE_RESOLVE_TIMEOUT: Duration = Duration::from_secs(12);
+/// Mit Fallback: 1 s Platz + 4 s Aufloesung + Zeit fuer die Upstreams.
+const RECURSIVE_FALLBACK_TIMEOUT: Duration = Duration::from_secs(9);
 
 /// Zeitgrenze je Upstream beim Vorwaermen (Platz fuer TLS-Handshake).
 const WARM_TIMEOUT: Duration = Duration::from_secs(10);
@@ -113,6 +168,7 @@ pub struct Router<R> {
     pool: Vec<R>,
     routes: Vec<Route<R>>,
     next: AtomicUsize,
+    timeout: Duration,
 }
 
 impl<R> Router<R> {
@@ -122,6 +178,7 @@ impl<R> Router<R> {
             pool,
             routes: Vec::new(),
             next: AtomicUsize::new(0),
+            timeout: RESOLVE_TIMEOUT,
         }
     }
 
@@ -142,32 +199,66 @@ impl<R> Router<R> {
     }
 }
 
-impl Router<UpstreamClient> {
+impl Router<Backend> {
     /// Build a router whose resolvers are real upstream clients. `validate` is
     /// the shared DNSSEC switch handed to every client, so flipping it toggles
     /// validation across the whole pool at once; the same handle survives a
     /// router rebuild, so an upstream change does not reset the setting.
+    ///
+    /// Rekursiv: Recursor zuerst, Upstreams nur mit Fallback, der Reihe nach.
     pub fn from_config(config: &UpstreamConfig, validate: Arc<AtomicBool>) -> Self {
-        let pool = config
+        let recursive = Arc::new(RecursiveClient::new(validate.clone()));
+        Self::from_config_shared(config, validate, &recursive)
+    }
+
+    /// Wie `from_config`, mit langlebigem Recursor (Caches ueberleben den Umbau).
+    pub fn from_config_shared(
+        config: &UpstreamConfig,
+        validate: Arc<AtomicBool>,
+        recursive: &Arc<RecursiveClient>,
+    ) -> Self {
+        let upstreams = config
             .upstreams
             .iter()
-            .map(|upstream| UpstreamClient::new(upstream, validate.clone()))
-            .collect();
+            .map(|upstream| Backend::Upstream(UpstreamClient::new(upstream, validate.clone())));
         let routes = config
             .rules
             .iter()
             .map(|rule| Route {
                 suffix: rule.suffix.clone(),
-                resolver: UpstreamClient::new(&rule.upstream, validate.clone()),
+                resolver: Backend::Upstream(UpstreamClient::new(&rule.upstream, validate.clone())),
             })
             .collect();
 
+        let (mode, pool, timeout) = match &config.recursive {
+            Some(mode) => {
+                recursive.set_fallback(mode.fallback);
+                let mut pool = vec![Backend::Recursive(recursive.clone())];
+                let timeout = if mode.fallback {
+                    pool.extend(upstreams);
+                    RECURSIVE_FALLBACK_TIMEOUT
+                } else {
+                    RECURSIVE_RESOLVE_TIMEOUT
+                };
+                (UpstreamMode::Fallback, pool, timeout)
+            }
+            None => (config.mode, upstreams.collect(), RESOLVE_TIMEOUT),
+        };
+
         Self {
-            mode: config.mode,
+            mode,
             pool,
             routes,
             next: AtomicUsize::new(0),
+            timeout,
         }
+    }
+
+    /// Rekursiver Modus aktiv?
+    pub fn is_recursive(&self) -> bool {
+        self.pool
+            .iter()
+            .any(|backend| matches!(backend, Backend::Recursive(_)))
     }
 
     /// Prime every upstream by sending one throwaway query, so its connection
@@ -179,25 +270,16 @@ impl Router<UpstreamClient> {
     ///
     /// Ergebnis: `Some(true)` sobald ein Upstream antwortet, `None` ohne Upstreams.
     pub async fn warm(&self) -> Option<bool> {
-        let name = Name::root();
         let mut answered = None;
         for route in &self.routes {
             // Routen nur vorwaermen, zaehlen nicht (LAN-Weiterleitung != Internet).
-            let _ = tokio::time::timeout(
-                WARM_TIMEOUT,
-                route.resolver.resolve(name.clone(), RecordType::NS),
-            )
-            .await;
+            let _ = tokio::time::timeout(WARM_TIMEOUT, route.resolver.warm()).await;
         }
         for resolver in &self.pool {
             // Je Upstream begrenzt, ein haengender stoppt die Runde nicht.
-            let result =
-                tokio::time::timeout(WARM_TIMEOUT, resolver.resolve(name.clone(), RecordType::NS))
-                    .await;
-            let ok = matches!(
-                result,
-                Ok(Ok(ref resolved)) if upstream_answered(resolved.response.response_code)
-            );
+            let ok = tokio::time::timeout(WARM_TIMEOUT, resolver.warm())
+                .await
+                .unwrap_or(false);
             answered = Some(answered.unwrap_or(false) || ok);
         }
         answered
@@ -226,7 +308,7 @@ impl<R: Resolve + Sync> Resolve for Router<R> {
                 },
             }
         };
-        tokio::time::timeout(RESOLVE_TIMEOUT, lookup)
+        tokio::time::timeout(self.timeout, lookup)
             .await
             .unwrap_or_else(|_| Err(ProtoError::from("upstream lookup timed out")))
     }
@@ -295,11 +377,11 @@ impl<R: Resolve + Sync> Router<R> {
 /// the same handle and warms whichever router is current.
 #[derive(Clone)]
 pub struct SharedRouter {
-    inner: Arc<ArcSwap<Router<UpstreamClient>>>,
+    inner: Arc<ArcSwap<Router<Backend>>>,
 }
 
 impl SharedRouter {
-    pub fn new(router: Router<UpstreamClient>) -> Self {
+    pub fn new(router: Router<Backend>) -> Self {
         Self {
             inner: Arc::new(ArcSwap::from_pointee(router)),
         }
@@ -307,13 +389,13 @@ impl SharedRouter {
 
     /// Replace the live router, e.g. after the upstream settings changed. The
     /// next query (and the next keepalive tick) sees the new one.
-    pub fn store(&self, router: Router<UpstreamClient>) {
+    pub fn store(&self, router: Router<Backend>) {
         self.inner.store(Arc::new(router));
     }
 
     /// The router currently in force — a cheap `Arc` clone, safe to hold across
     /// an await point (unlike an `ArcSwap` guard).
-    pub fn current(&self) -> Arc<Router<UpstreamClient>> {
+    pub fn current(&self) -> Arc<Router<Backend>> {
         self.inner.load_full()
     }
 
@@ -619,5 +701,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resolved.resolver.as_deref(), Some("9.9.9.9"));
+    }
+
+    fn recursive_config(recursive: Option<crate::upstream::RecursiveMode>) -> UpstreamConfig {
+        let mut config = UpstreamConfig::eu_defaults();
+        config.recursive = recursive;
+        config
+    }
+
+    #[test]
+    fn forwarding_pool_has_no_recursor() {
+        let router = Router::from_config(&recursive_config(None), Arc::new(AtomicBool::new(false)));
+        assert!(!router.is_recursive());
+        assert_eq!(router.mode, UpstreamMode::Racing);
+        assert_eq!(router.pool.len(), 2);
+        assert_eq!(router.timeout, RESOLVE_TIMEOUT);
+    }
+
+    #[test]
+    fn recursive_without_fallback_is_recursor_only() {
+        let router = Router::from_config(
+            &recursive_config(Some(crate::upstream::RecursiveMode { fallback: false })),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(router.is_recursive());
+        assert_eq!(router.pool.len(), 1);
+        assert!(matches!(router.pool[0], Backend::Recursive(_)));
+        assert_eq!(router.timeout, RECURSIVE_RESOLVE_TIMEOUT);
+    }
+
+    #[test]
+    fn recursive_with_fallback_tries_recursor_first() {
+        let router = Router::from_config(
+            &recursive_config(Some(crate::upstream::RecursiveMode { fallback: true })),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(router.mode, UpstreamMode::Fallback);
+        assert_eq!(router.pool.len(), 3);
+        assert!(matches!(router.pool[0], Backend::Recursive(_)));
+        assert!(matches!(router.pool[1], Backend::Upstream(_)));
+        assert_eq!(router.timeout, RECURSIVE_FALLBACK_TIMEOUT);
     }
 }

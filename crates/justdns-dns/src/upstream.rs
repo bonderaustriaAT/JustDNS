@@ -123,6 +123,15 @@ pub struct UpstreamConfig {
     pub mode: UpstreamMode,
     pub upstreams: Vec<Upstream>,
     pub rules: Vec<DomainRule>,
+    /// Gesetzt: rekursiv ab den Root-Servern statt Weiterleitung.
+    pub recursive: Option<RecursiveMode>,
+}
+
+/// Rekursiver Modus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecursiveMode {
+    /// Bei Fehlern auf die Upstreams ausweichen.
+    pub fallback: bool,
 }
 
 impl UpstreamConfig {
@@ -136,6 +145,7 @@ impl UpstreamConfig {
                 Upstream::dot(IpAddr::from([9, 9, 9, 9]), "dns.quad9.net"),
             ],
             rules: Vec::new(),
+            recursive: None,
         }
     }
 
@@ -218,6 +228,7 @@ mod tests {
                     upstream: Upstream::plain(IpAddr::from([10, 0, 0, 2])),
                 },
             ],
+            recursive: None,
         }
     }
 

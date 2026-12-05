@@ -69,6 +69,10 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
 
 ## Upstream resolvers
 
+- **Resolve yourself**: **Recursive resolution** asks the root servers and the
+  responsible name servers directly instead of forwarding to upstream resolvers.
+  **Fall back to upstreams on errors** (off by default) lets the resolvers below step in
+  when resolving yourself fails. See [Recursive resolution](recursive-dns.md).
 - **Use my own resolvers**: switch this on to use your own resolvers instead of the
   profile's servers. Each entry has an address, a transport (plain DNS,
   DNS-over-TLS (DoT) or DNS-over-HTTPS (DoH)) and an optional TLS server name.

@@ -164,6 +164,10 @@ export interface ServerSettings {
   speedProfile: SpeedProfile;
   customUpstreamsEnabled: boolean;
   customUpstreams: CustomUpstream[];
+  /** Rekursiv ab den Root-Servern statt Weiterleitung. */
+  recursiveEnabled: boolean;
+  /** Rekursiv: bei Fehlern auf die Upstreams ausweichen. */
+  recursiveFallback: boolean;
   ipv6: boolean;
   queryLog: boolean;
   logRetentionDays: number;

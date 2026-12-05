@@ -13,7 +13,7 @@ found.
 
 ## The four verdicts
 
-Every forwarded lookup gets one of four verdicts:
+Every resolved lookup gets one of four verdicts:
 
 - **Secure** — a valid, unbroken chain of signatures from the root down to the
   answer. The answer is genuine.
@@ -23,9 +23,8 @@ Every forwarded lookup gets one of four verdicts:
   the answer and returns **SERVFAIL**, so the client never sees the forged data.
   This is the one worth noticing.
 - **Indeterminate** — no verdict could be reached, for example because the chain
-  of trust could not be evaluated. The page keeps a card for it, but the current
-  forwarder design (see below) does not assign this verdict, so the counter stays
-  at zero.
+  of trust could not be evaluated. When forwarding to upstreams this verdict is not
+  assigned (see below); in [recursive mode](recursive-dns.md) it can occur.
 
 ## Reading the page
 
@@ -48,6 +47,10 @@ the dashboard. While it is off, no verdicts are recorded and the page stays empt
 
 ## For the technically curious
 
+*This applies to forwarding to upstreams. In [recursive mode](recursive-dns.md) JustDNS
+walks the signature chain itself from the root trust anchor; there the **Indeterminate**
+verdict can occur too.*
+
 JustDNS is a **forwarder**, not a recursive resolver, so it leans on the validating
 upstream resolver (the shipped DNS4EU Protective and Quad9 defaults both validate;
 if you pick your own upstreams, choose validating ones) rather
@@ -69,8 +72,9 @@ the upstream's own signals:
 
 A **Bogus** verdict is turned into **SERVFAIL** with no answers and is **not
 cached**, and neither is it refreshed into the cache by the background prefetch, so
-a forged or tampered answer never reaches a client. (Negative answers — NXDOMAIN /
-NODATA — carry no verdict, because the AD flag is not available to us on that path.)
+a forged or tampered answer never reaches a client. (Negative answers, NXDOMAIN /
+NODATA, carry no verdict when forwarding, because the AD flag is not available to us on
+that path. In recursive mode a negative answer that fails validation is Bogus too.)
 
 The verdict is produced **only while validation is on** — with DNSSEC off the DO
 bit is not set and no verdict is ever reported, so the query log is not flooded and

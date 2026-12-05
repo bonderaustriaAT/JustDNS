@@ -18,7 +18,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 # NSEC/NSEC3) and the compiled-in root trust anchors, matching the `ring` crypto
 # provider the rest of this crate already pins — no aws-lc C toolchain.
 hickory-proto = { version = "0.26.2", features = ["dnssec-ring"] }
-hickory-resolver = { version = "0.26.2", default-features = false, features = ["tokio", "tls-ring", "https-ring", "webpki-roots", "dnssec-ring"] }
+hickory-resolver = { version = "0.26.2", default-features = false, features = ["tokio", "tls-ring", "https-ring", "webpki-roots", "dnssec-ring", "recursor"] }
+ipnet = "2"
 moka = { version = "0.12.16", features = ["future"] }
 tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "io-util", "fs", "sync"] }
 tracing = "0.1"
