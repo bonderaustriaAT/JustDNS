@@ -8,34 +8,53 @@ anything here; it's the pulse of the system.
 
 ## What you see
 
-- **Protection active / Protection paused**: the status line at the top.
+- **Header**: whether protection is active, and the last 24 hours in one sentence
+  (queries, blocked, median response time). Below it **Pause protection** (admins
+  only), **Open log** and, in a cluster, how many nodes are in sync.
 - **Pause protection** (admins only): switch off block lists, phishing protection and
   NRD for **1 min**, **5 min** or a **custom** number of hours with **Pause all**, to
   troubleshoot a false positive. It resumes on its own; **Resume** ends it early.
   Local rewrites keep working during a pause.
 - **New in** *version*: after an update, a card names what the new version brings and
   links to it. Dismissed once per version; a first install shows none.
-- **Queries resolved** (**Total**): the big counter of how many lookups JustDNS has
-  answered, with three figures beside it:
-  - **Blocked**: how many lookups were filtered.
-  - **From cache**: the share of answers served instantly from the cache instead of
-    a fresh upstream lookup. Higher is faster.
-  - **Active devices**: how many different devices sent the most recent 1,000
-    queries.
-- **Live rate**: queries per second or per minute (**sec** / **min**), updating as
-  traffic comes in, above a graph of queries per hour over the last 24 hours. Hover
-  the graph to read an hour.
-- **Last 24 hours**: **Queries**, **Blocked** and **Response time (median)**.
-- **Busiest clients**: the devices with the most queries over the last 24 hours and
-  their share, by name if you have [named them](devices.md).
+- **Day clock** (see below): the last 24 hours as a ring, one ray per hour or quarter
+  hour.
+- **Busiest devices** and **Most blocked**: for the last 24 hours or for the period
+  you picked in the clock, by name if you have [named the devices](devices.md).
+- **Recently resolved**: the latest queries with device and how each was answered,
+  with a link to the full log.
+- **Figures line**: total queries, blocked, share from the cache and how many devices
+  were active in the last 24 hours.
+- **Last blocked**: the most recently blocked domain with device and time. **Allow**
+  lets it through from now on, **View in log** shows the query.
+- **Protection**: the four layers that check every query (lists, phishing, DNSSEC,
+  privacy), each linking to its page.
+- **Cluster** (only with several nodes): share of queries per node over the last
+  24 hours, with primary and follower nodes.
 - **Resolver response times**: how each upstream resolver you forward to is
   performing (see below).
-- **Recently resolved**: the latest lookups with device, record type, how each was
-  answered and how long ago.
+
+## The day clock
+
+The clock always shows the **last 24 hours**, not the calendar day. Midnight is at
+the top, the **hand** points at now. Each ray is one hour (or one quarter hour): the
+red inner part is blocked, the green outer part let through.
+
+- **Today** runs from midnight to the hand, in full colour.
+- **Yesterday** starts right after the hand and runs to midnight. Those rays are
+  **fainter**, and the label reads for example *yesterday 15:00 to 16:00*. So nothing
+  after the hand is in the future, it is the previous day.
+- **Hover** shows one hour in the middle of the clock (queries, blocked, from cache,
+  median). **Click** pins it, **drag** picks several hours. On a phone tap, hold and
+  swipe. **Back to now** clears the pick.
+- The picked period also applies to **Busiest devices** and **Most blocked**.
+- You can switch between **hours** and **quarter hours**, and in a cluster between
+  **All nodes** and a single node.
+- While recording has run for less than 24 hours, the older rays stay empty.
 
 ## Response time
 
-The **Last 24 hours** tile shows the **median** response time: the typical query.
+The header and the day clock show the **median** response time: the typical query.
 On a cache-heavy setup this is near zero, because most answers come straight from
 the cache. The median is used rather than the average so one slow lookup can't
 mislead you. The slow tail (95th percentile, p95) is shown per resolver, see below.

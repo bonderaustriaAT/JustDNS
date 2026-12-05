@@ -63,6 +63,34 @@ function minuteOfDay(ms: number): number {
   return d.getHours() * 60 + d.getMinutes();
 }
 
+/** Start of today, local time. */
+function startOfDay(ms: number): number {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+type TFn = ReturnType<typeof useI18n>["t"];
+
+/** Range text, parts before midnight marked as yesterday. */
+export function clockRangeText(
+  range: { fromMs: number; toMs: number; toNow: boolean },
+  t: TFn,
+  time: (ms: number) => string,
+  nowMs = Date.now(),
+): string {
+  const midnight = startOfDay(nowMs);
+  const fromY = range.fromMs < midnight;
+  const toY = range.toMs - 1 < midnight;
+  const from = fromY ? t("clock.yesterday", { time: time(range.fromMs) }) : time(range.fromMs);
+  const to = range.toNow
+    ? t("clock.now")
+    : fromY && !toY
+      ? t("clock.today", { time: time(range.toMs) })
+      : time(range.toMs);
+  return t("clock.rangeLabel", { from, to });
+}
+
 function pt(deg: number, r: number): [number, number] {
   const a = ((deg - 90) * Math.PI) / 180;
   return [C + Math.cos(a) * r, C + Math.sin(a) * r];
@@ -195,10 +223,10 @@ export function DayClock({
     const g0 = groups[r.g0];
     const g1 = groups[r.g1];
     const last = r.g1 === groups.length - 1;
-    return t("clock.rangeLabel", {
-      from: hm(g0.m0),
-      to: last ? t("clock.now") : hm(g1.m0 + g1.span),
-    });
+    // ms aus den Slots: Stundengrenze statt Ende der Viertelstunde
+    const fromMs = startOfDay(slots[g0.a].slotMs) + g0.m0 * 60_000;
+    const toMs = fromMs + ((g1.m0 + g1.span - g0.m0 + 1440) % 1440 || 1440) * 60_000;
+    return clockRangeText({ fromMs, toMs, toNow: last }, t, (ms) => hm(minuteOfDay(ms)), nowMs);
   };
 
   /* Selection */
@@ -407,6 +435,7 @@ export function DayClock({
         blocked: lb ? bar(R0, R0 + lb, bw, 1) : "",
         allowed: bar(R0 + (lb ? lb + 2 : 0), R0 + lt, bw, 4),
         parts,
+        yday: slots[g.b].slotMs < startOfDay(Date.now()),
         opacity: (0.72 + (0.28 * x) / Math.max(1, groups.length - 1)).toFixed(2),
         delay: Math.round((x * 800) / Math.max(1, groups.length)),
       };
@@ -567,6 +596,7 @@ export function DayClock({
             styles.ray,
             grown.current ? "" : styles.grow,
             ray.part ? styles.part : "",
+            ray.yday ? styles.yday : "",
             inSel ? styles.in : "",
           ]
             .filter(Boolean)
