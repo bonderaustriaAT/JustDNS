@@ -32,6 +32,9 @@ meisten spricht — etwa um ein auffälliges IoT-Gerät einzuordnen oder zu prü
 auf dem Tablet der Kinder am häufigsten nachgefragt wird. Hat ein Gerät in den letzten
 24 Stunden nichts gefragt, bleibt die Liste leer. (Für einen **CIDR-Bereich** gibt es
 die Schaltfläche nicht — die Top-Domains werden je exakter Client-Adresse geführt.)
+In sehr großen Netzen merkt sich JustDNS pro Stunde höchstens 10.000 Einträge aus
+Gerät und Domain, die aktivsten Geräte zuerst. Bei wenig aktiven Geräten kann die Liste
+dann kürzer ausfallen.
 
 ## Ein Gerät benennen
 

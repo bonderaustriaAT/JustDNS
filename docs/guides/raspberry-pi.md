@@ -224,8 +224,9 @@ its architecture.
   restore*, see [Backup](backup.md). On the Pi this works **only over Samba/SMB**, NFS
   is not included in the arm64 build. Also back up the `justdns-keys` volume
   separately.
-- **Memory:** without a limit of its own, the query log database takes at most a
-  quarter of the RAM (512 MB at most). To set it yourself, put e.g.
+- **Memory:** the query log database may use a quarter of the RAM (128 to 1024 MB, on a
+  1 GB Pi 256 MB). It needs that only during large reports and gives the memory back
+  every 5 minutes when idle. To set it yourself, put e.g.
   `JUSTDNS_DUCKDB_MEMORY_MB=192` into `.env` and pass the variable through under
   `environment` in `docker-compose.yml`.
 - **Two Pis:** for failover you can join two Pis (or a Pi and a server) into a

@@ -22,7 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use justdns_filter::{BlockCategory, BlockSource, Blocker, DomainSet, IpSet, parse_rule};
+use justdns_filter::{
+    BlockCategory, BlockSource, Blocker, DomainSet, FEED_INDEX_MAX, FeedIndexBuilder, IpSet,
+    parse_rule,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ListKind;
@@ -312,12 +315,12 @@ struct Inner {
     /// Directory holding one cached feed file per subscription.
     cache_dir: PathBuf,
     lists: RwLock<UserLists>,
-    /// Parsed block feeds, one per subscription id, keyed by the cache file's
-    /// stamp. A feed is parsed exactly once per download; a dashboard toggle
-    /// clones the [`Arc`] instead of re-reading (and re-holding) the whole file
-    /// next to its set. Block feeds only — they are the multi-million-domain
-    /// ones, and they are shared whole, never merged.
-    block_sets: Mutex<HashMap<String, (Stamp, Arc<DomainSet>)>>,
+    /// Gemeinsamer FeedIndex aller aktiven oder von einem Scope gewuenschten
+    /// Block-Feeds; neu gebaut bei geaenderter Auswahl oder Cache-Datei.
+    feed_index: Mutex<Option<FeedIndexCache>>,
+    /// Deaktivierte Block-Feeds, die nur ein Scope einschaltet: eigene Menge je
+    /// Feed, damit ein Scope-Wechsel den gemeinsamen Index nicht neu baut.
+    scope_sets: Mutex<HashMap<String, (Stamp, Arc<DomainSet>)>>,
     /// Disabled block feeds a scope (group, device, open schedule) switches on.
     /// Only these stay parsed while off; other disabled feeds are dropped.
     wanted: Mutex<HashSet<String>>,
@@ -350,6 +353,13 @@ struct Inner {
 struct Stamp {
     mtime_ms: i64,
     len: u64,
+}
+
+/// Gemeinsamer [`FeedIndex`] der geparsten Block-Feeds plus Sicht je Feed.
+/// Schluessel = (id, Stamp) aller enthaltenen Feeds in Abo-Reihenfolge.
+struct FeedIndexCache {
+    key: Vec<(String, Stamp)>,
+    sets: HashMap<String, Arc<DomainSet>>,
 }
 
 impl Stamp {
@@ -470,7 +480,8 @@ impl ListStore {
                 path,
                 cache_dir,
                 lists: RwLock::new(lists),
-                block_sets: Mutex::new(HashMap::new()),
+                feed_index: Mutex::new(None),
+                scope_sets: Mutex::new(HashMap::new()),
                 wanted: Mutex::new(HashSet::new()),
                 merged_allow: Mutex::new(None),
                 merged_warn: Mutex::new(None),
@@ -512,10 +523,9 @@ impl ListStore {
     /// global blocker, but returns the pieces as data so the binary can layer the
     /// groups' and devices' deltas on top.
     ///
-    /// Cheap by design: block feeds come from the parse cache (a toggle clones
-    /// an [`Arc`]), and the merged allow/warn/IP sets are reused unless one of
-    /// their inputs changed. Activating several lists in a row no longer
-    /// re-materialises every enabled feed for each of them.
+    /// Block-Feeds als Sichten auf den gemeinsamen FeedIndex; Index und die
+    /// merged allow/warn/IP sets werden wiederverwendet, solange sich keine
+    /// Eingabe geaendert hat. Geaenderte Feed-Auswahl: ein Neubau im Hintergrund.
     pub fn resolved(&self) -> ResolvedLists {
         let lists = self.read();
 
@@ -534,7 +544,7 @@ impl ListStore {
         // while a block-IP list is active, since the answer path checks it only
         // then.
         let ip_allow = Arc::new(IpSet::from_rules(justdns_filter::BUILTIN_ANSWER_ALLOW));
-        let wanted = self.wanted();
+        let feed_sets = self.block_feed_sets(&lists);
         let mut block_feeds = Vec::new();
         for sub in &lists.subscriptions {
             // Allow/warn/IP feeds merge (cached above); each block feed stays its
@@ -543,11 +553,7 @@ impl ListStore {
                 continue;
             }
             // Disabled and unused by any scope: not parsed, empty set.
-            let set = if sub.enabled || wanted.contains(&sub.id) {
-                self.block_feed_set(sub)
-            } else {
-                None
-            };
+            let set = feed_sets.get(&sub.id).cloned();
             block_feeds.push(ListObject {
                 id: sub.id.clone(),
                 label: sub.name.clone(),
@@ -567,13 +573,10 @@ impl ListStore {
     }
 
     /// Like [`resolved`](Self::resolved), with the disabled block feeds the
-    /// scopes switch on. Disabled feeds outside `wanted` leave the parse cache.
+    /// scopes switch on. Disabled feeds outside `wanted` fallen beim naechsten
+    /// Index-Bau heraus.
     pub fn resolved_for(&self, wanted: HashSet<String>) -> ResolvedLists {
         *self.inner.wanted.lock().expect("wanted poisoned") = wanted;
-        {
-            let lists = self.read();
-            self.evict_unused_feeds(&lists);
-        }
         self.resolved()
     }
 
@@ -581,40 +584,134 @@ impl ListStore {
         self.inner.wanted.lock().expect("wanted poisoned").clone()
     }
 
-    /// Drop parsed sets of removed, retyped, or disabled-and-unused feeds.
-    fn evict_unused_feeds(&self, lists: &UserLists) {
+    /// Sichten aller geparsten Block-Feeds (aktiv oder von einem Scope gewuenscht),
+    /// aus einem gemeinsamen [`FeedIndex`]. Neu gebaut nur, wenn sich die Feed-Auswahl
+    /// oder eine Cache-Datei geaendert hat; sonst werden die [`Arc`]s geteilt.
+    fn block_feed_sets(&self, lists: &UserLists) -> HashMap<String, Arc<DomainSet>> {
+        let mut sets = self.enabled_feed_sets(lists);
         let wanted = self.wanted();
-        self.inner
-            .block_sets
-            .lock()
-            .expect("parse cache poisoned")
-            .retain(|id, _| {
-                lists.subscriptions.iter().any(|sub| {
-                    sub.kind == ListKind::Block
-                        && &sub.id == id
-                        && (sub.enabled || wanted.contains(id))
-                })
-            });
+        let mut scope = self.inner.scope_sets.lock().expect("scope sets poisoned");
+        // Nur noch gewuenschte, deaktivierte Feeds behalten.
+        scope.retain(|id, _| {
+            lists.subscriptions.iter().any(|sub| {
+                &sub.id == id && sub.kind == ListKind::Block && !sub.enabled && wanted.contains(id)
+            })
+        });
+        for sub in &lists.subscriptions {
+            if sub.kind != ListKind::Block || sub.enabled || !wanted.contains(&sub.id) {
+                continue;
+            }
+            let path = self.cache_file(&sub.id);
+            let Some(stamp) = Stamp::of(&path) else {
+                scope.remove(&sub.id);
+                continue;
+            };
+            let set = match scope.get(&sub.id) {
+                Some((cached, set)) if *cached == stamp => Arc::clone(set),
+                _ => {
+                    scope.remove(&sub.id);
+                    let Some(set) = stream_domain_set(&path) else {
+                        continue;
+                    };
+                    let set = Arc::new(set);
+                    scope.insert(sub.id.clone(), (stamp, Arc::clone(&set)));
+                    set
+                }
+            };
+            sets.insert(sub.id.clone(), set);
+        }
+        sets
     }
 
-    /// The parsed set of one block feed — from the parse cache when the cache
-    /// file has not changed, else streamed from disk once and cached. This is
-    /// what keeps a toggle from re-reading a multi-million-domain file: the
-    /// [`Arc`] is cloned, the file is not touched again.
-    fn block_feed_set(&self, sub: &Subscription) -> Option<Arc<DomainSet>> {
-        let path = self.cache_file(&sub.id);
-        let stamp = Stamp::of(&path)?;
-        let mut cache = self.inner.block_sets.lock().expect("parse cache poisoned");
-        if let Some((cached, set)) = cache.get(&sub.id) {
-            if *cached == stamp {
-                return Some(Arc::clone(set));
+    /// Sichten der aktiven Block-Feeds aus dem gemeinsamen Index; neu gebaut nur
+    /// bei geaenderter Auswahl oder Cache-Datei.
+    fn enabled_feed_sets(&self, lists: &UserLists) -> HashMap<String, Arc<DomainSet>> {
+        let key: Vec<(String, Stamp)> = lists
+            .subscriptions
+            .iter()
+            .filter(|sub| sub.kind == ListKind::Block && sub.enabled)
+            .filter_map(|sub| {
+                Stamp::of(&self.cache_file(&sub.id)).map(|stamp| (sub.id.clone(), stamp))
+            })
+            .collect();
+        let mut cache = self.inner.feed_index.lock().expect("feed index poisoned");
+        if let Some(cached) = cache.as_ref() {
+            if cached.key == key {
+                return cached.sets.clone();
             }
         }
-        // Drop the stale set before parsing the new one.
-        cache.remove(&sub.id);
-        let set = Arc::new(stream_domain_set(&path)?);
-        cache.insert(sub.id.clone(), (stamp, Arc::clone(&set)));
-        Some(set)
+        *cache = None;
+        let sets = self.build_feed_index(lists, &key);
+        *cache = Some(FeedIndexCache {
+            key,
+            sets: sets.clone(),
+        });
+        sets
+    }
+
+    /// Feeds in einen [`FeedIndex`] streamen, vorab dimensioniert (kein Umkopieren
+    /// beim Wachsen). Feeds ueber [`FEED_INDEX_MAX`] bleiben eigene Mengen.
+    fn build_feed_index(
+        &self,
+        lists: &UserLists,
+        key: &[(String, Stamp)],
+    ) -> HashMap<String, Arc<DomainSet>> {
+        let indexed = key.len().min(FEED_INDEX_MAX);
+        let mut largest = 0usize;
+        let mut total = 0usize;
+        let mut bytes = 0usize;
+        for (id, stamp) in &key[..indexed] {
+            let count = lists
+                .subscriptions
+                .iter()
+                .find(|sub| &sub.id == id)
+                .and_then(|sub| sub.last_count)
+                .unwrap_or(stamp.len as usize / 16);
+            largest = largest.max(count);
+            total += count;
+            bytes += stamp.len as usize;
+        }
+        // Ueberlappung: halbe Summe der kleineren Feeds.
+        let entries = largest + (total - largest) / 2;
+        let mut builder = FeedIndexBuilder::new(indexed, entries, bytes);
+        for (bit, (id, _)) in key[..indexed].iter().enumerate() {
+            let Ok(file) = std::fs::File::open(self.cache_file(id)) else {
+                continue;
+            };
+            for line in std::io::BufReader::new(file).lines() {
+                let Ok(line) = line else { break };
+                builder.add_rule(bit, &line);
+            }
+        }
+        let index = builder.finish();
+        let mut sets = HashMap::with_capacity(key.len());
+        for (bit, (id, _)) in key[..indexed].iter().enumerate() {
+            sets.insert(id.clone(), Arc::new(index.view(bit)));
+        }
+        for (id, _) in &key[indexed..] {
+            if let Some(set) = stream_domain_set(&self.cache_file(id)) {
+                sets.insert(id.clone(), Arc::new(set));
+            }
+        }
+        sets
+    }
+
+    #[cfg(test)]
+    fn block_feed_set(&self, id: &str) -> Option<Arc<DomainSet>> {
+        let lists = self.read();
+        self.block_feed_sets(&lists).get(id).cloned()
+    }
+
+    /// Test: ob ein Feed aktuell geparst im Index liegt.
+    #[cfg(test)]
+    fn parsed(&self, id: &str) -> bool {
+        self.inner
+            .feed_index
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|cache| cache.sets.contains_key(id))
+            || self.inner.scope_sets.lock().unwrap().contains_key(id)
     }
 
     /// The merged allow set: the user's entries plus every enabled allow feed,
@@ -632,6 +729,7 @@ impl ListStore {
         for (id, _) in &feeds {
             stream_into(&mut set, &self.cache_file(id));
         }
+        set.shrink_to_fit();
         store_cached(&self.inner.merged_allow, key, set)
     }
 
@@ -647,6 +745,7 @@ impl ListStore {
         for (id, _) in &feeds {
             stream_into(&mut set, &self.cache_file(id));
         }
+        set.shrink_to_fit();
         store_cached(&self.inner.merged_warn, key, set)
     }
 
@@ -1072,9 +1171,9 @@ impl ListStore {
     /// serialised like [`refresh_subscription`](Self::refresh_subscription)'s,
     /// so a manual refresh never runs beside a background one.
     ///
-    /// Feeds are handled one at a time: an unchanged download leaves its cache
-    /// file untouched (no re-parse), and a changed one is rebuilt and published
-    /// before the next is fetched, so at most one feed is held twice in memory.
+    /// Feeds are downloaded one at a time: an unchanged download leaves its cache
+    /// file untouched (no re-parse). Nach allen Downloads ein Index-Neubau fuer
+    /// alle geaenderten Feeds; kurz liegen alter und neuer Index im Speicher.
     pub fn refresh_all(&self) -> Vec<RefreshOutcome> {
         self.refresh_where(|_| true)
     }
@@ -1111,10 +1210,24 @@ impl ListStore {
                 .map(FeedTarget::of)
                 .collect()
         };
-        targets
+        let mut changed = false;
+        let outcomes = targets
             .iter()
-            .map(|target| self.refresh_target(target))
-            .collect()
+            .map(|target| {
+                let (outcome, feed_changed) = self.refresh_target(target, false);
+                changed |= feed_changed;
+                outcome
+            })
+            .collect();
+        // Ein Neubau fuer alle geaenderten Feeds.
+        if changed {
+            {
+                let lists = self.read();
+                self.rebuild(&lists);
+            }
+            self.fire_on_change();
+        }
+        outcomes
     }
 
     /// Fetch one enabled subscription by id, cache it, record its status and
@@ -1137,12 +1250,14 @@ impl ListStore {
                 .find(|sub| sub.id == id && sub.enabled && sub.kind != ListKind::Unknown)?;
             FeedTarget::of(sub)
         };
-        Some(self.refresh_target(&target))
+        Some(self.refresh_target(&target, true).0)
     }
 
     /// Fetch one feed, record its status and, when the cache changed, rebuild
     /// and fire the change. Caller holds the fetch lock.
-    fn refresh_target(&self, target: &FeedTarget) -> RefreshOutcome {
+    /// `publish`: bei Aenderung sofort neu bauen und melden; sonst nur Cache und
+    /// Status, der Aufrufer baut einmal fuer alle.
+    fn refresh_target(&self, target: &FeedTarget, publish: bool) -> (RefreshOutcome, bool) {
         let started = std::time::Instant::now();
         let result = self.fetch_feed(target);
         let took_ms = started.elapsed().as_millis() as u64;
@@ -1162,12 +1277,11 @@ impl ListStore {
                 }
             }
             let _ = self.persist(&lists);
-            if changed {
+            if changed && publish {
                 self.rebuild(&lists);
             }
         }
-        if changed {
-            // Consumers drop the old set of this feed before the next download.
+        if changed && publish {
             self.fire_on_change();
         }
 
@@ -1175,13 +1289,14 @@ impl ListStore {
             Ok((count, _)) => (Some(count), None),
             Err(error) => (None, Some(error)),
         };
-        RefreshOutcome {
+        let outcome = RefreshOutcome {
             id: target.id.clone(),
             count,
             previous: target.previous,
             duration_ms: Some(took_ms),
             error,
-        }
+        };
+        (outcome, changed)
     }
 
     /// Download a feed into a temp file next to its cache, validate it and
@@ -1205,16 +1320,12 @@ impl ListStore {
         commit_cache(&tmp, &path).map(|changed| (count, changed))
     }
 
-    /// Push the current lists into the live blocker. Cheap by design: the
-    /// merged allow set and every block feed come from the caches, so a
-    /// toggle assembles [`Arc`] references instead of re-reading and re-holding
-    /// every enabled feed. The block side stays one named source per list —
+    /// Push the current lists into the live blocker. Allow-Set und Block-Feeds
+    /// kommen aus den Caches (FeedIndex, merged sets). The block side stays one named source per list —
     /// the user's manual list first, then each enabled block subscription under
     /// its own name — so a block can report the exact list that caught the
     /// query.
     fn rebuild(&self, lists: &UserLists) {
-        // Disabled feeds stay cached only while a scope uses them.
-        self.evict_unused_feeds(lists);
         let allow = self.merged_allow(lists);
 
         let mut sources: Vec<BlockSource> = Vec::new();
@@ -1233,11 +1344,12 @@ impl ListStore {
             });
         }
 
+        let feed_sets = self.block_feed_sets(lists);
         for sub in &lists.subscriptions {
             if !sub.enabled || sub.kind != ListKind::Block {
                 continue;
             }
-            if let Some(set) = self.block_feed_set(sub) {
+            if let Some(set) = feed_sets.get(&sub.id).cloned() {
                 sources.push(BlockSource {
                     category: BlockCategory::Custom,
                     label: sub.name.clone(),
@@ -1445,6 +1557,7 @@ fn stream_domain_set(path: &Path) -> Option<DomainSet> {
         let Ok(line) = line else { break };
         set.add_rule(&line);
     }
+    set.shrink_to_fit();
     Some(set)
 }
 
@@ -1810,7 +1923,7 @@ mod tests {
 
         // A disabled feed no scope uses is dropped, re-enabling parses it again.
         store.set_subscription_enabled(&id, false).unwrap();
-        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
+        assert!(!store.parsed(&id));
         store.set_subscription_enabled(&id, true).unwrap();
         let third = store.resolved();
         let c = third
@@ -2186,17 +2299,13 @@ mod tests {
         assert!(blocker.blocks("a.feed.example"));
         assert!(store.failed_feeds().is_empty());
         let stamp = Stamp::of(&store.cache_file(&id)).unwrap();
-        let set = store
-            .block_feed_set(&store.read().subscriptions[0])
-            .unwrap();
+        let set = store.block_feed_set(&id).unwrap();
 
         // Same bytes again: file untouched, parsed set reused.
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(store.refresh_all()[0].count, Some(2));
         assert!(Stamp::of(&store.cache_file(&id)).unwrap() == stamp);
-        let again = store
-            .block_feed_set(&store.read().subscriptions[0])
-            .unwrap();
+        let again = store.block_feed_set(&id).unwrap();
         assert!(Arc::ptr_eq(&set, &again));
 
         // HTML error page: no rules, old cache kept, error recorded.
@@ -2283,6 +2392,73 @@ mod tests {
     }
 
     #[test]
+    fn feeds_share_one_index_and_a_scope_feed_does_not_rebuild_it() {
+        let (_dir, store, blocker) = store();
+        let a = store
+            .add_subscription("A", "https://example.invalid/a.txt", ListKind::Block)
+            .unwrap();
+        let b = store
+            .add_subscription("B", "https://example.invalid/b.txt", ListKind::Block)
+            .unwrap();
+        let c = store
+            .add_subscription("C", "https://example.invalid/c.txt", ListKind::Block)
+            .unwrap();
+        store
+            .write_cache(
+                &a,
+                "shared.example
+a.example
+",
+            )
+            .unwrap();
+        store
+            .write_cache(
+                &b,
+                "shared.example
+b.example
+",
+            )
+            .unwrap();
+        store
+            .write_cache(
+                &c,
+                "c.example
+",
+            )
+            .unwrap();
+        store.set_subscription_enabled(&a, true).unwrap();
+        store.set_subscription_enabled(&b, true).unwrap();
+        store.set_subscription_enabled(&c, false).unwrap();
+        assert!(blocker.blocks("x.a.example") && blocker.blocks("b.example"));
+        assert_eq!(
+            blocker.explain("shared.example").unwrap().list.as_deref(),
+            Some("A")
+        );
+
+        let before = store.block_feed_set(&a).unwrap();
+        assert_eq!(before.len(), 2);
+        // Scope schaltet C ein: eigene Menge, Index bleibt.
+        let wanted: HashSet<String> = [c.clone()].into_iter().collect();
+        let resolved = store.resolved_for(wanted);
+        let c_set = resolved.block_feeds.iter().find(|f| f.id == c).unwrap();
+        assert!(c_set.set.blocks("c.example"));
+        assert!(Arc::ptr_eq(&before, &store.block_feed_set(&a).unwrap()));
+        assert!(store.parsed(&c));
+
+        // Scope weg: C faellt raus, Index bleibt.
+        store.resolved_for(HashSet::new());
+        assert!(!store.parsed(&c));
+        assert!(Arc::ptr_eq(&before, &store.block_feed_set(&a).unwrap()));
+
+        // Feed-Auswahl aendert sich: Index neu, Inhalt gleich.
+        store.set_subscription_enabled(&b, false).unwrap();
+        let after = store.block_feed_set(&a).unwrap();
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(after.blocks("shared.example"));
+        assert!(!blocker.blocks("b.example"));
+    }
+
+    #[test]
     fn disabled_feed_stays_parsed_only_while_a_scope_wants_it() {
         let (_dir, store, _blocker) = store();
         let id = store
@@ -2300,16 +2476,16 @@ mod tests {
                 .expect("feed listed")
         };
         assert!(feed(&store.resolved()).is_empty());
-        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
+        assert!(!store.parsed(&id));
 
         // A scope switches it on: parsed and kept.
         let wanted: HashSet<String> = [id.clone()].into_iter().collect();
         assert!(feed(&store.resolved_for(wanted)).blocks("x.wanted.example"));
-        assert!(store.inner.block_sets.lock().unwrap().contains_key(&id));
+        assert!(store.parsed(&id));
 
         // Scope gone: dropped again.
         assert!(feed(&store.resolved_for(HashSet::new())).is_empty());
-        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
+        assert!(!store.parsed(&id));
     }
 
     #[test]
@@ -2320,9 +2496,9 @@ mod tests {
             .unwrap();
         store.write_cache(&id, "x.evict.example\n").unwrap();
         store.set_subscription_enabled(&id, true).unwrap();
-        assert!(store.inner.block_sets.lock().unwrap().contains_key(&id));
+        assert!(store.parsed(&id));
         store.remove_subscription(&id).unwrap();
-        assert!(store.inner.block_sets.lock().unwrap().is_empty());
+        assert!(!store.parsed(&id));
 
         let restored = store.snapshot();
         let id = store
@@ -2331,6 +2507,6 @@ mod tests {
         store.write_cache(&id, "y.evict.example\n").unwrap();
         store.set_subscription_enabled(&id, true).unwrap();
         store.replace(restored).unwrap();
-        assert!(!store.inner.block_sets.lock().unwrap().contains_key(&id));
+        assert!(!store.parsed(&id));
     }
 }

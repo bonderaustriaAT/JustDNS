@@ -29,7 +29,8 @@ device, busiest first, each with its lookup count. It's a quick way to see what 
 device talks to most — to make sense of a chatty IoT gadget, say, or to check what the
 kids' tablet asks for most. If a device made no queries in the last 24 hours, the list
 is empty. (A **CIDR range** has no such button — top domains are kept per exact client
-address.)
+address.) In very large networks JustDNS keeps at most 10,000 device and domain entries
+per hour, the busiest devices first. Quiet devices may then show a shorter list.
 
 ## Name a device
 

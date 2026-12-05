@@ -7,5 +7,6 @@ license.workspace = true
 
 [dependencies]
 arc-swap = "1.7.1"
+hashbrown = { version = "0.15.5", default-features = false }
 idna = "1.1.0"
 justdns-clients = { path = "../justdns-clients" }

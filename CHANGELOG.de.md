@@ -4,6 +4,20 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc1] - 2026-12-05 (Beta)
+
+- Speicher: JustDNS braucht deutlich weniger RAM, ohne Funktion zu verlieren und ohne langsamere Antworten.
+  - Blocklisten: alle Block-Feeds teilen sich eine kompakte Tabelle, eine Domain auf mehreren Feeds liegt nur
+    einmal im Speicher. Sperren nennen weiterhin den genauen Feed. Jede Abfrage prüft alle Feeds in einem
+    Durchgang statt einem Durchgang je Feed.
+  - Protokoll-Datenbank: Speicher-Budget jetzt ein Viertel des RAM (128 bis 1024 MB) statt bis zu 60 % des
+    Container-Limits, höchstens 2 Threads. Der Cache wird alle 5 Minuten geleert, wenn keine Abfrage läuft
+    und er 32 MB oder mehr belegt, die Datenbank behält nach einem Report also nicht mehr ihr volles Budget.
+  - Linux: höchstens 2 malloc-Arenen, freier Speicher geht alle 5 Minuten an das System zurück, damit der RAM
+    nach einem Report oder Listen-Refresh nicht oben bleibt.
+  - Statistik je Gerät: höchstens 10.000 Domain-Einträge pro Stunde insgesamt, die aktivsten Geräte zuerst.
+- Doku: Listen-, Geräte-, Raspberry-Pi- und Docker-Anleitung beschreiben das neue Speicher-Budget.
+
 ## [0.56.0] - 2026-12-05
 
 Alles aus den Betas 0.56.0-rc1 bis 0.56.0-rc23 in einer stabilen Version.

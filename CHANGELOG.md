@@ -3,6 +3,19 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc1] - 2026-12-05 (Beta)
+
+- Memory: JustDNS uses noticeably less RAM, without losing a feature and without slower answers.
+  - Block lists: all block feeds share one compact table, a domain on several feeds is stored once. Blocks
+    still name the exact feed. Each lookup checks all feeds in one pass instead of one pass per feed.
+  - Query log database: memory budget now a quarter of the RAM (128 to 1024 MB) instead of up to 60% of the
+    container limit, at most 2 threads. The cache is emptied every 5 minutes when no query runs and it holds
+    32 MB or more, so the database no longer keeps its full budget after a report.
+  - Linux: at most 2 malloc arenas and freed memory goes back to the system every 5 minutes, so RAM no longer
+    stays high after a report or a list refresh.
+  - Per-device statistics: at most 10,000 domain entries per hour in total, the busiest devices first.
+- Docs: lists, devices, Raspberry Pi and Docker guides describe the new memory budget.
+
 ## [0.56.0] - 2026-12-05
 
 Everything from the betas 0.56.0-rc1 to 0.56.0-rc23 in one stable release.
