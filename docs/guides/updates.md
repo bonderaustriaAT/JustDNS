@@ -170,7 +170,9 @@ settings: environment, volumes and bind mounts (with their real host paths),
 ports, restart policy, networks and labels (Compose, Portainer and Unraid labels
 included). Only the image changes. Values that came from the old image itself
 (its default environment, command, healthcheck and labels) are left out, so the
-new image brings its own. Anonymous volumes (a `docker run` without `-v`) are
+new image brings its own. The version variables (`APP_VERSION`,
+`JUSTDNS_UPDATER_VERSION`) are never carried over, even when a NAS app saved them in
+the container; JustDNS reads its version from a file in the image anyway. Anonymous volumes (a `docker run` without `-v`) are
 carried over by name, so no data is left behind. Because nothing depends on a
 Compose file, a different project name, relative paths in your Compose file or an
 install without any Compose file all update the same way. With Compose, the

@@ -142,10 +142,7 @@ async fn run() -> ExitCode {
     liveness::install_panic_hook();
     // Version + run marker before the config: an unclean previous run is
     // reported even when this start fails on the configuration.
-    let version = env::var("APP_VERSION")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let version = justdns_web::support::app_version().to_owned();
     justdns_web::support::mark_running(&version);
     let mut run_guard = RunGuard { clean: false };
 
@@ -168,7 +165,7 @@ async fn run() -> ExitCode {
     );
 
     // Live runtime status for the health and diagnostics endpoints. The version
-    // is the release tag the image was built with (APP_VERSION), falling back to
+    // is the release tag the image was built with (version file, then APP_VERSION), falling back to
     // the crate version for local builds.
     let status = RuntimeStatus::new(version.clone());
     justdns_journal::info(justdns_journal::Area::System, "start")

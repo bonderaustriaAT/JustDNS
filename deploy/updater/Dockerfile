@@ -18,6 +18,8 @@ RUN chmod +x /usr/local/bin/justdns-updater
 # Eigene Version (Release-Tag), gegen Rueckschritte beim Selbstupdate.
 ARG APP_VERSION=dev
 ENV JUSTDNS_UPDATER_VERSION=$APP_VERSION
+# Als Datei: eine fest gespeicherte Container-Variable kann veralten.
+RUN echo "$APP_VERSION" > /usr/local/lib/justdns-updater/version
 
 # Dieser Sidecar kann einen aelteren per JUSTDNS_UPDATER_TAKEOVER abloesen.
 LABEL at.justdns.updater.takeover="1"

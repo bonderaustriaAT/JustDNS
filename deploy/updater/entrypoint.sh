@@ -1075,9 +1075,14 @@ self_replace() {
   remove_container "$next" || true
 }
 
-# Eigene Version: aus dem Image (JUSTDNS_UPDATER_VERSION), sonst Tag; leer wenn
+# Eigene Version: Datei im Image, dann JUSTDNS_UPDATER_VERSION, sonst Tag; leer wenn
 # unbekannt (lokaler Build ohne Version).
 own_version() {
+  _v=$(head -n1 /usr/local/lib/justdns-updater/version 2>/dev/null || true)
+  if valid_version "$_v"; then
+    echo "$_v"
+    return 0
+  fi
   if valid_version "${JUSTDNS_UPDATER_VERSION:-}"; then
     echo "$JUSTDNS_UPDATER_VERSION"
     return 0
@@ -1099,16 +1104,22 @@ self_update() {
   self_replace "$1" || true
 }
 
-# Version des laufenden JustDNS: APP_VERSION aus dem Image, sonst Tag. Auch bei
-# :latest/:beta (Watchtower) bekannt.
+# Version des laufenden JustDNS: APP_VERSION aus dem Image (nicht aus dem
+# Container, dort kann sie fest gespeichert und veraltet sein), sonst Tag. Auch
+# bei :latest/:beta (Watchtower) bekannt.
 justdns_version() {
   _sid=$(service_id 2>/dev/null || true)
   [ -n "$_sid" ] || return 0
   api GET "/containers/$_sid/json" || return 0
-  _v=$(jq -r '[.Config.Env // [] | .[] | select(startswith("APP_VERSION="))
-      | ltrimstr("APP_VERSION=")] | first // empty' "$RESP")
+  cp "$RESP" "$WORK/jv.json"
+  _v=""
+  _img=$(jq -r '.Image // empty' "$WORK/jv.json")
+  if [ -n "$_img" ] && api GET "/images/$_img/json"; then
+    _v=$(jq -r '[.Config.Env // [] | .[] | select(startswith("APP_VERSION="))
+        | ltrimstr("APP_VERSION=")] | first // empty' "$RESP")
+  fi
   if ! valid_version "$_v"; then
-    _v=$(jq -r '.Config.Image // ""' "$RESP")
+    _v=$(jq -r '.Config.Image // ""' "$WORK/jv.json")
     _v="${_v%@*}"
     case "${_v##*/}" in
       *:*) _v="${_v##*:}" ;;

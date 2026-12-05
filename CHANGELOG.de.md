@@ -4,6 +4,15 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc6] - 2026-12-05 (Beta)
+
+- Version: JustDNS liest seine Version aus einer Datei im Image. Manche NAS-Oberflächen (UGREEN, Synology) speichern
+  `APP_VERSION` des Images fest im Container, nach einem Update zeigte das Dashboard dann die alte Version und ein
+  Cluster-Update wartete auf diese Node bis zur Zeitüberschreitung. Behebt sich beim nächsten Update von selbst.
+- Updater: `APP_VERSION` und `JUSTDNS_UPDATER_VERSION` werden nie in den neuen Container übernommen; die
+  Versionsprüfung vor einem Update liest das Image, nicht den Container. Auch der Updater liest seine eigene Version
+  aus einer Datei.
+
 ## [0.57.0-rc5] - 2026-12-05 (Beta)
 
 - Upstreams: ein Port in `JUSTDNS_UPSTREAMS` (`ip:port`) bleibt erhalten. Bisher ging die Abfrage immer an Port 53

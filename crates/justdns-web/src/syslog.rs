@@ -283,7 +283,7 @@ impl RuntimeStatus {
         self.started.elapsed().as_secs()
     }
 
-    /// The running version string (from `APP_VERSION`, falling back to the crate
+    /// The running version string (version file in the image, then `APP_VERSION`, then the crate
     /// version at build time).
     pub fn version(&self) -> &str {
         &self.version

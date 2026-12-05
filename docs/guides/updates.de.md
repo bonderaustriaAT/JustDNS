@@ -174,7 +174,9 @@ Einstellungen an: Umgebung, Volumes und Bind-Mounts (mit ihren echten Host-Pfade
 Ports, Neustart-Regel, Netze und Labels (auch die von Compose, Portainer und Unraid).
 Nur das Image wechselt. Werte, die vom alten Image selbst kamen (seine Standard-Umgebung,
 Befehl, Healthcheck und Labels), bleiben weg, damit das neue Image seine eigenen
-mitbringt. Anonyme Volumes (ein `docker run` ohne `-v`) werden über ihren Namen
+mitbringt. Die Versions-Variablen (`APP_VERSION`, `JUSTDNS_UPDATER_VERSION`) werden nie
+übernommen, auch wenn eine NAS-Oberfläche sie fest im Container gespeichert hat; JustDNS
+liest seine Version ohnehin aus einer Datei im Image. Anonyme Volumes (ein `docker run` ohne `-v`) werden über ihren Namen
 übernommen, es bleiben also keine Daten zurück. Weil nichts an einer Compose-Datei hängt,
 laufen ein anderer Projektname, relative Pfade in deiner Compose-Datei und eine
 Installation ganz ohne Compose-Datei gleich durch. Bei Compose trägt das Sidecar das neue

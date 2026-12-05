@@ -37,6 +37,37 @@ struct Paths {
 }
 
 static PATHS: OnceLock<Paths> = OnceLock::new();
+
+/// Versionsdatei im Image, siehe Dockerfile.
+pub const VERSION_FILE: &str = "/usr/share/justdns/version";
+
+/// Laufende Version: Datei im Image vor `APP_VERSION` (kann als feste
+/// Container-Variable veralten), sonst Crate-Version.
+pub fn app_version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| {
+        resolve_version(
+            fs::read_to_string(VERSION_FILE).ok().as_deref(),
+            std::env::var("APP_VERSION").ok().as_deref(),
+        )
+    })
+}
+
+fn clean_version(raw: Option<&str>) -> Option<String> {
+    let value = raw?.trim();
+    let ok = !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_'));
+    ok.then(|| value.to_owned())
+}
+
+fn resolve_version(file: Option<&str>, env: Option<&str>) -> String {
+    clean_version(file)
+        .or_else(|| clean_version(env))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
+}
 static LAST_CRASH_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Sets the folders once at startup. `log_dir` is `None` when the file log is off.
@@ -153,7 +184,7 @@ pub fn write_crash(thread: &str, location: &str, message: &str) {
     let mut text = format!(
         "JustDNS crash report\ntime: {}\nversion: {}\nthread: {thread}\nlocation: {location}\nmessage: {message}\n\nbacktrace:\n{backtrace}\n\nlast log lines (newest first):\n",
         chrono::Utc::now().to_rfc3339(),
-        std::env::var("APP_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into()),
+        app_version(),
     );
     if let Some(logs) = &paths.logs {
         for line in logs.try_snapshot(CRASH_LOG_LINES) {
@@ -269,4 +300,18 @@ pub fn startup_changes(old: &serde_json::Value, new: &serde_json::Value) -> Vec<
             (a != b).then(|| format!("{label}: {a} -> {b}"))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_version;
+
+    #[test]
+    fn version_file_beats_stale_env() {
+        assert_eq!(resolve_version(Some("v0.56.0\n"), Some("v0.56.0-rc11")), "v0.56.0");
+        assert_eq!(resolve_version(None, Some("v0.56.0-rc11")), "v0.56.0-rc11");
+        assert_eq!(resolve_version(Some("  \n"), Some("v1.2.3")), "v1.2.3");
+        assert_eq!(resolve_version(Some("v1;rm -rf"), None), env!("CARGO_PKG_VERSION"));
+        assert_eq!(resolve_version(None, None), env!("CARGO_PKG_VERSION"));
+    }
 }
