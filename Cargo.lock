@@ -1758,6 +1758,7 @@ name = "justdns-store"
 version = "0.1.0"
 dependencies = [
  "duckdb",
+ "justdns-journal",
  "serde",
  "serde_json",
  "thiserror",

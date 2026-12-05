@@ -3,6 +3,23 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.56.0-rc13] - 2026-12-05 (Beta)
+
+- Timeline per feature (System & diagnostics): all events of the last 24 hours, filter per area and
+  "Problems only", every row and the whole list can be copied.
+- Reproduce an error: switches the log to debug for 2 to 30 minutes, with a countdown. The level goes back on
+  its own, even with the browser closed. Admins only, recorded in the audit log.
+- Support bundle: optionally the queries of one device of the last hour (domains stay readable, reverse lookups
+  are replaced when anonymizing) and optionally the parts of the other cluster nodes. Older nodes show as
+  "unavailable". Errors from the interface are included as `ui-errors.json`.
+- Errors from the interface: page crashes, script errors and server errors (HTTP 500) go into the journal.
+  When a page crashes, the navigation keeps working.
+- Journal extended by notifications, sign-in, settings, devices, schedules, reports, query log, analysis,
+  metrics and interface. A wrong metrics token is recorded.
+- Audit log: changes to lists, rewrites, aliases, devices, groups and schedules are now recorded, as are failed
+  certificate, backup and update actions, backup export and locked JustHome sign-ins. When the log is full,
+  configuration entries go first, sign-in events are kept longer.
+
 ## [0.56.0-rc12] - 2026-12-05 (Beta)
 
 - Support bundle (System & diagnostics): one button packs the last 1, 6, 12 or 24 hours of all features into a

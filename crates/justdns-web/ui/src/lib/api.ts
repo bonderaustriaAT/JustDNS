@@ -1,6 +1,8 @@
 // Typed client for the JustDNS JSON API. The Rust web crate serves these
 // under the same origin as the UI, so the paths are relative.
 
+import { reportApiFailure } from "./clientErrors";
+
 export interface Stats {
   total: number;
   cache_hits: number;
@@ -1622,6 +1624,25 @@ export interface SupportStatus {
     failing: string[];
     errors: { component: string; error: string }[];
   };
+  ha?: { enabled: boolean; peers: number };
+  logLevel?: string;
+}
+
+/** `/api/support/reproduce`: debug window state. */
+export interface ReproduceView {
+  active: boolean;
+  startedMs?: number;
+  untilMs?: number;
+  remainingS?: number;
+  startedBy?: string;
+  level: string;
+}
+
+/** Extra parts of a support bundle. */
+export interface SupportBundleOptions {
+  /** Client IP for the query excerpt of the last hour. */
+  device?: string;
+  cluster?: boolean;
 }
 
 /** A downloaded support bundle. */
@@ -1976,6 +1997,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 function failed(path: string, status: number): ApiError {
   if (status === 401) onUnauthorized?.();
+  reportApiFailure(path, status);
   return new ApiError(status, `${path} antwortete mit ${status}`);
 }
 
@@ -2021,6 +2043,7 @@ async function sendJson<Res>(
   });
   if (!response.ok) {
     if (response.status === 401 && !options?.noAuthBounce) onUnauthorized?.();
+    reportApiFailure(path, response.status);
     const detail = await response.text().catch(() => "");
     throw new ApiError(response.status, detail || `${path} antwortete mit ${response.status}`);
   }
@@ -2524,8 +2547,15 @@ export const api = {
   diag: (signal?: AbortSignal) => getJson<DiagInfo>("/api/diag", signal),
   supportStatus: (signal?: AbortSignal) => getJson<SupportStatus>("/api/support/status", signal),
   /** Build and fetch the support bundle ZIP for the last `hours`. */
-  supportBundle: async (hours: number, anonymize: boolean): Promise<SupportBundle> => {
-    const path = `/api/support/bundle?hours=${hours}&anonymize=${anonymize}`;
+  supportBundle: async (
+    hours: number,
+    anonymize: boolean,
+    options: SupportBundleOptions = {},
+  ): Promise<SupportBundle> => {
+    const params = new URLSearchParams({ hours: String(hours), anonymize: String(anonymize) });
+    if (options.device?.trim()) params.set("device", options.device.trim());
+    if (options.cluster) params.set("cluster", "true");
+    const path = `/api/support/bundle?${params.toString()}`;
     const response = await fetch(path);
     if (!response.ok) {
       if (response.status === 401) onUnauthorized?.();
@@ -2537,6 +2567,16 @@ export const api = {
     const fileName = match?.[1] ?? `justdns-support-${hours}h.zip`;
     return { blob: await response.blob(), fileName };
   },
+  /** Journal events, newest first; `area` empty = all areas. */
+  supportJournal: (area: string, hours: number, limit: number, signal?: AbortSignal) =>
+    getJson<JournalEvent[]>(
+      `/api/support/journal?${new URLSearchParams({ area, hours: String(hours), limit: String(limit) }).toString()}`,
+      signal,
+    ),
+  reproduce: (signal?: AbortSignal) => getJson<ReproduceView>("/api/support/reproduce", signal),
+  startReproduce: (minutes: number) =>
+    sendJson<ReproduceView>("POST", "/api/support/reproduce", { minutes }),
+  stopReproduce: () => sendJson<ReproduceView>("DELETE", "/api/support/reproduce"),
   /** Seitenanalyse: state and rows of this node's capture. */
   pageCapture: (signal?: AbortSignal) => getJson<PageCapture>("/api/diag/page-capture", signal),
   startPageCapture: (client: string, seconds?: number) =>

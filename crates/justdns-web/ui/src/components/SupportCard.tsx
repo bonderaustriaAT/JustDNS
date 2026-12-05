@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api, type JournalEvent, type SupportStatus } from "../lib/api";
 import { copyText } from "../lib/home";
@@ -9,9 +9,18 @@ import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
 import styles from "./SupportCard.module.css";
+import { SupportReproduce } from "./SupportReproduce";
+import { SupportTimeline } from "./SupportTimeline";
 
 const HOURS = [1, 6, 12, 24] as const;
 const REFRESH_MS = 30_000;
+
+/** Rough IPv4/IPv6 check; the server validates exactly. */
+function looksLikeIp(value: string): boolean {
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+  if (v4) return v4.slice(1).every((part) => Number(part) <= 255);
+  return value.includes(":") && /^[0-9a-fA-F:.]+$/.test(value);
+}
 
 /** Support bundle button and current problems from the journal. */
 export function SupportCard() {
@@ -23,6 +32,11 @@ export function SupportCard() {
   const [status, setStatus] = useState<SupportStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [device, setDevice] = useState("");
+  const [cluster, setCluster] = useState(false);
+  const [area, setArea] = useState("");
+  const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
 
   useEffect(() => {
     let active = true;
@@ -48,7 +62,7 @@ export function SupportCard() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, []);
+  }, [reload]);
 
   const timeFmt = new Intl.DateTimeFormat(locale, {
     day: "2-digit",
@@ -71,11 +85,21 @@ export function SupportCard() {
     return `${at} [${e.area}] ${e.action}${key} ${e.outcome}${times}: ${e.detail ?? ""}`.trim();
   };
 
+  const clusterAvailable = Boolean(status?.ha?.enabled && (status.ha.peers ?? 0) > 0);
+
   async function create() {
+    const ip = device.trim();
+    if (ip && !looksLikeIp(ip)) {
+      setMessage({ tone: "error", text: t("support.deviceInvalid") });
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
-      const bundle = await api.supportBundle(hours, anonymize);
+      const bundle = await api.supportBundle(hours, anonymize, {
+        device: ip,
+        cluster: cluster && clusterAvailable,
+      });
       saveBlob(bundle.blob, bundle.fileName);
       setMessage({ tone: "ok", text: t("support.done", { file: bundle.fileName }) });
     } catch (err) {
@@ -141,6 +165,36 @@ export function SupportCard() {
         {t("support.anonymizeHint")}
       </p>
 
+      <div className={styles.controls}>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("support.device")}</span>
+          <input
+            className={styles.input}
+            value={device}
+            onChange={(e) => setDevice(e.target.value)}
+            placeholder={t("support.devicePlaceholder")}
+            inputMode="text"
+            spellCheck={false}
+            disabled={busy}
+            aria-describedby="support-device-hint"
+          />
+        </label>
+        {clusterAvailable && status?.ha && (
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={cluster}
+              onChange={(e) => setCluster(e.target.checked)}
+              disabled={busy}
+            />
+            {t("support.cluster", { count: status.ha.peers })}
+          </label>
+        )}
+      </div>
+      <p id="support-device-hint" className={styles.hint}>
+        {t("support.deviceHint")}
+      </p>
+
       <div role="status" aria-live="polite">
         {message?.tone === "ok" && (
           <p className={styles.note} data-tone="ok">
@@ -195,8 +249,25 @@ export function SupportCard() {
         <div>
           <h3 className={styles.sub}>{t("support.areasTitle")}</h3>
           <ul className={styles.areas}>
+            <li>
+              <button
+                type="button"
+                className={styles.area}
+                aria-pressed={area === ""}
+                onClick={() => setArea("")}
+              >
+                <span className={styles.areaName}>{t("support.areaAll")}</span>
+              </button>
+            </li>
             {areas.map((a) => (
-              <li key={a.area} className={styles.area} data-problem={a.problems > 0 || undefined}>
+              <li key={a.area}>
+                <button
+                  type="button"
+                  className={styles.area}
+                  data-problem={a.problems > 0 || undefined}
+                  aria-pressed={area === a.area}
+                  onClick={() => setArea((cur) => (cur === a.area ? "" : a.area))}
+                >
                 <span className={styles.areaName}>{areaLabel(a.area)}</span>
                 <span className={styles.areaCount}>
                   {a.problems > 0
@@ -207,11 +278,16 @@ export function SupportCard() {
                       ? t("support.areaEventsOne")
                       : t("support.areaEvents", { count: a.events })}
                 </span>
+                </button>
               </li>
             ))}
           </ul>
         </div>
       )}
+
+      <SupportTimeline area={area} areaLabel={areaLabel} lineOf={lineOf} timeFmt={timeFmt} />
+
+      <SupportReproduce onEnded={refresh} />
     </section>
   );
 }

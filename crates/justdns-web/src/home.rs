@@ -1613,6 +1613,11 @@ impl HomeService {
                 justdns_journal::warn(justdns_journal::Area::Home, "login-locked")
                     .detail(format!("portal login locked for {}", request.client))
                     .record();
+                let _ = self.audit.record(
+                    AuditEntry::failure("system", "home.login.throttled")
+                        .target(username.as_str())
+                        .detail("portal login locked"),
+                );
             }
             return fail(429, labels.locked);
         }

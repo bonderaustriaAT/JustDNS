@@ -356,6 +356,13 @@ fn window_key(from: i64, to: i64) -> (i64, i64) {
 
 fn internal<E: std::fmt::Display>(error: E) -> StatusCode {
     tracing::warn!(%error, "dashboard aggregate failed");
+    justdns_journal::transition(
+        justdns_journal::Area::Querylog,
+        "aggregate",
+        false,
+        "aggregate",
+        format!("dashboard aggregate failed: {error}"),
+    );
     StatusCode::INTERNAL_SERVER_ERROR
 }
 
@@ -366,10 +373,18 @@ where
     F: FnOnce(&Store) -> Result<T, justdns_store::StoreError> + Send + 'static,
 {
     let store = store.clone();
-    tokio::task::spawn_blocking(move || read(&store))
+    let value = tokio::task::spawn_blocking(move || read(&store))
         .await
         .map_err(internal)?
-        .map_err(internal)
+        .map_err(internal)?;
+    justdns_journal::transition(
+        justdns_journal::Area::Querylog,
+        "aggregate",
+        true,
+        "aggregate",
+        "dashboard aggregates work again",
+    );
+    Ok(value)
 }
 
 /// `GET /api/stats/clock`: 96 quarter-hour slots of the last 24 h.

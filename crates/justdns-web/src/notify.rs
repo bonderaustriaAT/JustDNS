@@ -58,6 +58,57 @@ const PHISHING_COOLDOWN_MS: i64 = 60 * 60 * 1_000;
 
 /// Post `title`/`body` to the configured webhook, in the shape its format expects.
 /// Returns a short error string on any failure (no URL, transport error, …).
+/// Journal: each sent message, plus webhook state (ok/failing) as transition.
+pub(crate) fn journal_send(
+    cfg: &Notifications,
+    title: &str,
+    result: &Result<(), String>,
+    started: std::time::Instant,
+) {
+    use justdns_journal::{self as journal, Area};
+    let format = format!("{:?}", cfg.webhook_format).to_ascii_lowercase();
+    match result {
+        Ok(()) => journal::ok(Area::Notify, "send")
+            .detail(format!("{title} ({format})"))
+            .took(started)
+            .record(),
+        Err(error) => journal::fail(Area::Notify, "send")
+            .detail(format!("{title} ({format}): {error}"))
+            .took(started)
+            .record(),
+    }
+    journal::transition(
+        Area::Notify,
+        "webhook",
+        result.is_ok(),
+        "webhook",
+        match result {
+            Ok(()) => format!("{format} webhook delivers again"),
+            Err(error) => format!("{format} webhook fails: {error}"),
+        },
+    );
+}
+
+fn scan_ok(name: &str) {
+    justdns_journal::transition(
+        justdns_journal::Area::Notify,
+        &format!("scan:{name}"),
+        true,
+        "scan",
+        format!("{name} scan works again"),
+    );
+}
+
+fn scan_failed(name: &str, error: &str) {
+    justdns_journal::transition(
+        justdns_journal::Area::Notify,
+        &format!("scan:{name}"),
+        false,
+        "scan",
+        format!("{name} scan query failed: {error}"),
+    );
+}
+
 pub fn send(cfg: &Notifications, title: &str, body: &str) -> Result<(), String> {
     let req = build_request(cfg, title, body)?;
     guard_target(&req.url)?;
@@ -274,9 +325,12 @@ impl AlertEvaluator {
         // Each check computes what to send under the lock (updating dedup state),
         // then posts after the lock is released so network I/O never holds it.
         for (title, body) in self.collect(&cfg) {
-            if let Err(error) = send(&cfg, &title, &format!("[{label}] {body}")) {
+            let started = std::time::Instant::now();
+            let result = send(&cfg, &title, &format!("[{label}] {body}"));
+            if let Err(error) = &result {
                 warn!(%error, "notification webhook failed");
             }
+            journal_send(&cfg, &title, &result, started);
         }
     }
 
@@ -472,9 +526,13 @@ impl AlertEvaluator {
             .store
             .blocked_counts_by_client(now - window, now, SPIKE_SCAN_LIMIT)
         {
-            Ok(counts) => counts,
+            Ok(counts) => {
+                scan_ok("spike");
+                counts
+            }
             Err(error) => {
                 warn!(%error, "spike scan query failed");
+                scan_failed("spike", &error.to_string());
                 return;
             }
         };
@@ -534,9 +592,13 @@ impl AlertEvaluator {
         let resolver = ClientResolver::new(devices);
         let filter = own_recent_rows(now, WATCHED_GEO_WINDOW_MS, WATCHED_GEO_SCAN_LIMIT);
         let rows = match self.store.history(&filter) {
-            Ok((rows, _)) => rows,
+            Ok((rows, _)) => {
+                scan_ok("watched-geo");
+                rows
+            }
             Err(error) => {
                 warn!(%error, "watched-geo scan query failed");
+                scan_failed("watched-geo", &error.to_string());
                 return;
             }
         };
@@ -596,9 +658,13 @@ impl AlertEvaluator {
 
         let filter = own_recent_rows(now, PHISHING_WINDOW_MS, PHISHING_SCAN_LIMIT);
         let rows = match self.store.history(&filter) {
-            Ok((rows, _)) => rows,
+            Ok((rows, _)) => {
+                scan_ok("phishing");
+                rows
+            }
             Err(error) => {
                 warn!(%error, "phishing scan query failed");
+                scan_failed("phishing", &error.to_string());
                 return;
             }
         };

@@ -74,6 +74,7 @@ mod reports;
 pub mod support;
 mod syslog;
 mod update;
+mod write_audit;
 use syslog::LogRecord;
 pub use syslog::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus, filter_spec};
 use update::{UpdateChannel, UpdateChecker, UpdateProgress};
@@ -860,6 +861,10 @@ fn cross_site_rejection(request: &Request) -> Option<Response> {
 
 /// Seitenanalyse: runtime only, so writable on followers too.
 const PAGE_CAPTURE_PATH: &str = "/api/diag/page-capture";
+/// Browser error reports; any signed-in user, node-local (follower too).
+const CLIENT_ERRORS_PATH: &str = "/api/diag/client-errors";
+/// Node-local debug window.
+const REPRODUCE_PATH: &str = "/api/support/reproduce";
 
 /// Read-only forwarding test: open to viewers and on followers.
 const FORWARD_TEST_PATH: &str = "/api/forwarding/test";
@@ -1026,6 +1031,13 @@ fn router(state: AppState) -> Router {
         .route("/api/support/bundle", get(support::api::download))
         .route("/api/support/status", get(support::api::status))
         .route("/api/support/journal", get(support::api::journal_events))
+        .route(
+            REPRODUCE_PATH,
+            get(support::reproduce::get)
+                .post(support::reproduce::start)
+                .delete(support::reproduce::stop),
+        )
+        .route(CLIENT_ERRORS_PATH, post(support::client_errors::report))
         // Seitenanalyse: one device, max two minutes, memory only.
         .route(
             "/api/diag/page-capture",
@@ -1107,6 +1119,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/update", post(ha_remote_update))
         .route("/api/ha/drain", post(ha_tools::peer_drain))
         .route("/api/ha/peer-diag", get(ha_tools::peer_diag))
+        .route("/api/ha/peer-support", get(support::api::peer_support))
         .route("/api/auth/state", get(auth_state))
         .route("/api/auth/setup", post(auth_setup))
         .route("/api/auth/login", post(auth_login))
@@ -1158,7 +1171,7 @@ fn required_role(method: &Method, path: &str) -> Role {
         return Role::Viewer;
     }
     // The forwarding test only reads; viewers may run it (rate-limited).
-    if path == FORWARD_TEST_PATH {
+    if path == FORWARD_TEST_PATH || path == CLIENT_ERRORS_PATH {
         return Role::Viewer;
     }
     // Administration surfaces.
@@ -1244,7 +1257,9 @@ async fn require_auth(
     let exempt = path == "/api/ha"
         || path.starts_with("/api/ha/")
         || path == FORWARD_TEST_PATH
-        || path == PAGE_CAPTURE_PATH;
+        || path == PAGE_CAPTURE_PATH
+        || path == CLIENT_ERRORS_PATH
+        || path == REPRODUCE_PATH;
     if is_write && !exempt {
         let role = cluster_role(&state);
         if !role.is_primary {
@@ -1260,8 +1275,34 @@ async fn require_auth(
         }
     }
 
-    request.extensions_mut().insert(Identity { username, role });
-    next.run(request).await
+    let audited = if is_write {
+        write_audit::action(&method, &path)
+    } else {
+        None
+    };
+    let Some((action, path_target)) = audited else {
+        request.extensions_mut().insert(Identity { username, role });
+        return next.run(request).await;
+    };
+    let (mut request, body_target) = match write_audit::peek_target(request).await {
+        Ok(peeked) => peeked,
+        Err(response) => return response,
+    };
+    request.extensions_mut().insert(Identity {
+        username: username.clone(),
+        role,
+    });
+    let response = next.run(request).await;
+    let entry = match write_audit::failure_note(response.status()) {
+        None => AuditEntry::success(&username, action),
+        Some(note) => AuditEntry::failure(&username, action).detail(note),
+    };
+    let entry = match path_target.or(body_target) {
+        Some(target) => entry.target(target),
+        None => entry,
+    };
+    record(&state, entry);
+    response
 }
 
 /// Build the session cookie carrying `token`. Short-lived cookies are session
@@ -1434,7 +1475,103 @@ fn audit_fields(changed: &[String]) -> String {
 /// Record an audit entry, ignoring a disk-write failure (the running instance
 /// stays consistent; a lost line is not worth failing the request over).
 fn record(state: &AppState, entry: AuditEntry) {
+    journal_audit(&entry);
     let _ = state.audit.record(entry);
+}
+
+/// Failure audit for a handler error; success is recorded by the handler.
+fn audit_failure<T>(
+    state: &AppState,
+    actor: &str,
+    action: &str,
+    target: Option<&str>,
+    result: Result<T, (StatusCode, String)>,
+) -> Result<T, (StatusCode, String)> {
+    if let Err((status, message)) = &result {
+        let mut entry = AuditEntry::failure(actor, action)
+            .detail(format!("HTTP {}: {message}", status.as_u16()));
+        if let Some(target) = target {
+            entry = entry.target(target);
+        }
+        record(state, entry);
+    }
+    result
+}
+
+/// Journal area for an audit action; `None` = area journals itself.
+fn audit_area(action: &str) -> Option<justdns_journal::Area> {
+    use justdns_journal::Area;
+    let head = action.split('.').next().unwrap_or(action);
+    Some(match head {
+        "login" | "logout" | "mfa" | "account" | "user" | "setup" | "token" => Area::Auth,
+        "settings" | "services" | "logs" | "blocking" => Area::Settings,
+        "access" | "forwarding" | "clients" | "groups" | "aliases" => Area::Devices,
+        "schedules" => Area::Schedules,
+        "rewrites" => Area::Policy,
+        "lists" => Area::Lists,
+        "tls" | "certs" => Area::Tls,
+        "diag" => Area::Analysis,
+        _ => return None,
+    })
+}
+
+/// Audit entry mirrored into the journal: success/failure share action+key
+/// so a later success clears the problem. Logins and device writes go in
+/// without target (typed user names, deleted device names); 4xx = info.
+fn journal_audit(entry: &AuditEntry) {
+    let Some(area) = audit_area(&entry.action) else {
+        return;
+    };
+    let action = entry
+        .action
+        .strip_suffix(".success")
+        .or_else(|| entry.action.strip_suffix(".failure"))
+        .or_else(|| entry.action.strip_suffix(".throttled"))
+        .unwrap_or(&entry.action);
+    // One problem for all cert creations, cleared by any success.
+    let action = match action {
+        "certs.upload" | "certs.generate" => "certs.create",
+        other => other,
+    };
+    let failed = matches!(entry.outcome, justdns_audit::Outcome::Failure)
+        || entry.action.ends_with(".failure")
+        || entry.action.ends_with(".throttled");
+    let client_error = entry
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.starts_with("HTTP 4"));
+    let keyless =
+        action == "login" || action == "certs.create" || area == justdns_journal::Area::Devices;
+    let mut detail = if action == "login" {
+        let what = if entry.action.ends_with(".throttled") {
+            "login throttled"
+        } else if failed {
+            "login failed"
+        } else {
+            "login succeeded"
+        };
+        what.to_string()
+    } else {
+        format!("{} by {}", entry.action, entry.actor)
+    };
+    if !keyless && let Some(target) = &entry.target {
+        detail.push_str(&format!(", target {target}"));
+    }
+    if action != "login"
+        && let Some(note) = &entry.detail
+    {
+        detail.push_str(&format!(": {note}"));
+    }
+    let event = if failed && !client_error {
+        justdns_journal::warn(area, action)
+    } else {
+        justdns_journal::info(area, action)
+    };
+    let event = match (&entry.target, keyless) {
+        (Some(target), false) => event.key(target.clone()),
+        _ => event,
+    };
+    event.detail(detail).record();
 }
 
 /// The session token from the cookie jar, if present.
@@ -4075,6 +4212,18 @@ async fn create_cert(
     identity: Identity,
     Json(body): Json<CreateCertBody>,
 ) -> Result<Json<Vec<CertListItem>>, (StatusCode, String)> {
+    let user = identity.username.clone();
+    let name = body.name.trim().to_owned();
+    let result = create_cert_inner(&state, identity, body).await;
+    audit_failure(&state, &user, "certs.create", Some(&name), result)
+}
+
+async fn create_cert_inner(
+    state: &AppState,
+    identity: Identity,
+    body: CreateCertBody,
+) -> Result<Json<Vec<CertListItem>>, (StatusCode, String)> {
+    let state = state.clone();
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let name = body.name.trim();
     if name.is_empty() {
@@ -4115,9 +4264,16 @@ async fn renew_cert(
     Json(body): Json<CertKeyBody>,
 ) -> Result<Json<Vec<CertListItem>>, (StatusCode, String)> {
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
-    store
+    let renewed = store
         .renew(&id, &body.cert, &body.key)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()));
+    audit_failure(
+        &state,
+        &identity.username,
+        "certs.renew",
+        Some(&id),
+        renewed,
+    )?;
     // A renewed certificate must be served live by whatever selected it.
     if let Some(reload) = &state.cert_reload {
         reload();
@@ -4138,15 +4294,23 @@ async fn delete_cert(
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let settings = state.config.get();
     let used_by = cert_usage(&settings, &id, store.default_id().as_deref());
-    if !used_by.is_empty() {
-        return Err((
+    let deleted = if used_by.is_empty() {
+        store
+            .delete(&id)
+            .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))
+    } else {
+        Err((
             StatusCode::CONFLICT,
             format!("certificate is in use by {}", used_by.join(", ")),
-        ));
-    }
-    store
-        .delete(&id)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+        ))
+    };
+    audit_failure(
+        &state,
+        &identity.username,
+        "certs.delete",
+        Some(&id),
+        deleted,
+    )?;
     if let Some(reload) = &state.cert_reload {
         reload();
     }
@@ -4245,7 +4409,22 @@ struct ExportRequest {
 /// `Content-Disposition` header makes the browser save it.
 async fn export_backup(
     State(state): State<AppState>,
+    identity: Identity,
     Json(request): Json<ExportRequest>,
+) -> Result<Response, (StatusCode, String)> {
+    let result = export_backup_inner(&state, request).await;
+    if result.is_ok() {
+        record(
+            &state,
+            AuditEntry::success(&identity.username, "backup.export"),
+        );
+    }
+    audit_failure(&state, &identity.username, "backup.export", None, result)
+}
+
+async fn export_backup_inner(
+    state: &AppState,
+    request: ExportRequest,
 ) -> Result<Response, (StatusCode, String)> {
     if request.password.is_empty() {
         return Err((
@@ -4253,7 +4432,7 @@ async fn export_backup(
             "a backup password is required".to_owned(),
         ));
     }
-    let mut backup = build_backup(&state);
+    let mut backup = build_backup(state);
     // The write-only webhook credential is stripped even though the file is
     // encrypted, so the password alone never reveals it; the admin re-enters it
     // after a restore. (The on-disk pre-update backup keeps it.)
@@ -4298,6 +4477,16 @@ async fn restore_backup(
     State(state): State<AppState>,
     identity: Identity,
     Json(request): Json<RestoreRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let user = identity.username.clone();
+    let result = restore_backup_inner(state.clone(), identity, request).await;
+    audit_failure(&state, &user, "backup.restore", None, result)
+}
+
+async fn restore_backup_inner(
+    state: AppState,
+    identity: Identity,
+    request: RestoreRequest,
 ) -> Result<StatusCode, (StatusCode, String)> {
     let raw = base64::engine::general_purpose::STANDARD
         .decode(request.file.trim())
@@ -4451,12 +4640,44 @@ fn generate_report(
     from_ms: i64,
     to_ms: i64,
 ) -> Result<Report, justdns_store::StoreError> {
-    let aggregate = state.store.period_report(from_ms, to_ms, REPORT_TOP_N)?;
+    let started = std::time::Instant::now();
+    let kind = format!("{period:?}").to_ascii_lowercase();
+    let window = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default()
+    };
+    let aggregate = match state.store.period_report(from_ms, to_ms, REPORT_TOP_N) {
+        Ok(aggregate) => aggregate,
+        Err(error) => {
+            justdns_journal::fail(justdns_journal::Area::Reports, "generate")
+                .key(kind.clone())
+                .detail(format!(
+                    "{kind} report {} to {} UTC: {error}",
+                    window(from_ms),
+                    window(to_ms)
+                ))
+                .took(started)
+                .force()
+                .record();
+            return Err(error);
+        }
+    };
     let resolver = ClientResolver::new(state.clients.view());
     let summary = ReportSummary::from_period(aggregate, &resolver);
-    Ok(state
+    let report = state
         .reports
-        .add(Report::new(period, from_ms, to_ms, summary)))
+        .add(Report::new(period, from_ms, to_ms, summary));
+    justdns_journal::ok(justdns_journal::Area::Reports, "generate")
+        .key(kind.clone())
+        .detail(format!(
+            "{kind} report {} to {} UTC",
+            window(from_ms),
+            window(to_ms)
+        ))
+        .took(started)
+        .record();
+    Ok(report)
 }
 
 /// Generate any report whose window has come due and is not already stored. Run
@@ -7683,8 +7904,14 @@ async fn start_update(
     let for_task = state.clone();
     let password = body.password.clone();
     let requested_by = identity.username.clone();
-    let target = blocking(move || perform_update(&for_task, &path, &password, &requested_by, None))
-        .await??;
+    let started =
+        match blocking(move || perform_update(&for_task, &path, &password, &requested_by, None))
+            .await
+        {
+            Ok(inner) => inner,
+            Err(error) => Err(error),
+        };
+    let target = audit_failure(&state, &identity.username, "update.start", None, started)?;
     record(
         &state,
         AuditEntry::success(&identity.username, "update.start").target(&target),
@@ -7916,7 +8143,11 @@ async fn notifications_test(
     );
     // The webhook client is blocking, so send off the async runtime.
     let result = tokio::task::spawn_blocking(move || {
-        notify::send(&cfg, "JustDNS: test notification", &body)
+        let started = std::time::Instant::now();
+        let title = "JustDNS: test notification";
+        let result = notify::send(&cfg, title, &body);
+        notify::journal_send(&cfg, title, &result, started);
+        result
     })
     .await
     .map_err(|_| {
@@ -9781,7 +10012,31 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response 
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or("");
-    if !metrics::token_matches(expected, provided) {
+    let matches = metrics::token_matches(expected, provided);
+    // Good again only after 10 min without a bad scrape (mixed scrapers).
+    static LAST_BAD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = justdns_journal::now_ms();
+    if !matches {
+        LAST_BAD_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+    }
+    let quiet = now.saturating_sub(LAST_BAD_MS.load(std::sync::atomic::Ordering::Relaxed))
+        >= 10 * 60 * 1000;
+    if !matches || quiet {
+        justdns_journal::transition(
+            justdns_journal::Area::Metrics,
+            "scrape",
+            matches,
+            "token",
+            if matches {
+                "metrics scrape with valid token again"
+            } else if provided.is_empty() {
+                "metrics scrape without token"
+            } else {
+                "metrics scrape with wrong token"
+            },
+        );
+    }
+    if !matches {
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Bearer")],
