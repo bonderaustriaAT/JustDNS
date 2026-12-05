@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc17] - 2026-12-05 (Beta)
+
+- Tagesuhr: die Uhr zeigt die letzten 24 Stunden, nach dem Zeiger beginnt gestern. Diese Strahlen sind jetzt
+  blasser, und die Beschriftung lautet zum Beispiel "gestern 15:00 bis 16:00". Vorher sah der Vortag wie die
+  Zukunft aus.
+- Doku: die Übersicht beschreibt das aktuelle Dashboard und die Tagesuhr.
+
 ## [0.56.0-rc16] - 2026-12-05 (Beta)
 
 - Hochverfügbarkeit: der Prüfpunkt "Ausfallschutz" heißt jetzt "Geräte je Node" und ist nur ein Hinweis (grauer

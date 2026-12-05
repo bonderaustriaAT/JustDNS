@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { BlockingPause } from "../components/BlockingPause";
-import { DayClock, type ClockMode, type ClockRange } from "../components/DayClock";
+import { DayClock, clockRangeText, type ClockMode, type ClockRange } from "../components/DayClock";
 import { Seg } from "../components/Seg";
 import { WhatsNew } from "../components/WhatsNew";
 import { api, type RangeStats, type QuerySource } from "../lib/api";
@@ -201,12 +201,9 @@ export function Overview() {
 
   const listStats = range ? rangeStats : dayStats;
   const periodLabel = range
-    ? t("clock.rangeLabel", {
-        from: new Date(range.fromMs).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
-        to: range.toNow
-          ? t("clock.now")
-          : new Date(range.toMs).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
-      })
+    ? clockRangeText(range, t, (ms) =>
+        new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
+      )
     : t("overview.period24h");
 
   const topDevices = listStats?.topClients ?? [];

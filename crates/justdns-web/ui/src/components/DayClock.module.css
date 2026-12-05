@@ -88,6 +88,16 @@
   stroke-dasharray: 3 2;
 }
 
+/* Gestern: blasser als heute */
+.yday .bt,
+.yday .bb {
+  fill-opacity: 0.38;
+}
+
+.yday.part .bt {
+  fill-opacity: 0.2;
+}
+
 .selecting .ray:not(.in) .bt {
   fill-opacity: 0.28;
   stroke: var(--s-ok);
