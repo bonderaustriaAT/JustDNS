@@ -45,7 +45,7 @@ C1=$(jq -n --arg id "$ID" --arg short "$SHORT" '{
   Config: {
     Hostname: $short,
     Image: "reg/justdns:v1",
-    Env: ["PATH=/usr/bin", "JUSTDNS_DATA_DIR=/data", "JUSTDNS_DNSSEC=true"],
+    Env: ["PATH=/usr/bin", "JUSTDNS_DATA_DIR=/data", "JUSTDNS_DNSSEC=true", "APP_VERSION=v0.1.0-rc1", "JUSTDNS_UPDATER_VERSION=v0.1.0"],
     Entrypoint: ["/usr/local/bin/justdns"], Cmd: null,
     Labels: {"org.opencontainers.image.version": "v1",
              "com.docker.compose.project": "mystack",
@@ -74,7 +74,7 @@ C1=$(jq -n --arg id "$ID" --arg short "$SHORT" '{
 N1='{"mystack_default": {"driver": "bridge", "v4": true, "v6": false}}'
 R=$(spec "$C1" "$IMG" "$N1" true true)
 check "1 image swapped" "$R" '.create.Image == "reg/justdns:v2"'
-check "1 image env removed, user env kept" "$R" '.create.Env == ["JUSTDNS_DNSSEC=true"]'
+check "1 image env + stale versions removed, user env kept" "$R" '.create.Env == ["JUSTDNS_DNSSEC=true"]'
 check "1 entrypoint from new image" "$R" '.create.Entrypoint == null and .create.Cmd == null'
 check "1 image label dropped" "$R" '.create.Labels | has("org.opencontainers.image.version") | not'
 check "1 compose + unraid labels kept" "$R" '.create.Labels["com.docker.compose.project"] == "mystack" and .create.Labels["net.unraid.docker.managed"] == "dockerman"'

@@ -154,6 +154,9 @@ COPY --from=geoip /geoip/ /usr/share/justdns/geoip/
 # here hands it to the runtime process too. Defaults to "dev" for a plain build.
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
+# Version zusaetzlich als Datei: NAS-Oberflaechen speichern Image-Variablen fest
+# im Container, die Datei kommt mit jedem Image neu.
+RUN echo "$APP_VERSION" > /usr/share/justdns/version
 
 ENV JUSTDNS_LISTEN=0.0.0.0:53 \
     JUSTDNS_WEB_LISTEN=0.0.0.0:8080 \

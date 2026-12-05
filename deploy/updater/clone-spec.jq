@@ -37,7 +37,9 @@ def drop_if_same($key; $img):
 # --- Config: Image-Vorgaben herausrechnen ------------------------------------
 | ($cfg
    | .Image = $image
-   | .Env = [(.Env // [])[] | select(. as $e | any($ienv[]; . == $e) | not)]
+   | .Env = [(.Env // [])[] | select(. as $e | any($ienv[]; . == $e) | not)
+       # Versionen gehoeren dem Image, nie fest uebernehmen.
+       | select(startswith("APP_VERSION=") or startswith("JUSTDNS_UPDATER_VERSION=") | not)]
    | (same($cfg.Entrypoint; $img.Entrypoint)) as $ep_same
    | (same($cfg.Cmd; $img.Cmd)) as $cmd_same
    | (if $ep_same then .Entrypoint = null else . end)

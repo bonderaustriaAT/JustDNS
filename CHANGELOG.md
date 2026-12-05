@@ -3,6 +3,14 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc6] - 2026-12-05 (Beta)
+
+- Version: JustDNS reads its version from a file in the image. Some NAS apps (UGREEN, Synology) save the image's
+  `APP_VERSION` in the container, after an update the dashboard then showed the old version and a cluster update
+  waited on that node until it timed out. Fixed by itself on the next update, nothing to do.
+- Updater: `APP_VERSION` and `JUSTDNS_UPDATER_VERSION` are never carried over to the new container; the version
+  check before an update reads the image, not the container. The updater reads its own version from a file too.
+
 ## [0.57.0-rc5] - 2026-12-05 (Beta)
 
 - Upstreams: a port given in `JUSTDNS_UPSTREAMS` (`ip:port`) is kept. Before, the query always went to port 53

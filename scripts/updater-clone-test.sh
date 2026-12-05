@@ -260,8 +260,10 @@ EOF
   dockerrun)
     cleanup
     mkdir -p "$DIR"
+    # Fest gespeicherte, veraltete APP_VERSION (wie von NAS-Oberflaechen).
     docker run -d --name justdns -p 127.0.0.1:18080:8080 \
       -e JUSTDNS_DATA_DIR=/data -e JUSTDNS_SECRET_KEY_PATH=/keys/master.key \
+      -e APP_VERSION=v0.0.1-rc1 \
       "$IMAGE:$FROM" >/dev/null
     wait_healthy justdns
     setup_login http://127.0.0.1:18080 "$DIR/jar"
@@ -280,6 +282,8 @@ EOF
     [ "$vol_before" = "$vol_after" ] || die "data volume changed $vol_before -> $vol_after"
     [ "$(docker inspect -f '{{.HostConfig.PortBindings}}' justdns)" != "map[]" ] || die "port binding lost"
     login http://127.0.0.1:18080 "$DIR/jar" || die "login after update failed, data lost"
+    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' justdns | grep -q '^APP_VERSION=v0.0.1-rc1$' &&
+      die "stale APP_VERSION carried over"
     no_leftovers
     ;;
 
