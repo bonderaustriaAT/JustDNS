@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc11] - 2026-12-05 (Beta)
 
 - Updater räumt jetzt auch alte Updater-Images und Images ohne Tag weg, nach jedem Update und bei jedem Start.
   Laufendes Image + direkter Vorgänger bleiben, je für JustDNS und Updater.
