@@ -2344,6 +2344,12 @@ const de = {
   "feat.aliases.title": "Aliase",
   "feat.aliases.desc":
     "Zusätzliche Namen für ein und denselben Rewrites-Eintrag, ein Ziel, viele Pforten.",
+  "feat.justhome.title": "JustHome",
+  "feat.justhome.desc":
+    "Eigene Startseiten im Heimnetz unter Adressen wie home.justdns, mit deinen Diensten als Kacheln. Modul unter Einstellungen > Module.",
+  "feat.justport.title": "JustPort",
+  "feat.justport.desc":
+    "Kurze Namen für Dienste: kino.justdns statt IP und Port. Webseiten werden weitergeleitet, Minecraft findet den Port per SRV. Modul unter Einstellungen > Module.",
   "feat.access.title": "Freigaben",
   "feat.access.desc":
     "Jemand auf einer Blockseite bittet um Zugang? Die Anfragen landen hier, mit Begründung, und du entscheidest, für wen und wie lange.",
@@ -5408,6 +5414,12 @@ const en: Catalog = {
   "feat.aliases.title": "Aliases",
   "feat.aliases.desc":
     "Additional names for one and the same rewrite entry, one target, many doors.",
+  "feat.justhome.title": "JustHome",
+  "feat.justhome.desc":
+    "Your own start pages in the home network at addresses like home.justdns, with your services as tiles. Module under Settings > Modules.",
+  "feat.justport.title": "JustPort",
+  "feat.justport.desc":
+    "Short names for services: kino.justdns instead of IP and port. Web pages are redirected, Minecraft finds the port by SRV. Module under Settings > Modules.",
   "feat.access.title": "Access requests",
   "feat.access.desc":
     "Someone on the block page asking for access? The requests land here, with their reason, and you decide for whom and how long.",
