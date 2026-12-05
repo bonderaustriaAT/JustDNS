@@ -4,6 +4,17 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc8] - 2026-12-05 (Beta)
+
+- Health: JustDNS fragt alle 10 Sekunden den eigenen DNS-Listener per UDP und TCP. Keine Antwort (3 Fehlversuche
+  in Folge, direkt nach dem Start 2) lässt `/api/health` mit `dns` fehlschlagen, der Container wird ungesund und
+  ein Update ohne funktionierendes DNS wird zurückgerollt. Bisher zählte nur die Webseite.
+- Health: neues Feld `upstream` (`ok`, `fail`, `unknown`) in `/api/health`, ob die DNS-Upstreams antworten. Nur
+  Hinweis, macht Health nie rot.
+- Updater: Rollback, wenn die vorherige Version ihre Upstreams erreichte und die neue binnen 90 Sekunden
+  (`JUSTDNS_UPDATE_UPSTREAM_TIMEOUT`) dreimal `fail` und nie `ok` meldet. Aktiv ab dem Update nach diesem.
+- Doku: Updates- und Systemlog-Anleitung beschreiben Selbsttest und Upstream-Vergleich.
+
 ## [0.57.0-rc7] - 2026-12-05 (Beta)
 
 - Upstreams: ein Port in `JUSTDNS_UPSTREAMS` (`ip:port`) bleibt erhalten. Bisher ging die Abfrage immer an Port 53

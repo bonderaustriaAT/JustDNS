@@ -104,6 +104,11 @@ where
             }
         };
         let Ok(permit) = in_flight.clone().try_acquire_owned() else {
+            // Selbsttest auch bei vollem Limit beantworten (kein await, kein Upstream).
+            if let Some(reply) = crate::selftest::answer_bytes(&buffer[..len]) {
+                let _ = socket.try_send_to(&reply, peer);
+                continue;
+            }
             debug!(%peer, "UDP in-flight limit reached, dropping query");
             continue;
         };
@@ -158,7 +163,14 @@ where
         }
     };
     // Never answer a response (reflection loop between resolvers).
-    if request.message_type == MessageType::Response || pipeline.draining() {
+    if request.message_type == MessageType::Response {
+        return None;
+    }
+    // Selbsttest: vor Ausfallprobe, Pipeline und Protokoll.
+    if let Some(reply) = crate::selftest::answer(&request) {
+        return reply.to_vec().ok();
+    }
+    if pipeline.draining() {
         return None;
     }
 
@@ -258,11 +270,15 @@ where
                 return Ok(());
             }
         };
-        if request.message_type == MessageType::Response || pipeline.draining() {
+        if request.message_type == MessageType::Response {
             return Ok(());
         }
-
-        let response = pipeline.handle(&request, client).await;
+        // Selbsttest: vor Ausfallprobe, Pipeline und Protokoll.
+        let response = match crate::selftest::answer(&request) {
+            Some(reply) => reply,
+            None if pipeline.draining() => return Ok(()),
+            None => pipeline.handle(&request, client).await,
+        };
         let Ok(encoded) = response.to_vec() else {
             return Ok(());
         };
@@ -365,6 +381,63 @@ mod tests {
                 .await
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn selftest_probe_passes_a_live_listener_even_while_draining() {
+        use crate::selftest::{Outcome, probe};
+        // Drain verwirft jede normale Anfrage: Erfolg geht nur ueber den Selbsttest.
+        let options = crate::pipeline::PipelineOptions::default();
+        options
+            .drain_until
+            .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![Mock { answers: 1 }]));
+        let pipe = Pipeline::new(DnsCache::new(100), router, options);
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let addr: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+        tokio::spawn(Server::new(pipe).run(addr));
+        let mut outcome = Outcome::Failed(String::new());
+        for _ in 0..50 {
+            outcome = probe(addr).await;
+            if outcome == Outcome::Ok {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(outcome, Outcome::Ok);
+        // Normale Anfrage bleibt verworfen.
+        assert!(
+            handle_datagram(&pipe_draining(), &request_bytes(RecordType::A), CLIENT)
+                .await
+                .is_none()
+        );
+    }
+
+    fn pipe_draining() -> Pipeline<Router<Mock>> {
+        let options = crate::pipeline::PipelineOptions::default();
+        options
+            .drain_until
+            .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
+        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![Mock { answers: 1 }]));
+        Pipeline::new(DnsCache::new(100), router, options)
+    }
+
+    #[tokio::test]
+    async fn selftest_probe_fails_without_a_listener() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let addr: SocketAddr = (Ipv4Addr::LOCALHOST, port).into();
+        assert!(matches!(
+            crate::selftest::probe(addr).await,
+            crate::selftest::Outcome::Failed(_)
+        ));
     }
 
     #[tokio::test]

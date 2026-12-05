@@ -206,6 +206,26 @@ gelöscht. Ein Container ohne Healthcheck gilt als gesund, sobald er 15 Sekunden
 Auch der Image-Pull selbst ist begrenzt (`JUSTDNS_UPDATE_PULL_TIMEOUT`, standardmäßig
 600 Sekunden).
 
+**DNS muss antworten, nicht nur die Webseite.** JustDNS fragt alle 10 Sekunden den
+eigenen DNS-Listener per UDP und TCP, mit einem Testnamen, den nur es selbst beantwortet
+(kein Upstream, keine Liste beteiligt). Antwortet der Listener nicht mehr (drei Fehlversuche
+in Folge, direkt nach dem Start schon zwei), meldet `/api/health` die Komponente `dns` als
+fehlerhaft und der Container wird ungesund. Ein Update, dessen DNS nicht funktioniert, wird
+also zurückgerollt wie jede andere ungesunde Version. Eine gewollte Pause (Ausfallprobe)
+zählt nicht als Fehlversuch.
+
+**Auch die Upstreams werden verglichen.** `/api/health` sagt zusätzlich, ob die
+DNS-Upstreams antworten (`"upstream":"ok"`, `"fail"` oder `"unknown"`). Das ist nur ein
+Hinweis und macht den Container nie ungesund. Hat die vorherige Version ihre Upstreams
+erreicht, beobachtet das Sidecar die neue nach dem Gesundwerden noch bis zu 90 Sekunden
+(`JUSTDNS_UPDATE_UPSTREAM_TIMEOUT`). Nur wenn die neue dreimal `fail` und nie `ok` meldet,
+wird sie zurückgerollt, mit dem Grund "DNS upstreams answer on the previous version but not
+on the new one". Keine Antwort in der Zeit behält das Update. Ein Container, der in dieser
+Zeit stoppt oder ungesund wird, wird ebenfalls zurückgerollt. Fällt während eines Updates
+das Internet selbst aus, kommt die vorherige Version zurück, obwohl sie nicht schuld ist;
+der nächste Versuch klappt, sobald die Leitung wieder steht. Der Vergleich läuft nur, wenn
+beide Versionen das Feld melden, also ab dem Update nach diesem.
+
 **Zuerst läuft eine Prüfung.** Bevor etwas gezogen oder gestoppt wird, prüft das Sidecar,
 ob die Docker API antwortet, ob es den JustDNS-Container findet, ob es die Einstellungen
 des neuen Containers bauen kann, ob der Container nicht mit `--rm` gestartet wurde und ob

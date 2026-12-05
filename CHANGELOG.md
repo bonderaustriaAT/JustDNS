@@ -3,6 +3,17 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc8] - 2026-12-05 (Beta)
+
+- Health: JustDNS asks its own DNS listener every 10 seconds over UDP and TCP. No answer (3 misses in a row,
+  2 right after the start) makes `/api/health` fail with `dns`, the container turns unhealthy and an update
+  without working DNS is rolled back. Before, only the web page counted.
+- Health: new field `upstream` (`ok`, `fail`, `unknown`) in `/api/health`, whether the DNS upstreams answer.
+  Hint only, never turns health red.
+- Updater: rollback when the previous version reached its upstreams and the new one reports `fail` 3 times and
+  never `ok` within 90 seconds (`JUSTDNS_UPDATE_UPSTREAM_TIMEOUT`). Active from the update after this one.
+- Docs: updates and system logs guide describe the self-test and the upstream comparison.
+
 ## [0.57.0-rc7] - 2026-12-05 (Beta)
 
 - Upstreams: a port given in `JUSTDNS_UPSTREAMS` (`ip:port`) is kept. Before, the query always went to port 53

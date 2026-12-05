@@ -213,7 +213,10 @@ Diese Endpunkte versorgen die Seite:
   antwortet er mit **503**, `"status":"degraded"` und einer Liste `failing`, die nennt,
   was klemmt. Keine Version und keine weiteren Interna, also gefahrlos für einen
   Health-Checker. Der Docker-`HEALTHCHECK` des Containers ruft ihn alle 30 Sekunden per
-  curl ab.
+  curl ab. `failing` nennt `dns`, wenn der eigene DNS-Listener seinen Selbsttest nicht
+  mehr beantwortet. Das Feld `upstream` (`ok`, `fail`, `unknown`) sagt, ob die
+  DNS-Upstreams in der letzten Keepalive-Runde geantwortet haben. Es ist ein Hinweis für
+  den Updater und macht die Antwort nie zu 503.
 - `GET /api/logs/system?level=&limit=` – **nur Admin**. Liefert die jüngsten
   Ereignisse aus dem Speicher-Ring, neueste zuerst, optional auf eine Mindestschwere
   gefiltert (standardmäßig 200, höchstens 2000).
