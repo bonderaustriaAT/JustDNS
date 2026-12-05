@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc3] - 2026-12-05 (Beta)
+
+- Upstreams: ein Port in `JUSTDNS_UPSTREAMS` (`ip:port`) bleibt erhalten. Bisher ging die Abfrage immer an Port 53
+  und schlug fehl, wenn der Resolver woanders lauscht.
+
 ## [0.57.0-rc2] - 2026-12-05 (Beta)
 
 - Updates: Hinweis „Updater einmal erneuern" unter System & Diagnose, nur wenn der Updater von Hand erneuert werden
