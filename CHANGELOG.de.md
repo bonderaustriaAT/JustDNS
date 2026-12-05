@@ -4,6 +4,29 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.56.0-rc12] - 2026-12-05 (Beta)
+
+- Support-Bundle (System & Diagnose): ein Knopf packt die letzten 1, 6, 12 oder 24 Stunden aller Funktionen in
+  eine ZIP-Datei, die sofort heruntergeladen wird. Passwörter, Schlüssel, Tokens und die Webhook-Adresse werden
+  entfernt, Geräte-IPs, MAC-Adressen, Gerätenamen, Benutzernamen und Host-Name durch Platzhalter
+  ersetzt (abschaltbar). Nur für Admins,
+  im Audit-Log vermerkt.
+- Aktuelle Probleme (System & Diagnose): offene Probleme der letzten 24 Stunden je Funktion, zum Beispiel ein
+  belegter Port, ein Upstream ohne Antwort, ein nicht erreichbarer JustHome-Eintrag oder eine fehlgeschlagene
+  Liste. Jede Zeile lässt sich kopieren.
+- Ereignis-Journal je Funktion (DNS, TLS, Upstreams, Block-Seite, JustHome, Listen, Regeln, Updater, Cluster,
+  Backup, System): Zustandswechsel und Fehler mit Zeit und Dauer, bleibt über Neustarts erhalten.
+- Diagnose-Logdatei: stündliche Dateien, 24 Stunden aufbewahrt, höchstens 100 MB gesamt, ältere Dateien werden
+  gelöscht. Mehr Details in der Datei (debug für JustDNS), die Konsole bleibt auf der gewählten Stufe.
+  `JUSTDNS_SYSLOG_RETENTION` zählt jetzt Stunden (Standard 24). Alte Tagesdateien werden automatisch entfernt.
+- Startbericht bei jedem Start (Version, Netzwerk, Listener, freier Platz) mit den Änderungen seit dem letzten Start.
+- Absturzbericht bei einem Panic und Hinweis nach einem unsauberen Ende (zum Beispiel Speicher voll oder
+  Host-Neustart).
+- Updater: schreibt ein eigenes Log nach `/data/update/updater.log` (1 MB, eine ältere Kopie). Greift nach dem
+  Ziehen des neuen Updater-Images (`justdns-updater`) und Neuerstellen des Sidecars.
+- Bundle-Viewer für Windows (`tools/bundle-viewer`): öffnet ein Support-Bundle und sagt in einfachen Worten, was
+  wo nicht stimmt, jeder Befund lässt sich kopieren.
+
 ## [0.56.0-rc11] - 2026-12-04 (Beta)
 
 - Übersicht: der Sync-Status zählt nur aktuelle Cluster-Mitglieder. Eine Node, die den Cluster verlassen hat oder

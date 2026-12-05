@@ -100,6 +100,14 @@ impl LogBuffer {
 
     /// The most recent events first, keeping only those at or above `min_level`
     /// (when given) and capping the result at `limit`.
+    /// Like [`LogBuffer::snapshot`], but empty when the buffer is busy (panic hook).
+    pub fn try_snapshot(&self, limit: usize) -> Vec<LogRecord> {
+        match self.inner.try_lock() {
+            Ok(buffer) => buffer.iter().rev().take(limit).cloned().collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub fn snapshot(&self, min_level: Option<&str>, limit: usize) -> Vec<LogRecord> {
         let floor = min_level.map(level_rank).unwrap_or(0);
         let buffer = self.inner.lock().expect("log buffer is not poisoned");

@@ -424,6 +424,13 @@ impl UpdateChecker {
     pub fn refresh(&self) -> UpdateCheck {
         match self.fetch_latest(self.channel()) {
             Ok((tag, notes)) => {
+                justdns_journal::transition(
+                    justdns_journal::Area::Updater,
+                    "check",
+                    true,
+                    "check",
+                    format!("release check ok again, latest {tag}"),
+                );
                 let mut cache = self.cache.write().expect("update cache not poisoned");
                 cache.release_url = Some(format!("https://github.com/{}/tree/{tag}", self.repo));
                 cache.latest = Some(tag);
@@ -433,6 +440,13 @@ impl UpdateChecker {
             }
             Err(error) => {
                 warn!(%error, "update check failed");
+                justdns_journal::transition(
+                    justdns_journal::Area::Updater,
+                    "check",
+                    false,
+                    "check",
+                    format!("release check failed: {error}"),
+                );
                 let mut cache = self.cache.write().expect("update cache not poisoned");
                 cache.checked_at_ms = Some(now_ms());
                 cache.error = Some(error);
@@ -597,7 +611,9 @@ impl UpdateChecker {
     pub fn progress(&self) -> Option<UpdateProgress> {
         let status = self.update_dir().join("status.json");
         let text = std::fs::read_to_string(status).ok()?;
-        serde_json::from_str(&text).ok()
+        let progress: UpdateProgress = serde_json::from_str(&text).ok()?;
+        note_phase(&progress);
+        Some(progress)
     }
 
     /// Ask the sidecar to pull `version` and recreate the JustDNS service. The
@@ -691,6 +707,55 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Records a sidecar phase once per change (seen while polling or at start).
+fn note_phase(progress: &UpdateProgress) {
+    static LAST: std::sync::Mutex<Option<(String, Option<u64>)>> = std::sync::Mutex::new(None);
+    let key = (progress.phase.clone(), progress.updated_at_ms);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if last.as_ref() == Some(&key) {
+        return;
+    }
+    *last = Some(key);
+    drop(last);
+    // Old results only once they are recent.
+    let recent = progress
+        .updated_at_ms
+        .is_some_and(|at| now_ms().saturating_sub(at) < 24 * 3600 * 1000);
+    if !recent {
+        return;
+    }
+    // Already in the journal from before a restart.
+    let at = progress.updated_at_ms.unwrap_or(0);
+    let known = justdns_journal::global()
+        .snapshot(Some(justdns_journal::Area::Updater), at, 200)
+        .iter()
+        .any(|e| e.action == "sidecar" && e.at_ms >= at);
+    if known {
+        return;
+    }
+    let outcome = match progress.phase.as_str() {
+        "done" => justdns_journal::Outcome::Ok,
+        "failed" | "rolled_back" => justdns_journal::Outcome::Fail,
+        _ => justdns_journal::Outcome::Info,
+    };
+    let mut detail = format!(
+        "sidecar phase {} for {}",
+        progress.phase,
+        progress.target_version.as_deref().unwrap_or("?")
+    );
+    if let Some(message) = &progress.message {
+        detail.push_str(&format!(": {message}"));
+    }
+    if let (Some(before), Some(after)) = (&progress.ip_before, &progress.ip_after) {
+        detail.push_str(&format!(" (address {before} -> {after})"));
+    }
+    justdns_journal::entry(justdns_journal::Area::Updater, "sidecar", outcome)
+        .detail(detail)
+        .record();
 }
 
 #[cfg(test)]

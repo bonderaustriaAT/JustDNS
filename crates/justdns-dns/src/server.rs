@@ -51,14 +51,38 @@ where
 
     /// Bind UDP and TCP on `addr` and serve until one listener fails.
     pub async fn run(self, addr: SocketAddr) -> io::Result<()> {
-        let udp = Arc::new(UdpSocket::bind(addr).await?);
-        let tcp = TcpListener::bind(addr).await?;
+        let udp = match UdpSocket::bind(addr).await {
+            Ok(socket) => Arc::new(socket),
+            Err(error) => {
+                bind_failed("udp", addr, &error);
+                return Err(error);
+            }
+        };
+        let tcp = match TcpListener::bind(addr).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                bind_failed("tcp", addr, &error);
+                return Err(error);
+            }
+        };
+        justdns_journal::ok(justdns_journal::Area::Dns, "listen")
+            .key("dns")
+            .detail(format!("dns udp+tcp listening on {addr}"))
+            .record();
 
         tokio::select! {
             result = serve_udp(udp, self.pipeline.clone()) => result,
             result = serve_tcp(tcp, self.pipeline.clone()) => result,
         }
     }
+}
+
+fn bind_failed(proto: &str, addr: SocketAddr, error: &io::Error) {
+    justdns_journal::fail(justdns_journal::Area::Dns, "listen")
+        .key("dns")
+        .force()
+        .detail(format!("dns {proto} on {addr}: {error}"))
+        .record();
 }
 
 async fn serve_udp<R>(socket: Arc<UdpSocket>, pipeline: Arc<Pipeline<R>>) -> io::Result<()>
@@ -90,7 +114,7 @@ where
             let _permit = permit;
             if let Some(reply) = handle_datagram(&pipeline, &request, peer.ip()).await {
                 if let Err(error) = socket.send_to(&reply, peer).await {
-                    warn!(%peer, %error, "failed to send UDP reply");
+                    crate::limited_warn!("failed to send UDP reply", %peer, %error);
                 }
             }
         });
@@ -109,7 +133,7 @@ where
             let _permit = permit;
             let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
             if let Err(error) = handle_stream(stream, &pipeline, peer.ip()).await {
-                warn!(%peer, %error, "TCP connection ended on error");
+                crate::limited_warn!("TCP connection ended on error", %peer, %error);
             }
         });
     }
@@ -129,7 +153,7 @@ where
     let request = match Message::from_vec(request) {
         Ok(request) => request,
         Err(error) => {
-            warn!(%error, "dropping undecodable UDP request");
+            crate::limited_warn!("dropping undecodable UDP request", %error);
             return None;
         }
     };
@@ -175,7 +199,7 @@ where
                 match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                     Ok(Ok(stream)) => stream,
                     Ok(Err(error)) => {
-                        warn!(%peer, %error, "DoT TLS handshake failed");
+                        crate::limited_warn!("DoT TLS handshake failed", %peer, %error);
                         return;
                     }
                     Err(_) => {
@@ -184,7 +208,7 @@ where
                     }
                 };
             if let Err(error) = handle_stream(stream, &pipeline, peer.ip()).await {
-                warn!(%peer, %error, "DoT connection ended on error");
+                crate::limited_warn!("DoT connection ended on error", %peer, %error);
             }
         });
     }
@@ -230,7 +254,7 @@ where
         let request = match Message::from_vec(&request) {
             Ok(request) => request,
             Err(error) => {
-                warn!(%error, "closing TCP connection after undecodable request");
+                crate::limited_warn!("closing TCP connection after undecodable request", %error);
                 return Ok(());
             }
         };

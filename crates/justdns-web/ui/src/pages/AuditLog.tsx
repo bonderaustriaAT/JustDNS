@@ -44,6 +44,7 @@ const KNOWN_ACTIONS = new Set([
   "ha.drain.start",
   "ha.drain.stop",
   "ha.diagnostics",
+  "support.bundle",
   "ha.node.config",
   "ha.node.update",
   "ha.cluster.update",

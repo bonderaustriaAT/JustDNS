@@ -918,7 +918,7 @@ pub(crate) async fn peer_drain(
 
 // Diagnose-Paket
 
-fn diag_part(state: &AppState) -> serde_json::Value {
+pub(crate) fn diag_part(state: &AppState) -> serde_json::Value {
     let mut status = state.ha.status();
     let role = cluster_role(state);
     status.primary_node_id = role.primary_node_id;

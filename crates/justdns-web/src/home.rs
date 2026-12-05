@@ -778,11 +778,33 @@ impl HomeService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|id, _| live.contains(id.as_str()));
+        // Removed entries: their check problems no longer apply.
+        justdns_journal::resolve_keys(
+            justdns_journal::Area::Home,
+            |key| {
+                key.strip_prefix("check:")
+                    .is_some_and(|id| !live.contains(id))
+            },
+            "entry removed",
+        );
         *self.table.write().unwrap_or_else(PoisonError::into_inner) =
             Arc::new(Table { active, by_host });
         if active {
             self.wake.notify_one();
         }
+        justdns_journal::info(justdns_journal::Area::Home, "refresh")
+            .detail(format!(
+                "JustHome {}: module {}, {} portals, names point to {:?}",
+                if active { "active" } else { "inactive" },
+                if settings.modules.just_home.enabled {
+                    "on"
+                } else {
+                    "off"
+                },
+                settings.home.portals.len(),
+                ips
+            ))
+            .record();
         active
     }
 
@@ -843,6 +865,10 @@ impl HomeService {
             .collect();
         let gate = Arc::new(tokio::sync::Semaphore::new(CHECK_PARALLEL));
         let mut tasks = tokio::task::JoinSet::new();
+        let names: HashMap<String, String> = targets
+            .iter()
+            .map(|(id, host, port)| (id.clone(), format!("{host}:{port}")))
+            .collect();
         for (id, host, port) in targets {
             let gate = gate.clone();
             // Own rewrites first: the container resolver may only know public IPs.
@@ -865,6 +891,18 @@ impl HomeService {
             } else {
                 CheckState::Down
             };
+            let target = names.get(&id).map(String::as_str).unwrap_or("?");
+            justdns_journal::transition(
+                justdns_journal::Area::Home,
+                &format!("check:{id}"),
+                latency.is_some(),
+                "check",
+                if latency.is_some() {
+                    format!("{target} reachable again")
+                } else {
+                    format!("{target} not reachable from this node")
+                },
+            );
             let mut statuses = self.status.lock().unwrap_or_else(PoisonError::into_inner);
             // Keep the change time while the state holds.
             let since = match statuses.get(&id) {
@@ -903,7 +941,7 @@ fn usable_lan(ip: std::net::Ipv4Addr) -> bool {
 /// The address of the interface that routes outward. No packet is sent. Inside
 /// Docker a bridge address (172.16.0.0/12) is not reachable from the LAN and is
 /// skipped.
-fn detect_lan_ipv4() -> Option<std::net::Ipv4Addr> {
+pub(crate) fn detect_lan_ipv4() -> Option<std::net::Ipv4Addr> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:53").ok()?;
     let IpAddr::V4(ip) = socket.local_addr().ok()?.ip() else {
@@ -1565,6 +1603,17 @@ impl HomeService {
         let ip_key = format!("home-ip:{}", request.client);
         let pair_key = format!("home|{username}|{}", request.client);
         if self.ip_throttle.is_locked(&ip_key) || self.throttle.is_locked(&pair_key) {
+            // At most once a minute (rotating clients would flood the area).
+            static LAST_LOCK_MS: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let now = justdns_journal::now_ms();
+            let last = LAST_LOCK_MS.load(std::sync::atomic::Ordering::Relaxed);
+            if now.saturating_sub(last) >= 60_000 {
+                LAST_LOCK_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+                justdns_journal::warn(justdns_journal::Area::Home, "login-locked")
+                    .detail(format!("portal login locked for {}", request.client))
+                    .record();
+            }
             return fail(429, labels.locked);
         }
 
@@ -1674,7 +1723,7 @@ pub(crate) struct HomeView {
     host_conflicts: Vec<String>,
 }
 
-fn view(state: &AppState) -> HomeView {
+pub(crate) fn view(state: &AppState) -> HomeView {
     let home = &state.home;
     if !home.available() {
         return HomeView {

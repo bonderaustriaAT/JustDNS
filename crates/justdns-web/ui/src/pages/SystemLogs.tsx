@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { SupportCard } from "../components/SupportCard";
 import { UpdateCard } from "../components/UpdateCard";
 import { api, type DiagInfo, type LogVerbosity, type SystemLogRecord } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -241,6 +242,9 @@ export function SystemLogs() {
 
       {/* Update: check GitHub, show a new release, one-click update. */}
       <UpdateCard />
+
+      {/* Support-Bundle + aktuelle Probleme */}
+      <SupportCard />
 
       {/* Seitenanalyse */}
       <section className={styles.paCard} aria-labelledby="pa-card-title">

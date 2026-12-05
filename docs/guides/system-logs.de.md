@@ -97,9 +97,9 @@ Das Diagnose-Protokoll wird an drei Stellen zugleich geschrieben:
 - **Standardausgabe** – wie bisher, für `docker logs` und deine Container-Plattform.
 - **Im Arbeitsspeicher** – ein rollierender Puffer der jüngsten 5000 Ereignisse; das ist,
   was die Seite System & Diagnose zeigt. Er wird bei einem Neustart geleert.
-- **Eine Datei auf der Platte** – eine täglich rotierende Datei, damit das Protokoll
+- **Eine Datei auf der Platte**: stündlich rotierende Dateien (24 Stunden aufbewahrt), damit das Protokoll
   einen **Neustart übersteht**. Im Container liegt sie unter `/data/logs` (auf dem
-  eingehängten Volume), benannt `justdns.<datum>.log`.
+  eingehängten Volume), benannt `justdns.<datum>-<stunde>.log`.
 
 Standardmäßig bewahrt das Datei-Protokoll die **letzten 7 Tage** auf. Wie du das
 änderst oder abschaltest, steht unten.
@@ -115,7 +115,7 @@ Die Datei-Senke steuern drei Umgebungsvariablen, beim Start gelesen:
 | Variable | Standard | Wirkung |
 | --- | --- | --- |
 | `JUSTDNS_SYSLOG_DIR` | `logs` (das Image setzt `/data/logs`) | Verzeichnis für die rotierenden Protokolldateien. |
-| `JUSTDNS_SYSLOG_RETENTION` | `7` | Wie viele Tagesdateien aufbewahrt werden; ältere werden gelöscht. |
+| `JUSTDNS_SYSLOG_RETENTION` | `24` | Wie viele Stundendateien aufbewahrt werden; ältere werden gelöscht. Der ganze Log-Ordner bleibt unter 100 MB. |
 | `JUSTDNS_SYSLOG` | *(an)* | Auf `off`, `0`, `false` oder `no` setzen, um die **Datei**-Senke abzuschalten. |
 
 Schaltet man die Datei-Senke ab, arbeiten der Speicher-Puffer (und damit die
@@ -160,7 +160,7 @@ damit ein unauthentifizierter Aufrufer den Build nicht fingerprinten kann.
 Die Protokollerfassung ist eine kleine `tracing`-Schicht, die jedes Ereignis an einen
 begrenzten, geteilten Ring-Puffer anhängt; derselbe Puffer wird der Web-Schicht
 gereicht, sodass die API liest, was der Rest des Prozesses schreibt. Die rotierende
-Datei ist eine eigene `tracing-appender`-Schicht (Tagesrotation, ANSI aus). Der
+Datei ist eine eigene `tracing-appender`-Schicht (Stundenrotation, ANSI aus). Der
 Laufzeit-Status ist ein günstiger geteilter Griff, den das Binary beim Hochfahren der
 Listener und beim Listen-Abgleich aktualisiert und den der Diagnose-Endpunkt bei
 Bedarf liest – pro Anfrage wird nichts gepollt oder neu berechnet.

@@ -726,9 +726,20 @@ impl Ha {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Snapshot under the lock, so the last writer always persists the newest state.
         let state = self.state.read().expect("ha state not poisoned").clone();
-        if let Err(error) = write_state(&Self::state_path(&self.data_dir), &state, &self.sealer) {
+        let result = write_state(&Self::state_path(&self.data_dir), &state, &self.sealer);
+        if let Err(error) = &result {
             warn!(%error, "could not persist HA state");
         }
+        justdns_journal::transition(
+            justdns_journal::Area::Ha,
+            "save",
+            result.is_ok(),
+            "save",
+            match &result {
+                Ok(()) => "ha.json written again".to_owned(),
+                Err(error) => format!("ha.json not written: {error}"),
+            },
+        );
     }
 
     /// This node's stable id.
@@ -1369,6 +1380,9 @@ impl Ha {
                 Ok(_) => added += 1,
                 Err(error) => {
                     warn!(%node_id, %error, "auto-mesh: could not reach roster member");
+                    justdns_journal::warn(justdns_journal::Area::Ha, "auto-mesh")
+                        .detail(format!("roster member {node_id} not reachable: {error}"))
+                        .record();
                 }
             }
         }
@@ -1428,6 +1442,13 @@ impl Ha {
             self.diag.event(node_id, "nodeRemoved", String::new(), None);
             self.diag.forget(node_id);
         }
+        // Problems of a removed node no longer apply.
+        let keys = [format!("sync:{node_id}"), format!("querylog:{node_id}")];
+        justdns_journal::resolve_keys(
+            justdns_journal::Area::Ha,
+            |key| keys.iter().any(|k| k == key),
+            "node removed from the cluster",
+        );
     }
 
     /// Test helper: record a peer without a network handshake.
@@ -1462,7 +1483,15 @@ impl Ha {
                 .get(&state.node_id)
                 .is_some_and(|own| !own.deleted && own.at_ms > at_ms);
         drop(state);
-        if !rejoined {
+        if rejoined {
+            justdns_journal::info(justdns_journal::Area::Ha, "removed-by-peer")
+                .detail("removal ignored, this node rejoined later")
+                .record();
+        } else {
+            justdns_journal::warn(justdns_journal::Area::Ha, "removed-by-peer")
+                .key("membership")
+                .detail("another node removed this node; it left the cluster, peer API closed until HA is switched on again or the key is saved")
+                .record();
             self.leave();
         }
     }
@@ -1478,6 +1507,14 @@ impl Ha {
         state.foreign.clear();
         drop(state);
         self.save();
+        justdns_journal::info(justdns_journal::Area::Ha, "leave")
+            .detail("left the cluster, peers and roster cleared")
+            .record();
+        justdns_journal::resolve_keys(
+            justdns_journal::Area::Ha,
+            |key| key.starts_with("sync:") || key.starts_with("querylog:"),
+            "this node left the cluster",
+        );
     }
 
     /// Whether this node left or was removed and has not explicitly rejoined.
@@ -1493,6 +1530,11 @@ impl Ha {
         if !state.detached {
             return false;
         }
+        // Same action + key: clears a "removed by peer" warning.
+        justdns_journal::ok(justdns_journal::Area::Ha, "removed-by-peer")
+            .key("membership")
+            .detail("detached node opened its peer API again, another node can join")
+            .record();
         let now = now_ms();
         state.detached = false;
         state.joined_at_ms = now;
@@ -1852,11 +1894,19 @@ fn load_state(path: &Path, sealer: &Sealer) -> Option<Persisted> {
 fn set_aside_unreadable(path: &Path, reason: &str) {
     let aside = path.with_extension(format!("json.bad-{}", now_ms()));
     match std::fs::rename(path, &aside) {
-        Ok(()) => tracing::error!(
-            reason,
-            kept = %aside.display(),
-            "ha.json unreadable; kept a copy and starting HA switched off"
-        ),
+        Ok(()) => {
+            tracing::error!(
+                reason,
+                kept = %aside.display(),
+                "ha.json unreadable; kept a copy and starting HA switched off"
+            );
+            justdns_journal::fail(justdns_journal::Area::Ha, "load")
+                .detail(format!(
+                    "ha.json unreadable ({reason}), kept as {}, HA starts off",
+                    aside.display()
+                ))
+                .record();
+        }
         Err(error) => {
             tracing::error!(reason, %error, "ha.json unreadable and could not be set aside")
         }
