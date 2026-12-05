@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc9] - 2026-12-05 (Beta)
+
+- Sicherheit: zip-Bibliothek 7.4 auf 9.9, schließt die bekannten zip-Sicherheitsmeldungen. JustDNS schreibt nur
+  zip-Dateien (Support-Bundle), entpackt werden keine fremden Archive; das Bundle bleibt gleich.
+
 ## [0.57.0-rc8] - 2026-12-05 (Beta)
 
 - Health: JustDNS fragt alle 10 Sekunden den eigenen DNS-Listener per UDP und TCP. Keine Antwort (3 Fehlversuche
