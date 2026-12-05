@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-click update through the real updater sidecar on special networks.
 # Used by .github/workflows/upgrade-test.yml.
-# Usage: scripts/updater-net-test.sh <mode> <image> <from> <to>
+# Usage: scripts/updater-net-test.sh <mode> <image> <from> <to>  (UPD: Sidecar-Image, Vorgabe <image>-updater:<to>)
 #   macvlan   service only on a macvlan network (dummy parent): no port
 #             override, update done, address unchanged
 #   busy80    bridge, host port 80 taken: override fails, retry without it
@@ -55,7 +55,7 @@ services:
       JUSTDNS_SECRET_KEY_PATH: /keys/master.key
 $1
   updater:
-    image: $IMAGE-updater:$TO
+    image: ${UPD:-$IMAGE-updater:$TO}
     container_name: justdns-updater
     environment:
       JUSTDNS_IMAGE: $IMAGE

@@ -139,14 +139,14 @@ export function UpdateCard() {
         const live = next.progress;
         if (
           live &&
-          (live.phase === "pulling" || live.phase === "recreating") &&
+          (live.phase === "checking" || live.phase === "pulling" || live.phase === "recreating") &&
           live.targetVersion &&
           live.targetVersion !== next.currentVersion &&
           live.updatedAtMs !== undefined &&
           Date.now() - live.updatedAtMs < RESUME_WINDOW_MS
         ) {
           startClickMs.current = live.updatedAtMs;
-          setPhase(live.phase);
+          setPhase(live.phase === "checking" ? "pulling" : live.phase);
           setFlow({ kind: "running", from: next.currentVersion, to: live.targetVersion, started: true });
           return;
         }
@@ -587,6 +587,16 @@ export function UpdateCard() {
       ) : null}
 
       <p className={styles.checked}>{t("update.lastChecked", { time: lastChecked })}</p>
+      {info.rateLimitedUntilMs ? (
+        <p className={styles.note}>
+          {t("update.rateLimited", {
+            time: new Date(info.rateLimitedUntilMs).toLocaleTimeString(locale, {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          })}
+        </p>
+      ) : null}
 
       {focusActive && focusTarget ? (
         <UpdateFocus

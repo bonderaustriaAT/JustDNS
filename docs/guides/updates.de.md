@@ -25,6 +25,21 @@ lässt sich die Prüfung im Hintergrund über die Einstellung `updateChecks` abs
 (über die Einstellungs-API auf `false` setzen); im Dashboard gibt es dafür keinen
 Schalter.
 
+### GitHub-Limit für Anfragen
+
+Ohne Konto erlaubt GitHub 60 API-Anfragen pro Stunde je öffentlicher IP-Adresse,
+geteilt mit allem in deinem Netz. JustDNS braucht etwa vier pro Stunde und Node, andere
+Programme im selben Netz können den Rest aber aufbrauchen. Ist das Limit erreicht,
+zeigt die Karte **GitHub-Limit für Anfragen erreicht, nächster Versuch um HH:MM** und
+behält das letzte Ergebnis. Bis dahin schickt JustDNS keine Anfragen mehr an die
+GitHub API, auch nicht über **Erneut prüfen** oder einen Kanalwechsel; die Versionen
+eines neuen Kanals kommen in der Zeit aus der Image-Registry.
+
+Passiert das öfter, gib JustDNS ein GitHub-Token: `JUSTDNS_GITHUB_TOKEN` am
+JustDNS-Container setzen (ein fine-grained Token ohne Rechte reicht, es liest nur
+öffentliche Daten). Mit Token liegt das Limit bei 5000 Anfragen pro Stunde, und
+unveränderte Antworten (HTTP 304) zählen gar nicht.
+
 ### Update-Kanal
 
 Auf der Karte wählst du auch den **Update-Kanal** dieses Knotens: **Stable** (nur
@@ -110,6 +125,28 @@ Das startet zwei Container: `justdns` (Resolver und Dashboard) und
 `justdns-updater` (das Sidecar, ohne Ports und ohne eingehendes Netz). Ab da sind
 Updates ein Klick im Dashboard.
 
+### Jede andere Installation: Updater dazustellen
+
+Der Updater hängt nicht an dieser Compose-Datei. Er läuft mit einem Compose-Stack unter
+beliebigem Projektnamen, mit `docker run`, Portainer, Unraid und Synology. Er braucht den
+Docker-Socket und dasselbe Datenvolume wie JustDNS:
+
+```sh
+docker run -d --name justdns-updater --restart unless-stopped \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v justdns-data:/data \
+  -e JUSTDNS_IMAGE=ghcr.io/bonderaustriaat/justdns \
+  -e JUSTDNS_CONTAINER=justdns \
+  ghcr.io/bonderaustriaat/justdns-updater:latest
+```
+
+Ersetze `justdns-data` durch das Volume (oder den Host-Ordner), das in deinem
+JustDNS-Container unter `/data` hängt, und `justdns` in `JUSTDNS_CONTAINER` durch den Namen
+des Containers (den Namen, nicht die ID: die ID ändert sich bei jedem Update). Ohne `JUSTDNS_CONTAINER` sucht der Updater zuerst den Dienst `justdns` im
+eigenen Compose-Projekt, dann einen Container namens `justdns`, dann den einzigen Container
+mit dem JustDNS-Image. Hat JustDNS gar kein Datenvolume (anonyme Volumes), starte den
+Updater mit `--volumes-from justdns` statt `-v …:/data`.
+
 Das Standard-Image kommt aus der **GitHub Container Registry** (`ghcr.io`), bei jedem
 Release von GitHub Actions gebaut — läuft also überall ohne Login. Zum Selbst-Hosten
 des Images `JUSTDNS_IMAGE` (und `JUSTDNS_UPDATER_IMAGE`) in der `.env` auf dein eigenes
@@ -124,22 +161,69 @@ den Docker-Socket zu geben wäre ein unnötiges Risiko — und ein Container kan
 ohnehin nicht selbst neu erstellen oder sein eigenes Image löschen. Deshalb *liest*
 der Web-Prozess nur GitHub und *schreibt* eine kleine Anforderungsdatei auf das
 gemeinsame Datenvolume (`/data/update/request.json`). Das isolierte Updater-Sidecar
-beobachtet diese Datei, führt Pull/Neustart aus und räumt danach alte Images auf und
-schreibt den Fortschritt nach `/data/update/status.json` (Phasen `pulling`,
-`recreating`, `done`, `failed` und `rolled_back`). Eine Heartbeat-Datei
+beobachtet diese Datei, führt Prüfung, Pull und Containertausch aus, räumt danach alte
+Images auf und schreibt den Fortschritt nach `/data/update/status.json` (Phasen
+`checking`, `pulling`, `recreating`, `done`, `failed` und `rolled_back`). Eine Heartbeat-Datei
 (`/data/update/updater.json`) sagt der Oberfläche, dass das Sidecar lebt und welche
 Funktionen es kann, so kann sie Ein-Klick statt des geführten Befehls anbieten.
 
-**Die neue Version muss beweisen, dass sie gesund ist.** Nach `docker compose up -d`
-fragt das Sidecar den neu erstellten Container bis zu 120 Sekunden lang ab
+**Der Container wird geklont, nicht aus einer Datei neu gebaut.** Das Sidecar liest den
+laufenden JustDNS-Container über die Docker API und legt den neuen mit denselben
+Einstellungen an: Umgebung, Volumes und Bind-Mounts (mit ihren echten Host-Pfaden),
+Ports, Neustart-Regel, Netze und Labels (auch die von Compose, Portainer und Unraid).
+Nur das Image wechselt. Werte, die vom alten Image selbst kamen (seine Standard-Umgebung,
+Befehl, Healthcheck und Labels), bleiben weg, damit das neue Image seine eigenen
+mitbringt. Anonyme Volumes (ein `docker run` ohne `-v`) werden über ihren Namen
+übernommen, es bleiben also keine Daten zurück. Weil nichts an einer Compose-Datei hängt,
+laufen ein anderer Projektname, relative Pfade in deiner Compose-Datei und eine
+Installation ganz ohne Compose-Datei gleich durch. Bei Compose trägt das Sidecar das neue
+`JUSTDNS_TAG` trotzdem in `.env` ein, damit ein späteres `docker compose up` auf der neuen
+Version bleibt. Auf eine ältere Version geht das Sidecar von sich aus nie zurück
+(`JUSTDNS_UPDATE_ALLOW_DOWNGRADE=1` am Updater erlaubt es).
+
+**Die Adresse bleibt bei macvlan und ipvlan gleich.** Docker gibt einem neu erstellten
+Container in diesen Netzen eine neue Adresse, wenn er keine feste `ipv4_address` hat, und
+seit Docker 28 auch eine neue zufällige MAC-Adresse. Nachbarn (und die Hauptnode eines
+Clusters) sprechen dann einen veralteten Eintrag an. Das Sidecar schreibt deshalb die
+aktuelle IP-Adresse (IPv4 und IPv6) fest in die Netzeinstellungen des neuen Containers
+und behält seine MAC-Adresse. Ab dem ersten Update steht diese Adresse fest in den
+Einstellungen des Containers. Ein Netz ohne eingestelltes Subnetz kann keine feste
+Adresse annehmen; davor warnt die Prüfung vor dem Update.
+
+**Die neue Version muss beweisen, dass sie gesund ist.** Der alte Container wird
+gestoppt und umbenannt (`<name>-update-old`), nicht gelöscht, und der neue startet unter
+dem ursprünglichen Namen. Das Sidecar fragt ihn dann bis zu 180 Sekunden lang ab
 (`JUSTDNS_UPDATE_HEALTH_TIMEOUT`). Der Docker-Healthcheck des Images prüft
 `/api/health`, das mit 503 antwortet, solange eine kritische Hintergrundaufgabe hängt,
 eine Version, die startet, aber nicht funktioniert, gilt also als ungesund. Ein
 Container, der ungesund wird, sich beendet oder nicht rechtzeitig gesund wird, wird
-durch die vorherige Version ersetzt: Das Sidecar stellt das alte `JUSTDNS_TAG` in der
-`.env` wieder her, erstellt den Dienst neu und meldet `rolled_back`. Ein Container ohne
-Healthcheck gilt als gesund, sobald er 15 Sekunden läuft. Auch der Image-Pull selbst ist
-begrenzt (`JUSTDNS_UPDATE_PULL_TIMEOUT`, standardmäßig 600 Sekunden).
+entfernt, der alte kommt unter seinem Namen und mit derselben Adresse zurück, und das
+Sidecar meldet `rolled_back`. Erst wenn der neue Container gesund ist, wird der alte
+gelöscht. Ein Container ohne Healthcheck gilt als gesund, sobald er 15 Sekunden läuft.
+Auch der Image-Pull selbst ist begrenzt (`JUSTDNS_UPDATE_PULL_TIMEOUT`, standardmäßig
+600 Sekunden).
+
+**Zuerst läuft eine Prüfung.** Bevor etwas gezogen oder gestoppt wird, prüft das Sidecar,
+ob die Docker API antwortet, ob es den JustDNS-Container findet, ob es die Einstellungen
+des neuen Containers bauen kann, ob der Container nicht mit `--rm` gestartet wurde und ob
+auf dem Datenvolume mindestens 300 MB frei sind. Schlägt etwas fehl, hält das Update mit
+dem Grund an (Phase `failed`), und die laufende Version bleibt unberührt. Im Cluster lässt
+die Hauptnode diese Prüfung auf jeder Node laufen, bevor die erste aktualisiert wird,
+siehe [Hochverfügbarkeit](high-availability.de.md#den-ganzen-cluster-von-einer-node-aus-verwalten).
+
+**Ein unterbrochenes Update wird fertig oder rollt sich selbst zurück.** Das Sidecar
+notiert jeden Schritt des Tauschs im eigenen Container (`/var/lib/justdns-updater`). Startet das Sidecar
+oder der Host mittendrin neu, macht das Sidecar beim nächsten Start dort weiter: Ein neuer
+Container, der läuft und gesund ist, bleibt, sonst kommt der alte zurück.
+
+**Der Updater aktualisiert sich selbst.** Nach einem erfolgreichen Update zieht das
+Sidecar das Updater-Image derselben Version und startet es; der neue Updater entfernt den
+alten und übernimmt seinen Namen. Bei Compose wird auch `JUSTDNS_UPDATER_TAG` in `.env`
+eingetragen. Lässt sich das Image nicht ziehen oder startet es nicht, bleibt einfach der
+bisherige Updater. `JUSTDNS_UPDATER_SELFUPDATE=0` schaltet das ab. Ein Updater von vor
+dieser Änderung kann das noch nicht: ziehe das Image `justdns-updater` einmal neu und
+erstelle das Sidecar neu (`docker compose pull updater && docker compose up -d updater`),
+ab dann hält er sich selbst aktuell.
 
 **Alte Images werden automatisch aufgeräumt.** Nach einem erfolgreichen Update
 behält das Sidecar genau das neue Image und seinen direkten Vorgänger und entfernt
@@ -151,9 +235,8 @@ entscheiden oder anklicken.
 Release-Version (als `vX.Y.Z` geprüft, für den Beta-Kanal auch `vX.Y.Z-rcN`). Das Sidecar
 bildet den Image-Namen aus seiner eigenen festen Umgebungsvariable `JUSTDNS_IMAGE`,
 sodass selbst ein kompromittierter Web-Prozess es nicht dazu bringen kann, ein beliebiges
-Image zu ziehen oder zu löschen. Das Neuerstellen ist ein schlichtes
-`docker compose up -d justdns` mit dem neuen Tag in `.env`; der Updater läuft dabei durch,
-so kann er melden, dass das Update fertig ist oder zurückgerollt wurde.
+Image zu ziehen oder zu löschen. Der Updater läuft dabei durch, so kann er melden, dass
+das Update fertig ist oder zurückgerollt wurde.
 
 **Quelle und Änderungsprotokoll.** Die neueste Ausgabe ist der höchste Versions-Tag aus
 der GitHub-Tags-API, der zum Kanal dieses Knotens gehört (Stable ignoriert
@@ -167,6 +250,8 @@ Image-Build auf GitHub (Workflow `image.yml`: Image, Updater, Upgrade-Test, Dock
 komplett und erfolgreich durchgelaufen ist und das Image in der Registry liegt. Läuft
 der Build noch oder ist er fehlgeschlagen, bleibt die vorige Version das Angebot. Ist
 die GitHub-API nicht erreichbar, entscheidet wie bisher nur, ob das Image vorhanden ist.
+Solange das GitHub-Limit erreicht ist, werden nur Tags angeboten, deren Build schon als
+erfolgreich bekannt ist.
 
 **Alles ist admin-only und auditiert.** Die `/api/update*`-Endpunkte erfordern die
 Admin-Rolle; das Starten eines Updates wird im [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren)

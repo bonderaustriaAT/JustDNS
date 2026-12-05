@@ -16,8 +16,10 @@
 #   docker compose up -d
 #
 # After this, updates are one click in the dashboard (System page). The UI writes
-# the target version; the updater rewrites JUSTDNS_TAG in .env and recreates the
-# justdns service. The updater itself keeps running, so it can report progress.
+# the target version; the updater clones the justdns container onto the new image
+# through the Docker API and pins JUSTDNS_TAG in .env, so a later
+# `docker compose up` stays on that version. The updater itself keeps running, so
+# it can report progress, and afterwards moves itself to the same version.
 name: justdns
 
 services:
@@ -81,14 +83,13 @@ services:
       JUSTDNS_COMPOSE_FILE: /project/docker-compose.yml
       JUSTDNS_ENV_FILE: /project/.env
       JUSTDNS_DATA_DIR: /data
-      # Must match this project's name so the recreate targets the running
-      # container rather than spawning an orphan.
+      # Helps find the justdns service; the update itself does not depend on it.
       COMPOSE_PROJECT_NAME: justdns
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - justdns-data:/data
-      # The compose file + .env, so the sidecar can recreate the service and pin
-      # the new tag. Mount the directory that holds this file.
+      # The compose file + .env, so the sidecar can pin the new tag in .env.
+      # Mount the directory that holds this file.
       - ./:/project
 
   # --- Optional: DACH candidate harvester (read-only) ------------------------

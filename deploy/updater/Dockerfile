@@ -1,17 +1,21 @@
 # SPDX-FileCopyrightText: 2026 JustDNS contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The JustDNS updater sidecar: a Docker CLI plus compose, and nothing else. It
-# watches a request file on the shared data volume and performs the pull/recreate/
-# remove that the dashboard asks for. It has the Docker socket; the DNS process
-# never does.
+# The JustDNS updater sidecar: a Docker CLI, curl and jq, and nothing else. It
+# watches a request file on the shared data volume and performs the pull and the
+# container swap that the dashboard asks for, through the Docker API. It has the
+# Docker socket; the DNS process never does.
 # 29.3+: client API floor 1.40 (29.0-29.2 refused hosts below Docker 25).
 FROM docker:29.10-cli
 
-# jq to read the request file; the compose plugin ships with docker:cli.
-RUN apk add --no-cache jq
+# jq fuer Requests und die Container-Spec, curl fuer die Docker API.
+RUN apk add --no-cache jq curl
 
+COPY clone-spec.jq /usr/local/lib/justdns-updater/clone-spec.jq
 COPY entrypoint.sh /usr/local/bin/justdns-updater
 RUN chmod +x /usr/local/bin/justdns-updater
+
+# Dieser Sidecar kann einen aelteren per JUSTDNS_UPDATER_TAKEOVER abloesen.
+LABEL at.justdns.updater.takeover="1"
 
 ENTRYPOINT ["/usr/local/bin/justdns-updater"]

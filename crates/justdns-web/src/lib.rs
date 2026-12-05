@@ -1144,6 +1144,7 @@ fn router(state: AppState) -> Router {
             get(ha_node_config_local).post(ha_node_config_apply),
         )
         .route("/api/ha/update", post(ha_remote_update))
+        .route("/api/ha/update-check", get(ha_update_check))
         .route("/api/ha/drain", post(ha_tools::peer_drain))
         .route("/api/ha/peer-diag", get(ha_tools::peer_diag))
         .route("/api/ha/peer-support", get(support::api::peer_support))
@@ -6941,6 +6942,75 @@ async fn ha_remote_update(
     }
 }
 
+#[derive(Deserialize)]
+struct UpdateCheckQuery {
+    #[serde(default)]
+    target: String,
+    #[serde(default)]
+    token: String,
+}
+
+/// Stand der Vorabprüfung einer Node, für den Abruf durch die Hauptnode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+enum NodeCheck {
+    /// Angefordert, Sidecar noch nicht fertig.
+    Pending,
+    /// Kein Updater auf der Node.
+    NoUpdater,
+    /// Sidecar oder Node kennt die Prüfung noch nicht: wie bisher weiter.
+    Unsupported,
+    /// Ergebnis liegt vor.
+    Done { report: update::UpdateCheckReport },
+}
+
+/// Token: nur harmlose Zeichen, kurz.
+fn check_token_ok(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 64
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
+}
+
+/// Vorabprüfung auf dieser Node anfordern bzw. ihr Ergebnis lesen.
+fn local_update_check(state: &AppState, target: &str, token: &str) -> NodeCheck {
+    if !state.update.updater_present() {
+        return NodeCheck::NoUpdater;
+    }
+    if !state.update.updater_supports("check") {
+        return NodeCheck::Unsupported;
+    }
+    if let Some(report) = state.update.check_report() {
+        if report.token == token {
+            return NodeCheck::Done { report };
+        }
+    }
+    if let Err(error) = state.update.request_check(target, token) {
+        tracing::warn!(%error, "could not queue the pre-update check");
+    }
+    NodeCheck::Pending
+}
+
+/// Key-authed peer side: Vorabprüfung für ein Cluster-Update anstoßen und den
+/// Stand liefern; die Hauptnode fragt wiederholt mit demselben Token.
+/// (`GET /api/ha/update-check?target=…&token=…`.)
+async fn ha_update_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<UpdateCheckQuery>,
+) -> Response {
+    if let Err(deny) = ha_peer_authorize(&state, &headers) {
+        return deny.into_response();
+    }
+    if !update::is_valid_release(&query.target) || !check_token_ok(&query.token) {
+        return (StatusCode::BAD_REQUEST, "bad target or token".to_owned()).into_response();
+    }
+    // Nur kleine Dateien unter <data>/update, wie progress().
+    let check = local_update_check(&state, &query.target, &query.token);
+    ha_sealed(&state, &check)
+}
+
 // --- Cluster-wide rolling update, driven from the primary node ---------------
 
 /// How long to wait for one follower to come back up on the target version before
@@ -6954,6 +7024,10 @@ const CLUSTER_UPDATE_POLL: Duration = Duration::from_secs(5);
 const CLUSTER_UPDATE_MOVED_GRACE_MS: u64 = 60_000;
 /// Peer-Kontakt gilt so lange als aktuell (deckt lange Sync-Intervalle ab).
 const CLUSTER_UPDATE_SEEN_FRESH_MS: u64 = 5 * 60_000;
+/// Höchstdauer der Vorabprüfung auf allen Nodes.
+const CLUSTER_PRECHECK_TIMEOUT: Duration = Duration::from_secs(150);
+/// Abfrageabstand während der Vorabprüfung.
+const CLUSTER_PRECHECK_POLL: Duration = Duration::from_secs(3);
 /// Abbruchtext nach Ablauf der Wartezeit.
 const CLUSTER_UPDATE_TIMEOUT_MESSAGE: &str = "the node did not come back on the new version within 15 minutes; check the updater log on that node (docker logs justdns-updater), with macvlan give the container a fixed ipv4_address";
 
@@ -7040,6 +7114,8 @@ enum ClusterUpdatePhase {
 enum NodeUpdatePhase {
     /// Waiting its turn.
     Pending,
+    /// Vorabprüfung läuft.
+    Checking,
     /// The update has been triggered on it.
     Updating,
     /// Triggered; waiting for it to come back on the new version.
@@ -7064,7 +7140,7 @@ struct ClusterUpdateNode {
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     /// Known cause for the UI: `noUpdater`, `updaterNoRc`, `updateFailed`,
-    /// `timeout` or `addressChanged`.
+    /// `timeout`, `addressChanged` or `precheck`.
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<&'static str>,
     /// Bis wann auf die Rückkehr der Node gewartet wird.
@@ -7497,6 +7573,108 @@ fn abort_cluster_update_with(
     );
 }
 
+/// Grund, warum ein Prüfergebnis das Update blockiert.
+fn precheck_blocker(check: &NodeCheck) -> Option<String> {
+    match check {
+        NodeCheck::Done { report } if !report.ok => Some(if report.problems.is_empty() {
+            "the updater reported a problem".to_owned()
+        } else {
+            report.problems.join("; ")
+        }),
+        NodeCheck::NoUpdater => Some("the updater sidecar is not running on this node".to_owned()),
+        _ => None,
+    }
+}
+
+/// Vorabprüfung auf allen Nodes (`None` als Adresse = diese Node). Blockiert eine,
+/// wird der Lauf mit Grund je Node abgebrochen. Ältere Nodes/Sidecars ohne
+/// Prüfung laufen wie bisher weiter.
+fn run_cluster_precheck(state: &AppState, target: &str, nodes: &[(String, Option<String>)]) -> bool {
+    let token = format!("cu{}", now_ms());
+    for (node_id, _) in nodes {
+        set_cluster_node_phase(state, node_id, NodeUpdatePhase::Checking, None);
+    }
+    let mut results: HashMap<String, NodeCheck> = HashMap::new();
+    let mut last_error: HashMap<String, String> = HashMap::new();
+    let deadline = Instant::now() + CLUSTER_PRECHECK_TIMEOUT;
+    loop {
+        for (node_id, url) in nodes {
+            if results.contains_key(node_id) {
+                continue;
+            }
+            let check = match url {
+                None => local_update_check(state, target, &token),
+                Some(url) => {
+                    let path = format!("api/ha/update-check?target={target}&token={token}");
+                    match state.ha.get_sealed_status(url, &path) {
+                        ha::PeerGet::Ok(value) => {
+                            last_error.remove(node_id);
+                            serde_json::from_value::<NodeCheck>(value).unwrap_or_else(|error| {
+                                // Neuere Node mit unbekannter Antwort: ohne Prüfung weiter.
+                                justdns_journal::warn(justdns_journal::Area::Ha, "cluster-update")
+                                    .detail(format!("{node_id}: unknown check answer, skipped ({error})"))
+                                    .record();
+                                NodeCheck::Unsupported
+                            })
+                        }
+                        // 2xx, nicht entsiegelbar: ältere Node liefert die UI-Seite.
+                        ha::PeerGet::Unsealed => NodeCheck::Unsupported,
+                        ha::PeerGet::Status(code) => {
+                            last_error.insert(node_id.clone(), format!("http status {code}"));
+                            NodeCheck::Pending
+                        }
+                        ha::PeerGet::Transport(error) => {
+                            last_error.insert(node_id.clone(), error);
+                            NodeCheck::Pending
+                        }
+                    }
+                }
+            };
+            if check != NodeCheck::Pending {
+                results.insert(node_id.clone(), check);
+            }
+        }
+        // Ein Problem reicht: nicht auf langsame Nodes warten.
+        let early = results.values().any(|check| precheck_blocker(check).is_some());
+        if early || results.len() == nodes.len() || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(CLUSTER_PRECHECK_POLL);
+    }
+    let early = results.values().any(|check| precheck_blocker(check).is_some());
+    let mut blocked = false;
+    for (node_id, _) in nodes {
+        let reason = match results.get(node_id) {
+            // Abbruch wegen einer anderen Node: diese ist nicht schuld.
+            None if early => None,
+            None => Some(match last_error.get(node_id) {
+                Some(error) => format!("the node did not answer: {error}"),
+                None => "the updater did not finish the check in time".to_owned(),
+            }),
+            Some(check) => precheck_blocker(check),
+        };
+        if let Some(reason) = reason {
+            blocked = true;
+            abort_cluster_update_with(
+                state,
+                node_id,
+                &format!("pre-update check failed: {reason}; nothing was updated"),
+                Some("precheck"),
+            );
+            continue;
+        }
+        set_cluster_node_phase(state, node_id, NodeUpdatePhase::Pending, None);
+        if let Some(NodeCheck::Done { report }) = results.get(node_id) {
+            for warning in &report.warnings {
+                justdns_journal::warn(justdns_journal::Area::Ha, "cluster-update")
+                    .detail(format!("{node_id}: {warning}"))
+                    .record();
+            }
+        }
+    }
+    !blocked
+}
+
 /// The cluster-update worker (own thread). For each follower it checks the live
 /// version (skip if already at/beyond the target, abort if unreachable), triggers the
 /// update and waits until the node is back on the target version, and only when all
@@ -7507,6 +7685,7 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
     // to run it, before any node is touched. Older nodes report no updater state
     // (unknown, checked again by their own refusal).
     let mut blocked: Vec<(&FollowerWork, &'static str)> = Vec::new();
+    let mut to_check: Vec<(String, Option<String>)> = Vec::new();
     for follower in followers {
         let Some(hello) = state.ha.peer_hello(&follower.url) else {
             abort_cluster_update(
@@ -7522,6 +7701,7 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
         if let Some(hint) = updater_blocker(hello.updater, target) {
             blocked.push((follower, hint));
         }
+        to_check.push((follower.node_id.clone(), Some(follower.url.clone())));
     }
     if !blocked.is_empty() {
         for (follower, hint) in &blocked {
@@ -7532,6 +7712,13 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
                 Some(hint),
             );
         }
+        return;
+    }
+
+    // Vorabprüfung auf allen betroffenen Nodes (Hauptnode zuletzt in der Liste),
+    // bevor irgendeine angefasst wird.
+    to_check.push((state.ha.node_id(), None));
+    if !run_cluster_precheck(state, target, &to_check) {
         return;
     }
 
@@ -8083,6 +8270,9 @@ struct UpdateView {
     progress: Option<UpdateProgress>,
     /// The release channel this node follows (`stable` or `beta`).
     channel: UpdateChannel,
+    /// GitHub-Limit erreicht: naechster Versuch ab (ms seit Epoch).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rate_limited_until_ms: Option<u64>,
 }
 
 pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
@@ -8100,6 +8290,7 @@ pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
         default_backup_path: checker.default_backup_path(),
         progress: checker.progress(),
         channel: check.channel,
+        rate_limited_until_ms: check.rate_limited_until_ms,
     }
 }
 
@@ -11952,6 +12143,48 @@ mod tests {
         assert_eq!(again.since_ms, first.since_ms);
         note_peer_seen(&state, "", &headers, Some(ip));
         assert!(peer_seen(&state, "").is_none());
+    }
+
+    #[test]
+    fn precheck_blocks_only_on_problems() {
+        let ok = NodeCheck::Done {
+            report: update::UpdateCheckReport {
+                ok: true,
+                warnings: vec!["low disk".to_owned()],
+                ..Default::default()
+            },
+        };
+        assert_eq!(precheck_blocker(&ok), None);
+        let bad = NodeCheck::Done {
+            report: update::UpdateCheckReport {
+                ok: false,
+                problems: vec!["image not found".to_owned(), "no socket".to_owned()],
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            precheck_blocker(&bad).as_deref(),
+            Some("image not found; no socket")
+        );
+        assert!(precheck_blocker(&NodeCheck::NoUpdater).is_some());
+        assert_eq!(precheck_blocker(&NodeCheck::Unsupported), None);
+        assert_eq!(precheck_blocker(&NodeCheck::Pending), None);
+    }
+
+    #[test]
+    fn node_check_wire_format() {
+        let pending = serde_json::to_value(NodeCheck::Pending).unwrap();
+        assert_eq!(pending, serde_json::json!({"state": "pending"}));
+        let done: NodeCheck = serde_json::from_value(serde_json::json!({
+            "state": "done",
+            "report": {"token": "cu1", "ok": true}
+        }))
+        .unwrap();
+        assert!(matches!(done, NodeCheck::Done { ref report } if report.ok && report.token == "cu1"));
+        assert!(check_token_ok("cu1733400000000"));
+        assert!(!check_token_ok(""));
+        assert!(!check_token_ok("a/b"));
+        assert!(!check_token_ok(&"x".repeat(65)));
     }
 
     #[test]

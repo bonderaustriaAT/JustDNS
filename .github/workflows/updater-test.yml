@@ -1,0 +1,153 @@
+# Klon-Update des Updater-Sidecars ueber alle Installationsarten, plus ein echtes
+# Cluster-Update mit zwei Nodes. Der Sidecar wird aus diesem Stand gebaut (auf dem
+# Runner), die App-Images sind die veroeffentlichten.
+# Laeuft auf jedem PR, der den Updater beruehrt, nach jedem Tag (image.yml) und
+# von Hand.
+name: Updater test
+
+on:
+  pull_request:
+    paths:
+      - deploy/updater/**
+      - scripts/updater-*.sh
+      - .github/workflows/updater-test.yml
+      - crates/justdns-web/src/update.rs
+  workflow_call:
+    inputs:
+      to:
+        description: "Neuer Tag, z. B. v0.57.0"
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      to:
+        description: "Ziel-Tag (leer: neuester veroeffentlichter)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: read
+  actions: read
+
+env:
+  SRC: ghcr.io/bonderaustriaat/justdns
+
+jobs:
+  spec:
+    name: clone spec (jq)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Spec unit tests
+        run: bash scripts/updater-spec-test.sh
+      - name: Shell syntax
+        run: |
+          sh -n deploy/updater/entrypoint.sh
+          bash -n scripts/updater-clone-test.sh
+
+  tags:
+    name: resolve tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      from: ${{ steps.tags.outputs.from }}
+      to: ${{ steps.tags.outputs.to }}
+      cluster_from: ${{ steps.tags.outputs.cluster_from }}
+    steps:
+      - name: Published tags
+        id: tags
+        env:
+          IN_TO: ${{ inputs.to }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Wie die App: ein Tag zaehlt erst mit erfolgreichem image.yml-Lauf.
+          key() { sed -E 's/^v//; s/-rc/ /' <<<"$1" | awk '{split($1,p,"."); rc=($2=="")?99999:$2; printf "k%05d%05d%05d%05d\n",p[1],p[2],p[3],rc}'; }
+          gh api "repos/$REPO/actions/workflows/image.yml/runs?event=push&status=success&per_page=100" \
+            --jq '.workflow_runs[].head_branch' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$' | sort -u > ok.txt || true
+          sorted=$(while read -r t; do echo "$(key "$t") $t"; done < ok.txt | sort -r | awk '{print $2}')
+          if [ -n "$IN_TO" ]; then
+            to="$IN_TO"
+            tk=$(key "$IN_TO")
+            rest=$(while read -r t; do [ -n "$t" ] && [[ "$(key "$t")" < "$tk" ]] && echo "$t"; done <<<"$sorted")
+          else
+            to=$(sed -n 1p <<<"$sorted")
+            rest=$(tail -n +2 <<<"$sorted")
+          fi
+          from=$(sed -n 1p <<<"$rest")
+          # Cluster: einer unter from, damit die App sicher ein Update sieht.
+          cluster_from=$(sed -n 2p <<<"$rest")
+          [ -n "$to" ] && [ -n "$from" ] && [ -n "$cluster_from" ] || { echo "need three released tags: to=$to from=$from cluster_from=$cluster_from"; exit 1; }
+          docker manifest inspect "$SRC:$to" >/dev/null || { echo "$SRC:$to not in the registry"; exit 1; }
+          echo "to=$to" >> "$GITHUB_OUTPUT"
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+          echo "cluster_from=$cluster_from" >> "$GITHUB_OUTPUT"
+          echo "Updater test: $from -> $to, cluster from $cluster_from" >> "$GITHUB_STEP_SUMMARY"
+
+  clone:
+    name: clone (${{ matrix.mode }})
+    needs: [spec, tags]
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [otherproject, dockerrun, macvlan, rollback, selfupdate, precheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Local registry and images
+        run: bash scripts/updater-clone-test.sh prepare "$SRC" "${{ needs.tags.outputs.from }}" "${{ needs.tags.outputs.to }}"
+      - name: Update through the sidecar
+        env:
+          FROM: ${{ needs.tags.outputs.from }}
+          TO: ${{ needs.tags.outputs.to }}
+          MODE: ${{ matrix.mode }}
+        run: bash scripts/updater-clone-test.sh "$MODE"
+      - name: Cleanup
+        if: always()
+        run: bash scripts/updater-clone-test.sh cleanup
+
+  net:
+    name: net (${{ matrix.mode }})
+    needs: [spec, tags]
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [macvlan, busy80]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Local registry and images
+        run: bash scripts/updater-clone-test.sh prepare "$SRC" "${{ needs.tags.outputs.from }}" "${{ needs.tags.outputs.to }}"
+      - name: Update through the sidecar (compose)
+        env:
+          UPD: localhost:5000/justdns-updater:pr
+          FROM: ${{ needs.tags.outputs.from }}
+          TO: ${{ needs.tags.outputs.to }}
+          MODE: ${{ matrix.mode }}
+        run: bash scripts/updater-net-test.sh "$MODE" localhost:5000/justdns "$FROM" "$TO"
+      - name: Cleanup
+        if: always()
+        run: bash scripts/updater-net-test.sh cleanup
+
+  cluster:
+    name: cluster (compose bridge + macvlan docker run)
+    needs: [spec, tags]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the sidecar from this tree
+        run: docker build -q -t justdns-updater:pr deploy/updater
+      - name: Cluster update
+        env:
+          UPD: justdns-updater:pr
+          CLUSTER_FROM: ${{ needs.tags.outputs.cluster_from }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/updater-clone-test.sh cluster "$SRC" "$CLUSTER_FROM"
+      - name: Cleanup
+        if: always()
+        run: bash scripts/updater-clone-test.sh cleanup
