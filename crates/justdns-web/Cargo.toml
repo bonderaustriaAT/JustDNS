@@ -44,7 +44,7 @@ libnfs = { version = "0.1.1", optional = true }
 # so the types unify.
 nix = { version = "0.25", optional = true }
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode-perl"] }
-zip = { version = "7.4.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [features]
 # Compile the in-process NFS transport. Needs libnfs-dev + libclang at build
