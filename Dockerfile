@@ -40,20 +40,16 @@ RUN cargo install cargo-chef@0.1.78 sccache@0.20.1 --locked
 # already-built binary is unaffected); the planner and build stages inherit it.
 ENV RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
 # Route every compilation through sccache with the GitHub Actions cache backend,
-# so compiled artifacts survive between image builds. The two ACTIONS_* build args
-# are injected by the workflow from the runner environment. The GHA backend is
-# off by default: a local build uses the local sccache directory only.
+# so compiled artifacts survive between image builds. The GHA backend is off by
+# default: a local build uses the local sccache directory only. Cache endpoint
+# and runtime token come per RUN as BuildKit secrets, never as ARG/ENV: the
+# token changes every workflow run and invalidated every layer from here on,
+# the dependency cook included.
 ARG SCCACHE_GHA_ENABLED=false
-ARG ACTIONS_CACHE_URL
-ARG ACTIONS_RESULTS_URL
-ARG ACTIONS_CACHE_SERVICE_V2
-ARG ACTIONS_RUNTIME_TOKEN
 ENV RUSTC_WRAPPER=sccache \
     SCCACHE_DIR=/sccache \
     SCCACHE_GHA_ENABLED=${SCCACHE_GHA_ENABLED} \
-    ACTIONS_CACHE_URL=${ACTIONS_CACHE_URL} \
-    ACTIONS_RESULTS_URL=${ACTIONS_RESULTS_URL} \
-    ACTIONS_RUNTIME_TOKEN=${ACTIONS_RUNTIME_TOKEN}
+    ACTIONS_CACHE_SERVICE_V2=true
 WORKDIR /src
 
 # Distil the workspace down to a dependency recipe (just the manifests).
@@ -68,7 +64,11 @@ FROM chef AS build
 # the GHA cache, so the workspace build below finds unchanged dependency crates
 # already compiled and skips them.
 COPY --from=planner /src/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json
+# Secret mounts: endpoint + token as env, not part of the cache key.
+RUN --mount=type=secret,id=ACTIONS_CACHE_URL,env=ACTIONS_CACHE_URL \
+    --mount=type=secret,id=ACTIONS_RESULTS_URL,env=ACTIONS_RESULTS_URL \
+    --mount=type=secret,id=ACTIONS_RUNTIME_TOKEN,env=ACTIONS_RUNTIME_TOKEN \
+    cargo chef cook --release --recipe-path recipe.json
 # Now the real sources and the prebuilt UI bundle; from here only our own crates
 # recompile. (APP_VERSION is a runtime env set in the runtime stage, not needed
 # to compile, so it is deliberately absent here and does not invalidate caches.)
@@ -82,7 +82,10 @@ COPY --from=ui /ui/dist crates/justdns-web/ui/dist
 # the libnfs crate does not compile on arm64 (c_char is unsigned there), so the
 # arm64 build leaves NFS out and reports it as unavailable; SMB works on both.
 ARG TARGETARCH
-RUN features=""; [ "$TARGETARCH" = "arm64" ] || features="--features nfs"; \
+RUN --mount=type=secret,id=ACTIONS_CACHE_URL,env=ACTIONS_CACHE_URL \
+    --mount=type=secret,id=ACTIONS_RESULTS_URL,env=ACTIONS_RESULTS_URL \
+    --mount=type=secret,id=ACTIONS_RUNTIME_TOKEN,env=ACTIONS_RUNTIME_TOKEN \
+    features=""; [ "$TARGETARCH" = "arm64" ] || features="--features nfs"; \
     cargo build --release --locked $features --bin justdns \
     && cp target/release/justdns /usr/local/bin/justdns
 # Stage libnfs for the runtime. Its directory depends on the architecture
