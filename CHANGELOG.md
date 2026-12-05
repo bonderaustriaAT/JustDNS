@@ -6,6 +6,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 ## [Unreleased]
 
 - Search (explore, Ctrl/Cmd+K): JustHome and JustPort can now be found, with a link to their guide.
+- New account menu top right: badge with initial, username + role, arrow. Menu with name, role + rights,
+  My account, Password and two-factor (tag On or Set up), API tokens with count, language DE/EN, Sign out.
+- Ring around the badge shows the two-factor state: solid green = on, dashed amber + dot = not set up.
+- Menu entries jump straight to the matching section on the account page.
+- API: `GET /api/account` now also returns `tokenCount`.
+- Docs: account menu in the users guide.
 
 ## [0.57.0-rc11] - 2026-12-05 (Beta)
 

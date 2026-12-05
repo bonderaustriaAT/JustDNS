@@ -1576,6 +1576,15 @@ export interface AccountInfo {
   role: Role;
   mfaEnabled: boolean;
   mfaRequired: boolean;
+  /** Own API tokens; absent on an older server. */
+  tokenCount?: number;
+}
+
+/** Window event: own account changed (MFA, tokens). */
+export const ACCOUNT_CHANGED = "justdns:account-changed";
+
+export function notifyAccountChanged(): void {
+  window.dispatchEvent(new Event(ACCOUNT_CHANGED));
 }
 
 /** One account in the admin's user list — never any secret. Matches the Rust

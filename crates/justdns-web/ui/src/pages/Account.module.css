@@ -47,6 +47,15 @@
 }
 
 /* Cards */
+/* Menu jump targets, below the sticky bar */
+.anchor {
+  scroll-margin-top: 96px;
+}
+
+.anchor:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
