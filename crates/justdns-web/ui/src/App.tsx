@@ -13,6 +13,7 @@ import { HighAvailability } from "./pages/HighAvailability";
 import { JustHome } from "./pages/JustHome";
 import { JustHomeSettings } from "./pages/JustHomeSettings";
 import { JustPort } from "./pages/JustPort";
+import { JustZone } from "./pages/JustZone";
 import { Lists } from "./pages/Lists";
 import { Login } from "./pages/Login";
 import { Logs } from "./pages/Logs";
@@ -68,6 +69,7 @@ export function App() {
           <Route path="/justhome" element={<JustHome />} />
           <Route path="/justhome/:id" element={<JustHomeSettings />} />
           <Route path="/justport" element={<JustPort />} />
+          <Route path="/justzone" element={<JustZone />} />
           <Route path="/einstellungen" element={<Settings />} />
           <Route
             path="/zertifikate"

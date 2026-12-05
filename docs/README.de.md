@@ -31,6 +31,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Conditional Forwarding](guides/conditional-forwarding.de.md) | Zonen und Netze an eigene DNS-Server weiterleiten (Router, Firma, Tailscale), mit Namen im Protokoll |
 | [JustHome](guides/justhome.de.md) | Startseiten fürs Heimnetz mit eigener Adresse, direkt auf der Seite gestaltet, Dock, Login und Erreichbarkeit |
 | [JustPort](guides/justport.de.md) | Kurze Namen wie kino.justdns statt IP und Port: Weiterleitung für Webseiten, SRV für Minecraft |
+| [JustZone](guides/justzone.de.md) | Eigene Zonen mit Wildcards, TTL je Eintrag und CNAME, unbekannte Namen weiterreichen oder NXDOMAIN |
 | [Geräte](guides/devices.de.md) | Gib den Clients im Netzwerk sprechende Namen |
 | [Richtlinien pro Gerät & Gruppe](guides/policies.de.md) | Gib einem Gerät oder einer Gruppe eigene Filterregeln |
 | [Zeitpläne](guides/schedules.de.md) | Filterung nach wiederkehrendem Wochenplan pausieren oder verschärfen |

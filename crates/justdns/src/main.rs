@@ -286,6 +286,8 @@ async fn run() -> ExitCode {
     // fills the shared rewriter the pipeline reads per query, so a mapping takes
     // effect at once and survives a restart.
     let rewriter = Arc::new(Rewriter::new());
+    // JustZone live table, filled by the zone service once the module is on.
+    let zone_table = Arc::new(justdns_zone::Zones::new());
     let rewrites = match RewriteStore::load(&config.rewrites_path, rewriter.clone()) {
         Ok(rewrites) => rewrites,
         Err(error) => {
@@ -461,6 +463,7 @@ async fn run() -> ExitCode {
     .with_policy_engine(policy_engine.clone())
     .with_phishing_detector(phishing_detector.clone())
     .with_rewriter(rewriter.clone())
+    .with_zones(zone_table.clone())
     .with_forwarder(forwarder.clone());
     let server = Server::new(pipeline);
 
@@ -550,6 +553,13 @@ async fn run() -> ExitCode {
         rewriter.clone(),
         home.clone(),
     );
+    // JustZone: own file, live table read by the pipeline.
+    let zones = justdns_web::justzone::ZoneService::load(
+        &config.zones_path,
+        config_store.clone(),
+        rewriter.clone(),
+        zone_table.clone(),
+    );
     let portal: justdns_dns::blockpage::SharedPortal =
         Some(Arc::new(justdns_dns::blockpage::PortalChain::new(vec![
             home.clone(),
@@ -598,6 +608,7 @@ async fn run() -> ExitCode {
         let block_page = block_page.clone();
         let home = home.clone();
         let port = port.clone();
+        let zones = zones.clone();
         let dnssec_validate = dnssec_validate.clone();
         let rebuilds = rebuilds.clone();
         let forwarder = forwarder.clone();
@@ -618,6 +629,7 @@ async fn run() -> ExitCode {
                 supervisor.apply(&settings.encrypted_dns);
             }
             let portals_active = home.refresh(settings) | port.refresh();
+            zones.refresh();
             if let Some(block_page) = &block_page {
                 block_page.apply(&settings.block_page, portals_active);
             }
@@ -728,7 +740,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone()) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone()) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;

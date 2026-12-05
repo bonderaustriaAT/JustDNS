@@ -67,6 +67,7 @@ mod ha_tools;
 pub mod home;
 mod integration;
 pub mod justport;
+pub mod justzone;
 pub mod liveness;
 pub use page_capture::global as page_capture;
 mod metrics;
@@ -410,6 +411,8 @@ struct AppState {
     home: Arc<home::HomeService>,
     /// JustPort short names.
     port: Arc<justport::PortService>,
+    /// JustZone zones.
+    zones: Arc<justzone::ZoneService>,
     /// Short-lived cache for `/api/stats/clock`.
     clock_cache: clock::ClockCache,
 }
@@ -559,6 +562,7 @@ pub async fn serve(
     sealer: justdns_secret::Sealer,
     home: Arc<home::HomeService>,
     port: Arc<justport::PortService>,
+    zones: Arc<justzone::ZoneService>,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
     // protocol the updater sidecar watches. The periodic check runs on its own
@@ -633,6 +637,7 @@ pub async fn serve(
         forward_tests: forwarding::TestLimiter::default(),
         home,
         port,
+        zones,
         clock_cache: clock::ClockCache::default(),
     };
     app_state.home.spawn_checks();
@@ -920,6 +925,13 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/forwarding/templates", get(forwarding::get_templates))
         .route(FORWARD_TEST_PATH, post(forwarding::test_rule))
+        .route("/api/justzone", get(justzone::get_zones))
+        .route("/api/justzone/test", get(justzone::test_name))
+        .route("/api/justzone/zones", post(justzone::create_zone))
+        .route(
+            "/api/justzone/zones/{name}",
+            put(justzone::update_zone).delete(justzone::delete_zone),
+        )
         .route("/api/justport", get(justport::get_port))
         .route("/api/justport/status", get(justport::get_status))
         .route("/api/justport/entries", post(justport::create_entry))
@@ -1239,6 +1251,10 @@ fn required_role(method: &Method, path: &str) -> Role {
     }
     // JustPort names point the network at chosen targets.
     if path.starts_with("/api/justport") && is_write {
+        return Role::Admin;
+    }
+    // JustZone answers names network-wide, CNAME targets unfiltered.
+    if path.starts_with("/api/justzone") && is_write {
         return Role::Admin;
     }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
@@ -3262,12 +3278,35 @@ struct AliasEditBody {
 }
 
 async fn edit_alias(
-    State(rewrites): State<RewriteStore>,
+    State(state): State<AppState>,
     Json(body): Json<AliasEditBody>,
 ) -> Result<Json<RewritesView>, (StatusCode, String)> {
-    rewrites
-        .edit_alias(&body.old_name, &body.name, &body.ips)
-        .map_err(rewrite_error)?;
+    let rewrites = &state.rewrites;
+    let old_ips = rewrites
+        .alias_snapshot()
+        .into_iter()
+        .find(|alias| alias.name == justdns_rewrite::normalise(&body.old_name))
+        .map(|alias| {
+            alias
+                .ips
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    // JustZone entries follow the rename; undone if they cannot be written.
+    state.zones.rename_alias(
+        &body.old_name,
+        &body.name,
+        || {
+            rewrites
+                .edit_alias(&body.old_name, &body.name, &body.ips)
+                .map_err(rewrite_error)
+        },
+        || {
+            let _ = rewrites.edit_alias(&body.name, &body.old_name, &old_ips);
+        },
+    )?;
     Ok(Json(rewrites.view()))
 }
 
@@ -3279,10 +3318,13 @@ struct AliasNameBody {
 }
 
 async fn remove_alias(
-    State(rewrites): State<RewriteStore>,
+    State(state): State<AppState>,
     Json(body): Json<AliasNameBody>,
 ) -> Result<Json<RewritesView>, (StatusCode, String)> {
-    rewrites.remove_alias(&body.name).map_err(rewrite_error)?;
+    let rewrites = &state.rewrites;
+    state.zones.remove_alias_unused(&body.name, || {
+        rewrites.remove_alias(&body.name).map_err(rewrite_error)
+    })?;
     Ok(Json(rewrites.view()))
 }
 
@@ -4497,6 +4539,9 @@ struct Backup {
     /// JustPort short names. Defaults to empty for older backups.
     #[serde(default)]
     justport: Vec<justport::PortEntry>,
+    /// JustZone zones. Absent in older backups: zones stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zones: Option<Vec<justdns_zone::Zone>>,
 }
 
 /// The download-backup request body: the password the file is encrypted with.
@@ -4636,13 +4681,14 @@ async fn restore_backup_inner(
         )
     })?;
 
-    let (config, lists, rewrites, clients, schedules, port) = (
+    let (config, lists, rewrites, clients, schedules, port, zones) = (
         &state.config,
         &state.lists,
         &state.rewrites,
         &state.clients,
         &state.schedules,
         &state.port,
+        &state.zones,
     );
     if backup.app != BACKUP_APP || backup.kind != BACKUP_KIND {
         return Err((
@@ -4666,6 +4712,7 @@ async fn restore_backup_inner(
     let prev_groups = clients.snapshot_groups();
     let prev_schedules = schedules.snapshot();
     let prev_port = state.port.snapshot();
+    let prev_zones = state.zones.snapshot();
     let prev_lists = lists.snapshot();
     let prev_settings = config.get();
 
@@ -4694,6 +4741,9 @@ async fn restore_backup_inner(
             .replace(backup.schedules)
             .map_err(schedule_error)?;
         port.replace(backup.justport)?;
+        if let Some(restored) = backup.zones {
+            zones.replace(restored)?;
+        }
         lists.replace(backup.lists).map_err(list_error)?;
         config
             .update(|current| *current = backup.settings)
@@ -4708,6 +4758,7 @@ async fn restore_backup_inner(
         let _ = clients.replace(prev_clients, prev_groups);
         let _ = schedules.replace(prev_schedules);
         let _ = port.replace(prev_port);
+        let _ = zones.replace(prev_zones);
         let _ = lists.replace(prev_lists);
         // Keep backup run status written meanwhile, roll back the rest.
         let _ = config.update(|current| {
@@ -5150,6 +5201,7 @@ fn build_backup(state: &AppState) -> Backup {
         groups: state.clients.snapshot_groups(),
         schedules: state.schedules.snapshot(),
         justport: state.port.snapshot(),
+        zones: Some(state.zones.snapshot()),
     }
 }
 
@@ -5341,6 +5393,9 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for alias in state.rewrites.alias_snapshot() {
         put("alias", &alias.name.clone(), serde_json::to_value(alias));
     }
+    for zone in state.zones.snapshot() {
+        put("zone", &zone.name.clone(), serde_json::to_value(zone));
+    }
     for entry in state.port.snapshot() {
         put("justport", &entry.name.clone(), serde_json::to_value(entry));
     }
@@ -5418,7 +5473,7 @@ fn ha_refresh(state: &AppState) -> (BTreeMap<String, ha::Collection>, ha::Ledger
 }
 
 /// Collections this build knows how to apply.
-const HA_KNOWN_COLLECTIONS: [&str; 17] = [
+const HA_KNOWN_COLLECTIONS: [&str; 18] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5430,6 +5485,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 17] = [
     "rewrite",
     "alias",
     "justport",
+    "zone",
     "device",
     "group",
     "schedule",
@@ -5463,6 +5519,8 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "rewrite" => ok::<Rewrite>(value),
         "alias" => ok::<Alias>(value),
         // Invalid here = foreign, kept for newer nodes instead of a tombstone.
+        "zone" => serde_json::from_value::<justdns_zone::Zone>(value.clone())
+            .is_ok_and(|zone| justzone::readable(&zone)),
         "justport" => serde_json::from_value::<justport::PortEntry>(value.clone())
             .is_ok_and(|entry| justport::normalise_entry(&entry).is_ok()),
         "device" => ok::<Device>(value),
@@ -5812,6 +5870,9 @@ fn ha_apply(
         .rewrites
         .replace_all(rewrites, aliases)
         .map_err(|error| error.to_string())?;
+
+    let zones: Vec<justdns_zone::Zone> = ha_collect(collections, "zone")?;
+    state.zones.replace(zones).map_err(|(_, message)| message)?;
 
     let port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
     state
@@ -10857,15 +10918,14 @@ mod tests {
 
     /// A throwaway rewrite store backed by a unique temp file, with its own
     /// empty live table.
-    fn test_rewrites() -> RewriteStore {
-        use justdns_rewrite::Rewriter;
+    fn test_rewrites_with(rewriter: Arc<justdns_rewrite::Rewriter>) -> RewriteStore {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!(
             "justdns-web-rewrites-{}-{}.json",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        RewriteStore::load(path, Arc::new(Rewriter::new())).unwrap()
+        RewriteStore::load(path, rewriter).unwrap()
     }
 
     /// A throwaway client (device) store backed by a unique temp file.
@@ -11068,6 +11128,17 @@ mod tests {
         let audit = test_audit();
         static PORT_COUNTER: AtomicU32 = AtomicU32::new(0);
         let rewriter = Arc::new(justdns_rewrite::Rewriter::new());
+        let rewrites = test_rewrites_with(rewriter.clone());
+        let zones = justzone::ZoneService::load(
+            std::env::temp_dir().join(format!(
+                "justdns-web-zones-{}-{}.json",
+                std::process::id(),
+                PORT_COUNTER.fetch_add(1, Ordering::Relaxed)
+            )),
+            config.clone(),
+            rewriter.clone(),
+            Arc::new(justdns_zone::Zones::new()),
+        );
         let home = home::HomeService::new(
             config.clone(),
             users.clone(),
@@ -11088,7 +11159,7 @@ mod tests {
             store,
             config,
             lists: test_lists(blocker.clone()),
-            rewrites: test_rewrites(),
+            rewrites,
             clients: test_clients(),
             schedules: test_schedules(),
             access: test_access(),
@@ -11127,6 +11198,7 @@ mod tests {
             forward_tests: forwarding::TestLimiter::default(),
             home,
             port,
+            zones,
             clock_cache: clock::ClockCache::default(),
         }
     }
@@ -16481,6 +16553,206 @@ mod tests {
         assert_eq!(lists[0]["count"], 2);
         assert_eq!(lists[1]["list"], "ads");
         assert_eq!(lists[1]["count"], 1);
+    }
+
+    mod justzone_api {
+        use super::*;
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn admin_state() -> (AppState, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            let cookie = cookie_for(&state, "admin");
+            state
+                .config
+                .update(|s| s.modules.just_zone.enabled = true)
+                .unwrap();
+            state.zones.refresh();
+            (state, cookie)
+        }
+
+        async fn body_json(res: Response<Body>) -> serde_json::Value {
+            let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        const ZONE: &str = r#"{"name":"Home.Example","defaultTtl":60,"unknown":"forward","records":[
+            {"label":"nas","kind":"address","ips":["192.168.20.5"],"aliases":["box"]},
+            {"label":"*.apps","kind":"address","ips":["192.168.20.7"]},
+            {"label":"www","kind":"cname","target":"example.com","ttl":300}]}"#;
+
+        #[tokio::test]
+        async fn zones_answer_sync_and_back_up() {
+            let (state, cookie) = admin_state();
+            state
+                .rewrites
+                .set_alias("box", &["192.168.20.6".to_owned()])
+                .unwrap();
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/justzone/zones", &cookie, ZONE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::GET,
+                    "/api/justzone/test?name=grafana.apps.home.example",
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            let test = body_json(res).await;
+            assert_eq!(test["verdict"], "zone");
+            assert_eq!(test["entry"], "*.apps.home.example");
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::GET,
+                    "/api/justzone/test?name=nas.home.example",
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            let test = body_json(res).await;
+            assert_eq!(
+                test["answer"],
+                serde_json::json!(["192.168.20.5", "192.168.20.6"])
+            );
+
+            // Same zone twice refused.
+            let res = send(
+                &app,
+                json_req(Method::POST, "/api/justzone/zones", &cookie, ZONE),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+            // Address object in use: delete refused, rename followed.
+            let res = send(
+                &app,
+                json_req(Method::DELETE, "/api/aliases", &cookie, r#"{"name":"box"}"#),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/aliases",
+                    &cookie,
+                    r#"{"oldName":"box","name":"kiste","ips":["192.168.20.6"]}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.zones.snapshot()[0].records[0].aliases, ["kiste"]);
+
+            // Synced and backed up.
+            let collections = ha_collections(&state);
+            let synced = &collections["zone"]["home.example"];
+            assert!(ha_entity_readable("zone", synced));
+            assert!(!ha_entity_readable(
+                "zone",
+                &serde_json::json!({"name": "justdns"})
+            ));
+            assert_eq!(build_backup(&state).zones.map(|z| z.len()), Some(1));
+
+            // Rewrite shadows an entry.
+            state
+                .rewrites
+                .set("nas.home.example", &["10.0.0.9".to_owned()])
+                .unwrap();
+            let res = send(&app, json_req(Method::GET, "/api/justzone", &cookie, "")).await;
+            let view = body_json(res).await;
+            assert_eq!(view["shadowed"], serde_json::json!(["nas.home.example"]));
+
+            // Module off: nothing answers.
+            state
+                .config
+                .update(|s| s.modules.just_zone.enabled = false)
+                .unwrap();
+            state.zones.refresh();
+            let res = send(
+                &app,
+                json_req(
+                    Method::GET,
+                    "/api/justzone/test?name=www.home.example",
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(body_json(res).await["verdict"], "off");
+
+            let res = send(
+                &app,
+                json_req(
+                    Method::DELETE,
+                    "/api/justzone/zones/home.example",
+                    &cookie,
+                    "",
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.zones.snapshot().is_empty());
+        }
+
+        #[tokio::test]
+        async fn viewers_read_but_cannot_write() {
+            let (state, _admin) = admin_state();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            let cookie = cookie_for(&state, "bob");
+            let app = router(state.clone());
+            let res = send(
+                &app,
+                json_req(
+                    Method::POST,
+                    "/api/justzone/zones",
+                    &cookie,
+                    r#"{"name":"lan"}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let res = send(&app, json_req(Method::GET, "/api/justzone", &cookie, "")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        #[tokio::test]
+        async fn replace_skips_invalid_zones() {
+            let (state, _) = admin_state();
+            let good: justdns_zone::Zone = serde_json::from_str(
+                r#"{"name":"lan","records":[{"label":"a","ips":["10.0.0.1"]}]}"#,
+            )
+            .unwrap();
+            let bad: justdns_zone::Zone = serde_json::from_str(r#"{"name":"justdns"}"#).unwrap();
+            state.zones.replace(vec![bad, good]).unwrap();
+            let names: Vec<String> = state.zones.snapshot().into_iter().map(|z| z.name).collect();
+            assert_eq!(names, ["lan"]);
+        }
     }
 
     mod justport_api {

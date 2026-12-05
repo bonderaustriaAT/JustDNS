@@ -296,6 +296,67 @@ export interface ModulesSettings {
   justHome?: JustHomeModuleSettings;
   /** JustPort short names. Absent on an older server: treat as off. */
   justPort?: JustPortModuleSettings;
+  /** JustZone local zones. Absent on an older server: treat as off. */
+  justZone?: JustZoneModuleSettings;
+}
+
+/** The JustZone module switch. */
+export interface JustZoneModuleSettings {
+  enabled: boolean;
+}
+
+/** Entry type. Matches the Rust `RecordKind`. */
+export type ZoneRecordKind = "address" | "cname";
+
+/** One JustZone entry. Matches the Rust `ZoneRecord`. */
+export interface ZoneRecord {
+  /** `@`, `nas`, `*`, `*.apps`, relative to the zone. */
+  label: string;
+  kind: ZoneRecordKind;
+  ips: string[];
+  aliases: string[];
+  target: string;
+  /** Empty = zone default. */
+  ttl: number | null;
+  enabled: boolean;
+  note: string;
+}
+
+/** One JustZone zone. Matches the Rust `Zone`. */
+export interface Zone {
+  name: string;
+  enabled: boolean;
+  defaultTtl: number;
+  unknown: "forward" | "nxdomain";
+  note: string;
+  records: ZoneRecord[];
+}
+
+/** `GET /api/justzone`. */
+export interface ZoneView {
+  enabled: boolean;
+  maxZones: number;
+  maxRecords: number;
+  maxTtl: number;
+  defaultTtl: number;
+  zones: Zone[];
+  /** Address object names. */
+  aliases: string[];
+  /** Full names a DNS rewrite answers first. */
+  shadowed: string[];
+  /** Full names of CNAME entries whose target goes upstream unfiltered. */
+  unfiltered: string[];
+}
+
+/** `GET /api/justzone/test`. */
+export interface ZoneTestView {
+  name: string;
+  verdict: "rewrite" | "zone" | "nodata" | "nxdomain" | "forward" | "off";
+  zone?: string;
+  entry?: string;
+  kind?: ZoneRecordKind;
+  answer: string[];
+  ttl?: number;
 }
 
 /** The JustPort module switch. */
@@ -2159,6 +2220,14 @@ async function postJson<Res>(path: string, body: unknown): Promise<Res> {
 }
 
 export const api = {
+  /** JustZone: zones, address objects and shadowed names. */
+  justZone: (signal?: AbortSignal) => getJson<ZoneView>("/api/justzone", signal),
+  testZoneName: (name: string) =>
+    getJson<ZoneTestView>(`/api/justzone/test?name=${encodeURIComponent(name)}`),
+  createZone: (zone: Zone) => sendJson<Zone>("POST", "/api/justzone/zones", zone),
+  updateZone: (name: string, zone: Zone) =>
+    sendJson<Zone>("PUT", `/api/justzone/zones/${encodeURIComponent(name)}`, zone),
+  deleteZone: (name: string) => sendJson<void>("DELETE", `/api/justzone/zones/${encodeURIComponent(name)}`),
   /** JustPort: module state, node address and all short names. */
   justPort: (signal?: AbortSignal) => getJson<PortView>("/api/justport", signal),
   justPortStatus: (signal?: AbortSignal) => getJson<PortStatusView>("/api/justport/status", signal),

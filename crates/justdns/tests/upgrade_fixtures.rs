@@ -53,6 +53,7 @@ fn check_config(dir: &Path, sealer: &Sealer) -> ConfigStore {
     let store = ConfigStore::load(dir.join("config.json"), Settings::default(), sealer).unwrap();
     let settings = store.get();
     assert!(settings.block_ads_trackers);
+    assert!(!settings.modules.just_zone.enabled);
     assert!(settings.safe_search);
     assert!(!settings.block_malware);
     assert_eq!(settings.speed_profile, SpeedProfile::Privacy);

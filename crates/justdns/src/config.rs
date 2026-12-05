@@ -28,6 +28,7 @@ const DEFAULT_LISTS_PATH: &str = "lists.json";
 const DEFAULT_LISTS_CACHE: &str = "lists-cache";
 const DEFAULT_REWRITES_PATH: &str = "rewrites.json";
 const DEFAULT_JUSTPORT_PATH: &str = "justport.json";
+const DEFAULT_ZONES_PATH: &str = "zones.json";
 const DEFAULT_CLIENTS_PATH: &str = "clients.json";
 const DEFAULT_SCHEDULES_PATH: &str = "schedules.json";
 const DEFAULT_AUDIT_PATH: &str = "audit.log";
@@ -70,6 +71,8 @@ pub struct Config {
     pub rewrites_path: PathBuf,
     /// Where the JustPort short names are stored.
     pub justport_path: PathBuf,
+    /// Where the JustZone zones are stored.
+    pub zones_path: PathBuf,
     /// Where the named clients (devices) are stored.
     pub clients_path: PathBuf,
     /// Where the schedules (recurring time windows) are stored.
@@ -203,6 +206,12 @@ impl Config {
             data_dir.as_deref(),
         );
 
+        let zones_path = data_path(
+            read_var("JUSTDNS_ZONES_PATH")?,
+            DEFAULT_ZONES_PATH,
+            data_dir.as_deref(),
+        );
+
         let clients_path = data_path(
             read_var("JUSTDNS_CLIENTS_PATH")?,
             DEFAULT_CLIENTS_PATH,
@@ -309,6 +318,7 @@ impl Config {
             lists_cache_dir,
             rewrites_path,
             justport_path,
+            zones_path,
             clients_path,
             schedules_path,
             audit_path,

@@ -19,6 +19,7 @@ export function Seg<V extends string | number>({
   ariaLabel,
   scroll,
   className,
+  disabled,
 }: {
   options: SegOption<V>[];
   value: V;
@@ -27,6 +28,7 @@ export function Seg<V extends string | number>({
   /** Scroll sideways instead of wrapping. */
   scroll?: boolean;
   className?: string;
+  disabled?: boolean;
 }) {
   return (
     <div
@@ -40,6 +42,7 @@ export function Seg<V extends string | number>({
           type="button"
           className={o.mono ? styles.mono : undefined}
           aria-pressed={o.value === value}
+          disabled={disabled}
           onClick={() => onChange(o.value)}
         >
           {o.label}

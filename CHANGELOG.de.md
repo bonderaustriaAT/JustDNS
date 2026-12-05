@@ -4,8 +4,25 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc13] - 2026-12-05 (Beta)
 
+- Neues Modul JustZone: eigene Zonen im Heimnetz, etwa `home.example` oder `home.arpa`. Aus, bis es unter
+  Einstellungen > Module eingeschaltet wird.
+  - Wildcards: `*.home.example` trifft jede Subdomain, `*.apps` alles unter `apps`. Exakter Eintrag vor Wildcard,
+    längere Wildcard vor kürzerer, längste Zone gewinnt.
+  - Einträge mit IPs und Adressobjekten (A/AAAA) oder als CNAME, TTL je Eintrag, Standard-TTL je Zone (60 s).
+  - Unbekannte Namen je Zone weiterreichen oder NXDOMAIN. Fehlender Typ = leere Antwort.
+  - CNAME-Ziele in Zonen oder Rewrites lokal aufgelöst, sonst über Upstream + Conditional Forwarding, ohne
+    Sperrlisten und Response-IP-Filter (Marke "ungefiltert").
+  - Zone selbst und Namen zwischen Zone und Eintrag antworten NODATA statt NXDOMAIN.
+  - Reihenfolge: Rewrite, JustHome/JustPort, JustZone, Conditional Forwarding, Filter, Upstream.
+  - Seite unter Geräte mit Zonen als Akkordeon, Feld "Name testen", Hinweis bei Rewrite vor Eintrag.
+- Entscheidungsweg im Protokoll nennt den JustZone-Eintrag.
+- Adressobjekte: Umbenennen zieht in Zonen mit, Löschen wird abgelehnt, solange eine Zone es nutzt.
+- Zonen in eigener Datei `zones.json` (`JUSTDNS_ZONES_PATH`), im Cluster je Zone abgeglichen, Teil des Backups.
+  Nichts zu tun beim Update.
+- API `/api/justzone*`, Schreiben nur Admin, Änderungen im Audit-Log.
+- Doku: neue Anleitung JustZone.
 - Einstellungen → Cache: neue Einstellung „TTL geblockter Antworten“, Vorgabe 10 Sekunden, 0 bis 3600.
 - NXDOMAIN und leere Block-Antworten (NODATA) tragen jetzt einen SOA mit dieser TTL als Minimum, Geräte cachen sie
   nicht mehr nach eigener Vorgabe.

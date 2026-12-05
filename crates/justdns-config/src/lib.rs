@@ -566,6 +566,8 @@ pub struct Modules {
     pub just_home: JustHomeModule,
     /// JustPort: short names for home services (redirect or SRV).
     pub just_port: JustPortModule,
+    /// JustZone: local zones with wildcards, TTL and CNAME.
+    pub just_zone: JustZoneModule,
 }
 
 /// The JustPort module switch. Off by default; while off no JustPort name
@@ -573,6 +575,13 @@ pub struct Modules {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct JustPortModule {
+    pub enabled: bool,
+}
+
+/// The JustZone module switch. Off by default; while off no zone answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustZoneModule {
     pub enabled: bool,
 }
 

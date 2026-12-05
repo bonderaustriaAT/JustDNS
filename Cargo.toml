@@ -17,6 +17,7 @@ members = [
     "crates/justdns-secret",
     "crates/justdns-store",
     "crates/justdns-web",
+    "crates/justdns-zone",
     "crates/justdns",
 ]
 
