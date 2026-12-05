@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [0.57.0-rc3] - 2026-12-05 (Beta)
+## [0.57.0-rc5] - 2026-12-05 (Beta)
 
 - Upstreams: a port given in `JUSTDNS_UPSTREAMS` (`ip:port`) is kept. Before, the query always went to port 53
   and failed when the resolver listens elsewhere.
