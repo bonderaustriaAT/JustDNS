@@ -1,0 +1,100 @@
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 0.867rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.select {
+  max-width: min(420px, 70vw);
+  height: 36px;
+  padding: 0 34px 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808a86' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 12px center / 14px;
+  color: var(--text);
+  font-size: 0.867rem;
+  appearance: none;
+  text-overflow: ellipsis;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.select:hover:not(:disabled) {
+  border-color: var(--text-faint);
+}
+
+.select:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.select:disabled {
+  opacity: 0.5;
+}
+
+.note {
+  flex-basis: 100%;
+  max-width: 60em;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.note[data-warn] {
+  color: var(--warn);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 6px;
+  border-radius: var(--radius-pill);
+  font: 550 0.8rem/1.2 var(--font-mono);
+  color: var(--signal-strong);
+  background: var(--signal-soft);
+  white-space: nowrap;
+}
+
+.badge svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.badge[data-state="soon"],
+.badge[data-state="pending"] {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.badge[data-state="expired"],
+.badge[data-state="failed"],
+.badge[data-state="missing"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.badgeText {
+  font-size: 0.75rem;
+}

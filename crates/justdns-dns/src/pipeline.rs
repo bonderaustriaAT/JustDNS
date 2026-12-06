@@ -2033,6 +2033,7 @@ mod tests {
             ips: vec![IpAddr::V4(Ipv4Addr::new(192, 168, 20, 5))],
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }]);
         let observer = Arc::new(Recording::default());
         let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34)));
@@ -2558,6 +2559,7 @@ mod tests {
             ips: vec![IpAddr::V4(Ipv4Addr::new(192, 168, 20, 5))],
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }]);
         let pipe = Pipeline::new(DnsCache::new(100), router, PipelineOptions::default())
             .with_rewriter(rewriter);
@@ -2702,6 +2704,7 @@ mod tests {
             ips: vec![IpAddr::V4(Ipv4Addr::new(192, 168, 20, 5))],
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }]);
         let pipe = Pipeline::new(DnsCache::new(100), router, PipelineOptions::default())
             .with_observer(observer.clone())
@@ -2916,6 +2919,7 @@ mod tests {
                 ips: vec![IpAddr::V4(Ipv4Addr::new(192, 168, 178, 5))],
                 aliases: Vec::new(),
                 enabled: true,
+                cert: Default::default(),
             }]);
             let (fwd, lan_calls) = forwarder(&[rule("fritz.box")], vec![]);
             let (pipe, _) = pipeline(
@@ -2986,6 +2990,7 @@ mod tests {
             ttl: None,
             enabled: true,
             note: String::new(),
+            cert: Default::default(),
         };
         let zones = Arc::new(Zones::new());
         zones.set(&[
@@ -3141,6 +3146,7 @@ mod tests {
             ips: vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9))],
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }]);
         let (pipe, _) = pipeline(Reply::Fail, PipelineOptions::default());
         let pipe = pipe.with_rewriter(rewriter).with_zones(zones_for_test());

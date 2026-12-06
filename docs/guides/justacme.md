@@ -131,6 +131,16 @@ If you later change the names, the CA or the provider, JustACME fetches a matchi
 certificate right away. A CA change adds a new entry to the certificate store; otherwise the same
 entry is replaced in place and everything that picked it keeps working.
 
+### From rewrites and zones
+
+The dialog of a [DNS rewrite](rewrites.md#linking-a-certificate) or a [JustZone](justzone.md)
+entry offers **Request a new certificate**. It adds a certificate with the names of the entry
+here (Let's Encrypt, renew automatically) and fetches it right away. With only one DNS provider
+with an API token, that one is used, otherwise you pick one. If an existing JustACME entry already
+covers the names, also through a wildcard, no new one is added. Only entries that renew
+automatically are reused, none for Let's Encrypt Staging and, if you picked a provider, only
+entries of that provider.
+
 ## Renewing
 
 **Auto renew** can be switched per certificate, right in the table or in the form. New
@@ -178,3 +188,6 @@ store: after a restore on a fresh machine, JustACME fetches them again by itself
 **Remove** on a certificate only stops renewing it. The certificate already fetched stays in the
 certificate store. While JustACME manages a certificate it cannot be deleted there; remove it
 here first.
+
+A certificate still linked to a rewrite or zone entry cannot be removed here. JustDNS names the
+entries, unlink it there first.

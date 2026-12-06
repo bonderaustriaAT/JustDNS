@@ -495,13 +495,31 @@ fn summary(zone: &Zone) -> String {
     )
 }
 
+/// New certificate links must exist; an entry's own stored link may dangle.
+fn check_links(state: &AppState, old: Option<&str>, zone: &Zone) -> Result<(), ZoneApiError> {
+    let stored: Vec<(String, justdns_zone::CertLink)> = old
+        .map(normalise)
+        .and_then(|old| state.zones.snapshot().into_iter().find(|z| z.name == old))
+        .map(|z| z.records.into_iter().map(|r| (r.label, r.cert)).collect())
+        .unwrap_or_default();
+    for entry in &zone.records {
+        let label = normalise(&entry.label);
+        let kept: Vec<justdns_zone::CertLink> = stored
+            .iter()
+            .filter(|(l, _)| *l == label)
+            .map(|(_, c)| c.clone())
+            .collect();
+        super::check_cert_link(state, &entry.cert, &kept)?;
+    }
+    Ok(())
+}
 /// `POST /api/justzone/zones`
 pub(crate) async fn create_zone(
     State(state): State<AppState>,
     identity: Identity,
     Json(body): Json<Zone>,
 ) -> Response {
-    match state.zones.save(None, body) {
+    match check_links(&state, None, &body).and_then(|()| state.zones.save(None, body)) {
         Ok(zone) => {
             record(
                 &state,
@@ -530,7 +548,8 @@ pub(crate) async fn update_zone(
     Path(name): Path<String>,
     Json(body): Json<Zone>,
 ) -> Response {
-    match state.zones.save(Some(&name), body) {
+    let checked = check_links(&state, Some(&name), &body);
+    match checked.and_then(|()| state.zones.save(Some(&name), body)) {
         Ok(zone) => {
             record(
                 &state,

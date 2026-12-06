@@ -46,6 +46,36 @@ Ein Adress-Objekt, das noch von einem Rewrite genutzt wird, lässt sich nicht l�
 — JustDNS sagt dir, welches Rewrite noch darauf zeigt, sodass nie ein Rewrite ins
 Leere läuft.
 
+## Zertifikat verknüpfen
+
+Beim Anlegen oder Bearbeiten eines Rewrites wählst du unter **Zertifikat**, welches
+Zertifikat zum Dienst hinter dem Namen gehört:
+
+- **Kein Zertifikat** (Standard).
+- **Ein bestehendes**: gespeicherte Zertifikate und solche von [JustACME](justacme.de.md).
+  Oben stehen die, die zum Namen passen, auch über eine Wildcard wie `*.example.com`.
+  Passt eines nicht, weist der Dialog darauf hin.
+- **Neues Zertifikat anfordern**: legt in JustACME ein Zertifikat für die Namen an und holt
+  es sofort per DNS-01. Deckt ein vorhandenes JustACME-Zertifikat die Namen schon ab, wird es
+  wiederverwendet. Die Option gibt es nur, wenn JustACME an ist, ein DNS-Anbieter mit API-Token
+  hinterlegt ist und du Admin bist. Bei mehreren Anbietern wählst du einen aus.
+
+Öffentliche CAs stellen nur für echte Domains aus. Für Namen wie `nas.home.lan`,
+`nas.fritz.box` oder `router.home.arpa` gibt es deshalb kein neues Zertifikat. Der übliche Weg ist ein Name unter
+deiner eigenen Domain, etwa `nas.example.com`, den das Rewrite im LAN auf die interne Adresse
+zeigt.
+
+Auswahl und Schloss sehen Editoren und Admins. In der Liste zeigt ein Schloss den Zustand:
+grün gültig, gelb läuft innerhalb von 30 Tagen ab, wird noch angefordert oder deckt den Namen
+nicht ab, rot abgelaufen, fehlgeschlagen oder nicht mehr vorhanden.
+
+Das Zertifikat ändert die DNS-Antwort nicht. JustDNS hält es aktuell, auf das Zielgerät
+kommt es aber nicht von selbst. Ein verknüpftes Zertifikat lässt sich weder unter
+[Zertifikate](certificates.de.md) noch in JustACME löschen, solange ein Rewrite darauf zeigt.
+
+Im [Cluster](high-availability.de.md) gilt die Verknüpfung auf allen Nodes. Ein Node mit älterer
+Version zeigt sie nicht an, reicht sie aber beim Abgleich unverändert weiter.
+
 ## Gut zu wissen
 
 - Rewrites und Adress-Objekte sind Teil deiner [Sicherung](backup.de.md).

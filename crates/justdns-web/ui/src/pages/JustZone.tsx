@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 
+import {
+  CertBadge,
+  CertPicker,
+  dropCreatedOrder,
+  linkToChoice,
+  requestError,
+  resolveCertChoice,
+  useCertOptions,
+  type CertChoice,
+} from "../components/CertPicker";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Seg } from "../components/Seg";
@@ -8,6 +18,7 @@ import { Toggle } from "../components/Toggle";
 import {
   api,
   apiErrorText,
+  type CertOptions,
   type Zone,
   type ZoneRecord,
   type ZoneTestView,
@@ -117,6 +128,7 @@ export function JustZone() {
   const [newZone, setNewZone] = useState<string | null>(null);
   const [testName, setTestName] = useState("");
   const [test, setTest] = useState<ZoneTestView | null>(null);
+  const { options: certOptions, reload: reloadCerts } = useCertOptions();
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -156,6 +168,16 @@ export function JustZone() {
     } catch (err) {
       setError(apiErrorText(err) ?? t("common.saveFailed"));
       return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Lock the page while `action` runs (certificate request before a save). */
+  async function hold<T>(action: () => Promise<T>): Promise<T> {
+    setBusy(true);
+    try {
+      return await action();
     } finally {
       setBusy(false);
     }
@@ -314,6 +336,9 @@ export function JustZone() {
           zones={zones}
           view={view as ZoneView}
           open={open.has(zone.name)}
+          certOptions={certOptions}
+          onCertsChanged={reloadCerts}
+          hold={hold}
           busy={busy}
           canWrite={canWrite}
           editing={editing}
@@ -395,6 +420,9 @@ function ZoneCard({
   zone,
   zones,
   view,
+  certOptions,
+  onCertsChanged,
+  hold,
   open,
   busy,
   canWrite,
@@ -408,6 +436,9 @@ function ZoneCard({
   zone: Zone;
   zones: Zone[];
   view: ZoneView;
+  certOptions: CertOptions | null;
+  onCertsChanged: () => void;
+  hold: <T>(action: () => Promise<T>) => Promise<T>;
   open: boolean;
   busy: boolean;
   canWrite: boolean;
@@ -543,6 +574,9 @@ function ZoneCard({
                       key={key}
                       zone={zone}
                       record={record}
+                      certOptions={certOptions}
+                      onCertsChanged={onCertsChanged}
+                      hold={hold}
                       aliases={view.aliases}
                       unfiltered={view.unfiltered.includes(fullName(zone.name, record.label))}
                       editing={editing === key}
@@ -572,6 +606,9 @@ function ZoneCard({
             <RecordComposer
               zone={zone}
               aliases={view.aliases}
+              certOptions={certOptions}
+              onCertsChanged={onCertsChanged}
+              hold={hold}
               busy={busy}
               onSave={(record) => saveRecord(null, record)}
             />
@@ -586,6 +623,9 @@ function RecordRow({
   zone,
   record,
   aliases,
+  certOptions,
+  onCertsChanged,
+  hold,
   unfiltered,
   editing,
   busy,
@@ -598,6 +638,9 @@ function RecordRow({
   zone: Zone;
   record: ZoneRecord;
   aliases: string[];
+  certOptions: CertOptions | null;
+  onCertsChanged: () => void;
+  hold: <T>(action: () => Promise<T>) => Promise<T>;
   unfiltered: boolean;
   editing: boolean;
   busy: boolean;
@@ -627,6 +670,9 @@ function RecordRow({
         <RecordComposer
           zone={zone}
           aliases={aliases}
+          certOptions={certOptions}
+          onCertsChanged={onCertsChanged}
+          hold={hold}
           busy={busy}
           initial={record}
           onSave={onSave}
@@ -668,6 +714,7 @@ function RecordRow({
                 ))}
               </>
             )}
+            <CertBadge link={record} options={certOptions} names={[name]} />
           </span>
           <span className={styles.ttl} data-default={record.ttl === null || undefined}>
             {record.ttl ?? zone.defaultTtl} s
@@ -705,11 +752,17 @@ function RecordRow({
 function RecordComposer({
   zone,
   aliases,
+  certOptions,
+  onCertsChanged,
+  hold,
   busy,
   initial,
   onSave,
   onCancel,
 }: {
+  certOptions: CertOptions | null;
+  onCertsChanged: () => void;
+  hold: <T>(action: () => Promise<T>) => Promise<T>;
   zone: Zone;
   aliases: string[];
   busy: boolean;
@@ -724,6 +777,9 @@ function RecordComposer({
   );
   const [ttl, setTtl] = useState(initial?.ttl == null ? "" : String(initial.ttl));
   const [picked, setPicked] = useState<Set<string>>(new Set(initial?.aliases ?? []));
+  const [certChoice, setCertChoice] = useState<CertChoice>(linkToChoice(initial));
+  const submitting = useRef(false);
+  const [certProvider, setCertProvider] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const labelRef = useRef<HTMLInputElement>(null);
 
@@ -763,11 +819,40 @@ function RecordComposer({
       return;
     }
     setProblem(null);
-    if ((await onSave(record)) && !initial) {
+    let saved = false;
+    if (submitting.current) return;
+    submitting.current = true;
+    try {
+      let resolved: Awaited<ReturnType<typeof resolveCertChoice>>;
+      try {
+        // Page locked meanwhile, no other zone edit can slip in.
+        resolved = await hold(() =>
+          resolveCertChoice(
+            certChoice,
+            [fullName(zone.name, record.label)],
+            certProvider || (certOptions?.providers[0]?.id ?? ""),
+          ),
+        );
+      } catch (err) {
+        setProblem(t("certLink.requestFailed", { error: requestError(err) }));
+        return;
+      }
+      saved = await onSave({
+        ...record,
+        certId: resolved.link.certId,
+        acmeOrderId: resolved.link.acmeOrderId,
+      });
+      if (!saved) await dropCreatedOrder(resolved.createdOrder);
+      if (certChoice === "new") onCertsChanged();
+    } finally {
+      submitting.current = false;
+    }
+    if (saved && !initial) {
       setLabel("");
       setValue("");
       setTtl("");
       setPicked(new Set());
+      setCertChoice("");
     }
   }
 
@@ -840,6 +925,16 @@ function RecordComposer({
           ))
         )}
       </div>
+      <CertPicker
+        options={certOptions}
+        names={[preview]}
+        value={certChoice}
+        onChange={setCertChoice}
+        providerId={certProvider || (certOptions?.providers[0]?.id ?? "")}
+        onProvider={setCertProvider}
+        busy={busy}
+        showUnavailable={!initial}
+      />
       <p className={rw.hint}>
         {rich(t("zone.composerHint", { name: "§0§" }), [preview])}
         {cnameLike ? ` ${t("zone.cnameHint")}` : ""}

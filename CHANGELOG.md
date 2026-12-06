@@ -3,6 +3,18 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Certificates for DNS rewrites and JustZone entries: when adding or editing, pick an existing certificate,
+  none (default) or request a new one through JustACME, if a DNS provider with API token is set up.
+  - Picker groups matching certificates first, a matching JustACME entry is reused instead of ordered twice.
+  - Lock in the list shows the state: valid, expires within 30 days, pending, failed, missing or not covering
+    the name.
+  - Local names (.lan, .home.arpa, fritz.box and the like) cannot request one, no public CA issues for them.
+  - A linked certificate or JustACME entry cannot be deleted while a rewrite or zone entry points at it.
+  - HA: links sync to every node, older nodes pass them on unchanged.
+- Docs: rewrites, JustZone, JustACME and certificates guides updated.
+
 ## [0.57.0-rc22] - 2026-12-06 (Beta)
 
 - New top tab Modules right of Settings: Overview with all module switches (admins), below it the pages of

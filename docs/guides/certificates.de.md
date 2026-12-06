@@ -82,6 +82,9 @@ Block-Seite und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, da
 Speicher-Standard, auf den eine leere Auswahl zurückfällt. Ein Zertifikat, das
 JustACME verwaltet, entfernst du zuerst auf der Seite JustACME. Der Speicher behält
 immer mindestens ein Zertifikat.
+Ein Zertifikat, das mit einem [DNS-Rewrite](rewrites.de.md#zertifikat-verknüpfen) oder
+einem JustZone-Eintrag verknüpft ist, lässt sich ebenfalls nicht löschen; die Spalte
+**Genutzt von** zeigt dann Rewrite oder JustZone.
 
 ## Dashboard über HTTPS
 

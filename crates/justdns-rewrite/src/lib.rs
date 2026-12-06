@@ -47,6 +47,51 @@ pub struct Rewrite {
     /// normal upstream path until it is switched on again.
     #[serde(default = "enabled_default")]
     pub enabled: bool,
+    /// Linked certificate.
+    #[serde(flatten)]
+    pub cert: CertLink,
+}
+
+/// Certificate linked to a name: a stored one or a JustACME order, at most one.
+/// Informational, the DNS answer stays the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertLink {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acme_order_id: Option<String>,
+}
+
+const MAX_LINK_ID: usize = 64;
+
+impl CertLink {
+    pub fn is_empty(&self) -> bool {
+        self.cert_id.is_none() && self.acme_order_id.is_none()
+    }
+
+    /// Blank ids dropped; `None` for a bad id or both kinds set.
+    pub fn cleaned(&self) -> Option<CertLink> {
+        fn one(value: &Option<String>) -> Result<Option<String>, ()> {
+            match value.as_deref().map(str::trim) {
+                None | Some("") => Ok(None),
+                Some(id)
+                    if id.len() <= MAX_LINK_ID
+                        && id
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
+                {
+                    Ok(Some(id.to_owned()))
+                }
+                Some(_) => Err(()),
+            }
+        }
+        let link = CertLink {
+            cert_id: one(&self.cert_id).ok()?,
+            acme_order_id: one(&self.acme_order_id).ok()?,
+        };
+        (link.cert_id.is_none() || link.acme_order_id.is_none()).then_some(link)
+    }
 }
 
 /// A rewrite with no stored `enabled` flag is active.
@@ -332,6 +377,7 @@ mod tests {
             ],
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }]);
 
         // A wire-form name (trailing dot, mixed case) still hits the entry.
@@ -359,6 +405,7 @@ mod tests {
             ips: vec![other],
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }]);
         assert_eq!(rewriter.lookup("home.lan"), Some(vec![lan]));
         assert_eq!(rewriter.lookup("nas.home"), Some(vec![other]));
@@ -413,12 +460,14 @@ mod tests {
                 ips: vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))],
                 aliases: Vec::new(),
                 enabled: true,
+                cert: Default::default(),
             },
             Rewrite {
                 name: "off.home".to_owned(),
                 ips: vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))],
                 aliases: Vec::new(),
                 enabled: false,
+                cert: Default::default(),
             },
         ]);
 

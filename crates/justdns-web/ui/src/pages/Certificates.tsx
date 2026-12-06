@@ -24,6 +24,8 @@ const USED_BY_LABEL: Record<string, MessageKey> = {
   blockPage: "certs.usedBlockPage",
   webUi: "certs.usedWebUi",
   acme: "certs.usedAcme",
+  rewrite: "certs.usedRewrite",
+  zone: "certs.usedZone",
 };
 
 const KIND_LABEL: Record<CertListItem["kind"], MessageKey> = {

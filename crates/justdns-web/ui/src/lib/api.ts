@@ -427,6 +427,37 @@ export interface ZoneRecord {
   ttl: number | null;
   enabled: boolean;
   note: string;
+  certId?: string;
+  acmeOrderId?: string;
+}
+
+/** Certificate link of a rewrite or zone entry, at most one id. Empty = none. */
+export interface CertLink {
+  certId?: string;
+  acmeOrderId?: string;
+}
+
+/** `GET /api/cert-options`: what the certificate picker offers. */
+export interface CertOptions {
+  /** Stored certificates not managed by an order. */
+  certs: {
+    id: string;
+    name: string;
+    kind: "auto" | "uploaded" | "acme";
+    sans: string[];
+    notAfterMs: number;
+    expired: boolean;
+  }[];
+  orders: {
+    id: string;
+    name: string;
+    domains: string[];
+    cert: { id: string; notAfterMs: number; sans: string[]; expired: boolean } | null;
+    step: string | null;
+    lastError: string | null;
+  }[];
+  canRequest: boolean;
+  providers: { id: string; name: string; kind: string }[];
 }
 
 /** One JustZone zone. Matches the Rust `Zone`. */
@@ -1544,6 +1575,10 @@ export interface Rewrite {
   /** Names of the address objects this rewrite points at. */
   aliases: string[];
   enabled: boolean;
+  /** Linked stored certificate. */
+  certId?: string;
+  /** Linked JustACME order. */
+  acmeOrderId?: string;
 }
 
 /** Everything the rewrites view shows in one payload. */
@@ -2731,12 +2766,12 @@ export const api = {
     sendJson<Service[]>("PUT", `/api/services/${encodeURIComponent(id)}`, { on }),
   rewrites: (signal?: AbortSignal) => getJson<RewritesView>("/api/rewrites", signal),
   /** Add one or more names that share the same addresses and/or objects. */
-  setRewrites: (names: string[], ips: string[], aliases: string[]) =>
-    sendJson<RewritesView>("POST", "/api/rewrites", { names, ips, aliases }),
+  setRewrites: (names: string[], ips: string[], aliases: string[], cert?: CertLink) =>
+    sendJson<RewritesView>("POST", "/api/rewrites", { names, ips, aliases, cert }),
   /** Rename a rewrite and replace its addresses and object references, keeping
    *  its enabled state. */
-  editRewrite: (oldName: string, name: string, ips: string[], aliases: string[]) =>
-    sendJson<RewritesView>("PUT", "/api/rewrites", { oldName, name, ips, aliases }),
+  editRewrite: (oldName: string, name: string, ips: string[], aliases: string[], cert?: CertLink) =>
+    sendJson<RewritesView>("PUT", "/api/rewrites", { oldName, name, ips, aliases, cert }),
   /** Switch a rewrite on or off. */
   setRewriteEnabled: (name: string, enabled: boolean) =>
     sendJson<RewritesView>("PUT", "/api/rewrites/enabled", { name, enabled }),
@@ -2877,6 +2912,11 @@ export const api = {
   deleteAcmeOrder: (id: string) => sendJson<AcmeView>("DELETE", `/api/acme/orders/${encodeURIComponent(id)}`),
   issueAcmeOrder: (id: string) =>
     sendJson<AcmeView>("POST", `/api/acme/orders/${encodeURIComponent(id)}/issue`),
+  /** Order for names from a rewrite or zone entry; reuses a covering order. */
+  requestAcmeCert: (domains: string[], providerId?: string) =>
+    sendJson<{ orderId: string; reused: boolean }>("POST", "/api/acme/request", { domains, providerId }),
+  /** Certificate picker data for rewrites and zone entries. */
+  certOptions: (signal?: AbortSignal) => getJson<CertOptions>("/api/cert-options", signal),
 
   // --- Certificate store (admin only) ---
   /** The stored certificates, each with the facts and which features select it. */

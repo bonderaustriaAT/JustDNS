@@ -18,6 +18,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
+pub use justdns_rewrite::CertLink;
 use justdns_rewrite::{normalise, valid_alias_name, valid_host};
 use serde::{Deserialize, Serialize};
 
@@ -95,6 +96,9 @@ pub struct ZoneRecord {
     pub enabled: bool,
     #[serde(default)]
     pub note: String,
+    /// Linked certificate.
+    #[serde(flatten)]
+    pub cert: CertLink,
 }
 
 fn yes() -> bool {
@@ -265,6 +269,8 @@ pub fn clean_zone(zone: Zone, aliases: &HashSet<String>) -> Result<Zone, ZoneErr
                     ttl: record.ttl,
                     enabled: record.enabled,
                     note,
+                    // Bad link: dropped, entry kept.
+                    cert: record.cert.cleaned().unwrap_or_default(),
                 }
             }
             RecordKind::Cname => {
@@ -287,6 +293,8 @@ pub fn clean_zone(zone: Zone, aliases: &HashSet<String>) -> Result<Zone, ZoneErr
                     ttl: record.ttl,
                     enabled: record.enabled,
                     note,
+                    // Bad link: dropped, entry kept.
+                    cert: record.cert.cleaned().unwrap_or_default(),
                 }
             }
         };
@@ -557,6 +565,7 @@ mod tests {
             ttl: None,
             enabled: true,
             note: String::new(),
+            cert: Default::default(),
         }
     }
 
@@ -586,6 +595,27 @@ mod tests {
             Lookup::NxDomain(zone) => Some(format!("nx:{zone}")),
             Lookup::NoData(zone) => Some(format!("nodata:{zone}")),
         }
+    }
+
+    #[test]
+    fn bad_cert_link_is_dropped_not_the_entry() {
+        let mut bad = addr("nas", 5);
+        bad.cert = CertLink {
+            cert_id: Some("../x".to_owned()),
+            acme_order_id: None,
+        };
+        let mut good = addr("web", 6);
+        good.cert = CertLink {
+            cert_id: None,
+            acme_order_id: Some("abc123".to_owned()),
+        };
+        let cleaned = clean_zone(zone("home.example", vec![bad, good]), &HashSet::new()).unwrap();
+        assert_eq!(cleaned.records.len(), 2);
+        assert!(cleaned.records[0].cert.is_empty());
+        assert_eq!(
+            cleaned.records[1].cert.acme_order_id.as_deref(),
+            Some("abc123")
+        );
     }
 
     #[test]

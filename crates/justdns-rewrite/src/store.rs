@@ -16,7 +16,7 @@ use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Alias, Rewrite, Rewriter, normalise, valid_alias_name, valid_host};
+use crate::{Alias, CertLink, Rewrite, Rewriter, normalise, valid_alias_name, valid_host};
 
 /// Errors from loading, saving or editing the rewrites.
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +43,8 @@ pub enum RewriteError {
     Unknown(String),
     #[error("'{0}' is not a valid address-object name")]
     InvalidAliasName(String),
+    #[error("invalid certificate link")]
+    InvalidCert,
     #[error("no address object named '{0}'")]
     UnknownAlias(String),
     #[error("address object '{name}' is still used by: {}", .rewrites.join(", "))]
@@ -189,7 +191,7 @@ impl RewriteStore {
         // live table resolves against (this entry references none).
         let mut rewrites = self.inner.rewrites.write().expect("rewrites lock poisoned");
         let aliases = self.read_aliases();
-        let stored = upsert(&mut rewrites, name, parsed, Vec::new(), true);
+        let stored = upsert(&mut rewrites, name, parsed, Vec::new(), true, None);
         rewrites.sort_by(|a, b| a.name.cmp(&b.name));
         self.persist_and_publish(&rewrites, &aliases)?;
         Ok(stored)
@@ -207,6 +209,18 @@ impl RewriteStore {
         ips: &[String],
         aliases: &[String],
     ) -> Result<(), RewriteError> {
+        self.set_many_with(names, ips, aliases, None)
+    }
+
+    /// [`Self::set_many`] with a certificate link; `None` keeps the stored one.
+    pub fn set_many_with(
+        &self,
+        names: &[String],
+        ips: &[String],
+        aliases: &[String],
+        cert: Option<&CertLink>,
+    ) -> Result<(), RewriteError> {
+        let cert = clean_link(cert)?;
         if names.is_empty() {
             return Err(RewriteError::InvalidName(String::new()));
         }
@@ -229,6 +243,7 @@ impl RewriteStore {
                 parsed.clone(),
                 alias_refs.clone(),
                 true,
+                cert.clone(),
             );
         }
         rewrites.sort_by(|a, b| a.name.cmp(&b.name));
@@ -246,6 +261,19 @@ impl RewriteStore {
         ips: &[String],
         aliases: &[String],
     ) -> Result<(), RewriteError> {
+        self.edit_with(old, new_name, ips, aliases, None)
+    }
+
+    /// [`Self::edit`] with a certificate link; `None` keeps the stored one.
+    pub fn edit_with(
+        &self,
+        old: &str,
+        new_name: &str,
+        ips: &[String],
+        aliases: &[String],
+        cert: Option<&CertLink>,
+    ) -> Result<(), RewriteError> {
+        let cert = clean_link(cert)?;
         let new_name = validate_name(new_name)?;
         let parsed = parse_ip_list(ips)?;
         let old = normalise(old);
@@ -262,8 +290,18 @@ impl RewriteStore {
         // Drop the old entry, then re-add it under the new name carrying its
         // enabled state. If the new name happens to collide with another entry,
         // that entry keeps its own state (upsert only replaces the targets).
-        let enabled = rewrites.remove(position).enabled;
-        upsert(&mut rewrites, new_name, parsed, alias_refs, enabled);
+        let removed = rewrites.remove(position);
+        // Onto another entry: that one keeps its link.
+        let taken = rewrites.iter().any(|r| r.name == new_name);
+        let cert = cert.or((!taken).then_some(removed.cert));
+        upsert(
+            &mut rewrites,
+            new_name,
+            parsed,
+            alias_refs,
+            removed.enabled,
+            cert,
+        );
         rewrites.sort_by(|a, b| a.name.cmp(&b.name));
         self.persist_and_publish(&rewrites, &alias_guard)
     }
@@ -543,10 +581,23 @@ fn clean_rewrite_list(
         if ips.is_empty() && alias_refs.is_empty() {
             return Err(RewriteError::NoIps);
         }
-        upsert(&mut clean, name, ips, alias_refs, rewrite.enabled);
+        let cert = rewrite.cert.cleaned().unwrap_or_default();
+        upsert(
+            &mut clean,
+            name,
+            ips,
+            alias_refs,
+            rewrite.enabled,
+            Some(cert),
+        );
     }
     clean.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(clean)
+}
+
+fn clean_link(cert: Option<&CertLink>) -> Result<Option<CertLink>, RewriteError> {
+    cert.map(|c| c.cleaned().ok_or(RewriteError::InvalidCert))
+        .transpose()
 }
 
 /// Clean a list of address objects from an import: validate each name and
@@ -571,11 +622,15 @@ fn upsert(
     ips: Vec<IpAddr>,
     aliases: Vec<String>,
     enabled_for_new: bool,
+    cert: Option<CertLink>,
 ) -> Rewrite {
     match rewrites.iter_mut().find(|r| r.name == name) {
         Some(existing) => {
             existing.ips = ips;
             existing.aliases = aliases;
+            if let Some(cert) = cert {
+                existing.cert = cert;
+            }
             existing.clone()
         }
         None => {
@@ -584,6 +639,7 @@ fn upsert(
                 ips,
                 aliases,
                 enabled: enabled_for_new,
+                cert: cert.unwrap_or_default(),
             };
             rewrites.push(rewrite.clone());
             rewrite
@@ -834,6 +890,7 @@ mod tests {
             ips: Vec::new(),
             aliases: Vec::new(),
             enabled: true,
+            cert: Default::default(),
         }];
         assert!(matches!(store.replace(bad), Err(RewriteError::NoIps)));
         assert_eq!(store.view().rewrites.len(), 1, "unchanged after a reject");
@@ -1054,5 +1111,73 @@ mod tests {
             store.set_alias("proxy.home", &["10.0.0.9".to_owned()]),
             Err(RewriteError::InvalidAliasName(_))
         ));
+    }
+
+    #[test]
+    fn cert_link_set_kept_on_edit_and_cleared() {
+        let (dir, store, _rewriter) = store();
+        let link = CertLink {
+            cert_id: Some("cert-1".to_owned()),
+            acme_order_id: None,
+        };
+        let names = ["nas.example.com".to_owned()];
+        let ips = ["10.0.0.5".to_owned()];
+        store.set_many_with(&names, &ips, &[], Some(&link)).unwrap();
+        assert_eq!(store.snapshot()[0].cert, link);
+
+        // No link sent: kept, also across a rename.
+        store.set_many(&names, &ips, &[]).unwrap();
+        store
+            .edit("nas.example.com", "files.example.com", &ips, &[])
+            .unwrap();
+        assert_eq!(store.snapshot()[0].cert, link);
+
+        // Survives a reload.
+        let reopened =
+            RewriteStore::load(dir.path().join("rewrites.json"), Arc::new(Rewriter::new()))
+                .unwrap();
+        assert_eq!(reopened.snapshot()[0].cert, link);
+
+        // Empty link clears; a bad one is refused.
+        store
+            .edit_with(
+                "files.example.com",
+                "files.example.com",
+                &ips,
+                &[],
+                Some(&CertLink::default()),
+            )
+            .unwrap();
+        assert!(store.snapshot()[0].cert.is_empty());
+        let bad = CertLink {
+            cert_id: Some("a".to_owned()),
+            acme_order_id: Some("b".to_owned()),
+        };
+        assert!(matches!(
+            store.set_many_with(&names, &ips, &[], Some(&bad)),
+            Err(RewriteError::InvalidCert)
+        ));
+    }
+
+    #[test]
+    fn rename_onto_linked_name_keeps_its_link() {
+        let (_dir, store, _rewriter) = store();
+        let link = CertLink {
+            cert_id: Some("cert-1".to_owned()),
+            acme_order_id: None,
+        };
+        let ips = ["10.0.0.5".to_owned()];
+        store
+            .set_many_with(&["b.example.com".to_owned()], &ips, &[], Some(&link))
+            .unwrap();
+        store
+            .set_many(&["a.example.com".to_owned()], &ips, &[])
+            .unwrap();
+        store
+            .edit("a.example.com", "b.example.com", &ips, &[])
+            .unwrap();
+        let all = store.snapshot();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].cert, link);
     }
 }

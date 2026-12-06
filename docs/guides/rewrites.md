@@ -45,6 +45,35 @@ An **address object** gives the address a name of its own:
 An address object that is still used by a rewrite cannot be deleted — JustDNS tells
 you which rewrite still points at it, so you never leave a rewrite dangling.
 
+## Linking a certificate
+
+When you add or edit a rewrite, pick under **Certificate** which certificate belongs to the
+service behind the name:
+
+- **No certificate** (default).
+- **An existing one**: stored certificates and those from [JustACME](justacme.md). The ones
+  that match the name come first, also through a wildcard like `*.example.com`. If one does
+  not match, the dialog says so.
+- **Request a new certificate**: adds a certificate for the names in JustACME and fetches it
+  right away via DNS-01. If an existing JustACME certificate already covers the names, it is
+  reused. The option is there only when JustACME is on, a DNS provider with an API token is
+  set up and you are an admin. With several providers you pick one.
+
+Public CAs only issue for real domains. Names like `nas.home.lan`, `nas.fritz.box` or `router.home.arpa`
+therefore get no new certificate. The usual way is a name under your own domain, such as
+`nas.example.com`, which the rewrite points at the internal address on your LAN.
+
+Editors and admins see the picker and the lock. In the list a lock shows the state: green
+valid, yellow expires within 30 days, still being requested or does not cover the name, red
+expired, failed or gone.
+
+The certificate does not change the DNS answer. JustDNS keeps it current, but it does not
+reach the target device by itself. A linked certificate cannot be deleted under
+[Certificates](certificates.md) or in JustACME while a rewrite points at it.
+
+In a [cluster](high-availability.md) the link applies on every node. A node on an older version
+does not show it, but passes it on unchanged when syncing.
+
 ## Good to know
 
 - Rewrites and address objects are part of your [backup](backup.md).
