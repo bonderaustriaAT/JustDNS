@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc24] - 2026-12-06 (Beta)
 
 - Web-UI schneller: Tabwechsel lädt nicht mehr die ganze App neu (Anmeldung, Einstellungen, Konto wurden bei jedem
   Klick neu geholt). Übersicht zeigt beim Zurückkehren sofort die letzten Zahlen, Uhr und Nodes laden im Hintergrund.
