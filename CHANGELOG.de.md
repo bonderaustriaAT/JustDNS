@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- Eigene Upstream-Resolver: DoT nur mit Hostnamen, DoH mit URL samt eigenem Pfad, IP optional.
+- Ohne IP: Bootstrap über Profil-Server bzw. `JUSTDNS_UPSTREAMS`, nie über den Server selbst; Prüfung alle 30 Minuten
+  und bei jeder Änderung, bis zu zwei IPs je Hostname.
+- Testen funktioniert auch ohne IP.
+- Doku: Einstellungen, eigene Resolver.
+
 ## [0.57.0-rc18] - 2026-12-06 (Beta)
 
 - JustConnect nutzt die volle Fensterbreite und -höhe, die Geräteliste ist breiter, hat größere Zeilen und scrollt

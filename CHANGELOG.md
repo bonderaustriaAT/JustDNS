@@ -3,6 +3,14 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Own upstream resolvers: DoT with just a hostname, DoH with a URL including a custom path, IP optional.
+- Without an IP: bootstrap through the profile servers or `JUSTDNS_UPSTREAMS`, never through the server itself; checked
+  every 30 minutes and on every change, up to two IPs per hostname.
+- Test works without an IP too.
+- Docs: settings, own resolvers.
+
 ## [0.57.0-rc18] - 2026-12-06 (Beta)
 
 - JustConnect uses the full window width and height, the device list is wider with larger rows and no longer

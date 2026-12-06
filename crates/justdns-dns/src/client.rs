@@ -82,10 +82,10 @@ impl UpstreamClient {
             Transport::Dot { server_name } => {
                 NameServerConfig::tls(ip, Arc::from(server_name.as_str()))
             }
-            Transport::Doh { server_name } => NameServerConfig::https(
+            Transport::Doh { server_name, path } => NameServerConfig::https(
                 ip,
                 Arc::from(server_name.as_str()),
-                doh_path.map(Arc::from),
+                doh_path.or(path.as_deref()).map(Arc::from),
             ),
         };
         // The transport constructors default to each protocol's standard port;
