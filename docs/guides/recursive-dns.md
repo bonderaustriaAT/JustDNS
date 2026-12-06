@@ -44,8 +44,12 @@ Every 30 seconds JustDNS sends a test query with a random name to the root serve
 fallback on or off. A single broken domain does not count as an outage. When the test
 query fails twice in a row, the **System & diagnostics** page ([guide](system-logs.md)) shows a problem
 "recursive resolution failing", when it works again, "recursive resolution recovered".
-While everything works, nothing shows up there. In the
-query log, recursively answered queries show `recursive` as the resolver.
+While everything works, nothing shows up there.
+
+In the query log, recursively answered queries carry the tag **recursive**. The details
+of such an entry say "Resolved by JustDNS itself from the root servers", and the
+**Resolver** filter offers **Recursive (root servers)**. Repeated queries for the same
+name come from the cache and show **Cache** instead.
 
 ## Local names stay local
 
@@ -109,7 +113,7 @@ verdict does not trigger the fallback.
 - The **Selection mode** setting (expert mode) does not apply in recursive mode: resolving
   yourself comes first and the upstreams follow in order. While the test query fails, the
   order is reversed.
-- In the query log and reports, recursive answers count like upstream answers, with
-  `recursive` as the resolver.
+- In the query log and reports, recursive answers count like upstream answers. The
+  stored resolver name is `recursive`, also in exports and the API.
 - On a Docker network behind a firewall, outgoing **UDP and TCP port 53** to any
   destination must be allowed.

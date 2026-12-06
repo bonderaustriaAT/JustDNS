@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc16] - 2026-12-06 (Beta)
+
+- Protokoll: Rekursiv aufgelöste Anfragen tragen die Markierung "rekursiv". Details zeigen "Selbst aufgelöst ab
+  den Root-Servern", Resolver-Filter und Übersicht "Rekursiv (Root-Server)".
+
 ## [0.57.0-rc15] - 2026-12-06 (Beta)
 
 - Neues Modul JustConnect: SSH zu deinen Geräten direkt im Browser. Aus, bis es unter Einstellungen > Module

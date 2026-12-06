@@ -69,6 +69,14 @@ export function sourceLabel(source: QuerySource, lang: Lang = getLang()): string
   return translate(`source.${source}` as MessageKey, undefined, lang);
 }
 
+/** Resolver-Kennung der rekursiven Aufloesung (wie im Backend). */
+export const RECURSIVE_RESOLVER = "recursive";
+
+/** Anzeigename eines Resolvers; Upstreams bleiben wie geloggt. */
+export function resolverLabel(resolver: string, lang: Lang = getLang()): string {
+  return resolver === RECURSIVE_RESOLVER ? translate("logs.recursiveName", undefined, lang) : resolver;
+}
+
 export function blockListLabel(list: BlockList, lang: Lang = getLang()): string {
   return translate(`blocklist.${list}` as MessageKey, undefined, lang);
 }

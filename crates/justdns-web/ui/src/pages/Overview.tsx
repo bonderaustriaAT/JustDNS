@@ -6,6 +6,7 @@ import { DayClock, clockRangeText, type ClockMode, type ClockRange } from "../co
 import { Seg } from "../components/Seg";
 import { WhatsNew } from "../components/WhatsNew";
 import { api, type RangeStats, type QuerySource } from "../lib/api";
+import { resolverLabel } from "../lib/dns";
 import { useBlockingPause } from "../lib/useBlockingPause";
 import { useI18n } from "../lib/i18n";
 import { ICONS } from "../lib/icons";
@@ -548,7 +549,7 @@ export function Overview() {
                 return (
                   <li key={r.resolver} title={t("overview.resolverP95Title", { n: nf1.format(r.p95_duration_ms) })}>
                     <span className={styles.tx}>
-                      <b>{r.resolver}</b>
+                      <b>{resolverLabel(r.resolver)}</b>
                       <span>{t("overview.resolverAnswers", { n: nf.format(r.count) })}</span>
                     </span>
                     <span className={styles.share}>
