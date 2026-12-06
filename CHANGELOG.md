@@ -23,6 +23,24 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Nothing to do on update, the module starts off. Docker: port 9443 new in docker-compose.yml.
 - Docs: new JustACME guide, certificates, backup, high availability, settings and Docker updated.
 
+## [0.57.0-rc18] - 2026-12-06 (Beta)
+
+- JustConnect uses the full window width and height, the device list is wider with larger rows and no longer
+  scrolls sideways. Long names end with "…".
+- JustConnect: admins rename folders with the pen next to the folder name, empty folders can be deleted there.
+- JustConnect: the second factor is asked once when opening JustConnect, not before every session. After one valid
+  code any number of sessions open until sign-out, at most 12 hours. The setting is now called "Second factor when
+  opening JustConnect".
+- JustConnect: "Back to the workbench" is now "Back to connections".
+- JustConnect: if the WebSocket to JustDNS does not open, the session says so and points to the reverse proxy,
+  instead of a plain "connection dropped". JustDNS logs why it refused a session (no WebSocket upgrade from the
+  proxy, origin, expired ticket, missing right, unreadable credential).
+- Overview: with recursive resolution on, "Recursive (root servers)" sits at the top of the resolver response
+  times. Upstreams below it are marked as answers from the last 24 hours, from before switching or from falling
+  back.
+- Nothing to do on update.
+- Docs: JustConnect behind a reverse proxy, second factor and folders; recursive resolution in the overview.
+
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Query log: recursively resolved queries carry the tag "recursive". Details read "Resolved by JustDNS itself

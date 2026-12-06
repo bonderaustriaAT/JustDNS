@@ -6,7 +6,7 @@ import { NavLink } from "react-router-dom";
 
 import { InfoHint } from "../components/InfoHint";
 import { Modal } from "../components/Modal";
-import { api, apiErrorText, type ConnectHost, type ConnectReach, type ConnectView } from "../lib/api";
+import { api, ApiError, apiErrorText, type ConnectFolder, type ConnectHost, type ConnectReach, type ConnectView } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../state/settings";
 import { ConnectHostDialog } from "./ConnectHostDialog";
@@ -24,7 +24,7 @@ interface Tab {
   name: string;
 }
 
-type Dialog = { kind: "host"; host?: ConnectHost } | { kind: "folder" } | null;
+type Dialog = { kind: "host"; host?: ConnectHost } | { kind: "folder"; folder?: ConnectFolder } | null;
 
 const PRIVATE_GROUP = "__private";
 /** Tree reachability refresh. */
@@ -118,18 +118,21 @@ export function JustConnect() {
       .map((f) => ({
         id: f.id,
         name: f.name,
+        folder: f as ConnectFolder | undefined,
         hosts: view.hosts.filter((h) => h.folder === f.id && match(h)).sort(byName),
       }));
     if (view.hosts.some((h) => h.private)) {
       out.push({
         id: PRIVATE_GROUP,
         name: t("connect.private"),
+        folder: undefined,
         hosts: view.hosts.filter((h) => h.private && match(h)).sort(byName),
       });
     }
     return needle ? out.filter((g) => g.hosts.length > 0) : out;
   }, [view, query, t]);
 
+  const locked = moduleOn && !!view && view.requireTotp && !view.unlocked;
   const canCreate = !!view && (view.me.canOwnPrivate || view.folders.some((f) => f.rights.manage));
   const canManage = !!view && (view.me.isAdmin || view.me.canOwnPrivate);
 
@@ -175,7 +178,7 @@ export function JustConnect() {
   const empty = !!view && view.hosts.length === 0;
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-page-wide>
       <header className={styles.header}>
         <div>
           <h1 className={styles.title}>
@@ -239,7 +242,9 @@ export function JustConnect() {
         </section>
       ) : null}
 
-      <section className={styles.bench} hidden={managing}>
+      {locked && !managing && view ? <UnlockPanel mfa={view.me.mfa} onUnlocked={() => void reload()} /> : null}
+
+      <section className={styles.bench} hidden={managing || locked}>
         <aside className={styles.tree}>
           <input
             className={styles.search}
@@ -261,10 +266,25 @@ export function JustConnect() {
             ) : null}
             {groups.map((group) => (
               <div key={group.id} className={styles.group}>
-                <h2 className={styles.groupTitle}>
-                  {group.name}
-                  <span className={styles.count}>{group.hosts.length}</span>
-                </h2>
+                <div className={styles.groupHead}>
+                  <h2 className={styles.groupTitle}>
+                    <span className={styles.groupName}>{group.name}</span>
+                    <span className={styles.count}>{group.hosts.length}</span>
+                  </h2>
+                  {view?.me.isAdmin && moduleOn && group.folder ? (
+                    <button
+                      type="button"
+                      className={styles.groupEdit}
+                      onClick={() => setDialog({ kind: "folder", folder: group.folder })}
+                      aria-label={t("connect.folder.edit", { name: group.name })}
+                      title={t("connect.folder.edit", { name: group.name })}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                        <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+                      </svg>
+                    </button>
+                  ) : null}
+                </div>
                 {group.hosts.map((host) => {
                   const s = hostStatus(host.id);
                   const on = activeHost?.id === host.id;
@@ -410,24 +430,107 @@ export function JustConnect() {
       ) : null}
 
       {dialog?.kind === "folder" ? (
-        <FolderDialog onClose={() => setDialog(null)} onSaved={() => void saved("", false)} />
+        <FolderDialog
+          folder={dialog.folder}
+          hostCount={dialog.folder ? (view?.hosts.filter((h) => h.folder === dialog.folder?.id).length ?? 0) : 0}
+          onClose={() => setDialog(null)}
+          onSaved={() => void saved("", false)}
+        />
       ) : null}
     </div>
   );
 }
 
-function FolderDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function UnlockPanel({ mfa, onUnlocked }: { mfa: boolean; onUnlocked: () => void }) {
   const { t } = useI18n();
-  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim()) return;
+    const value = code.trim();
+    if (!value) return;
     setBusy(true);
+    setError(null);
     try {
-      await api.createConnectFolder({ name: name.trim() });
+      await api.unlockConnect(value);
+      onUnlocked();
+    } catch (e) {
+      setCode("");
+      setError(
+        e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 428)
+          ? t("connect.unlock.wrong")
+          : (apiErrorText(e) ?? String(e)),
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className={styles.unlock} aria-labelledby="jc-unlock-title">
+      <h2 id="jc-unlock-title" className={styles.unlockTitle}>
+        {t("connect.unlock.title")}
+      </h2>
+      {mfa ? (
+        <form className={styles.unlockForm} onSubmit={submit}>
+          <p className={styles.unlockText}>{t("connect.unlock.text")}</p>
+          <label className={styles.field}>
+            <span className={styles.label}>{t("connect.totp.label")}</span>
+            <input
+              className={styles.input}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+            />
+          </label>
+          {error ? (
+            <p className={styles.errorText} role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div className={styles.dialogActions}>
+            <button type="submit" className={styles.primaryButton} disabled={!code.trim() || busy}>
+              {t("connect.unlock.submit")}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className={styles.unlockForm}>
+          <p className={styles.unlockText}>{t("connect.error.mfaMissing")}</p>
+          <NavLink to="/konto" className={styles.noticeLink}>
+            {t("connect.security.noMfaLink")}
+          </NavLink>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FolderDialog({
+  folder,
+  hostCount,
+  onClose,
+  onSaved,
+}: {
+  folder?: ConnectFolder;
+  hostCount: number;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState(folder?.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
       onSaved();
     } catch (e) {
       setError(apiErrorText(e) ?? String(e));
@@ -435,24 +538,76 @@ function FolderDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     }
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    void run(() =>
+      folder
+        ? api.updateConnectFolder(folder.id, { name: trimmed, grants: folder.grants ?? [] })
+        : api.createConnectFolder({ name: trimmed }),
+    );
+  }
+
+  const errorLine = error ? (
+    <p className={styles.errorText} role="alert">
+      {error}
+    </p>
+  ) : null;
+
+  if (folder && confirming) {
+    return (
+      <Modal open onClose={onClose} title={t("connect.rights.deleteFolderTitle")}>
+        <div className={styles.folderForm}>
+          <p>{t("connect.rights.deleteFolderBody", { name: folder.name })}</p>
+          {errorLine}
+          <div className={styles.dialogActions}>
+            <button type="button" className={styles.ghostButton} onClick={() => setConfirming(false)} autoFocus>
+              {t("connect.cancel")}
+            </button>
+            <button
+              type="button"
+              className={styles.dangerButton}
+              disabled={busy}
+              onClick={() => void run(() => api.deleteConnectFolder(folder.id))}
+            >
+              {t("connect.rights.deleteFolder")}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
+
   return (
-    <Modal open onClose={onClose} title={t("connect.folder.title")}>
+    <Modal open onClose={onClose} title={folder ? t("connect.folder.editTitle") : t("connect.folder.title")}>
       <form className={styles.folderForm} onSubmit={submit}>
         <label className={styles.field}>
           <span className={styles.label}>{t("connect.folder.name")}</span>
           <input className={styles.input} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </label>
-        {error ? (
-          <p className={styles.errorText} role="alert">
-            {error}
-          </p>
-        ) : null}
+        {folder && hostCount > 0 ? <p className={styles.hint}>{t("connect.folder.notEmpty", { count: hostCount })}</p> : null}
+        {errorLine}
         <div className={styles.dialogActions}>
+          {folder ? (
+            <button
+              type="button"
+              className={`${styles.dangerButton} ${styles.pushLeft}`}
+              disabled={busy || hostCount > 0}
+              onClick={() => setConfirming(true)}
+            >
+              {t("connect.rights.deleteFolder")}
+            </button>
+          ) : null}
           <button type="button" className={styles.ghostButton} onClick={onClose}>
             {t("connect.cancel")}
           </button>
-          <button type="submit" className={styles.primaryButton} disabled={!name.trim() || busy}>
-            {t("connect.folder.create")}
+          <button
+            type="submit"
+            className={styles.primaryButton}
+            disabled={!name.trim() || busy || (!!folder && name.trim() === folder.name)}
+          >
+            {folder ? t("connect.folder.save") : t("connect.folder.create")}
           </button>
         </div>
       </form>

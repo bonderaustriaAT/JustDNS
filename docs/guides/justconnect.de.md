@@ -12,7 +12,7 @@ Logins: Wer welches Gerät öffnen darf, legst du pro JustDNS-Benutzer fest.
 | **Rechte** | pro Ordner und JustDNS-Benutzer, ein einzelnes Gerät kann sie überschreiben |
 | **Gespeicherte Zugänge** | SSH-Schlüssel (erzeugen oder importieren) und Passwörter, verschlüsselt, nie wieder angezeigt |
 | **Host-Key-Prüfung** | der Fingerabdruck wird beim ersten Verbinden bestätigt, ein geänderter Key blockt |
-| **Zweiter Faktor** | optional TOTP vor jeder Sitzung |
+| **Zweiter Faktor** | optional einmal TOTP beim Öffnen von JustConnect |
 
 JustConnect spricht vorerst nur SSH.
 
@@ -39,7 +39,8 @@ JustConnect kennt nur die Benutzer aus JustDNS (siehe
 - **Betrachter** sehen nur die Geräte, die ihnen ein Ordner oder ein Gerät freigibt.
 - API-Tokens können JustConnect nicht nutzen.
 
-Die Rechte-Matrix liegt unter **Zugangsdaten und Rechte → Rechte**.
+Die Rechte-Matrix liegt unter **Zugangsdaten und Rechte → Rechte**. Ordner benennen Admins in der
+Liste über den Stift neben dem Ordnernamen um; dort lässt sich ein leerer Ordner auch löschen.
 
 ## Eine neue Verbindung
 
@@ -87,11 +88,27 @@ solchen Geräts, wird der geteilte Zugang davon entfernt. Private Zugänge gehö
 Passwörter nie wieder angezeigt, auch nicht für Admins; *Ersetzen* setzt ein neues Geheimnis,
 *Umbenennen* ändert nur den Namen.
 
-## Zweiter Faktor vor jeder Sitzung
+## Zweiter Faktor beim Öffnen von JustConnect
 
-Unter **Zugangsdaten und Rechte → Sicherheit** kann ein Admin vor jeder Sitzung einen TOTP-Code
-verlangen. Standardmäßig ist das aus. Ist es an, können Benutzer ohne Zwei-Faktor-Anmeldung keine
-Sitzung öffnen, bis sie sie in ihrem Konto eingerichtet haben.
+Unter **Zugangsdaten und Rechte → Sicherheit** kann ein Admin einen TOTP-Code verlangen.
+Standardmäßig ist das aus. Ist es an, zeigt JustConnect beim Öffnen zuerst *JustConnect entsperren*.
+Nach einem gültigen Code öffnen sich beliebig viele Sitzungen ohne neuen Code, bis du dich abmeldest,
+höchstens 12 Stunden. Eine neue Anmeldung fragt wieder. Benutzer ohne Zwei-Faktor-Anmeldung können
+keine Sitzung öffnen, bis sie sie in ihrem Konto eingerichtet haben.
+
+In einem Cluster gilt die Entsperrung für die Node, an der du angemeldet bist.
+
+## Hinter einem Reverse Proxy
+
+Das Terminal läuft über einen WebSocket (`/api/connect/ws`). Öffnest du JustDNS über einen Reverse
+Proxy (etwa Nginx Proxy Manager, Traefik oder Caddy), muss der Proxy WebSockets für diesen Host
+durchreichen. Bei Nginx-artigen Proxys heißt der Schalter meist *WebSockets Support*; von Hand
+gesetzt sind das die Header `Upgrade` und `Connection: upgrade`. Der Proxy muss außerdem den
+ursprünglichen `Host` weitergeben oder `X-Forwarded-Host` setzen.
+
+Fehlt das, öffnet sich die Seite normal, aber jede Sitzung bricht sofort mit *Der WebSocket zu
+JustDNS ließ sich nicht öffnen* ab. Den genauen Grund schreibt JustDNS ins Log, die Zeilen beginnen
+mit `JustConnect: WebSocket` bzw. `JustConnect: no WebSocket upgrade`.
 
 ## Grenzen
 

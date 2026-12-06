@@ -5,13 +5,14 @@ import { BlockingPause } from "../components/BlockingPause";
 import { DayClock, clockRangeText, type ClockMode, type ClockRange } from "../components/DayClock";
 import { Seg } from "../components/Seg";
 import { WhatsNew } from "../components/WhatsNew";
-import { api, type RangeStats, type QuerySource } from "../lib/api";
-import { resolverLabel } from "../lib/dns";
+import { api, type RangeStats, type QuerySource, type ResolverStat } from "../lib/api";
+import { RECURSIVE_RESOLVER, resolverLabel } from "../lib/dns";
 import { useBlockingPause } from "../lib/useBlockingPause";
 import { useI18n } from "../lib/i18n";
 import { ICONS } from "../lib/icons";
 import { useOverview } from "../lib/useOverview";
 import { useAuth } from "../state/auth";
+import { useSettings } from "../state/settings";
 import styles from "./Overview.module.css";
 
 type RateUnit = "sec" | "min";
@@ -52,8 +53,23 @@ function Mark({ kind, label }: { kind: QuerySource; label: string }) {
   );
 }
 
+/** Rekursiv an: rekursiv oben (auch ohne Antworten), Upstreams darunter. */
+function resolverRows(all: ResolverStat[], recursiveOn: boolean) {
+  if (!recursiveOn) return { pinned: null, rest: all.slice(0, 4) };
+  const pinned = all.find((r) => r.resolver === RECURSIVE_RESOLVER) ?? {
+    resolver: RECURSIVE_RESOLVER,
+    count: 0,
+    avg_duration_ms: 0,
+    median_duration_ms: 0,
+    p95_duration_ms: 0,
+  };
+  return { pinned, rest: all.filter((r) => r.resolver !== RECURSIVE_RESOLVER).slice(0, 3) };
+}
+
 export function Overview() {
   const { t, locale } = useI18n();
+  const { saved: savedSettings, loaded: settingsLoaded } = useSettings();
+  const recursiveOn = settingsLoaded && savedSettings.recursiveEnabled;
   const { isAdmin, canEdit } = useAuth();
   const [node, setNode] = useState<string>(() => {
     try {
@@ -540,27 +556,39 @@ export function Overview() {
         <section className={styles.sec}>
           <h2>{t("overview.resolvers")}</h2>
           <p>{t("overview.resolversText")}</p>
-          {data.resolvers.length === 0 ? (
-            <p className={styles.none}>{t("overview.noResolvers")}</p>
-          ) : (
-            <ul className={styles.rows}>
-              {data.resolvers.slice(0, 4).map((r) => {
-                const maxMs = Math.max(...data.resolvers.map((x) => x.median_duration_ms), 1);
-                return (
-                  <li key={r.resolver} title={t("overview.resolverP95Title", { n: nf1.format(r.p95_duration_ms) })}>
-                    <span className={styles.tx}>
-                      <b>{resolverLabel(r.resolver)}</b>
-                      <span>{t("overview.resolverAnswers", { n: nf.format(r.count) })}</span>
-                    </span>
-                    <span className={styles.share}>
-                      <i style={{ inlineSize: `${Math.round((r.median_duration_ms / maxMs) * 100)}%` }} />
-                    </span>
-                    <span className={styles.v}>{nf1.format(r.median_duration_ms)}&#8239;ms</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          {(() => {
+            const { pinned, rest } = resolverRows(data.resolvers, recursiveOn);
+            if (!pinned && rest.length === 0) return <p className={styles.none}>{t("overview.noResolvers")}</p>;
+            const shown = pinned ? [pinned, ...rest] : rest;
+            const maxMs = Math.max(...shown.map((x) => x.median_duration_ms), 1);
+            const row = (r: ResolverStat, earlier: boolean) => (
+              <li key={r.resolver} title={t("overview.resolverP95Title", { n: nf1.format(r.p95_duration_ms) })}>
+                <span className={styles.tx}>
+                  <b>{resolverLabel(r.resolver)}</b>
+                  <span>
+                    {r.count === 0
+                      ? t("overview.resolverNoAnswersYet")
+                      : earlier
+                        ? t("overview.resolverAnswersEarlier", { n: nf.format(r.count) })
+                        : t("overview.resolverAnswers", { n: nf.format(r.count) })}
+                  </span>
+                </span>
+                <span className={styles.share}>
+                  <i style={{ inlineSize: `${Math.round((r.median_duration_ms / maxMs) * 100)}%` }} />
+                </span>
+                <span className={styles.v}>{r.count === 0 ? "" : <>{nf1.format(r.median_duration_ms)}&#8239;ms</>}</span>
+              </li>
+            );
+            return (
+              <ul className={styles.rows}>
+                {pinned ? row(pinned, false) : null}
+                {pinned && rest.length > 0 ? (
+                  <li className={styles.rowsNote}>{t("overview.resolversEarlierNote")}</li>
+                ) : null}
+                {rest.map((r) => row(r, pinned !== null))}
+              </ul>
+            );
+          })()}
         </section>
       </div>
     </div>

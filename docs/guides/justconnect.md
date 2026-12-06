@@ -12,7 +12,7 @@ who may open which device is decided per JustDNS user.
 | **Rights** | per folder and per JustDNS user, a single device can override them |
 | **Stored credentials** | SSH keys (generate or import) and passwords, encrypted, never shown again |
 | **Host key check** | the fingerprint is confirmed on first connect, a changed key blocks |
-| **Second factor** | optional TOTP before every session |
+| **Second factor** | optional TOTP once when opening JustConnect |
 
 For now JustConnect speaks SSH only.
 
@@ -37,7 +37,8 @@ JustConnect only knows the users from JustDNS (see [Users, roles and MFA](users-
 - **Viewers** only see the devices a folder or device grants them.
 - API tokens cannot use JustConnect.
 
-The rights matrix is under **Credentials and rights → Rights**.
+The rights matrix is under **Credentials and rights → Rights**. Admins rename a folder with the pen
+next to its name in the list; an empty folder can be deleted there too.
 
 ## A new connection
 
@@ -80,11 +81,26 @@ gives *Use credentials*. When someone else changes the address, port, user or fo
 device, the shared credential is removed from it. Private credentials belong to one user. After saving, keys and passwords are never shown again, not even to
 admins; *Replace* sets a new secret, *Rename* only changes the name.
 
-## Second factor before every session
+## Second factor when opening JustConnect
 
-Under **Credentials and rights → Security** an admin can require a TOTP code before every session.
-It is off by default. With it on, users without two-factor sign-in cannot open a session until they
-set it up in their account.
+Under **Credentials and rights → Security** an admin can require a TOTP code. It is off by default.
+With it on, JustConnect first shows *Unlock JustConnect*. After one valid code any number of
+sessions open without a new code until you sign out, at most 12 hours. A new sign-in asks again.
+Users without two-factor sign-in cannot open a session until they set it up in their account.
+
+In a cluster the unlock holds for the node you are signed in to.
+
+## Behind a reverse proxy
+
+The terminal runs over a WebSocket (`/api/connect/ws`). When you open JustDNS through a reverse
+proxy (for example Nginx Proxy Manager, Traefik or Caddy), the proxy must pass WebSockets through
+for that host. On nginx style proxies the switch is usually called *WebSockets Support*; set by
+hand these are the headers `Upgrade` and `Connection: upgrade`. The proxy must also pass the
+original `Host` on or set `X-Forwarded-Host`.
+
+Without it the page opens normally, but every session stops right away with *The WebSocket to
+JustDNS did not open*. JustDNS writes the exact reason to its log, the lines start with
+`JustConnect: WebSocket` or `JustConnect: no WebSocket upgrade`.
 
 ## Limits
 

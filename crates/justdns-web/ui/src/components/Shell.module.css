@@ -655,6 +655,11 @@
   animation: rise 0.5s var(--ease) both;
 }
 
+/* Workbench pages (JustConnect) use the full width. */
+.main:has([data-page-wide]) {
+  max-width: 2400px;
+}
+
 .footer {
   display: flex;
   flex-wrap: wrap;

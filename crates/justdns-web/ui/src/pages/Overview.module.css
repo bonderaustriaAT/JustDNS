@@ -693,6 +693,13 @@ a.rankRow:hover .rankName {
   min-block-size: 52px;
 }
 
+.rows li.rowsNote {
+  min-block-size: 0;
+  padding: 10px 0 6px;
+  color: var(--text-faint);
+  font-size: 0.867rem;
+}
+
 .rows a {
   flex: 1;
   display: flex;

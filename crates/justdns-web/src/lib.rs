@@ -907,6 +907,7 @@ const PAGE_CAPTURE_PATH: &str = "/api/diag/page-capture";
 const CONNECT_SESSIONS_PATH: &str = "/api/connect/sessions";
 /// Reachability checks only read.
 const CONNECT_PROBE_PATH: &str = "/api/connect/probe";
+const CONNECT_UNLOCK_PATH: &str = "/api/connect/unlock";
 /// Browser error reports; any signed-in user, node-local (follower too).
 const CLIENT_ERRORS_PATH: &str = "/api/diag/client-errors";
 /// Node-local debug window.
@@ -1003,6 +1004,7 @@ fn router(state: AppState) -> Router {
         .route("/api/connect/ws", get(connect::websocket))
         .route("/api/connect/suggestions", get(connect::suggestions))
         .route(CONNECT_PROBE_PATH, post(connect::probe))
+        .route(CONNECT_UNLOCK_PATH, post(connect::unlock))
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))
@@ -1440,6 +1442,7 @@ async fn require_auth(
         || path == PAGE_CAPTURE_PATH
         || path == CONNECT_SESSIONS_PATH
         || path == CONNECT_PROBE_PATH
+        || path == CONNECT_UNLOCK_PATH
         || path == CLIENT_ERRORS_PATH
         || path == REPRODUCE_PATH;
     if is_write && !exempt {
@@ -18275,6 +18278,67 @@ mod tests {
             assert_eq!(res.status(), StatusCode::FORBIDDEN, "no MFA set up yet");
         }
 
+        /// RFC 6238 code for now: SHA-1, 6 digits, 30 s.
+        fn totp_now(secret: &str) -> String {
+            let mut bits = 0u64;
+            let mut n = 0;
+            let mut key = Vec::new();
+            for c in secret.trim_end_matches('=').bytes() {
+                let v = match c {
+                    b'A'..=b'Z' => c - b'A',
+                    b'2'..=b'7' => c - b'2' + 26,
+                    _ => continue,
+                };
+                bits = (bits << 5) | u64::from(v);
+                n += 5;
+                if n >= 8 {
+                    n -= 8;
+                    key.push((bits >> n) as u8);
+                }
+            }
+            let step = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 30;
+            let mac = ring::hmac::sign(
+                &ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key),
+                &step.to_be_bytes(),
+            );
+            let h = mac.as_ref();
+            let o = usize::from(h[19] & 0x0f);
+            let v = u32::from_be_bytes([h[o] & 0x7f, h[o + 1], h[o + 2], h[o + 3]]);
+            format!("{:06}", v % 1_000_000)
+        }
+
+        #[tokio::test]
+        async fn one_unlock_per_sign_in_opens_many_sessions() {
+            let (state, app, admin) = setup();
+            let (_, host) = shared_host(&app, &admin, "[]").await;
+            let secret = justdns_auth::mfa::generate_secret();
+            let codes = justdns_auth::mfa::generate_recovery_codes();
+            state.users.begin_mfa("admin", &secret, &codes).unwrap();
+            state.users.confirm_mfa("admin").unwrap();
+            state.config.update(|s| s.modules.just_connect.require_totp = true).unwrap();
+            let body = format!(r#"{{"host":"{host}"}}"#);
+            let open = |cookie: &str| json_req(Method::POST, "/api/connect/sessions", cookie, &body);
+
+            let res = send(&app, open(&admin)).await;
+            assert_eq!(res.status(), StatusCode::PRECONDITION_REQUIRED);
+            let view = json_of(send(&app, get_req("/api/connect", &admin)).await).await;
+            assert_eq!(view["unlocked"], false);
+
+            let res = send(&app, json_req(Method::POST, "/api/connect/unlock", &admin, r#"{"code":"000000"}"#)).await;
+            assert!(res.status().is_client_error());
+            let unlock = format!(r#"{{"code":"{}"}}"#, totp_now(&secret));
+            let res = send(&app, json_req(Method::POST, "/api/connect/unlock", &admin, &unlock)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+            let view = json_of(send(&app, get_req("/api/connect", &admin)).await).await;
+            assert_eq!(view["unlocked"], true);
+            assert_eq!(send(&app, open(&admin)).await.status(), StatusCode::OK);
+            assert_eq!(send(&app, open(&admin)).await.status(), StatusCode::OK, "no second code");
+
+            let other = cookie_for(&state, "admin");
+            assert_eq!(send(&app, open(&other)).await.status(), StatusCode::PRECONDITION_REQUIRED, "new sign-in asks again");
+        }
+
         #[tokio::test]
         async fn changing_the_address_forgets_the_host_key() {
             let (state, app, admin) = setup();
@@ -18312,6 +18376,14 @@ mod tests {
                 .unwrap();
             let res = send(&app, req).await;
             assert_ne!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
+        }
+
+        #[tokio::test]
+        async fn websocket_without_upgrade_headers_is_refused() {
+            let (_state, app, admin) = setup();
+            let req = Request::get("/api/connect/ws?ticket=nope").header("cookie", &admin).body(Body::empty()).unwrap();
+            let res = send(&app, req).await;
+            assert!(res.status().is_client_error(), "{}", res.status());
         }
 
         #[tokio::test]

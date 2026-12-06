@@ -24,6 +24,24 @@ Format Jahr-Monat-Tag.
 - Bei einem Update nichts zu tun, das Modul startet aus. Docker: Port 9443 neu in docker-compose.yml.
 - Doku: neue Anleitung JustACME, Zertifikate, Sicherung, Hochverfügbarkeit, Einstellungen und Docker ergänzt.
 
+## [0.57.0-rc18] - 2026-12-06 (Beta)
+
+- JustConnect nutzt die volle Fensterbreite und -höhe, die Geräteliste ist breiter, hat größere Zeilen und scrollt
+  nicht mehr seitlich. Lange Namen enden mit "…".
+- JustConnect: Admins benennen Ordner über den Stift neben dem Ordnernamen um, leere Ordner lassen sich dort löschen.
+- JustConnect: Der zweite Faktor wird einmal beim Öffnen von JustConnect abgefragt, nicht mehr vor jeder Sitzung.
+  Nach einem gültigen Code öffnen sich beliebig viele Sitzungen bis zur Abmeldung, höchstens 12 Stunden. Die
+  Einstellung heißt jetzt "Zweiter Faktor beim Öffnen von JustConnect".
+- JustConnect: "Zurück zur Werkbank" heißt jetzt "Zurück zu den Verbindungen".
+- JustConnect: Öffnet sich der WebSocket zu JustDNS nicht, sagt die Sitzung das und verweist auf den Reverse Proxy,
+  statt nur "Verbindung abgebrochen". JustDNS schreibt ins Log, warum es eine Sitzung abgelehnt hat (kein
+  WebSocket-Upgrade vom Proxy, Origin, abgelaufenes Ticket, fehlendes Recht, unlesbarer Zugang).
+- Übersicht: Bei rekursiver Auflösung steht "Rekursiv (Root-Server)" in den Resolver-Antwortzeiten ganz oben.
+  Upstreams darunter sind als Antworten der letzten 24 Stunden gekennzeichnet, von vor dem Umschalten oder vom
+  Ausweichen.
+- Nichts zu tun beim Update.
+- Doku: JustConnect hinter einem Reverse Proxy, zweiter Faktor und Ordner; rekursive Auflösung in der Übersicht.
+
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Protokoll: Rekursiv aufgelöste Anfragen tragen die Markierung "rekursiv". Details zeigen "Selbst aufgelöst ab

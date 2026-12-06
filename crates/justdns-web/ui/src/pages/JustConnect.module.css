@@ -84,8 +84,8 @@
 .bench {
   margin-top: 22px;
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  height: clamp(520px, calc(100dvh - 250px), 960px);
+  grid-template-columns: clamp(300px, 22vw, 400px) minmax(0, 1fr);
+  height: max(560px, calc(100dvh - 230px));
   border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--glass);
@@ -93,6 +93,34 @@
   box-shadow: var(--shadow);
   -webkit-backdrop-filter: blur(22px) saturate(1.4);
   backdrop-filter: blur(22px) saturate(1.4);
+}
+
+/* TOTP unlock */
+.unlock {
+  margin: 22px auto 0;
+  max-width: 460px;
+  padding: 28px;
+  border-radius: var(--radius-lg);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
+}
+
+.unlockTitle {
+  font: 700 1.2rem var(--font-display, var(--font-body));
+}
+
+.unlockText {
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.unlockForm {
+  display: grid;
+  gap: 16px;
+  margin-top: 10px;
 }
 
 .tree {
@@ -123,7 +151,8 @@
 .groups {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -138,7 +167,68 @@
 
 .group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.groupHead .groupTitle {
+  flex: 1;
+  min-width: 0;
+}
+
+.groupName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupEdit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.groupEdit svg {
+  width: 13px;
+  height: 13px;
+}
+
+.groupHead:hover .groupEdit,
+.groupEdit:focus-visible {
+  opacity: 1;
+}
+
+.groupEdit:hover {
+  background: var(--line-strong);
+  color: var(--text);
+}
+
+.groupEdit:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: none) {
+  .groupEdit {
+    opacity: 1;
+  }
 }
 
 .groupTitle {
@@ -179,13 +269,13 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 12px;
+  padding: 10px 12px;
   border: 0;
   border-radius: 12px;
   background: transparent;
   color: var(--text);
-  font-size: 0.92rem;
+  font-size: 1rem;
   font-weight: 550;
   text-align: left;
   cursor: pointer;
@@ -215,8 +305,9 @@
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+  margin-top: 2px;
   color: var(--text-faint);
-  font: 400 0.75rem var(--font-mono);
+  font: 400 0.8rem var(--font-mono);
 }
 
 .nodeEdit {
@@ -302,6 +393,8 @@
 
 .srOnly {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;
