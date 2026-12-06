@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc23] - 2026-12-06 (Beta)
 
 - Certificates for DNS rewrites and JustZone entries: when adding or editing, pick an existing certificate,
   none (default) or request a new one through JustACME, if a DNS provider with API token is set up.

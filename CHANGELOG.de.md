@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [0.57.0-rc23] - 2026-12-06 (Beta)
 
 - Zertifikate für DNS-Rewrites und JustZone-Einträge: beim Anlegen oder Bearbeiten ein vorhandenes Zertifikat
   wählen, keines (Standard) oder über JustACME ein neues anfordern, sofern ein DNS-Anbieter mit API-Token hinterlegt ist.
