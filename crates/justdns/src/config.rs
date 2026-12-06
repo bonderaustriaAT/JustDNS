@@ -31,6 +31,7 @@ const DEFAULT_JUSTPORT_PATH: &str = "justport.json";
 const DEFAULT_ZONES_PATH: &str = "zones.json";
 const DEFAULT_JUSTCONNECT_PATH: &str = "justconnect.json";
 const DEFAULT_JUSTCONNECT_SECRETS_PATH: &str = "justconnect-secrets.json";
+const DEFAULT_JUSTACME_PATH: &str = "justacme.json";
 const DEFAULT_CLIENTS_PATH: &str = "clients.json";
 const DEFAULT_SCHEDULES_PATH: &str = "schedules.json";
 const DEFAULT_AUDIT_PATH: &str = "audit.log";
@@ -42,11 +43,14 @@ const DEFAULT_TLS_DIR: &str = "tls";
 const DEFAULT_CERTS_DIR: &str = "certs";
 const DEFAULT_BLOCKPAGE_HTTP_LISTEN: &str = "0.0.0.0:80";
 const DEFAULT_BLOCKPAGE_HTTPS_LISTEN: &str = "0.0.0.0:443";
+const DEFAULT_WEB_HTTPS_LISTEN: &str = "0.0.0.0:9443";
 
 #[derive(Debug)]
 pub struct Config {
     pub listen: SocketAddr,
     pub web_listen: SocketAddr,
+    /// Dashboard over HTTPS, used when switched on in the settings.
+    pub web_https_listen: SocketAddr,
     pub ipv6_enabled: bool,
     /// Whether to validate upstream answers with DNSSEC at startup. Off by
     /// default; signed answers that fail validation (Bogus) are refused with
@@ -79,6 +83,8 @@ pub struct Config {
     pub justconnect_path: PathBuf,
     /// Sealed JustConnect secrets (keys, passwords).
     pub justconnect_secrets_path: PathBuf,
+    /// Sealed JustACME providers, orders and account keys.
+    pub justacme_path: PathBuf,
     /// Where the named clients (devices) are stored.
     pub clients_path: PathBuf,
     /// Where the schedules (recurring time windows) are stored.
@@ -222,6 +228,12 @@ impl Config {
             data_dir.as_deref(),
         );
 
+        let justacme_path = data_path(
+            read_var("JUSTDNS_JUSTACME_PATH")?,
+            DEFAULT_JUSTACME_PATH,
+            data_dir.as_deref(),
+        );
+
         let zones_path = data_path(
             read_var("JUSTDNS_ZONES_PATH")?,
             DEFAULT_ZONES_PATH,
@@ -308,6 +320,17 @@ impl Config {
             },
         )?;
 
+        let web_https_listen = parse_var(
+            "JUSTDNS_WEB_HTTPS_LISTEN",
+            DEFAULT_WEB_HTTPS_LISTEN.parse().unwrap(),
+            |value| {
+                value.parse().map_err(|source| ConfigError::BadAddress {
+                    var: "JUSTDNS_WEB_HTTPS_LISTEN",
+                    source,
+                })
+            },
+        )?;
+
         let blockpage_https_listen = parse_var(
             "JUSTDNS_BLOCKPAGE_HTTPS_LISTEN",
             DEFAULT_BLOCKPAGE_HTTPS_LISTEN.parse().unwrap(),
@@ -322,6 +345,7 @@ impl Config {
         Ok(Self {
             listen,
             web_listen,
+            web_https_listen,
             ipv6_enabled,
             dnssec_enabled,
             cache_capacity,
@@ -337,6 +361,7 @@ impl Config {
             zones_path,
             justconnect_path,
             justconnect_secrets_path,
+            justacme_path,
             clients_path,
             schedules_path,
             audit_path,

@@ -56,6 +56,10 @@ Alles, was du im Dashboard einstellst:
   Sync zwischen den Nodes und werden auf jeder Node mit deren eigenem Schlüssel neu
   versiegelt. Offene SSH-Sitzungen wandern nicht mit: Eine Sitzung läuft auf der Node,
   an der du angemeldet bist.
+- **JustACME**: DNS-Anbieter mit ihren Tokens, Zertifikate, Konto und Kontoschlüssel.
+  Bestellt und erneuert wird nur auf der Hauptnode, die Zertifikate kommen über den
+  Zertifikatsspeicher auf die anderen Nodes. Das Dashboard über HTTPS bleibt
+  knotenlokal.
 - **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor
   (TOTP-Secret und Wiederherstellungscodes). So gelten dieselben Logins, inklusive
   erzwungener MFA, auf jedem Knoten. Mit einer Hauptnode folgen die Konten der

@@ -42,6 +42,8 @@ services:
       # Encrypted client DNS (off until enabled in the dashboard).
       - "853:853/tcp"
       - "8443:8443/tcp"
+      # Dashboard over HTTPS (off until enabled under Certificates).
+      - "9443:9443/tcp"
     volumes:
       - justdns-data:/data
       # The at-rest encryption key, in its own volume so a copied data volume

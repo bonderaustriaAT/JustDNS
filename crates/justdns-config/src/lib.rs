@@ -570,6 +570,16 @@ pub struct Modules {
     pub just_zone: JustZoneModule,
     /// JustConnect: SSH sessions to home devices in the browser.
     pub just_connect: JustConnectModule,
+    /// JustACME: certificates from Let's Encrypt or ZeroSSL via DNS-01.
+    pub just_acme: JustAcmeModule,
+}
+
+/// The JustACME module switch. Off by default; while off nothing is ordered or
+/// renewed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustAcmeModule {
+    pub enabled: bool,
 }
 
 /// The JustConnect module switch. Off by default; while off no session opens
@@ -980,6 +990,20 @@ pub struct Settings {
     /// JustHome endpoints.
     #[serde(default)]
     pub home: Home,
+    /// Dashboard over HTTPS. Node-local, never synced.
+    #[serde(default)]
+    pub web_https: WebHttps,
+}
+
+/// Dashboard over HTTPS on its own port. Off by default; the HTTP port stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WebHttps {
+    pub enabled: bool,
+    /// Certificate from the store; empty = store default.
+    pub cert_id: Option<String>,
+    /// Send HTTP requests to the HTTPS port (health and metrics excluded).
+    pub redirect_http: bool,
 }
 
 impl Default for Settings {
@@ -1019,6 +1043,7 @@ impl Default for Settings {
             modules: Modules::default(),
             forwarding: Forwarding::default(),
             home: Home::default(),
+            web_https: WebHttps::default(),
         }
     }
 }

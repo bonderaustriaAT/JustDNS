@@ -11,9 +11,9 @@ Zertifikat gebraucht wird, ohne erneuten Upload.
 
 Du findest ihn unter **System → Zertifikate** (nur Admins).
 
-JustDNS beantragt selbst keine Zertifikate (es gibt keinen eingebauten ACME- oder
-Let's-Encrypt-Client). Es erzeugt entweder ein selbstsigniertes Zertifikat oder
-speichert eines, das du anderswo bezogen hast.
+JustDNS erzeugt ein selbstsigniertes Zertifikat, speichert eines, das du anderswo
+bezogen hast, oder holt mit dem Modul [JustACME](justacme.de.md) echte Zertifikate von
+Let's Encrypt oder ZeroSSL und erneuert sie selbst.
 
 ## Was ein gespeichertes Zertifikat ist
 
@@ -21,10 +21,11 @@ Jeder Eintrag hat einen **Namen**, den du vergibst, einen **Typ** und die aus de
 Zertifikat selbst gelesenen Fakten — Betreff, die Namen, für die es gilt, das
 Ablaufdatum (*Gültig bis*, mit dem Abzeichen *läuft bald ab* in den letzten 30 Tagen
 und *abgelaufen* danach) und einen SHA-256-Fingerabdruck. Die Spalte **Genutzt von**
-zeigt, welche Funktionen es gerade auswählen (DoT, DoH oder die Block-Seite, solange
-sie eingeschaltet ist), damit du auf einen Blick siehst, was eine Änderung beträfe.
+zeigt, welche Funktionen es gerade auswählen (DoT, DoH, die Block-Seite oder das
+Dashboard über HTTPS, solange sie eingeschaltet sind, dazu JustACME, wenn es das
+Zertifikat erneuert), damit du auf einen Blick siehst, was eine Änderung beträfe.
 
-Zwei Typen:
+Drei Typen:
 
 - **Selbstsigniert** — JustDNS hat es selbst erzeugt, zusammen mit einer lokalen
   Zertifizierungsstelle (CA). Lade diese CA herunter und installiere sie auf jedem
@@ -34,6 +35,9 @@ Zwei Typen:
   bereitstellst, etwa von einer internen Firmen-CA oder über einen externen
   ACME-Client bezogen. Geräte, die dieser Ausstellerin bereits vertrauen, brauchen
   keine weitere Einrichtung.
+- **JustACME**: von [JustACME](justacme.de.md) bei Let's Encrypt oder ZeroSSL geholt
+  und von dort aus erneuert. Jeder Browser und jedes Gerät vertraut ihm ohne
+  Einrichtung.
 
 Eine frische Installation startet mit einem einzigen selbstsignierten Zertifikat
 namens **Standard**, beim ersten Start erzeugt (oder aus der Zeit vor dem Speicher
@@ -75,8 +79,25 @@ verschwindet dann für ihn.
 **Löschen** entfernt ein Zertifikat endgültig aus dem Speicher. Ein Zertifikat, das
 eine Funktion noch auswählt, **lässt sich nicht löschen** — weise DoT, DoH und die
 Block-Seite zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
-Speicher-Standard, auf den eine leere Auswahl zurückfällt. Der Speicher behält immer
-mindestens ein Zertifikat.
+Speicher-Standard, auf den eine leere Auswahl zurückfällt. Ein Zertifikat, das
+JustACME erneuert, entfernst du zuerst auf der Seite JustACME. Der Speicher behält
+immer mindestens ein Zertifikat.
+
+## Dashboard über HTTPS
+
+Unten auf der Seite schaltet die Karte **Dashboard über HTTPS** einen eigenen
+HTTPS-Port für das Dashboard ein, Standard `9443` (`JUSTDNS_WEB_HTTPS_LISTEN`). Wähle
+dazu ein Zertifikat aus dem Speicher, leer nimmt den Speicher-Standard. Der Port startet
+wenige Sekunden nach dem Einschalten, die Karte zeigt dann *Läuft auf Port 9443* und
+einen Knopf zum Öffnen. Ein erneuertes Zertifikat übernimmt der Port von selbst.
+
+Der normale HTTP-Port `8080` bleibt immer offen, damit du dich nie aussperrst. Mit
+**HTTP auf HTTPS umleiten** springen Seitenaufrufe über HTTP auf den HTTPS-Port. Die
+API, Prometheus und der Abgleich zwischen den Nodes bleiben auf HTTP, die Umleitung
+greift nur, solange der HTTPS-Port wirklich läuft.
+
+Die Einstellung gilt nur für diese Node, jede Node wählt ihr eigenes Zertifikat. Im
+Docker-Container muss der Port veröffentlicht sein (`-p 9443:9443/tcp`).
 
 ## CA herunterladen
 

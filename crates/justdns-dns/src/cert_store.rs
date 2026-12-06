@@ -63,6 +63,8 @@ pub enum CertKind {
     Auto,
     /// The operator uploaded this certificate chain and key.
     Uploaded,
+    /// JustACME ordered it from a public CA and renews it.
+    Acme,
 }
 
 /// The on-disk sidecar for a stored certificate.
@@ -242,6 +244,31 @@ impl CertStore {
         write_meta(&path, name, CertKind::Uploaded)?;
         self.ids.write().unwrap().push(id.clone());
         info!(%id, "stored an uploaded certificate");
+        Ok(id)
+    }
+
+    /// Stores an ACME-issued pair: replaces `id` in place when it exists,
+    /// otherwise adds a new [`CertKind::Acme`] entry. Returns the id.
+    pub fn store_acme(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        cert_pem: &str,
+        key_pem: &str,
+    ) -> io::Result<String> {
+        if let Some(id) = id.filter(|id| self.exists(id)) {
+            self.renew(id, cert_pem, key_pem)?;
+            return Ok(id.to_owned());
+        }
+        validate_pair(cert_pem, key_pem)?;
+        let id = new_id();
+        let path = self.dir.join(&id);
+        std::fs::create_dir_all(&path)?;
+        std::fs::write(path.join(LEAF_CERT), cert_pem.as_bytes())?;
+        write_secret(&path.join(LEAF_KEY), key_pem.as_bytes())?;
+        write_meta(&path, name, CertKind::Acme)?;
+        self.ids.write().unwrap().push(id.clone());
+        info!(%id, "stored an ACME certificate");
         Ok(id)
     }
 

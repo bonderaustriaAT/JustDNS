@@ -4,6 +4,26 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc19] - 2026-12-06 (Beta)
+
+- Neues Modul JustACME: echte Zertifikate von Let's Encrypt oder ZeroSSL per DNS-01, auch Wildcards. Aus, bis es
+  unter Einstellungen > Module eingeschaltet wird.
+  - DNS-Anbieter: Cloudflare, deSEC, Hetzner, RFC 2136 mit TSIG. Testen findet die Zone, ohne etwas zu ändern.
+  - Auto-Erneuern pro Zertifikat ein- oder ausschaltbar, Standard an: neues Zertifikat 30 Tage vor Ablauf. Jetzt
+    erneuern geht immer.
+  - Schritte live in der Tabelle, Fehler mit Grund, neuer Versuch nach 1, 2, 4 Stunden bis einmal am Tag,
+    Benachrichtigung beim ersten Fehlschlag.
+  - Zertifikate landen im Zertifikatsspeicher, Art JustACME, wählbar für DoT, DoH, Blockseite und Dashboard.
+    Schlüssel ECDSA P-256.
+  - HA: nur der Hauptnode bestellt, Anbieter, Konto und Schlüssel gehen verschlüsselt an alle Nodes.
+  - Sicherung enthält Anbieter, Zertifikatsliste, Konto und Schlüssel.
+- Dashboard über HTTPS: eigener Port 9443, Schalter und Zertifikat unter Zertifikate, nur für diese Node. Port 8080
+  bleibt offen, Umleitung von HTTP auf HTTPS optional.
+- Zertifikate: zeigt Dashboard und JustACME unter Genutzt von, ein von JustACME verwaltetes Zertifikat lässt sich
+  dort nicht löschen.
+- Bei einem Update nichts zu tun, das Modul startet aus. Docker: Port 9443 neu in docker-compose.yml.
+- Doku: neue Anleitung JustACME, Zertifikate, Sicherung, Hochverfügbarkeit, Einstellungen und Docker ergänzt.
+
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Protokoll: Rekursiv aufgelöste Anfragen tragen die Markierung "rekursiv". Details zeigen "Selbst aufgelöst ab

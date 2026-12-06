@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
+import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
-import { ApiError, api, type CertListItem } from "../lib/api";
+import { ApiError, api, type CertListItem, type TlsStatus } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
@@ -21,6 +22,14 @@ const USED_BY_LABEL: Record<string, MessageKey> = {
   dot: "certs.usedDot",
   doh: "certs.usedDoh",
   blockPage: "certs.usedBlockPage",
+  webUi: "certs.usedWebUi",
+  acme: "certs.usedAcme",
+};
+
+const KIND_LABEL: Record<CertListItem["kind"], MessageKey> = {
+  auto: "certs.kindAuto",
+  uploaded: "certs.kindUploaded",
+  acme: "certs.kindAcme",
 };
 
 /** Format an expiry instant in the active locale, date only. */
@@ -156,6 +165,123 @@ function AddCertificate({ onSaved }: { onSaved: (list: CertListItem[]) => void }
             ? t("certs.busy")
             : t(mode === "generate" ? "certs.generateButton" : "certs.uploadButton")}
         </button>
+      </div>
+    </section>
+  );
+}
+
+/** Dashboard over HTTPS: switch, certificate, optional redirect. Node-local. */
+function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (text: string | null) => void }) {
+  const { t } = useI18n();
+  const [tls, setTls] = useState<TlsStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .tls(controller.signal)
+      .then(setTls)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  // Listener starts within a few seconds of switching on.
+  const starting = tls !== null && tls.webHttpsEnabled && !tls.webHttpsRunning && !tls.webHttpsError;
+  useEffect(() => {
+    if (!starting) return;
+    const timer = window.setTimeout(() => {
+      api
+        .tls()
+        .then(setTls)
+        .catch(() => undefined);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [starting, tls]);
+
+  if (!tls || !tls.available || tls.webHttpsPort === undefined) return null;
+
+  async function save(patch: { enabled?: boolean; certId?: string; redirect?: boolean }) {
+    if (!tls) return;
+    setBusy(true);
+    onError(null);
+    try {
+      setTls(
+        await api.saveTls({
+          dotEnabled: tls.dotEnabled,
+          dohEnabled: tls.dohEnabled,
+          hostname: tls.hostname,
+          dotCertId: tls.dotCertId,
+          dohCertId: tls.dohCertId,
+          webHttpsEnabled: patch.enabled ?? tls.webHttpsEnabled,
+          webHttpsCertId: patch.certId ?? tls.webHttpsCertId,
+          webHttpsRedirect: patch.redirect ?? tls.webHttpsRedirect,
+        }),
+      );
+    } catch (e) {
+      onError(e instanceof ApiError ? e.message : t("certs.saveError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const url = `https://${window.location.hostname}:${tls.webHttpsPort}/`;
+  const state = tls.webHttpsError
+    ? tls.webHttpsError
+    : tls.webHttpsRunning
+      ? t("certs.webRunning", { port: tls.webHttpsPort })
+      : tls.webHttpsEnabled
+        ? t("certs.webStarting")
+        : t("certs.webStopped");
+
+  return (
+    <section className={styles.addCard} aria-label={t("certs.webTitle")}>
+      <div className={styles.addHead}>
+        <h2 className={styles.addTitle}>{t("certs.webTitle")}</h2>
+        <Toggle
+          checked={tls.webHttpsEnabled}
+          disabled={busy}
+          label={t("certs.webOn")}
+          onChange={(v) => void save({ enabled: v })}
+        />
+      </div>
+      <p className={styles.hint}>{t("certs.webLead")}</p>
+      <div className={styles.webGrid}>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>{t("certs.webCert")}</span>
+          <select
+            className={styles.input}
+            value={tls.webHttpsCertId}
+            disabled={busy}
+            onChange={(e) => void save({ certId: e.target.value })}
+          >
+            <option value="">{t("certs.webDefault")}</option>
+            {certs.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className={styles.webRedirect}>
+          <span className={styles.webRedirectText}>
+            <span className={styles.fieldLabel}>{t("certs.webRedirect")}</span>
+            <span className={styles.hint}>{t("certs.webRedirectHint")}</span>
+          </span>
+          <Toggle
+            checked={tls.webHttpsRedirect}
+            disabled={busy || !tls.webHttpsEnabled}
+            label={t("certs.webRedirect")}
+            onChange={(v) => void save({ redirect: v })}
+          />
+        </div>
+      </div>
+      <div className={styles.webState} data-state={tls.webHttpsError ? "err" : tls.webHttpsRunning ? "ok" : undefined}>
+        <span>{state}</span>
+        {tls.webHttpsRunning ? (
+          <a className={styles.rowButton} href={url} target="_blank" rel="noreferrer">
+            {t("certs.webOpen")}
+          </a>
+        ) : null}
       </div>
     </section>
   );
@@ -346,7 +472,7 @@ export function Certificates() {
                       <span className={styles.certName}>
                         {cert.name}
                         <span className={styles.kind}>
-                          {t(cert.kind === "auto" ? "certs.kindAuto" : "certs.kindUploaded")}
+                          {t(KIND_LABEL[cert.kind] ?? "certs.kindUploaded")}
                         </span>
                       </span>
                       <span className={styles.certSub}>
@@ -414,6 +540,7 @@ export function Certificates() {
           )}
 
           <AddCertificate onSaved={setCerts} />
+          <WebHttpsCard certs={certs} onError={setError} />
         </>
       )}
 

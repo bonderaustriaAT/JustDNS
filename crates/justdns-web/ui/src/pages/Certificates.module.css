@@ -462,6 +462,54 @@
   background: rgba(255, 255, 255, 0.11);
 }
 
+
+/* Dashboard over HTTPS */
+.webGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px 24px;
+  align-items: end;
+}
+
+.webRedirect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.webRedirectText {
+  display: grid;
+  gap: 4px;
+}
+
+.webState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.933rem;
+}
+
+.webState[data-state="ok"] {
+  color: var(--s-ok);
+  font-weight: 600;
+}
+
+.webState[data-state="err"] {
+  color: var(--danger);
+}
+
+@media (max-width: 760px) {
+  .webGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .modeButton[data-active] {
     background: rgba(255, 255, 255, 0.11);

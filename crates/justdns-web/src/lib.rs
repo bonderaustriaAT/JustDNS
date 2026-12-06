@@ -67,9 +67,11 @@ mod ha_diag;
 mod ha_tools;
 pub mod home;
 mod integration;
+pub mod justacme;
 pub mod justport;
 pub mod justzone;
 pub mod liveness;
+mod web_https;
 pub use page_capture::global as page_capture;
 mod metrics;
 mod notify;
@@ -416,6 +418,10 @@ struct AppState {
     zones: Arc<justzone::ZoneService>,
     /// JustConnect hosts, credentials, sessions.
     connect: Arc<connect::ConnectService>,
+    /// JustACME providers, orders, renewal.
+    acme: Arc<justacme::AcmeService>,
+    /// Dashboard HTTPS listener state.
+    web_https: Arc<web_https::WebHttps>,
     /// Short-lived cache for `/api/stats/clock`.
     clock_cache: clock::ClockCache,
 }
@@ -567,6 +573,8 @@ pub async fn serve(
     port: Arc<justport::PortService>,
     zones: Arc<justzone::ZoneService>,
     connect: Arc<connect::ConnectService>,
+    acme: Arc<justacme::AcmeService>,
+    web_https_addr: SocketAddr,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
     // protocol the updater sidecar watches. The periodic check runs on its own
@@ -643,9 +651,12 @@ pub async fn serve(
         port,
         zones,
         connect,
+        acme,
+        web_https: web_https::WebHttps::new(web_https_addr.port()),
         clock_cache: clock::ClockCache::default(),
     };
     app_state.home.spawn_checks();
+    justacme::spawn_renewer(app_state.clone());
 
     // Privacy module: the chaff generator runs for the life of the process but
     // parks on a cheap sleep while the module is off, so a node that never opts
@@ -762,6 +773,9 @@ pub async fn serve(
     // is allowed anywhere). Its own thread like the checkers above.
     backup_sync::spawn_scheduler(app_state.clone());
 
+    let app = router(app_state.clone());
+    web_https::spawn(app_state, web_https_addr, app.clone());
+
     let listener = TcpListener::bind(addr).await?;
     info!(%addr, "serving web UI and API");
     // Connection info travels with each request so the login endpoints can
@@ -769,7 +783,7 @@ pub async fn serve(
     // router driven without it (the test suite) simply opts out.
     axum::serve(
         listener,
-        router(app_state).into_make_service_with_connect_info::<SocketAddr>(),
+        app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .await
 }
@@ -934,6 +948,23 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/forwarding/templates", get(forwarding::get_templates))
         .route(FORWARD_TEST_PATH, post(forwarding::test_rule))
+        .route("/api/acme", get(justacme::get_view))
+        .route("/api/acme/settings", put(justacme::put_settings))
+        .route("/api/acme/providers", post(justacme::create_provider))
+        .route(
+            "/api/acme/providers/{id}",
+            put(justacme::update_provider).delete(justacme::delete_provider),
+        )
+        .route(
+            "/api/acme/providers/{id}/test",
+            post(justacme::test_provider),
+        )
+        .route("/api/acme/orders", post(justacme::create_order))
+        .route(
+            "/api/acme/orders/{id}",
+            put(justacme::update_order).delete(justacme::delete_order),
+        )
+        .route("/api/acme/orders/{id}/issue", post(justacme::issue_now))
         .route("/api/justzone", get(justzone::get_zones))
         .route("/api/justzone/test", get(justzone::test_name))
         .route("/api/justzone/zones", post(justzone::create_zone))
@@ -1217,6 +1248,7 @@ fn router(state: AppState) -> Router {
 
     protected
         .merge(public)
+        .layer(from_fn_with_state(state.clone(), web_https::redirect))
         .layer(from_fn(security_headers))
         .with_state(state)
 }
@@ -1275,6 +1307,8 @@ fn required_role(method: &Method, path: &str) -> Role {
         || path.starts_with("/api/ha")
         || path.starts_with("/api/reports")
         || path.starts_with("/api/certs")
+        || path == "/api/acme"
+        || path.starts_with("/api/acme/")
         || path.starts_with("/api/access-requests")
         || path.starts_with("/api/notifications")
         || path.starts_with("/api/support")
@@ -4100,12 +4134,28 @@ struct TlsStatus {
     doh_cert_id: String,
     dot_port: u16,
     doh_port: u16,
+    /// Dashboard over HTTPS (node-local).
+    web_https_enabled: bool,
+    web_https_cert_id: String,
+    web_https_redirect: bool,
+    web_https_port: u16,
+    web_https_running: bool,
+    web_https_error: Option<String>,
 }
 
 /// Build the encrypted-DNS status from the live settings.
 fn tls_status(state: &AppState) -> TlsStatus {
-    let settings = state.config.get().encrypted_dns;
+    let all = state.config.get();
+    let settings = all.encrypted_dns;
+    let web = all.web_https;
+    let live = state.web_https.status();
     TlsStatus {
+        web_https_enabled: web.enabled,
+        web_https_cert_id: web.cert_id.unwrap_or_default(),
+        web_https_redirect: web.redirect_http,
+        web_https_port: state.web_https.port(),
+        web_https_running: live.running,
+        web_https_error: live.error,
         available: state.certs.is_some(),
         dot_enabled: settings.dot_enabled,
         doh_enabled: settings.doh_enabled,
@@ -4135,6 +4185,13 @@ struct TlsSettingsBody {
     dot_cert_id: Option<String>,
     #[serde(default)]
     doh_cert_id: Option<String>,
+    /// Absent = keep.
+    #[serde(default)]
+    web_https_enabled: Option<bool>,
+    #[serde(default)]
+    web_https_cert_id: Option<String>,
+    #[serde(default)]
+    web_https_redirect: Option<bool>,
 }
 
 async fn put_tls(
@@ -4151,6 +4208,13 @@ async fn put_tls(
     settings.encrypted_dns.hostname = body.hostname.trim().to_owned();
     settings.encrypted_dns.dot_cert_id = blank_to_none(body.dot_cert_id);
     settings.encrypted_dns.doh_cert_id = blank_to_none(body.doh_cert_id);
+    if let Some(enabled) = body.web_https_enabled {
+        settings.web_https.enabled = enabled;
+        settings.web_https.cert_id = blank_to_none(body.web_https_cert_id);
+    }
+    if let Some(redirect) = body.web_https_redirect {
+        settings.web_https.redirect_http = redirect;
+    }
     state
         .config
         .set(settings)
@@ -4364,6 +4428,9 @@ fn cert_usage(settings: &Settings, id: &str, default_id: Option<&str>) -> Vec<St
     if settings.block_page.enabled && selects(&settings.block_page.cert_id) {
         used.push("blockPage".to_owned());
     }
+    if settings.web_https.enabled && selects(&settings.web_https.cert_id) {
+        used.push("webUi".to_owned());
+    }
     used
 }
 
@@ -4372,11 +4439,15 @@ pub(crate) fn cert_list(state: &AppState) -> Result<Vec<CertListItem>, (StatusCo
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let settings = state.config.get();
     let default_id = store.default_id();
+    let managed = justacme::managed_cert_ids(&state.acme);
     Ok(store
         .list()
         .into_iter()
         .map(|info| {
-            let used_by = cert_usage(&settings, &info.id, default_id.as_deref());
+            let mut used_by = cert_usage(&settings, &info.id, default_id.as_deref());
+            if managed.iter().any(|(id, _)| *id == info.id) {
+                used_by.push("acme".to_owned());
+            }
             CertListItem { info, used_by }
         })
         .collect())
@@ -4476,7 +4547,13 @@ async fn delete_cert(
 ) -> Result<Json<Vec<CertListItem>>, (StatusCode, String)> {
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let settings = state.config.get();
-    let used_by = cert_usage(&settings, &id, store.default_id().as_deref());
+    let mut used_by = cert_usage(&settings, &id, store.default_id().as_deref());
+    used_by.extend(
+        justacme::managed_cert_ids(&state.acme)
+            .into_iter()
+            .filter(|(cert, _)| *cert == id)
+            .map(|(_, name)| format!("JustACME \"{name}\"")),
+    );
     let deleted = if used_by.is_empty() {
         store
             .delete(&id)
@@ -4590,6 +4667,9 @@ struct Backup {
     /// JustConnect incl. secrets. Missing in older backups: left as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     justconnect: Option<connect::ConnectBackup>,
+    /// JustACME incl. secrets. Missing in older backups: left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    justacme: Option<justacme::AcmeBackup>,
 }
 
 /// The download-backup request body: the password the file is encrypted with.
@@ -4769,7 +4849,8 @@ async fn restore_backup_inner(
         .connect
         .export()
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("JustConnect: {error}")))?;
-    let (users, connect_store) = (&state.users, &state.connect);
+    let prev_acme = state.acme.export();
+    let (users, connect_store, acme_store) = (&state.users, &state.connect, &state.acme);
 
     // Exported backups carry the write-only secrets blanked: keep the live value
     // for an empty one instead of wiping it. The auto-backup config is node-side
@@ -4783,6 +4864,7 @@ async fn restore_backup_inner(
         restored.metrics_token = prev_settings.metrics_token.clone();
     }
     restored.backup_sync = prev_settings.backup_sync.clone();
+    restored.web_https = prev_settings.web_https.clone();
     sanitize_phishing(&mut restored.phishing);
 
     let mut restore_users = std::mem::take(&mut backup.users);
@@ -4796,6 +4878,7 @@ async fn restore_backup_inner(
     }
     let users_before = prev_users.clone();
     let restore_connect = backup.justconnect.take();
+    let restore_acme = backup.justacme.take();
     let applied = (move || -> Result<(), (StatusCode, String)> {
         // Accounts first: a set without admin is refused before anything changes.
         if !restore_users.is_empty() {
@@ -4811,6 +4894,14 @@ async fn restore_backup_inner(
             connect_store
                 .import(restore)
                 .map_err(|error| (StatusCode::BAD_REQUEST, format!("JustConnect: {error}")))?;
+        }
+        if let Some(restore) = restore_acme {
+            acme_store.import(restore).map_err(|error| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("JustACME: {error}"),
+                )
+            })?;
         }
         rewrites
             .replace_all(backup.rewrites, backup.aliases)
@@ -4843,6 +4934,7 @@ async fn restore_backup_inner(
         let _ = lists.replace(prev_lists);
         let _ = users.replace(prev_users);
         let _ = connect_store.import(prev_connect);
+        let _ = acme_store.import(prev_acme);
         // Keep backup run status written meanwhile, roll back the rest.
         let _ = config.update(|current| {
             let backup_sync = std::mem::take(&mut current.backup_sync);
@@ -5302,6 +5394,7 @@ fn build_backup(state: &AppState) -> Result<Backup, String> {
         zones: Some(state.zones.snapshot()),
         users: state.users.snapshot(),
         justconnect: Some(justconnect),
+        justacme: Some(state.acme.export()),
     })
 }
 
@@ -5422,6 +5515,7 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     settings.encrypted_dns.hostname = String::new();
     settings.encrypted_dns.dot_cert_id = None;
     settings.encrypted_dns.doh_cert_id = None;
+    settings.web_https = justdns_config::WebHttps::default();
     settings.block_page.server_ipv4 = String::new();
     settings.block_page.server_ipv6 = String::new();
     // The block page also travels as its OWN collection entry, with its own
@@ -5554,6 +5648,22 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
             }),
         );
     }
+    // JustACME incl. secrets; settings only once set, so a fresh node never
+    // overwrites them with its empty default.
+    let acme = state.acme.export();
+    if acme.settings != justacme::AcmeSettings::default() {
+        put(
+            "acmeSettings",
+            "acmeSettings",
+            serde_json::to_value(&acme.settings),
+        );
+    }
+    for provider in &acme.providers {
+        put("acmeProvider", &provider.id, serde_json::to_value(provider));
+    }
+    for order in &acme.orders {
+        put("acmeOrder", &order.id, serde_json::to_value(order));
+    }
     // Pass through what this build cannot read, overriding a stale local copy.
     for (name, entities) in state.ha.foreign() {
         collections.entry(name).or_default().extend(entities);
@@ -5602,7 +5712,7 @@ fn forget_vanished_users(state: &AppState, before: &[User]) {
 }
 
 /// Collections this build knows how to apply.
-const HA_KNOWN_COLLECTIONS: [&str; 21] = [
+const HA_KNOWN_COLLECTIONS: [&str; 24] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5624,6 +5734,9 @@ const HA_KNOWN_COLLECTIONS: [&str; 21] = [
     "connectFolder",
     "connectHost",
     "connectCredential",
+    "acmeSettings",
+    "acmeProvider",
+    "acmeOrder",
 ];
 
 /// One API token in the HA snapshot, with its account.
@@ -5673,6 +5786,9 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "connectFolder" => ok::<justdns_connect::Folder>(value),
         "connectHost" => ok::<justdns_connect::Host>(value),
         "connectCredential" => ok::<ConnectCredentialSync>(value),
+        "acmeSettings" => ok::<justacme::AcmeSettings>(value),
+        "acmeProvider" => ok::<justacme::AcmeProvider>(value),
+        "acmeOrder" => ok::<justacme::AcmeOrder>(value),
         _ => false,
     }
 }
@@ -6029,6 +6145,16 @@ fn ha_apply(
         .import(connect)
         .map_err(|error| format!("JustConnect: {error}"))?;
 
+    let acme_settings: Vec<justacme::AcmeSettings> = ha_collect(collections, "acmeSettings")?;
+    state
+        .acme
+        .import(justacme::AcmeBackup {
+            settings: acme_settings.into_iter().next().unwrap_or_default(),
+            providers: ha_collect(collections, "acmeProvider")?,
+            orders: ha_collect(collections, "acmeOrder")?,
+        })
+        .map_err(|error| format!("JustACME: {error}"))?;
+
     let rewrites: Vec<Rewrite> = ha_collect(collections, "rewrite")?;
     let aliases: Vec<Alias> = ha_collect(collections, "alias")?;
     state
@@ -6147,6 +6273,7 @@ fn ha_apply(
         settings.encrypted_dns.hostname = local.encrypted_dns.hostname;
         settings.encrypted_dns.dot_cert_id = local.encrypted_dns.dot_cert_id;
         settings.encrypted_dns.doh_cert_id = local.encrypted_dns.doh_cert_id;
+        settings.web_https = local.web_https.clone();
         settings.block_page.server_ipv4 = local.block_page.server_ipv4.clone();
         settings.block_page.server_ipv6 = local.block_page.server_ipv6.clone();
         // The block page is also synced as its own entry, with an independent
@@ -11329,6 +11456,7 @@ mod tests {
             rewriter,
             home.clone(),
         );
+        let config_for_acme = config.clone();
         AppState {
             store,
             config,
@@ -11374,8 +11502,25 @@ mod tests {
             port,
             zones,
             connect: test_connect(),
+            acme: test_acme(config_for_acme),
+            web_https: web_https::WebHttps::new(9443),
             clock_cache: clock::ClockCache::default(),
         }
+    }
+
+    /// A throwaway JustACME service in a unique temp dir.
+    fn test_acme(config: ConfigStore) -> Arc<justacme::AcmeService> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "justdns-web-acme-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        justacme::AcmeService::load(
+            dir.join("justacme.json"),
+            justdns_secret::Sealer::ephemeral(),
+            config,
+        )
     }
 
     /// A throwaway JustConnect service in a unique temp dir.
