@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc24] - 2026-12-06 (Beta)
 
 - Web UI faster: switching tabs no longer reloads the whole app (sign-in, settings and account were fetched again on
   every click). Overview shows the last figures right away when you come back, clock and nodes load in the background.
