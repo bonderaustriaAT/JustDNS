@@ -595,7 +595,7 @@ pub fn run_once(state: &AppState) -> Result<(), String> {
     // held alongside the sealed copy longer than needed. Keeping several full copies
     // of the config in memory at once is what can push a tight node into OOM.
     let json = {
-        let mut backup = crate::build_backup(state);
+        let mut backup = crate::build_backup(state)?;
         // Strip the write-only secrets even though the file is sealed, exactly as
         // the manual download does; the backup password alone must never reveal them.
         crate::redact_settings_secrets(&mut backup.settings);

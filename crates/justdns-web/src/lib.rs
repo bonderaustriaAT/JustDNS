@@ -58,6 +58,7 @@ use tracing::{info, warn};
 mod api_tokens;
 mod backup_sync;
 mod clock;
+pub mod connect;
 mod forwarding;
 mod geo_watch;
 mod ha;
@@ -413,6 +414,8 @@ struct AppState {
     port: Arc<justport::PortService>,
     /// JustZone zones.
     zones: Arc<justzone::ZoneService>,
+    /// JustConnect hosts, credentials, sessions.
+    connect: Arc<connect::ConnectService>,
     /// Short-lived cache for `/api/stats/clock`.
     clock_cache: clock::ClockCache,
 }
@@ -563,6 +566,7 @@ pub async fn serve(
     home: Arc<home::HomeService>,
     port: Arc<justport::PortService>,
     zones: Arc<justzone::ZoneService>,
+    connect: Arc<connect::ConnectService>,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
     // protocol the updater sidecar watches. The periodic check runs on its own
@@ -638,6 +642,7 @@ pub async fn serve(
         home,
         port,
         zones,
+        connect,
         clock_cache: clock::ClockCache::default(),
     };
     app_state.home.spawn_checks();
@@ -884,6 +889,10 @@ fn cross_site_rejection(request: &Request) -> Option<Response> {
 
 /// Seitenanalyse: runtime only, so writable on followers too.
 const PAGE_CAPTURE_PATH: &str = "/api/diag/page-capture";
+/// Opening an SSH session writes nothing shared, so followers allow it.
+const CONNECT_SESSIONS_PATH: &str = "/api/connect/sessions";
+/// Reachability checks only read.
+const CONNECT_PROBE_PATH: &str = "/api/connect/probe";
 /// Browser error reports; any signed-in user, node-local (follower too).
 const CLIENT_ERRORS_PATH: &str = "/api/diag/client-errors";
 /// Node-local debug window.
@@ -939,6 +948,30 @@ fn router(state: AppState) -> Router {
             "/api/justport/entries/{name}",
             put(justport::update_entry).delete(justport::delete_entry),
         )
+        .route("/api/connect", get(connect::get_view))
+        .route("/api/connect/folders", post(connect::create_folder))
+        .route(
+            "/api/connect/folders/{id}",
+            put(connect::update_folder).delete(connect::delete_folder),
+        )
+        .route("/api/connect/hosts", post(connect::create_host))
+        .route(
+            "/api/connect/hosts/{id}",
+            put(connect::update_host).delete(connect::delete_host),
+        )
+        .route(
+            "/api/connect/hosts/{id}/forget-key",
+            post(connect::forget_host_key),
+        )
+        .route("/api/connect/credentials", post(connect::create_credential))
+        .route(
+            "/api/connect/credentials/{id}",
+            put(connect::update_credential).delete(connect::delete_credential),
+        )
+        .route(CONNECT_SESSIONS_PATH, post(connect::create_session))
+        .route("/api/connect/ws", get(connect::websocket))
+        .route("/api/connect/suggestions", get(connect::suggestions))
+        .route(CONNECT_PROBE_PATH, post(connect::probe))
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))
@@ -1226,6 +1259,10 @@ fn required_role(method: &Method, path: &str) -> Role {
     if path == FORWARD_TEST_PATH || path == CLIENT_ERRORS_PATH {
         return Role::Viewer;
     }
+    // JustConnect checks host and folder rights itself.
+    if path == "/api/connect" || path.starts_with("/api/connect/") {
+        return Role::Viewer;
+    }
     // Administration surfaces.
     if path == "/api/users"
         || path.starts_with("/api/users/")
@@ -1367,6 +1404,8 @@ async fn require_auth(
         || path.starts_with("/api/ha/")
         || path == FORWARD_TEST_PATH
         || path == PAGE_CAPTURE_PATH
+        || path == CONNECT_SESSIONS_PATH
+        || path == CONNECT_PROBE_PATH
         || path == CLIENT_ERRORS_PATH
         || path == REPRODUCE_PATH;
     if is_write && !exempt {
@@ -2674,6 +2713,7 @@ async fn delete_user(
     }
     state.users.remove_user(&username).map_err(auth_error)?;
     state.sessions.remove_user(&username);
+    state.connect.remove_user(&username);
     record(
         &state,
         AuditEntry::success(&identity.username, "user.delete").target(&username),
@@ -4504,9 +4544,11 @@ const BACKUP_VERSION: u32 = 1;
 /// A full configuration backup: everything the user sets in the UI that lives
 /// on the data volume — their settings, lists and rewrites — in one versioned
 /// envelope. The query log and the feed caches are left out: they are history
-/// and regenerable, not setup. The admin account is left out too, so the file
-/// carries no credentials. `app`/`kind`/`version` let a restore reject a foreign
-/// or future-format file before it touches anything.
+/// and regenerable, not setup. Accounts (hash, role, MFA, tokens) and
+/// JustConnect keys and passwords are in it, so a restore brings logins and
+/// connections back; the file is therefore always sealed (password or node key).
+/// `app`/`kind`/`version` let a restore reject a foreign or future-format file
+/// before it touches anything.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Backup {
@@ -4542,6 +4584,12 @@ struct Backup {
     /// JustZone zones. Absent in older backups: zones stay as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zones: Option<Vec<justdns_zone::Zone>>,
+    /// Accounts. Empty in older backups: restore keeps the current ones.
+    #[serde(default)]
+    users: Vec<User>,
+    /// JustConnect incl. secrets. Missing in older backups: left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    justconnect: Option<connect::ConnectBackup>,
 }
 
 /// The download-backup request body: the password the file is encrypted with.
@@ -4581,7 +4629,8 @@ async fn export_backup_inner(
             "a backup password is required".to_owned(),
         ));
     }
-    let mut backup = build_backup(state);
+    let mut backup =
+        build_backup(state).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
     // The write-only webhook credential is stripped even though the file is
     // encrypted, so the password alone never reveals it; the admin re-enters it
     // after a restore. (The on-disk pre-update backup keeps it.)
@@ -4610,7 +4659,7 @@ async fn export_backup_inner(
 /// anything is written. The rewrites are applied first because they are
 /// validated as they are stored — an invalid entry rejects the restore before
 /// the lists or settings are touched. Each piece takes effect live, without a
-/// restart; the admin account and the query log are left untouched.
+/// restart; accounts and JustConnect come back too, the query log stays.
 /// The restore request: the backup file's raw bytes (base64) and, for an encrypted
 /// backup, its password. A legacy plaintext backup restores with no password.
 #[derive(Deserialize)]
@@ -4715,6 +4764,12 @@ async fn restore_backup_inner(
     let prev_zones = state.zones.snapshot();
     let prev_lists = lists.snapshot();
     let prev_settings = config.get();
+    let prev_users = state.users.snapshot();
+    let prev_connect = state
+        .connect
+        .export()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("JustConnect: {error}")))?;
+    let (users, connect_store) = (&state.users, &state.connect);
 
     // Exported backups carry the write-only secrets blanked: keep the live value
     // for an empty one instead of wiping it. The auto-backup config is node-side
@@ -4730,7 +4785,33 @@ async fn restore_backup_inner(
     restored.backup_sync = prev_settings.backup_sync.clone();
     sanitize_phishing(&mut restored.phishing);
 
+    let mut restore_users = std::mem::take(&mut backup.users);
+    // The account running the restore keeps its current record (password, MFA,
+    // role), so nobody locks themselves out.
+    if !restore_users.is_empty() {
+        if let Some(me) = prev_users.iter().find(|u| u.username == identity.username) {
+            restore_users.retain(|u| u.username != identity.username);
+            restore_users.push(me.clone());
+        }
+    }
+    let users_before = prev_users.clone();
+    let restore_connect = backup.justconnect.take();
     let applied = (move || -> Result<(), (StatusCode, String)> {
+        // Accounts first: a set without admin is refused before anything changes.
+        if !restore_users.is_empty() {
+            users.replace(restore_users).map_err(|error| match error {
+                AuthError::LastAdmin => (
+                    StatusCode::BAD_REQUEST,
+                    "the backup has no administrator account".to_owned(),
+                ),
+                other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
+            })?;
+        }
+        if let Some(restore) = restore_connect {
+            connect_store
+                .import(restore)
+                .map_err(|error| (StatusCode::BAD_REQUEST, format!("JustConnect: {error}")))?;
+        }
         rewrites
             .replace_all(backup.rewrites, backup.aliases)
             .map_err(rewrite_error)?;
@@ -4760,6 +4841,8 @@ async fn restore_backup_inner(
         let _ = port.replace(prev_port);
         let _ = zones.replace(prev_zones);
         let _ = lists.replace(prev_lists);
+        let _ = users.replace(prev_users);
+        let _ = connect_store.import(prev_connect);
         // Keep backup run status written meanwhile, roll back the rest.
         let _ = config.update(|current| {
             let backup_sync = std::mem::take(&mut current.backup_sync);
@@ -4771,6 +4854,15 @@ async fn restore_backup_inner(
         warn!(error = %error.1, "backup restore failed; rolled back");
         return Err(error);
     }
+    // Changed or removed accounts sign in again.
+    for old in &users_before {
+        let now = state.users.snapshot().into_iter().find(|u| u.username == old.username);
+        let changed = now.is_none_or(|u| serde_json::to_value(&u).ok() != serde_json::to_value(old).ok());
+        if changed && old.username != identity.username {
+            state.sessions.remove_user(&old.username);
+        }
+    }
+    forget_vanished_users(&state, &users_before);
     record(
         &state,
         AuditEntry::success(&identity.username, "backup.restore"),
@@ -5187,8 +5279,14 @@ async fn run_backup_sync(
 
 /// Assemble the full configuration backup from the live stores. Shared by the
 /// download endpoint and the pre-update safety backup.
-fn build_backup(state: &AppState) -> Backup {
-    Backup {
+/// Fails when JustConnect keys exist but cannot be read, so no backup goes
+/// out silently without them.
+fn build_backup(state: &AppState) -> Result<Backup, String> {
+    let justconnect = state
+        .connect
+        .export()
+        .map_err(|error| format!("JustConnect secrets could not be read: {error}"))?;
+    Ok(Backup {
         app: BACKUP_APP.to_owned(),
         kind: BACKUP_KIND.to_owned(),
         version: BACKUP_VERSION,
@@ -5202,7 +5300,9 @@ fn build_backup(state: &AppState) -> Backup {
         schedules: state.schedules.snapshot(),
         justport: state.port.snapshot(),
         zones: Some(state.zones.snapshot()),
-    }
+        users: state.users.snapshot(),
+        justconnect: Some(justconnect),
+    })
 }
 
 /// Fill the block-page server IP(s) from this node's own cluster address when the
@@ -5436,6 +5536,24 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
         }
         put("user", &user.username.clone(), serde_json::to_value(user));
     }
+    // JustConnect per entry; credentials carry their secret (peer channel only).
+    let connect = state.connect.export_for_sync();
+    for folder in &connect.data.folders {
+        put("connectFolder", &folder.id, serde_json::to_value(folder));
+    }
+    for host in &connect.data.hosts {
+        put("connectHost", &host.id, serde_json::to_value(host));
+    }
+    for credential in &connect.data.credentials {
+        put(
+            "connectCredential",
+            &credential.id,
+            serde_json::to_value(ConnectCredentialSync {
+                credential: credential.clone(),
+                secret: connect.secrets.get(&credential.id).cloned(),
+            }),
+        );
+    }
     // Pass through what this build cannot read, overriding a stale local copy.
     for (name, entities) in state.ha.foreign() {
         collections.entry(name).or_default().extend(entities);
@@ -5472,8 +5590,19 @@ fn ha_refresh(state: &AppState) -> (BTreeMap<String, ha::Collection>, ha::Ledger
     (collections, ledger)
 }
 
+/// Accounts gone after a replace (HA, restore): sessions end, private
+/// JustConnect data goes, so a reused name never inherits it.
+fn forget_vanished_users(state: &AppState, before: &[User]) {
+    for old in before {
+        if state.users.role_of(&old.username).is_none() {
+            state.sessions.remove_user(&old.username);
+            state.connect.remove_user(&old.username);
+        }
+    }
+}
+
 /// Collections this build knows how to apply.
-const HA_KNOWN_COLLECTIONS: [&str; 18] = [
+const HA_KNOWN_COLLECTIONS: [&str; 21] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5492,6 +5621,9 @@ const HA_KNOWN_COLLECTIONS: [&str; 18] = [
     "accessRequest",
     "user",
     "apiToken",
+    "connectFolder",
+    "connectHost",
+    "connectCredential",
 ];
 
 /// One API token in the HA snapshot, with its account.
@@ -5500,6 +5632,15 @@ struct TokenSync {
     owner: String,
     #[serde(flatten)]
     token: justdns_auth::ApiToken,
+}
+
+/// One JustConnect credential in the HA snapshot. No secret = keep the local one.
+#[derive(Serialize, Deserialize)]
+struct ConnectCredentialSync {
+    #[serde(flatten)]
+    credential: justdns_connect::Credential,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret: Option<justdns_connect::Secret>,
 }
 
 /// Whether one entity of a known collection parses with this build's types.
@@ -5529,6 +5670,9 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "accessRequest" => ok::<AccessRequest>(value),
         "user" => ok::<User>(value),
         "apiToken" => ok::<TokenSync>(value),
+        "connectFolder" => ok::<justdns_connect::Folder>(value),
+        "connectHost" => ok::<justdns_connect::Host>(value),
+        "connectCredential" => ok::<ConnectCredentialSync>(value),
         _ => false,
     }
 }
@@ -5864,6 +6008,27 @@ fn ha_apply(
     state: &AppState,
     collections: &BTreeMap<String, ha::Collection>,
 ) -> Result<(), String> {
+    // JustConnect first: a failed import stops this cycle before anything is
+    // committed, so the old local state never spreads as deletions.
+    let mut connect = connect::ConnectBackup {
+        data: justdns_connect::Data {
+            folders: ha_collect(collections, "connectFolder")?,
+            hosts: ha_collect(collections, "connectHost")?,
+            credentials: Vec::new(),
+        },
+        secrets: BTreeMap::new(),
+    };
+    for sync in ha_collect::<ConnectCredentialSync>(collections, "connectCredential")? {
+        if let Some(secret) = sync.secret {
+            connect.secrets.insert(sync.credential.id.clone(), secret);
+        }
+        connect.data.credentials.push(sync.credential);
+    }
+    state
+        .connect
+        .import(connect)
+        .map_err(|error| format!("JustConnect: {error}"))?;
+
     let rewrites: Vec<Rewrite> = ha_collect(collections, "rewrite")?;
     let aliases: Vec<Alias> = ha_collect(collections, "alias")?;
     state
@@ -5926,8 +6091,9 @@ fn ha_apply(
         user.tokens = own;
     }
     if !users.is_empty() {
+        let before = state.users.snapshot();
         match state.users.replace(users) {
-            Ok(()) => {}
+            Ok(()) => forget_vanished_users(state, &before),
             Err(AuthError::LastAdmin) => {
                 warn!("ha: skipped user sync — merged set had no administrator");
             }
@@ -8566,7 +8732,7 @@ fn perform_update_steps(
 
     // Safety backup first, never plaintext on disk: admin password if given,
     // else the node master key (restorable on this node without password).
-    let backup = build_backup(state);
+    let backup = build_backup(state).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
     let json = serde_json::to_vec_pretty(&backup)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let sealed = if password.is_empty() {
@@ -11207,8 +11373,24 @@ mod tests {
             home,
             port,
             zones,
+            connect: test_connect(),
             clock_cache: clock::ClockCache::default(),
         }
+    }
+
+    /// A throwaway JustConnect service in a unique temp dir.
+    fn test_connect() -> Arc<connect::ConnectService> {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "justdns-web-connect-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        connect::ConnectService::load(
+            dir.join("justconnect.json"),
+            dir.join("justconnect-secrets.json"),
+            justdns_secret::Sealer::ephemeral(),
+        )
     }
 
     /// A throwaway access-request store backed by a unique temp file.
@@ -15231,7 +15413,7 @@ mod tests {
         let state = test_state(store);
         state.users.create_admin("admin", "hunter2hunter2").unwrap();
         let cookie = cookie_for(&state, "admin");
-        let json = serde_json::to_vec(&build_backup(&state)).unwrap();
+        let json = serde_json::to_vec(&build_backup(&state).unwrap()).unwrap();
         let sealed = state.sealer.seal(UPDATE_BACKUP_PURPOSE, &json);
         assert!(!String::from_utf8_lossy(&sealed).contains("\"app\""));
         let body = serde_json::json!({
@@ -16682,7 +16864,7 @@ mod tests {
                 "zone",
                 &serde_json::json!({"name": "justdns"})
             ));
-            assert_eq!(build_backup(&state).zones.map(|z| z.len()), Some(1));
+            assert_eq!(build_backup(&state).unwrap().zones.map(|z| z.len()), Some(1));
 
             // Rewrite shadows an entry.
             state
@@ -16906,7 +17088,7 @@ mod tests {
             ));
 
             // Backed up.
-            let backup = build_backup(&state);
+            let backup = build_backup(&state).unwrap();
             assert_eq!(backup.justport.len(), 1);
 
             // Module off: name gone, no redirect.
@@ -17786,6 +17968,436 @@ mod tests {
             );
             ha_apply(&follower, &on_follower.collections).unwrap();
             assert_eq!(follower.config.get().forwarding.rules.len(), 1);
+        }
+    }
+
+    mod connect_api {
+        use super::*;
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("cookie", cookie)
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path).header("cookie", cookie).body(Body::empty()).unwrap()
+        }
+
+        async fn json_of(res: Response) -> serde_json::Value {
+            serde_json::from_str(&body_of(res).await).unwrap()
+        }
+
+        /// Admin, editor `ed`, viewer `bob`; module switched on.
+        fn setup() -> (AppState, Router, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            state.users.add_user("ed", "editorpass12", Role::Editor, false).unwrap();
+            state.users.add_user("bob", "viewerpass12", Role::Viewer, false).unwrap();
+            state.config.update(|s| s.modules.just_connect.enabled = true).unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state.clone(), router(state), cookie)
+        }
+
+        /// Folder with `grants`, one host in it. Returns (folder, host).
+        async fn shared_host(app: &Router, admin: &str, grants: &str) -> (String, String) {
+            let body = format!(r#"{{"name":"Server","grants":{grants}}}"#);
+            let res = send(app, json_req(Method::POST, "/api/connect/folders", admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let folder = json_of(res).await["id"].as_str().unwrap().to_owned();
+            let body = format!(
+                r#"{{"name":"pve1","address":"192.168.20.99","port":2222,"username":"root","folder":"{folder}"}}"#
+            );
+            let res = send(app, json_req(Method::POST, "/api/connect/hosts", admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let host = json_of(res).await["id"].as_str().unwrap().to_owned();
+            (folder, host)
+        }
+
+        #[tokio::test]
+        async fn module_off_refuses_changes() {
+            let (state, app, admin) = setup();
+            state.config.update(|s| s.modules.just_connect.enabled = false).unwrap();
+            let res = send(&app, json_req(Method::POST, "/api/connect/folders", &admin, r#"{"name":"x"}"#)).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let res = send(&app, get_req("/api/connect", &admin)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(json_of(res).await["enabled"], false);
+        }
+
+        #[tokio::test]
+        async fn viewer_with_grant_sees_and_connects_but_cannot_edit() {
+            let (state, app, admin) = setup();
+            let (folder, host) =
+                shared_host(&app, &admin, r#"[{"user":"bob","connect":true}]"#).await;
+            let bob = cookie_for(&state, "bob");
+
+            let view = json_of(send(&app, get_req("/api/connect", &bob)).await).await;
+            assert_eq!(view["hosts"].as_array().unwrap().len(), 1);
+            assert_eq!(view["hosts"][0]["rights"]["connect"], true);
+            assert_eq!(view["hosts"][0]["rights"]["manage"], false);
+            assert!(view["folders"][0].get("grants").is_none(), "grants are admin-only");
+            assert_eq!(view["me"]["canOwnPrivate"], false);
+
+            let body = format!(
+                r#"{{"name":"x","address":"10.0.0.1","username":"root","folder":"{folder}"}}"#
+            );
+            let res = send(&app, json_req(Method::POST, "/api/connect/hosts", &bob, &body)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let res = send(&app, json_req(Method::DELETE, &format!("/api/connect/hosts/{host}"), &bob, "")).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+            let body = format!(r#"{{"host":"{host}","cols":100,"rows":30}}"#);
+            let res = send(&app, json_req(Method::POST, "/api/connect/sessions", &bob, &body)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(json_of(res).await["ticket"].as_str().unwrap().len(), 48);
+        }
+
+        #[tokio::test]
+        async fn without_grant_host_is_invisible() {
+            let (state, app, admin) = setup();
+            let (_, host) = shared_host(&app, &admin, "[]").await;
+            let bob = cookie_for(&state, "bob");
+            let view = json_of(send(&app, get_req("/api/connect", &bob)).await).await;
+            assert!(view["hosts"].as_array().unwrap().is_empty());
+            assert!(view["folders"].as_array().unwrap().is_empty());
+            let body = format!(r#"{{"host":"{host}"}}"#);
+            let res = send(&app, json_req(Method::POST, "/api/connect/sessions", &bob, &body)).await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        }
+
+        #[tokio::test]
+        async fn private_host_only_for_its_owner_and_gone_with_the_user() {
+            let (state, app, admin) = setup();
+            let ed = cookie_for(&state, "ed");
+            let body = r#"{"name":"labor","address":"192.168.20.50","username":"ed","private":true}"#;
+            let res = send(&app, json_req(Method::POST, "/api/connect/hosts", &ed, body)).await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+
+            let mine = json_of(send(&app, get_req("/api/connect", &ed)).await).await;
+            assert_eq!(mine["hosts"][0]["private"], true);
+            assert_eq!(mine["hosts"][0]["rights"]["manage"], true);
+            let theirs = json_of(send(&app, get_req("/api/connect", &admin)).await).await;
+            assert!(theirs["hosts"].as_array().unwrap().is_empty());
+
+            let bob = cookie_for(&state, "bob");
+            let res = send(&app, json_req(Method::POST, "/api/connect/hosts", &bob, body)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "viewers own no hosts");
+
+            let res = send(&app, json_req(Method::DELETE, "/api/users/ed", &admin, "")).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.connect.snapshot().hosts.is_empty());
+        }
+
+        #[tokio::test]
+        async fn generated_key_returns_public_half_only() {
+            let (_state, app, admin) = setup();
+            let body = r#"{"name":"deploy","secret":{"mode":"generateKey"}}"#;
+            let res = send(&app, json_req(Method::POST, "/api/connect/credentials", &admin, body)).await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+            let text = body_of(res).await;
+            assert!(text.contains("ssh-ed25519 "));
+            assert!(!text.contains("PRIVATE"));
+            let view = json_of(send(&app, get_req("/api/connect", &admin)).await).await;
+            assert_eq!(view["credentials"][0]["kind"], "key");
+            assert!(!view.to_string().contains("PRIVATE"));
+        }
+
+        #[tokio::test]
+        async fn shared_credentials_are_admin_only() {
+            let (state, app, _admin) = setup();
+            let ed = cookie_for(&state, "ed");
+            let shared = r#"{"name":"pw","secret":{"mode":"password","password":"geheim"}}"#;
+            let res = send(&app, json_req(Method::POST, "/api/connect/credentials", &ed, shared)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let private = r#"{"name":"pw","private":true,"secret":{"mode":"password","password":"geheim"}}"#;
+            let res = send(&app, json_req(Method::POST, "/api/connect/credentials", &ed, private)).await;
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        #[tokio::test]
+        async fn step_up_needs_mfa_and_a_code() {
+            let (state, app, admin) = setup();
+            let (_, host) = shared_host(&app, &admin, "[]").await;
+            state.config.update(|s| s.modules.just_connect.require_totp = true).unwrap();
+            let body = format!(r#"{{"host":"{host}"}}"#);
+            let res = send(&app, json_req(Method::POST, "/api/connect/sessions", &admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "no MFA set up yet");
+        }
+
+        #[tokio::test]
+        async fn changing_the_address_forgets_the_host_key() {
+            let (state, app, admin) = setup();
+            let (folder, host) = shared_host(&app, &admin, "[]").await;
+            state
+                .connect
+                .store_for_tests()
+                .update(|d| {
+                    d.hosts[0].host_key = Some("ssh-ed25519 SHA256:abc".into());
+                    Ok(())
+                })
+                .unwrap();
+            let body = format!(
+                r#"{{"name":"pve1","address":"192.168.20.99","port":2222,"username":"admin","folder":"{folder}"}}"#
+            );
+            let res = send(&app, json_req(Method::PUT, &format!("/api/connect/hosts/{host}"), &admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.connect.snapshot().hosts[0].host_key.is_some(), "same target keeps the key");
+            let body = body.replace("192.168.20.99", "192.168.20.98");
+            let res = send(&app, json_req(Method::PUT, &format!("/api/connect/hosts/{host}"), &admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.connect.snapshot().hosts[0].host_key.is_none());
+        }
+
+        #[tokio::test]
+        async fn websocket_needs_a_valid_ticket() {
+            let (_state, app, admin) = setup();
+            let req = Request::get("/api/connect/ws?ticket=nope")
+                .header("cookie", &admin)
+                .header("connection", "upgrade")
+                .header("upgrade", "websocket")
+                .header("sec-websocket-version", "13")
+                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                .body(Body::empty())
+                .unwrap();
+            let res = send(&app, req).await;
+            assert_ne!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
+        }
+
+        #[tokio::test]
+        async fn host_override_can_be_set_and_cleared() {
+            let (state, app, admin) = setup();
+            let (folder, host) = shared_host(&app, &admin, "[]").await;
+            let base = format!(
+                r#""name":"pve1","address":"192.168.20.99","port":2222,"username":"root","folder":"{folder}""#
+            );
+            let path = format!("/api/connect/hosts/{host}");
+            let set = format!(r#"{{{base},"grants":[{{"user":"bob","connect":true}}]}}"#);
+            let res = send(&app, json_req(Method::PUT, &path, &admin, &set)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(state.connect.snapshot().hosts[0].grants.as_ref().unwrap().len(), 1);
+            let keep = format!("{{{base}}}");
+            send(&app, json_req(Method::PUT, &path, &admin, &keep)).await;
+            assert!(state.connect.snapshot().hosts[0].grants.is_some(), "missing field keeps");
+            let clear = format!(r#"{{{base},"grants":null}}"#);
+            let res = send(&app, json_req(Method::PUT, &path, &admin, &clear)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert!(state.connect.snapshot().hosts[0].grants.is_none());
+        }
+
+        #[tokio::test]
+        async fn probe_needs_a_port_and_rights() {
+            let (state, app, admin) = setup();
+            let (_, host) = shared_host(&app, &admin, "[]").await;
+            let bob = cookie_for(&state, "bob");
+            let free = r#"{"address":"192.168.20.50"}"#;
+            let res = send(&app, json_req(Method::POST, "/api/connect/probe", &admin, free)).await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "no port, no check");
+            let free = r#"{"address":"127.0.0.1","port":22}"#;
+            let res = send(&app, json_req(Method::POST, "/api/connect/probe", &bob, free)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "viewers add no hosts");
+            let res = send(&app, json_req(Method::POST, "/api/connect/probe", &admin, free)).await;
+            assert_eq!(json_of(res).await["state"], "notAllowed");
+
+            let ids = format!(r#"{{"hosts":["{host}","nope"]}}"#);
+            let hidden = json_of(send(&app, json_req(Method::POST, "/api/connect/probe", &bob, &ids)).await).await;
+            assert!(hidden["results"].as_object().unwrap().is_empty(), "invisible host stays unprobed");
+            let res = send(&app, get_req("/api/connect/suggestions", &bob)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let res = send(&app, get_req("/api/connect/suggestions", &admin)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        #[tokio::test]
+        async fn probe_budget_runs_out() {
+            let (_state, app, admin) = setup();
+            let free = r#"{"address":"127.0.0.1","port":22}"#;
+            let mut last = StatusCode::OK;
+            for _ in 0..241 {
+                last = send(&app, json_req(Method::POST, "/api/connect/probe", &admin, free)).await.status();
+            }
+            assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+        }
+
+        async fn password_credential(app: &Router, admin: &str, password: &str) -> String {
+            let body = format!(
+                r#"{{"name":"pw","private":false,"secret":{{"mode":"password","password":"{password}"}}}}"#
+            );
+            let res = send(app, json_req(Method::POST, "/api/connect/credentials", admin, &body)).await;
+            assert!(res.status().is_success(), "{}", res.status());
+            json_of(res).await["id"].as_str().unwrap().to_owned()
+        }
+
+        fn stored_password(state: &AppState, id: &str) -> Option<String> {
+            match state.connect.export().unwrap().secrets.get(id) {
+                Some(justdns_connect::Secret::Password { password }) => Some(password.clone()),
+                _ => None,
+            }
+        }
+
+        #[tokio::test]
+        async fn managers_cannot_redirect_shared_credentials() {
+            let (state, app, admin) = setup();
+            let ed = cookie_for(&state, "ed");
+            let (folder, host) = shared_host(&app, &admin, r#"[{"user":"ed","manage":true}]"#).await;
+            let cred = password_credential(&app, &admin, "ssh-geheim-42").await;
+            let put = |c: &str, address: &str, credential: &str| {
+                let body = format!(
+                    r#"{{"name":"pve1","address":"{address}","port":2222,"username":"root","folder":"{folder}","credential":{credential}}}"#
+                );
+                json_req(Method::PUT, &format!("/api/connect/hosts/{host}"), c, &body)
+            };
+            // Admin attaches, the manager may not attach or move it.
+            assert_eq!(send(&app, put(&admin, "192.168.20.99", &format!(r#""{cred}""#))).await.status(), StatusCode::NO_CONTENT);
+            let body = format!(
+                r#"{{"name":"x","address":"192.168.20.98","port":22,"username":"root","folder":"{folder}","credential":"{cred}"}}"#
+            );
+            let res = send(&app, json_req(Method::POST, "/api/connect/hosts", &ed, &body)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            // Same target: credential stays. New target: it is dropped.
+            assert_eq!(send(&app, put(&ed, "192.168.20.99", &format!(r#""{cred}""#))).await.status(), StatusCode::NO_CONTENT);
+            assert_eq!(state.connect.snapshot().host(&host).unwrap().credential.as_deref(), Some(cred.as_str()));
+            assert_eq!(send(&app, put(&ed, "192.168.20.77", &format!(r#""{cred}""#))).await.status(), StatusCode::NO_CONTENT);
+            assert_eq!(state.connect.snapshot().host(&host).unwrap().credential, None);
+            assert_eq!(send(&app, put(&ed, "192.168.20.77", &format!(r#""{cred}""#))).await.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn backup_restores_accounts_and_connect_secrets() {
+            let (state_a, app_a, admin_a) = setup();
+            let (_folder, host) = shared_host(&app_a, &admin_a, r#"[{"user":"ed","connect":true}]"#).await;
+            let cred = password_credential(&app_a, &admin_a, "ssh-geheim-42").await;
+            assert_eq!(stored_password(&state_a, &cred).as_deref(), Some("ssh-geheim-42"));
+
+            let res = send(&app_a, json_req(Method::POST, "/api/backup", &admin_a, r#"{"password":"backup-pass-123"}"#)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let file = bytes_of(res).await;
+            assert!(justdns_secret::is_backup_encrypted(&file));
+            assert!(!String::from_utf8_lossy(&file).contains("ssh-geheim"));
+
+            // Fresh box, set up with a different admin.
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state_b = test_state(store);
+            state_b.users.create_admin("neu", "neupasswort12").unwrap();
+            let cookie_b = cookie_for(&state_b, "neu");
+            let app_b = router(state_b.clone());
+            let body = serde_json::json!({
+                "file": base64::engine::general_purpose::STANDARD.encode(&file),
+                "password": "backup-pass-123",
+            })
+            .to_string();
+            let res = send(&app_b, json_req(Method::POST, "/api/backup/restore", &cookie_b, &body)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+            let mut names: Vec<String> = state_b.users.snapshot().into_iter().map(|u| u.username).collect();
+            names.sort();
+            assert_eq!(names, ["admin", "bob", "ed", "neu"]);
+            assert!(state_b.users.verify_password("admin", "hunter2hunter2"));
+            assert!(state_b.users.verify_password("ed", "editorpass12"));
+            // The restoring admin is still signed in.
+            let res = send(&app_b, get_req("/api/connect", &cookie_b)).await;
+            assert_eq!(res.status(), StatusCode::OK);
+
+            assert!(state_b.connect.snapshot().host(&host).is_some());
+            assert_eq!(stored_password(&state_b, &cred).as_deref(), Some("ssh-geheim-42"));
+        }
+
+        #[tokio::test]
+        async fn restore_keeps_own_account_and_ends_changed_sessions() {
+            let (state, app, admin) = setup();
+            let mut backup = build_backup(&state).unwrap();
+            // Backup says: everyone viewer, admin with another password.
+            for user in &mut backup.users {
+                user.role = Role::Viewer;
+            }
+            let ed_cookie = cookie_for(&state, "ed");
+            state.users.set_password("admin", "anderespasswort1").unwrap();
+            let raw = serde_json::to_vec(&backup).unwrap();
+            let body = serde_json::json!({
+                "file": base64::engine::general_purpose::STANDARD.encode(&raw),
+            })
+            .to_string();
+            let res = send(&app, json_req(Method::POST, "/api/backup/restore", &admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(state.users.role_of("admin"), Some(Role::Admin));
+            assert!(state.users.verify_password("admin", "anderespasswort1"));
+            assert_eq!(state.users.role_of("ed"), Some(Role::Viewer));
+            // Own session lives on, the changed account signs in again.
+            assert_eq!(send(&app, get_req("/api/connect", &admin)).await.status(), StatusCode::OK);
+            assert_eq!(send(&app, get_req("/api/connect", &ed_cookie)).await.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        #[tokio::test]
+        async fn old_backup_keeps_accounts_and_connect() {
+            let (state, app, admin) = setup();
+            let (_folder, host) = shared_host(&app, &admin, "[]").await;
+            let mut backup = serde_json::to_value(build_backup(&state).unwrap()).unwrap();
+            let obj = backup.as_object_mut().unwrap();
+            obj.remove("users");
+            obj.remove("justconnect");
+            let body = serde_json::json!({
+                "file": base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&backup).unwrap()),
+            })
+            .to_string();
+            let res = send(&app, json_req(Method::POST, "/api/backup/restore", &admin, &body)).await;
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+            assert_eq!(state.users.snapshot().len(), 3);
+            assert!(state.connect.snapshot().host(&host).is_some());
+        }
+
+        #[tokio::test]
+        async fn ha_sync_carries_connect_with_secrets() {
+            let (state_a, app_a, admin_a) = setup();
+            let (_folder, host) = shared_host(&app_a, &admin_a, "[]").await;
+            let cred = password_credential(&app_a, &admin_a, "ssh-geheim-42").await;
+            let collections = ha_collections(&state_a);
+            assert!(collections["connectCredential"][&cred]["secret"].is_object());
+            assert!(
+                collections
+                    .iter()
+                    .filter(|(name, _)| name.starts_with("connect"))
+                    .all(|(name, entities)| entities.values().all(|v| ha_entity_readable(name, v)))
+            );
+
+            // Peer with its own node key.
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state_b = test_state(store);
+            state_b.users.create_admin("admin", "hunter2hunter2").unwrap();
+            ha_apply(&state_b, &collections).unwrap();
+            assert!(state_b.connect.snapshot().host(&host).is_some());
+            assert_eq!(stored_password(&state_b, &cred).as_deref(), Some("ssh-geheim-42"));
+
+            // Entry without secret keeps the local one.
+            let mut without = collections.clone();
+            without
+                .get_mut("connectCredential")
+                .unwrap()
+                .get_mut(&cred)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("secret");
+            ha_apply(&state_b, &without).unwrap();
+            assert_eq!(stored_password(&state_b, &cred).as_deref(), Some("ssh-geheim-42"));
+
+            // Folder deleted elsewhere: its host goes, the sync does not fail.
+            let mut no_folder = collections.clone();
+            no_folder.remove("connectFolder");
+            ha_apply(&state_b, &no_folder).unwrap();
+            assert!(state_b.connect.snapshot().host(&host).is_none());
+            assert!(state_b.connect.snapshot().credential(&cred).is_some());
+        }
+
+        #[test]
+        fn tokens_cannot_reach_connect() {
+            assert!(api_tokens::blocked_for_token(&Method::GET, "/api/connect"));
+            assert!(api_tokens::blocked_for_token(&Method::POST, "/api/connect/sessions"));
+            assert_eq!(required_role(&Method::POST, "/api/connect/sessions"), Role::Viewer);
         }
     }
 }

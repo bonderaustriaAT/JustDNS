@@ -91,6 +91,23 @@ const KNOWN_ACTIONS = new Set([
   "schedules.add",
   "schedules.update",
   "schedules.remove",
+  "justport.create",
+  "justport.update",
+  "justport.delete",
+  "connect.folder.create",
+  "connect.folder.update",
+  "connect.folder.delete",
+  "connect.host.create",
+  "connect.host.update",
+  "connect.host.delete",
+  "connect.hostkey.trust",
+  "connect.hostkey.forget",
+  "connect.credential.create",
+  "connect.credential.replace",
+  "connect.credential.rename",
+  "connect.credential.delete",
+  "connect.session.open",
+  "connect.session.close",
 ]);
 
 /** The security audit trail (administrators only): recent sign-ins and account

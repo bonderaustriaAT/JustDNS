@@ -45,6 +45,11 @@ Everything you set in the dashboard:
   all of them (its key travels only over this authenticated node-to-node sync, never
   to a client). The block page's certificate selection rides along; the DoT/DoH
   selections stay node-local, since each node serves its own hostname.
+- **JustConnect**: folders, connections, rights, trusted host keys and the stored SSH
+  keys and passwords, so a connection works the same from every node. Keys and
+  passwords travel only over the encrypted node-to-node sync and are sealed again with
+  each node's own key on disk. Open SSH sessions are not moved: a session runs on the
+  node you are signed in to.
 - **Users and logins** — every account with its role, password and second factor
   (TOTP secret and recovery codes). The same logins, enforced MFA included, apply on
   every node. With a main node, accounts follow the main node: change a password or

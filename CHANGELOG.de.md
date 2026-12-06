@@ -4,6 +4,28 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc15] - 2026-12-06 (Beta)
+
+- Neues Modul JustConnect: SSH zu deinen Geräten direkt im Browser. Aus, bis es unter Einstellungen > Module
+  eingeschaltet wird.
+  - Keine eigenen Logins, nur die Benutzer aus JustDNS. Rechte pro Ordner und Benutzer: Verbinden, Zugangsdaten nutzen,
+    Verwalten. Ein Gerät kann eigene Rechte bekommen, Bearbeiter können private Verbindungen anlegen.
+  - Zugänge: Ed25519-Schlüssel erzeugen, Schlüssel importieren (OpenSSH oder PEM) oder Passwort. Verschlüsselt
+    gespeichert, nach dem Speichern nie wieder angezeigt.
+  - Host-Key wird beim ersten Verbinden bestätigt, ein geänderter Key blockt die Verbindung.
+  - Neue Verbindung mit IP und Port, Vorschläge aus Geräteliste und JustPort. Port-Prüfung erst, wenn ein Port
+    eingetragen ist. Erreichbarkeit jedes Geräts in der Liste, jede Minute neu geprüft.
+  - Optional TOTP vor jeder Sitzung, standardmäßig aus.
+  - Nur Adressen im lokalen Netz, höchstens 8 Sitzungen pro Benutzer und 32 insgesamt, keine Aufzeichnung.
+    Audit-Log vermerkt Sitzungen und Änderungen. API-Tokens haben keinen Zugriff.
+  - HA: Ordner, Verbindungen, Rechte, Host-Keys und Zugänge laufen über den verschlüsselten Sync auf jede Node.
+- Sicherung enthält jetzt auch alle Benutzerkonten (Rolle, Passwort-Hash, Zwei-Faktor, API-Tokens) und JustConnect samt
+  Schlüsseln und Passwörtern. Nach dem Einspielen gelten die Passwörter aus der Sicherung, das Konto, das einspielt,
+  behält sein aktuelles Passwort, MFA und Admin-Rolle. Geänderte Konten melden sich neu an. Ältere Sicherungen ohne Konten lassen die vorhandenen Konten unangetastet.
+- Audit-Log zeigt JustPort-Änderungen jetzt mit Text statt internem Namen.
+- Nichts zu tun beim Update, das Modul startet aus.
+- Doku: neue Anleitung JustConnect, Sicherung, Ersteinrichtung, Hochverfügbarkeit sowie Benutzer, Rollen und MFA ergänzt.
+
 ## [0.57.0-rc14] - 2026-12-06 (Beta)
 
 - Neu: rekursive Auflösung. JustDNS fragt auf Wunsch die Root-Server und zuständigen Nameserver selbst, statt an

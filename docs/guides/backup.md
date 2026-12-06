@@ -16,14 +16,18 @@ Everything you configured in the dashboard:
 - Your allow and block lists and your feed subscriptions
 - Your DNS rewrites and address objects
 - Your named devices, groups and their [policies](policies.md)
-- Your [schedules](schedules.md)
+- Your [schedules](schedules.md) and JustPort names
+- All user accounts with role, password hash, two-factor sign-in and API tokens
+- [JustConnect](justconnect.md): folders, connections, rights, trusted host keys and
+  the stored SSH keys and passwords
 
-**What's left out, on purpose:** the query log (it's history, and it regenerates),
-the user accounts with their passwords and second factors (so the file carries no
-login), and the stored certificates. The write-only secrets are left out too: the
-notification webhook URL, the metrics token and the passwords of the automatic
-backup. That means a backup is safe to store, but it is *not* a way to copy your
-login to another box: you set a fresh admin account on the new machine.
+Because accounts and SSH keys are in it, a backup is always encrypted: with your
+password for a download and for the automatic backup, with the admin password or else the
+node key for the safety backup before an update. Treat the file and its password like a password vault.
+
+**What's left out, on purpose:** the query log (it's history, and it regenerates) and
+the stored certificates. The write-only secrets are left out too: the notification
+webhook URL, the metrics token and the passwords of the automatic backup.
 
 ## Make a backup
 
@@ -51,7 +55,11 @@ You can restore in two places:
   from backup**, pick the file, enter the password it was downloaded with and confirm.
 
 Restore replaces your current settings, lists, rewrites, address objects, devices,
-groups and schedules with the file's contents. JustDNS checks that the file is
+groups, schedules, user accounts and JustConnect with the file's contents. Afterwards
+the passwords and second factors from the backup apply. The account that runs the
+restore keeps its current password, second factor and administrator role, so you never
+lock yourself out. An older backup without accounts or
+JustConnect leaves both as they are. JustDNS checks that the file is
 actually a JustDNS backup and refuses anything else; a wrong password is reported as
 such, and nothing is changed. If any part fails to apply, everything is rolled back to
 the state before the restore. The values left out of the file (webhook URL, metrics

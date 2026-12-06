@@ -29,6 +29,8 @@ const DEFAULT_LISTS_CACHE: &str = "lists-cache";
 const DEFAULT_REWRITES_PATH: &str = "rewrites.json";
 const DEFAULT_JUSTPORT_PATH: &str = "justport.json";
 const DEFAULT_ZONES_PATH: &str = "zones.json";
+const DEFAULT_JUSTCONNECT_PATH: &str = "justconnect.json";
+const DEFAULT_JUSTCONNECT_SECRETS_PATH: &str = "justconnect-secrets.json";
 const DEFAULT_CLIENTS_PATH: &str = "clients.json";
 const DEFAULT_SCHEDULES_PATH: &str = "schedules.json";
 const DEFAULT_AUDIT_PATH: &str = "audit.log";
@@ -73,6 +75,10 @@ pub struct Config {
     pub justport_path: PathBuf,
     /// Where the JustZone zones are stored.
     pub zones_path: PathBuf,
+    /// Where the JustConnect hosts, folders and credential names are stored.
+    pub justconnect_path: PathBuf,
+    /// Sealed JustConnect secrets (keys, passwords).
+    pub justconnect_secrets_path: PathBuf,
     /// Where the named clients (devices) are stored.
     pub clients_path: PathBuf,
     /// Where the schedules (recurring time windows) are stored.
@@ -205,6 +211,16 @@ impl Config {
             DEFAULT_JUSTPORT_PATH,
             data_dir.as_deref(),
         );
+        let justconnect_path = data_path(
+            read_var("JUSTDNS_JUSTCONNECT_PATH")?,
+            DEFAULT_JUSTCONNECT_PATH,
+            data_dir.as_deref(),
+        );
+        let justconnect_secrets_path = data_path(
+            read_var("JUSTDNS_JUSTCONNECT_SECRETS_PATH")?,
+            DEFAULT_JUSTCONNECT_SECRETS_PATH,
+            data_dir.as_deref(),
+        );
 
         let zones_path = data_path(
             read_var("JUSTDNS_ZONES_PATH")?,
@@ -319,6 +335,8 @@ impl Config {
             rewrites_path,
             justport_path,
             zones_path,
+            justconnect_path,
+            justconnect_secrets_path,
             clients_path,
             schedules_path,
             audit_path,

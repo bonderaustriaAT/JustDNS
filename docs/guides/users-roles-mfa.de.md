@@ -239,9 +239,9 @@ passiert ist. Damit beantwortest du „wer hat das wann geändert".
   `JUSTDNS_TRUST_PROXY_SETUP=true`, wenn der Proxy nur aus deinem LAN erreichbar ist.
 - Schreibende Anfragen von einer fremden Seite werden abgelehnt, sodass eine besuchte
   Webseite JustDNS nicht in deinem Namen ändern kann.
-- Konten und MFA sind **nicht** Teil eines Konfigurations-Backups – bewusst: ein
-  Backup, das du weitergibst, soll keine Passwort-Hashes enthalten. Ein Restore
-  rührt die Kontenliste nie an.
+- Konten, MFA und API-Tokens sind Teil jeder [Sicherung](backup.de.md), die deshalb
+  immer verschlüsselt ist. Eine Wiederherstellung ersetzt die Kontenliste, das
+  ausführende Konto bleibt erhalten, falls es in der Sicherung fehlt.
 
 ---
 

@@ -42,6 +42,7 @@ function useAreas(accessPending: number): Area[] {
     useJustHomeAvailable() === true && (settings.modules?.justHome?.enabled ?? false);
   const portOn = settings.modules?.justPort?.enabled ?? false;
   const zoneOn = settings.modules?.justZone?.enabled ?? false;
+  const connectOn = settings.modules?.justConnect?.enabled ?? false;
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
@@ -82,6 +83,9 @@ function useAreas(accessPending: number): Area[] {
         ...(homeOn ? [{ to: "/justhome", icon: "justhome", labelKey: "nav.justhome" as MessageKey }] : []),
         ...(portOn ? [{ to: "/justport", icon: "justport", labelKey: "nav.justport" as MessageKey }] : []),
         ...(zoneOn ? [{ to: "/justzone", icon: "justzone", labelKey: "nav.justzone" as MessageKey }] : []),
+        ...(connectOn
+          ? [{ to: "/justconnect", icon: "justconnect", labelKey: "nav.justconnect" as MessageKey }]
+          : []),
       ],
     },
     {

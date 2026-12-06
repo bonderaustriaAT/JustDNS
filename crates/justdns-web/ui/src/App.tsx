@@ -12,6 +12,7 @@ import { Dnssec } from "./pages/Dnssec";
 import { HighAvailability } from "./pages/HighAvailability";
 import { JustHome } from "./pages/JustHome";
 import { JustHomeSettings } from "./pages/JustHomeSettings";
+import { JustConnect } from "./pages/JustConnect";
 import { JustPort } from "./pages/JustPort";
 import { JustZone } from "./pages/JustZone";
 import { Lists } from "./pages/Lists";
@@ -70,6 +71,7 @@ export function App() {
           <Route path="/justhome/:id" element={<JustHomeSettings />} />
           <Route path="/justport" element={<JustPort />} />
           <Route path="/justzone" element={<JustZone />} />
+          <Route path="/justconnect" element={<JustConnect />} />
           <Route path="/einstellungen" element={<Settings />} />
           <Route
             path="/zertifikate"

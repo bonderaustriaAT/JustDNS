@@ -568,6 +568,18 @@ pub struct Modules {
     pub just_port: JustPortModule,
     /// JustZone: local zones with wildcards, TTL and CNAME.
     pub just_zone: JustZoneModule,
+    /// JustConnect: SSH sessions to home devices in the browser.
+    pub just_connect: JustConnectModule,
+}
+
+/// The JustConnect module switch. Off by default; while off no session opens
+/// and nothing listens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustConnectModule {
+    pub enabled: bool,
+    /// Second factor before every session. Off by default, admins switch it.
+    pub require_totp: bool,
 }
 
 /// The JustPort module switch. Off by default; while off no JustPort name

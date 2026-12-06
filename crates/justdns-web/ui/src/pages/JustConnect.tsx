@@ -1,0 +1,461 @@
+// SPDX-FileCopyrightText: 2026 JustDNS contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { NavLink } from "react-router-dom";
+
+import { InfoHint } from "../components/InfoHint";
+import { Modal } from "../components/Modal";
+import { api, apiErrorText, type ConnectHost, type ConnectReach, type ConnectView } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import { useSettings } from "../state/settings";
+import { ConnectHostDialog } from "./ConnectHostDialog";
+import { ConnectManage } from "./ConnectManage";
+import type { SessionStatus } from "./ConnectTerminal";
+import styles from "./JustConnect.module.css";
+
+// xterm.js only loads once a session opens.
+const ConnectTerminal = lazy(() => import("./ConnectTerminal"));
+
+interface Tab {
+  key: string;
+  hostId: string;
+  /** Kept for a host deleted while open. */
+  name: string;
+}
+
+type Dialog = { kind: "host"; host?: ConnectHost } | { kind: "folder" } | null;
+
+const PRIVATE_GROUP = "__private";
+/** Tree reachability refresh. */
+const PROBE_EVERY_MS = 60_000;
+
+export function JustConnect() {
+  const { t } = useI18n();
+  const { settings, loaded } = useSettings();
+  const moduleOn = settings.modules?.justConnect?.enabled ?? false;
+
+  const [view, setView] = useState<ConnectView | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [status, setStatus] = useState<Record<string, SessionStatus>>({});
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [managing, setManaging] = useState(false);
+  const [reach, setReach] = useState<Record<string, ConnectReach>>({});
+
+  const reload = useCallback(async () => {
+    try {
+      setView(await api.connect());
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(apiErrorText(e) ?? String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  // Saved port of each host, checked by the server (TCP only).
+  const probeIds = useMemo(
+    () =>
+      (view?.hosts ?? [])
+        .filter((h) => h.rights.connect)
+        .map((h) => `${h.id}|${h.address}|${h.port}`)
+        .join(","),
+    [view?.hosts],
+  );
+  useEffect(() => {
+    if (!moduleOn || managing || !probeIds) return;
+    let stale = false;
+    const run = () => {
+      if (document.hidden) return;
+      api
+        .probeConnectHosts(probeIds.split(",").map((key) => key.split("|")[0]))
+        .then((r) => {
+          if (!stale) setReach(r.results);
+        })
+        .catch(() => undefined);
+    };
+    run();
+    const timer = window.setInterval(run, PROBE_EVERY_MS);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      stale = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [probeIds, moduleOn, managing]);
+
+  // A host gone from the view (deleted, rights revoked): its tab closes.
+  useEffect(() => {
+    if (!view) return;
+    const known = new Set(view.hosts.map((h) => h.id));
+    setTabs((list) => (list.every((tab) => known.has(tab.hostId)) ? list : list.filter((tab) => known.has(tab.hostId))));
+  }, [view]);
+  useEffect(() => {
+    if (activeKey && !tabs.some((tab) => tab.key === activeKey)) setActiveKey(tabs[0]?.key ?? null);
+  }, [tabs, activeKey]);
+
+  const hostsById = useMemo(
+    () => new Map((view?.hosts ?? []).map((h) => [h.id, h])),
+    [view?.hosts],
+  );
+
+  const groups = useMemo(() => {
+    if (!view) return [];
+    const needle = query.trim().toLowerCase();
+    const match = (h: ConnectHost) =>
+      !needle ||
+      h.name.toLowerCase().includes(needle) ||
+      h.address.toLowerCase().includes(needle) ||
+      h.username.toLowerCase().includes(needle);
+    const byName = (a: ConnectHost, b: ConnectHost) => a.name.localeCompare(b.name);
+    const out = [...view.folders]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        hosts: view.hosts.filter((h) => h.folder === f.id && match(h)).sort(byName),
+      }));
+    if (view.hosts.some((h) => h.private)) {
+      out.push({
+        id: PRIVATE_GROUP,
+        name: t("connect.private"),
+        hosts: view.hosts.filter((h) => h.private && match(h)).sort(byName),
+      });
+    }
+    return needle ? out.filter((g) => g.hosts.length > 0) : out;
+  }, [view, query, t]);
+
+  const canCreate = !!view && (view.me.canOwnPrivate || view.folders.some((f) => f.rights.manage));
+  const canManage = !!view && (view.me.isAdmin || view.me.canOwnPrivate);
+
+  function open(host: ConnectHost) {
+    if (!host.rights.connect) return;
+    const existing = tabs.find((tab) => tab.hostId === host.id);
+    if (existing) {
+      setActiveKey(existing.key);
+      return;
+    }
+    const key = `${host.id}-${Date.now()}`;
+    setTabs((list) => [...list, { key, hostId: host.id, name: host.name }]);
+    setActiveKey(key);
+  }
+
+  function close(key: string) {
+    const index = tabs.findIndex((tab) => tab.key === key);
+    const next = tabs.filter((tab) => tab.key !== key);
+    setTabs(next);
+    if (activeKey === key) setActiveKey(next[Math.min(index, next.length - 1)]?.key ?? null);
+    setStatus(({ [key]: _gone, ...rest }) => rest);
+  }
+
+  const setTabStatus = useCallback((key: string, value: SessionStatus) => {
+    setStatus((current) => (current[key] === value ? current : { ...current, [key]: value }));
+  }, []);
+
+  async function saved(id: string, connect: boolean) {
+    setDialog(null);
+    const next = await api.connect().catch(() => null);
+    if (next) setView(next);
+    const host = next?.hosts.find((h) => h.id === id);
+    if (connect && host) open(host);
+  }
+
+  function hostStatus(hostId: string): SessionStatus | undefined {
+    const tab = tabs.find((x) => x.hostId === hostId);
+    return tab ? status[tab.key] : undefined;
+  }
+
+  const activeTab = tabs.find((tab) => tab.key === activeKey) ?? null;
+  const activeHost = activeTab ? hostsById.get(activeTab.hostId) : undefined;
+  const empty = !!view && view.hosts.length === 0;
+
+  return (
+    <div className={styles.page}>
+      <header className={styles.header}>
+        <div>
+          <h1 className={styles.title}>
+            {t("connect.title")}
+            <InfoHint label={t("connect.title")} text={t("connect.hint")} />
+          </h1>
+          <p className={styles.lead}>
+            {!managing
+              ? t("connect.lead")
+              : view?.me.isAdmin
+                ? t("connect.manage.leadAdmin")
+                : t("connect.manage.leadOwn")}
+          </p>
+        </div>
+        {moduleOn && managing ? (
+          <div className={styles.headerActions}>
+            <button type="button" className={styles.ghostButton} onClick={() => setManaging(false)}>
+              {t("connect.manage.back")}
+            </button>
+          </div>
+        ) : null}
+        {moduleOn && !managing && (canCreate || canManage) ? (
+          <div className={styles.headerActions}>
+            {canManage ? (
+              <button type="button" className={styles.ghostButton} onClick={() => setManaging(true)}>
+                {t("connect.manage.open")}
+              </button>
+            ) : null}
+            {canCreate ? (
+            <button
+              type="button"
+              className={styles.primaryButton}
+              onClick={() => setDialog({ kind: "host" })}
+            >
+              <span aria-hidden="true">+</span>
+              {t("connect.newConnection")}
+            </button>
+            ) : null}
+          </div>
+        ) : null}
+      </header>
+
+      {loaded && !moduleOn ? (
+        <div className={styles.notice} role="status">
+          <p>{t("connect.moduleOff")}</p>
+          <NavLink to="/einstellungen" className={styles.noticeLink}>
+            {t("connect.moduleOffLink")}
+          </NavLink>
+        </div>
+      ) : null}
+
+      {loadError ? (
+        <p className={styles.errorText} role="alert">
+          {loadError}
+        </p>
+      ) : null}
+
+      {managing && view ? (
+        <section className={styles.manageBox}>
+          <ConnectManage view={view} onChanged={reload} />
+        </section>
+      ) : null}
+
+      <section className={styles.bench} hidden={managing}>
+        <aside className={styles.tree}>
+          <input
+            className={styles.search}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("connect.search")}
+            aria-label={t("connect.search")}
+          />
+
+          <div className={styles.groups}>
+            {empty ? (
+              <p className={styles.treeNote}>
+                {canCreate ? t("connect.noHosts") : t("connect.noHostsViewer")}
+              </p>
+            ) : null}
+            {view && !empty && groups.length === 0 ? (
+              <p className={styles.treeNote}>{t("connect.noMatch")}</p>
+            ) : null}
+            {groups.map((group) => (
+              <div key={group.id} className={styles.group}>
+                <h2 className={styles.groupTitle}>
+                  {group.name}
+                  <span className={styles.count}>{group.hosts.length}</span>
+                </h2>
+                {group.hosts.map((host) => {
+                  const s = hostStatus(host.id);
+                  const on = activeHost?.id === host.id;
+                  return (
+                    <div key={host.id} className={styles.node} data-on={on || undefined}>
+                      <button
+                        type="button"
+                        className={styles.nodeMain}
+                        onClick={() => open(host)}
+                        disabled={!moduleOn || !host.rights.connect}
+                      >
+                        <span
+                          className={styles.dot}
+                          data-status={s ?? "idle"}
+                          data-reach={s ? undefined : reach[host.id]}
+                          aria-hidden="true"
+                        />
+                        <span className={styles.nodeName}>
+                          {host.name}
+                          {!s && reach[host.id] ? (
+                            <span className={styles.srOnly}>
+                              {" "}
+                              {reach[host.id] === "open"
+                                ? t("connect.reach.tree.open")
+                                : t("connect.reach.tree.closed")}
+                            </span>
+                          ) : null}
+                          <small>
+                            {host.username}@{host.address}
+                            {host.port === 22 ? "" : `:${host.port}`}
+                          </small>
+                        </span>
+                      </button>
+                      {host.rights.manage && moduleOn ? (
+                        <button
+                          type="button"
+                          className={styles.nodeEdit}
+                          onClick={() => setDialog({ kind: "host", host })}
+                          aria-label={t("connect.edit", { name: host.name })}
+                          title={t("connect.edit", { name: host.name })}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                            <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+                          </svg>
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {view?.me.isAdmin && moduleOn ? (
+            <div className={styles.treeFoot}>
+              <button
+                type="button"
+                className={styles.ghostButtonSm}
+                onClick={() => setDialog({ kind: "folder" })}
+              >
+                + {t("connect.newFolder")}
+              </button>
+            </div>
+          ) : null}
+        </aside>
+
+        <div className={styles.work}>
+          <div className={styles.tabs} role="tablist" aria-label={t("connect.tabs")}>
+            {tabs.map((tab) => {
+              const name = hostsById.get(tab.hostId)?.name ?? tab.name;
+              return (
+                <div key={tab.key} className={styles.tab} data-on={tab.key === activeKey || undefined}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab.key === activeKey}
+                    className={styles.tabMain}
+                    onClick={() => setActiveKey(tab.key)}
+                  >
+                    <span className={styles.dot} data-status={status[tab.key] ?? "connecting"} aria-hidden="true" />
+                    {name}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.tabClose}
+                    onClick={() => close(tab.key)}
+                    aria-label={t("connect.closeTab", { name })}
+                  >
+                    ✕
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className={styles.screen}>
+            {tabs.length === 0 ? <p className={styles.pick}>{t("connect.pickHost")}</p> : null}
+            <Suspense fallback={null}>
+              {tabs.map((tab) => {
+                const host = hostsById.get(tab.hostId);
+                if (!host) return null;
+                return (
+                  <ConnectTerminal
+                    key={tab.key}
+                    host={host}
+                    active={tab.key === activeKey}
+                    onStatus={(s) => setTabStatus(tab.key, s)}
+                    onHostKeyTrusted={() => void reload()}
+                  />
+                );
+              })}
+            </Suspense>
+          </div>
+
+          {activeHost ? (
+            <div className={styles.foot}>
+              <span>
+                <b>SSH</b> · {activeHost.username}@{activeHost.address}
+                {activeHost.port === 22 ? "" : `:${activeHost.port}`}
+              </span>
+              <span>
+                {activeHost.credential
+                  ? t("connect.foot.credential", { name: activeHost.credential.name })
+                  : t("connect.foot.ask")}
+              </span>
+              <span>{activeHost.hostKey ? t("connect.foot.keyTrusted") : t("connect.foot.keyUnknown")}</span>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      {dialog?.kind === "host" && view ? (
+        <ConnectHostDialog
+          view={view}
+          host={dialog.host}
+          onClose={() => {
+            setDialog(null);
+            // Forgetting the host key saves at once.
+            void reload();
+          }}
+          onSaved={(id, connect) => void saved(id, connect)}
+        />
+      ) : null}
+
+      {dialog?.kind === "folder" ? (
+        <FolderDialog onClose={() => setDialog(null)} onSaved={() => void saved("", false)} />
+      ) : null}
+    </div>
+  );
+}
+
+function FolderDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      await api.createConnectFolder({ name: name.trim() });
+      onSaved();
+    } catch (e) {
+      setError(apiErrorText(e) ?? String(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={t("connect.folder.title")}>
+      <form className={styles.folderForm} onSubmit={submit}>
+        <label className={styles.field}>
+          <span className={styles.label}>{t("connect.folder.name")}</span>
+          <input className={styles.input} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        </label>
+        {error ? (
+          <p className={styles.errorText} role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className={styles.dialogActions}>
+          <button type="button" className={styles.ghostButton} onClick={onClose}>
+            {t("connect.cancel")}
+          </button>
+          <button type="submit" className={styles.primaryButton} disabled={!name.trim() || busy}>
+            {t("connect.folder.create")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

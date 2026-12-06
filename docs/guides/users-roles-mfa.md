@@ -228,9 +228,9 @@ Use it to answer "who changed this, and when".
   from your LAN.
 - Write requests from another site are refused, so a page you visit cannot change
   JustDNS in your name.
-- Accounts and MFA are **not** part of a configuration backup, by design — a backup
-  you share should not carry password hashes. Restoring a backup never touches the
-  account list.
+- Accounts, MFA and API tokens are part of every [backup](backup.md), which is therefore
+  always encrypted. A restore replaces the account list; the account running the
+  restore is kept if the backup does not have it.
 
 ---
 
