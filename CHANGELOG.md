@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc16] - 2026-12-06 (Beta)
+
+- Query log: recursively resolved queries carry the tag "recursive". Details read "Resolved by JustDNS itself
+  from the root servers", the resolver filter and the overview show "Recursive (root servers)".
+
 ## [0.57.0-rc15] - 2026-12-06 (Beta)
 
 - New module JustConnect: SSH to your devices right in the browser. Off until switched on under Settings > Modules.

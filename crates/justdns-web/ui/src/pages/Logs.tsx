@@ -12,7 +12,15 @@ import {
   type QuerySource,
   type ResolverStat,
 } from "../lib/api";
-import { RECORD_TYPES, RESPONSE_CODES, recordTypeLabel, responseCodeLabel, sourceLabel } from "../lib/dns";
+import {
+  RECORD_TYPES,
+  RECURSIVE_RESOLVER,
+  RESPONSE_CODES,
+  recordTypeLabel,
+  resolverLabel,
+  responseCodeLabel,
+  sourceLabel,
+} from "../lib/dns";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { REASON_KEY } from "../lib/trace";
@@ -735,7 +743,7 @@ export function Logs() {
                 <option value="">{t("logs.filterAny")}</option>
                 {resolverOptions.map((option) => (
                   <option key={option.resolver} value={option.resolver}>
-                    {option.resolver}
+                    {resolverLabel(option.resolver)}
                   </option>
                 ))}
               </select>
@@ -1114,6 +1122,13 @@ function RowTags({ row }: { row: LogRow }) {
         title={t(REASON_KEY[row.reason])}
       >
         {t(REASON_KEY[row.reason])}
+      </span>,
+    );
+  }
+  if (row.resolver === RECURSIVE_RESOLVER) {
+    tags.push(
+      <span key="recursive" className={styles.tag} title={t("logs.recursiveHint")}>
+        {t("logs.recursiveBadge")}
       </span>,
     );
   }

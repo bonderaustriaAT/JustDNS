@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Link } from "react-router-dom";
 
 import { api, type ClassifyResult, type QueryTrace, type TraceStep } from "../lib/api";
-import { blockListLabel } from "../lib/dns";
+import { RECURSIVE_RESOLVER, blockListLabel, resolverLabel } from "../lib/dns";
 import { countryName, describeGeo } from "../lib/geo";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -89,6 +89,11 @@ function useWhy(row: LogRow, listName: string | null | undefined): string {
       : t("logs.hz.whyRewritePlain");
   if (row.source === "local") return t("logs.hz.whyLocal");
   if (row.responseCode === 2) return t("logs.hz.whyServfail");
+  const recursive = !row.forwardedVia && row.resolver === RECURSIVE_RESOLVER;
+  if (recursive)
+    return row.responseCode === 3
+      ? t("logs.hz.whyNxRecursive")
+      : t("logs.hz.whyRecursive", { ms: row.durationMs });
   const via = row.forwardedVia ?? row.resolver;
   if (row.responseCode === 3)
     return via ? t("logs.hz.whyNxVia", { via }) : t("logs.hz.whyNx");
@@ -221,7 +226,10 @@ export function LogDetail({
       stations.push({
         key: `s${index}`,
         label: t(STAGE_KEY[step.stage]),
-        value: step.detail ?? t(OUTCOME_KEY[step.outcome]),
+        value:
+          step.stage === "source" && step.detail
+            ? resolverLabel(step.detail)
+            : (step.detail ?? t(OUTCOME_KEY[step.outcome])),
         state: stepState(step, row, last),
         link: link ? { to: link.to, label: linkLabel(t(link.label)) } : undefined,
       });
@@ -399,9 +407,15 @@ export function LogDetail({
 
         <dt>{t("logDetail.source")}</dt>
         <dd>
-          {row.sourceText}
-          {row.forwardedVia ? `, ${t("logs.forwardedVia", { name: row.forwardedVia })}` : ""}
-          {row.resolver ? `, ${row.resolver}` : ""}
+          {row.resolver === RECURSIVE_RESOLVER && !row.forwardedVia ? (
+            resolverLabel(row.resolver)
+          ) : (
+            <>
+              {row.sourceText}
+              {row.forwardedVia ? `, ${t("logs.forwardedVia", { name: row.forwardedVia })}` : ""}
+              {row.resolver ? `, ${row.resolver}` : ""}
+            </>
+          )}
         </dd>
 
         {row.isBlocked && classify ? (

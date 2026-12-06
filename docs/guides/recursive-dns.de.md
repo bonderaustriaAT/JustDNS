@@ -45,8 +45,12 @@ Root-Server, egal ob Ausweichen an oder aus ist. Eine einzelne kaputte Domain z�
 nicht als Ausfall. Scheitert die Testabfrage zweimal in Folge, erscheint auf der Seite
 **System & Diagnose** ([Anleitung](system-logs.de.md)) ein Problem „recursive resolution
 failing“, klappt sie wieder, „recursive resolution recovered“. Solange alles läuft, steht
-dort nichts. Im Query-Log steht bei rekursiv beantworteten Anfragen `recursive` als
-Resolver.
+dort nichts.
+
+Im Query-Log tragen rekursiv beantwortete Anfragen die Markierung **rekursiv**. In den
+Details eines solchen Eintrags steht „Selbst aufgelöst ab den Root-Servern“, und der
+Filter **Resolver** bietet **Rekursiv (Root-Server)** an. Wiederholte Anfragen nach
+demselben Namen kommen aus dem Cache und zeigen dann **Cache**.
 
 ## Lokale Namen bleiben lokal
 
@@ -112,7 +116,7 @@ eine negative. Ein solches Urteil löst kein Ausweichen aus.
 - Die Einstellung **Auswahlmodus** (Expertenmodus) gilt im rekursiven Modus nicht: Die
   eigene Auflösung kommt zuerst, die Upstreams danach der Reihe nach. Scheitert die
   Testabfrage, ist die Reihenfolge umgekehrt.
-- Im Query-Log und in den Berichten zählen rekursive Antworten wie Upstream-Antworten, mit
-  `recursive` als Resolver.
+- Im Query-Log und in den Berichten zählen rekursive Antworten wie Upstream-Antworten.
+  Der gespeicherte Resolver-Name ist `recursive`, auch in Exporten und der API.
 - Bei einem Docker-Netz mit Firewall muss ausgehend **UDP und TCP Port 53** zu
   beliebigen Zielen erlaubt sein.
