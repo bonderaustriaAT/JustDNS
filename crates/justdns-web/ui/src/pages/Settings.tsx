@@ -2824,6 +2824,47 @@ function JustZoneModuleTile({
   );
 }
 
+/** The JustACME module: switch, certificate count, link. */
+function JustAcmeModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const on = modules.justAcme?.enabled ?? false;
+  const [orders, setOrders] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!on) return;
+    const controller = new AbortController();
+    api
+      .acme(controller.signal)
+      .then((view) => setOrders(view.orders.length))
+      .catch(() => setOrders(null));
+    return () => controller.abort();
+  }, [on]);
+
+  return (
+    <ModuleRow
+      icon={ICONS.justacme}
+      name={t("settings.module.acme.name")}
+      desc={t("settings.module.acme.desc")}
+      on={on}
+      to="/justacme"
+      chip={
+        orders === null
+          ? null
+          : orders === 1
+            ? t("settings.module.acme.certsOne")
+            : t("settings.module.acme.certs", { n: orders })
+      }
+      onToggle={(v) => onChange({ ...modules, justAcme: { enabled: v } })}
+    />
+  );
+}
+
 /** The JustConnect module: switch, link. */
 function JustConnectModuleTile({
   modules,
@@ -2867,6 +2908,7 @@ function ModulesSection() {
         <JustPortModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustZoneModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustConnectModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+        <JustAcmeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
       </Card>
     </Group>
   );

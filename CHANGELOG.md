@@ -3,6 +3,29 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc20] - 2026-12-06 (Beta)
+
+- New module JustACME: real certificates from Let's Encrypt or ZeroSSL via DNS-01, wildcards included. Off until
+  switched on under Settings > Modules.
+  - DNS providers: Cloudflare, deSEC, Hetzner, RFC 2136 with TSIG. Test finds the zone without changing anything.
+  - Auto renew switchable per certificate, on by default: new certificate 30 days before expiry. Renew now always
+    works.
+  - Steps live in the table, failures with reason, retry after 1, 2, 4 hours up to once a day, notification on the
+    first failure.
+  - Certificates land in the certificate store, type JustACME, selectable for DoT, DoH, block page and dashboard.
+    Key ECDSA P-256.
+  - HA: only the primary orders (none without a primary), providers, account and keys go encrypted to every node.
+  - Backups contain providers, certificate list, account and keys.
+- Dashboard over HTTPS: own port 9443, switch and certificate under Certificates, this node only. Port 8080 stays
+  open, redirect from HTTP to HTTPS optional.
+- Certificates: shows dashboard and JustACME under Used by, a certificate managed by JustACME cannot be deleted
+  there.
+- Dashboard over HTTPS: redirect only switchable over HTTPS, temporary and uncached; session cookie Secure after
+  a login over HTTPS.
+- Nothing to do on update, the module starts off. Docker: to use the dashboard over HTTPS publish `9443:9443/tcp`
+  (new in docker-compose.yml, not needed with `network_mode: host`).
+- Docs: new JustACME guide, certificates, backup, high availability, settings and Docker updated.
+
 ## [0.57.0-rc19] - 2026-12-06 (Beta)
 
 - Own upstream resolvers: DoT with just a hostname, DoH with a URL including a custom path, IP optional.

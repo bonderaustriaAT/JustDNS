@@ -33,6 +33,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [JustHome](guides/justhome.de.md) | Startseiten fürs Heimnetz mit eigener Adresse, direkt auf der Seite gestaltet, Dock, Login und Erreichbarkeit |
 | [JustPort](guides/justport.de.md) | Kurze Namen wie kino.justdns statt IP und Port: Weiterleitung für Webseiten, SRV für Minecraft |
 | [JustZone](guides/justzone.de.md) | Eigene Zonen mit Wildcards, TTL je Eintrag und CNAME, unbekannte Namen weiterreichen oder NXDOMAIN |
+| [JustACME](guides/justacme.de.md) | Echte Zertifikate von Let's Encrypt oder ZeroSSL per DNS-01 (Cloudflare, deSEC, Hetzner, RFC 2136), auch Wildcards, Auto-Erneuern pro Zertifikat |
 | [JustConnect](guides/justconnect.de.md) | SSH zu deinen Geräten im Browser, Rechte pro JustDNS-Benutzer, gespeicherte Schlüssel, Host-Key-Prüfung |
 | [Geräte](guides/devices.de.md) | Gib den Clients im Netzwerk sprechende Namen |
 | [Richtlinien pro Gerät & Gruppe](guides/policies.de.md) | Gib einem Gerät oder einer Gruppe eigene Filterregeln |

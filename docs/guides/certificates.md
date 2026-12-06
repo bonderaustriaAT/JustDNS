@@ -11,9 +11,9 @@ upload.
 
 You find it under **System → Certificates** (admin only).
 
-JustDNS does not request certificates itself (there is no built-in ACME or
-Let's Encrypt client). It either mints a self-signed certificate or stores one you
-obtained elsewhere.
+JustDNS mints a self-signed certificate, stores one you obtained elsewhere, or, with
+the [JustACME](justacme.md) module, gets real certificates from Let's Encrypt or
+ZeroSSL and renews them by itself.
 
 ## What a stored certificate is
 
@@ -21,10 +21,11 @@ Each entry has a **name** you choose, a **type**, and the facts read from the
 certificate itself, its subject, the names it is valid for, its expiry (*Valid
 until*, with an *expires soon* badge in the last 30 days and *expired* after), and a
 SHA-256 fingerprint. The **Used by** column shows which features currently select
-it (DoT, DoH, or the block page while it is switched on), so you can see at a glance
+it (DoT, DoH, the block page or the dashboard over HTTPS while they are switched on,
+plus JustACME while it manages the certificate), so you can see at a glance
 what a change would affect.
 
-Two types:
+Three types:
 
 - **Self-signed** — JustDNS minted it itself, together with a local certificate
   authority (CA). Download that CA and install it on each device that should trust
@@ -33,6 +34,8 @@ Two types:
 - **Uploaded** — a certificate chain and private key you supplied, for example
   from an internal company CA or one you obtained through an external ACME client.
   Devices that already trust that issuer need no extra setup.
+- **JustACME**: fetched by [JustACME](justacme.md) from Let's Encrypt or ZeroSSL and
+  renewed from there. Every browser and device trusts it without setup.
 
 A fresh install starts with a single self-signed certificate named **Standard**,
 minted on the first start (or migrated from the pre-store era, see below); DoT and
@@ -68,9 +71,32 @@ chain brings its own issuer, so *Download CA* disappears for it.
 ## Deleting a certificate
 
 **Delete** removes a certificate from the store for good. A certificate that a
-feature still selects **cannot be deleted** — reassign DoT, DoH and the block page
-to another certificate first, then delete. This includes the store default that an
-empty selection falls back to. The store always keeps at least one certificate.
+feature still selects **cannot be deleted**: reassign DoT, DoH, the block page and the
+dashboard over HTTPS to another certificate first, then delete. This includes the store default that an
+empty selection falls back to. A certificate JustACME manages has to be removed on the
+JustACME page first. The store always keeps at least one certificate.
+
+## Dashboard over HTTPS
+
+At the bottom of the page, the **Dashboard over HTTPS** card switches on a separate
+HTTPS port for the dashboard, `9443` by default (`JUSTDNS_WEB_HTTPS_LISTEN`). Pick a
+certificate from the store; empty takes the store default. The port starts a few seconds
+after switching it on, and the card then shows *Running on port 9443* and a button to open
+it. A renewed certificate is picked up by itself.
+
+The normal HTTP port `8080` always stays open so you never lock yourself out. With
+**Redirect HTTP to HTTPS**, page loads over HTTP jump to the HTTPS port. The API,
+Prometheus and the sync between nodes stay on HTTP, and the redirect only applies while the
+HTTPS port is actually running. To switch the redirect on, open the dashboard over HTTPS
+first; that proves the port is reachable. The redirect is temporary and not cached, so
+switching it off takes effect right away. Behind a reverse proxy that sends
+`X-Forwarded-Proto: https`, nothing is redirected.
+
+After a login over HTTPS the session cookie is marked *Secure* and is never sent over
+plain HTTP; on the HTTP port you then log in again.
+
+The setting applies to this node only; each node picks its own certificate. In the Docker
+container the port has to be published (`-p 9443:9443/tcp`).
 
 ## Downloading the CA
 

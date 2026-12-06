@@ -20,6 +20,9 @@ Everything you configured in the dashboard:
 - All user accounts with role, password hash, two-factor sign-in and API tokens
 - [JustConnect](justconnect.md): folders, connections, rights, trusted host keys and
   the stored SSH keys and passwords
+- [JustACME](justacme.md): DNS providers with their tokens, the list of certificates,
+  account and account keys (JustACME fetches the certificates themselves again after a
+  restore)
 
 Because accounts and SSH keys are in it, a backup is always encrypted: with your
 password for a download and for the automatic backup, with the admin password or else the

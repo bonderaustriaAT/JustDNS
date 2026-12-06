@@ -14,6 +14,7 @@ justdns-zone = { path = "../justdns-zone" }
 axum = { version = "0.8.4", features = ["ws"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
 justdns-access = { path = "../justdns-access" }
+justdns-acme = { path = "../justdns-acme" }
 justdns-audit = { path = "../justdns-audit" }
 justdns-auth = { path = "../justdns-auth" }
 justdns-clients = { path = "../justdns-clients" }
@@ -31,6 +32,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.145"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
 tracing = "0.1"
+arc-swap = "1.7"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 tracing-subscriber = { version = "0.3", features = ["registry"] }
 chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"

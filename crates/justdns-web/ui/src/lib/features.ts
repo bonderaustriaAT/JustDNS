@@ -300,6 +300,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "justzone",
   },
   {
+    id: "justacme",
+    category: "nav.sectionSystem",
+    titleKey: "feat.justacme.title",
+    descKey: "feat.justacme.desc",
+    route: "/justacme",
+    roles: ["admin"],
+    guide: "justacme",
+    since: "0.57.0",
+    keywords: {
+      de: ["justacme", "acme", "zertifikat", "let's encrypt", "zerossl", "dns-01", "erneuern", "https", "modul"],
+      en: ["justacme", "acme", "certificate", "let's encrypt", "zerossl", "dns-01", "renew", "https", "module"],
+    },
+    icon: "justacme",
+  },
+  {
     id: "justconnect",
     category: "nav.sectionRules",
     titleKey: "feat.justconnect.title",

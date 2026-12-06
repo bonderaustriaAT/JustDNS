@@ -64,8 +64,9 @@ Always mount both volumes:
   already encrypted, JustDNS stops with a clear message instead of creating a new key.
 
 The optional features need their ports published too: `-p 853:853/tcp` (DoT),
-`-p 8443:8443/tcp` (DoH) and `-p 80:80/tcp -p 443:443/tcp` (block page). They stay
-off until switched on in the dashboard.
+`-p 8443:8443/tcp` (DoH), `-p 80:80/tcp -p 443:443/tcp` (block page) and
+`-p 9443:9443/tcp` (dashboard over HTTPS). They stay off until switched on in the
+dashboard.
 
 On a Proxmox LXC the container host often already runs a resolver on port 53
 (`systemd-resolved`). Either stop it, or map JustDNS to a spare port for
@@ -97,6 +98,7 @@ in the working directory.
 | --- | --- | --- |
 | `JUSTDNS_LISTEN` | `0.0.0.0:53` | DNS address and port to listen on. |
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address and port for the web UI and API. |
+| `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, used when switched on under Certificates. The HTTP port stays open. |
 | `JUSTDNS_DOT_LISTEN` | `0.0.0.0:853` | DNS-over-TLS listener, used when DoT is switched on in the dashboard. |
 | `JUSTDNS_DOH_LISTEN` | `0.0.0.0:8443` | DNS-over-HTTPS listener, used when DoH is switched on in the dashboard. |
 | `JUSTDNS_BLOCKPAGE_HTTP_LISTEN` | `0.0.0.0:80` | Block page over HTTP, used when the block page is on. |
@@ -125,6 +127,7 @@ in the working directory.
 | `JUSTDNS_REWRITES_PATH` | `/data/rewrites.json` | DNS rewrites. |
 | `JUSTDNS_JUSTPORT_PATH` | `/data/justport.json` | JustPort short names. |
 | `JUSTDNS_ZONES_PATH` | `/data/zones.json` | JustZone zones. |
+| `JUSTDNS_JUSTACME_PATH` | `/data/justacme.json` | JustACME providers, certificates and account keys (encrypted). |
 | `JUSTDNS_CLIENTS_PATH` | `/data/clients.json` | Devices and groups. |
 | `JUSTDNS_SCHEDULES_PATH` | `/data/schedules.json` | Schedules. |
 | `JUSTDNS_AUDIT_PATH` | `/data/audit.log` | Security audit log. |

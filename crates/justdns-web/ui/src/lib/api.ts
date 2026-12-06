@@ -306,6 +306,105 @@ export interface ModulesSettings {
   justZone?: JustZoneModuleSettings;
   /** JustConnect SSH sessions. Absent on an older server: treat as off. */
   justConnect?: JustConnectModuleSettings;
+  /** JustACME certificates. Absent on an older server: treat as off. */
+  justAcme?: JustAcmeModuleSettings;
+}
+
+/** The JustACME module switch. */
+export interface JustAcmeModuleSettings {
+  enabled: boolean;
+}
+
+/** Certificate authority. Matches the Rust `Ca`. */
+export type AcmeCa = "letsEncrypt" | "letsEncryptStaging" | "zeroSsl";
+
+/** DNS provider type. Matches the Rust `ProviderKind`. */
+export type AcmeProviderKind = "cloudflare" | "desec" | "hetzner" | "rfc2136";
+
+/** TSIG algorithm. Matches the Rust `TsigAlg`. */
+export type AcmeTsigAlg = "hmac-sha256" | "hmac-sha384" | "hmac-sha512";
+
+/** RFC 2136 details; empty for the API providers. */
+export interface AcmeProviderSettings {
+  server: string;
+  zone: string;
+  keyName: string;
+  algorithm: AcmeTsigAlg;
+}
+
+export interface AcmeProvider {
+  id: string;
+  name: string;
+  kind: AcmeProviderKind;
+  settings: AcmeProviderSettings;
+  secretSet: boolean;
+  usedBy: number;
+}
+
+/** Order step while running, or `queued`. */
+export type AcmeStep =
+  | "queued"
+  | "account"
+  | "order"
+  | "dns"
+  | "propagation"
+  | "validate"
+  | "finalize"
+  | "download";
+
+export interface AcmeOrder {
+  id: string;
+  name: string;
+  domains: string[];
+  ca: AcmeCa;
+  providerId: string;
+  autoRenew: boolean;
+  cert: { id: string; notAfterMs: number; sans: string[]; expired: boolean } | null;
+  step: AcmeStep | null;
+  lastAttemptMs: number;
+  lastSuccessMs: number;
+  lastError: string | null;
+  failures: number;
+  nextTryMs: number;
+}
+
+/** `GET /api/acme`. */
+export interface AcmeView {
+  enabled: boolean;
+  isPrimary: boolean;
+  /** Cluster without a primary: nobody orders. */
+  needsPrimary: boolean;
+  certsAvailable: boolean;
+  renewDays: number;
+  maxDomains: number;
+  email: string;
+  zerosslKid: string;
+  zerosslHmacSet: boolean;
+  providers: AcmeProvider[];
+  orders: AcmeOrder[];
+}
+
+export interface AcmeOrderBody {
+  name: string;
+  domains: string[];
+  ca: AcmeCa;
+  providerId: string;
+  autoRenew?: boolean;
+}
+
+export interface AcmeProviderBody {
+  name: string;
+  kind: AcmeProviderKind;
+  settings: AcmeProviderSettings;
+  /** Absent = keep. */
+  secret?: string;
+}
+
+export interface AcmeSettingsBody {
+  email: string;
+  zerosslKid: string;
+  /** Absent = keep, empty = clear. */
+  zerosslHmac?: string;
 }
 
 /** The JustZone module switch. */
@@ -953,7 +1052,7 @@ export interface NetworkReport {
 /// How a stored certificate came to be. Matches the Rust `CertKind`: one JustDNS
 /// minted itself (self-signed, with a local CA to install), or one the operator
 /// uploaded.
-export type CertKind = "auto" | "uploaded";
+export type CertKind = "auto" | "uploaded" | "acme";
 
 /// A stored certificate's derived facts, matching the Rust `CertInfo`. Every
 /// field is always present. The feature selectors (DoT/DoH/block page) reference
@@ -1023,6 +1122,13 @@ export interface TlsStatus {
   dohCertId: string;
   dotPort: number;
   dohPort: number;
+  /** Dashboard over HTTPS, node-local. */
+  webHttpsEnabled: boolean;
+  webHttpsCertId: string;
+  webHttpsRedirect: boolean;
+  webHttpsPort: number;
+  webHttpsRunning: boolean;
+  webHttpsError: string | null;
 }
 
 /// The writable part of the encrypted-DNS settings, sent on a save. A blank
@@ -1034,6 +1140,10 @@ export interface TlsSettings {
   hostname: string;
   dotCertId?: string;
   dohCertId?: string;
+  /** Absent = keep. */
+  webHttpsEnabled?: boolean;
+  webHttpsCertId?: string;
+  webHttpsRedirect?: boolean;
 }
 
 /// The custom block page's settings, matching the Rust `BlockPage`. When
@@ -2750,6 +2860,23 @@ export const api = {
   tls: (signal?: AbortSignal) => getJson<TlsStatus>("/api/tls", signal),
   /** Set the DoT/DoH flags, hostname and selected certificate ids. Applied live. */
   saveTls: (settings: TlsSettings) => sendJson<TlsStatus>("PUT", "/api/tls", settings),
+
+  // --- JustACME (admin only) ---
+  acme: (signal?: AbortSignal) => getJson<AcmeView>("/api/acme", signal),
+  saveAcmeSettings: (body: AcmeSettingsBody) => sendJson<AcmeView>("PUT", "/api/acme/settings", body),
+  createAcmeProvider: (body: AcmeProviderBody) => sendJson<AcmeView>("POST", "/api/acme/providers", body),
+  updateAcmeProvider: (id: string, body: AcmeProviderBody) =>
+    sendJson<AcmeView>("PUT", `/api/acme/providers/${encodeURIComponent(id)}`, body),
+  deleteAcmeProvider: (id: string) =>
+    sendJson<AcmeView>("DELETE", `/api/acme/providers/${encodeURIComponent(id)}`),
+  testAcmeProvider: (id: string, domain: string) =>
+    sendJson<{ zone: string }>("POST", `/api/acme/providers/${encodeURIComponent(id)}/test`, { domain }),
+  createAcmeOrder: (body: AcmeOrderBody) => sendJson<AcmeView>("POST", "/api/acme/orders", body),
+  updateAcmeOrder: (id: string, body: AcmeOrderBody) =>
+    sendJson<AcmeView>("PUT", `/api/acme/orders/${encodeURIComponent(id)}`, body),
+  deleteAcmeOrder: (id: string) => sendJson<AcmeView>("DELETE", `/api/acme/orders/${encodeURIComponent(id)}`),
+  issueAcmeOrder: (id: string) =>
+    sendJson<AcmeView>("POST", `/api/acme/orders/${encodeURIComponent(id)}/issue`),
 
   // --- Certificate store (admin only) ---
   /** The stored certificates, each with the facts and which features select it. */

@@ -22,6 +22,9 @@ Alles, was du im Dashboard eingestellt hast:
 - Alle Benutzerkonten mit Rolle, Passwort-Hash, Zwei-Faktor-Anmeldung und API-Tokens
 - [JustConnect](justconnect.de.md): Ordner, Verbindungen, Rechte, vertraute Host-Keys
   sowie die gespeicherten SSH-Schlüssel und Passwörter
+- [JustACME](justacme.de.md): DNS-Anbieter mit ihren Tokens, die Liste der Zertifikate,
+  Konto und Kontoschlüssel (die geholten Zertifikate holt JustACME nach einer
+  Wiederherstellung selbst neu)
 
 Weil Konten und SSH-Schlüssel drinstecken, ist eine Sicherung immer verschlüsselt: mit
 deinem Passwort beim Download und beim automatischen Backup, mit dem Admin-Passwort oder

@@ -43,6 +43,7 @@ function useAreas(accessPending: number): Area[] {
   const portOn = settings.modules?.justPort?.enabled ?? false;
   const zoneOn = settings.modules?.justZone?.enabled ?? false;
   const connectOn = settings.modules?.justConnect?.enabled ?? false;
+  const acmeOn = settings.modules?.justAcme?.enabled ?? false;
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
@@ -107,6 +108,7 @@ function useAreas(accessPending: number): Area[] {
         { to: "/einstellungen", icon: "settings", labelKey: "nav.settings" },
         ...admin<Page>({ to: "/ha", icon: "ha", labelKey: "nav.ha" }),
         ...admin<Page>({ to: "/zertifikate", icon: "certs", labelKey: "nav.certs" }),
+        ...(acmeOn ? admin<Page>({ to: "/justacme", icon: "justacme", labelKey: "nav.justacme" }) : []),
         ...admin<Page>({ to: "/freigaben", icon: "release", labelKey: "nav.access", badge: accessPending }),
         ...admin<Page>({ to: "/benutzer", icon: "users", labelKey: "nav.users" }),
         ...admin<Page>({ to: "/berichte", icon: "reports", labelKey: "nav.reports" }),
@@ -624,7 +626,8 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/zertifikate") ||
     path.startsWith("/justhome") ||
     path.startsWith("/justport") ||
-    path.startsWith("/justzone");
+    path.startsWith("/justzone") ||
+    path.startsWith("/justacme");
   // Followers are read-only everywhere except the HA page.
   const follower = !isPrimary && !path.startsWith("/ha");
   const readOnly = follower || (needsEdit && !canEdit) || (needsAdmin && !isAdmin);

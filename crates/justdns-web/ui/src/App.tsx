@@ -15,6 +15,7 @@ import { JustHomeSettings } from "./pages/JustHomeSettings";
 import { JustConnect } from "./pages/JustConnect";
 import { JustPort } from "./pages/JustPort";
 import { JustZone } from "./pages/JustZone";
+import { JustAcme } from "./pages/JustAcme";
 import { Lists } from "./pages/Lists";
 import { Login } from "./pages/Login";
 import { Logs } from "./pages/Logs";
@@ -71,6 +72,7 @@ export function App() {
           <Route path="/justhome/:id" element={<JustHomeSettings />} />
           <Route path="/justport" element={<JustPort />} />
           <Route path="/justzone" element={<JustZone />} />
+          <Route path="/justacme" element={<JustAcme />} />
           <Route path="/justconnect" element={<JustConnect />} />
           <Route path="/einstellungen" element={<Settings />} />
           <Route

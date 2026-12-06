@@ -447,6 +447,7 @@ pub fn area_of(collection: &str) -> Option<&'static str> {
         "user" => "users",
         "cert" => "certs",
         "connectFolder" | "connectHost" | "connectCredential" => "justconnect",
+        "acmeSettings" | "acmeProvider" | "acmeOrder" => "justacme",
         _ => return None,
     })
 }
