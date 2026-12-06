@@ -655,6 +655,8 @@ pub struct HomeStyle {
     pub opacity: u8,
     /// `auto`, `zeit`, `light` or `dark`.
     pub theme: String,
+    /// Reachability checks for the whole page; off hides all status signs.
+    pub checks: bool,
 }
 
 impl Default for HomeStyle {
@@ -665,6 +667,7 @@ impl Default for HomeStyle {
             blur: 28,
             opacity: 56,
             theme: "auto".to_owned(),
+            checks: true,
         }
     }
 }
