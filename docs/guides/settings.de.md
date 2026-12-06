@@ -83,9 +83,21 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
   Upstreams ausweichen** (standardmäßig aus) lässt die Resolver unten einspringen, wenn
   die eigene Auflösung scheitert. Siehe [Rekursive Auflösung](recursive-dns.de.md).
 - **Eigene Resolver verwenden**: schalte dies an, um eigene Resolver statt der
-  Profil-Server zu nutzen. Jeder Eintrag hat eine Adresse, eine Übertragungsart
-  (Klartext-DNS, DNS-over-TLS (DoT) oder DNS-over-HTTPS (DoH)) und einen optionalen
-  TLS-Servernamen.
+  Profil-Server zu nutzen. Jeder Eintrag hat eine Übertragungsart (Klartext-DNS,
+  DNS-over-TLS (DoT) oder DNS-over-HTTPS (DoH)):
+  - **Klartext**: IP-Adresse, z. B. `9.9.9.9`.
+  - **DoT**: Hostname, optional mit Port, z. B. `dns.quad9.net` oder
+    `dns.example.net:8853`.
+  - **DoH**: URL samt Pfad, z. B. `https://dns.quad9.net/dns-query` oder
+    `https://dns.example.net/eigener-pfad`. Ohne Pfad gilt `/dns-query`.
+
+  Bei DoT und DoH ist die IP optional. Fehlt sie, löst JustDNS den Hostnamen selbst
+  auf (Bootstrap), über die Profil-Server bzw. `JUSTDNS_UPSTREAMS`, nie über den
+  eingetragenen Server selbst. Die Adressen werden alle 30 Minuten und bei jeder
+  Änderung neu geprüft, pro Hostname werden bis zu zwei IPs genutzt (IPv6 nur, wenn es keine IPv4 gibt). Solange ein
+  Hostname noch nicht aufgelöst ist, wird der Eintrag übersprungen; ist gar kein
+  Eintrag nutzbar, bleiben die Profil-Server aktiv. **Testen** funktioniert auch
+  ohne IP.
 - **Geschwindigkeitsprofil** (sichtbar, solange eigene Resolver aus sind): ein
   Schalter, der Datenschutz gegen Tempo abwägt: **Privatsphäre**, **Ausgewogen**
   (empfohlen) oder **Tempo**. Es wählt die Resolver und wie eifrig Antworten gecacht

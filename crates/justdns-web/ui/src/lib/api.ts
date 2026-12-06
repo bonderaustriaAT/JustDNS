@@ -148,6 +148,8 @@ export interface CustomUpstream {
   port: number | null;
   transport: CustomTransport;
   serverName: string | null;
+  /** DoH-Pfad, null = /dns-query. */
+  path: string | null;
 }
 
 /// The settings the server persists. Field names match the Rust `Settings`

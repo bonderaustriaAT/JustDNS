@@ -82,7 +82,8 @@ pub enum CustomTransport {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CustomUpstream {
-    /// The resolver's IP address, as typed.
+    /// The resolver's IP address, as typed. Leer bei DoT/DoH: IP per
+    /// Bootstrap aus `server_name`.
     pub address: String,
     /// An explicit port, or `None` for the transport's default (53/853/443).
     pub port: Option<u16>,
@@ -90,6 +91,8 @@ pub struct CustomUpstream {
     pub transport: CustomTransport,
     /// The TLS certificate name for DoT/DoH; ignored for plain.
     pub server_name: Option<String>,
+    /// DoH-Pfad, `None` = `/dns-query`.
+    pub path: Option<String>,
 }
 
 /// How the resolver picks between the configured upstreams. Mirrors the DNS
@@ -1644,12 +1647,21 @@ mod tests {
                     port: None,
                     transport: CustomTransport::Dot,
                     server_name: Some("dns.quad9.net".to_owned()),
+                    path: None,
+                },
+                CustomUpstream {
+                    address: String::new(),
+                    port: None,
+                    transport: CustomTransport::Doh,
+                    server_name: Some("dns.example.net".to_owned()),
+                    path: Some("/custom".to_owned()),
                 },
                 CustomUpstream {
                     address: "192.168.1.1".to_owned(),
                     port: Some(5353),
                     transport: CustomTransport::Plain,
                     server_name: None,
+                    path: None,
                 },
             ],
             ..Default::default()
@@ -1657,6 +1669,7 @@ mod tests {
         let json = serde_json::to_string(&settings).unwrap();
         // camelCase field name and lowercase transport on the wire.
         assert!(json.contains("\"customUpstreamsEnabled\":true"));
+        assert!(json.contains("\"path\":\"/custom\""), "{json}");
         assert!(json.contains("\"transport\":\"dot\""));
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
