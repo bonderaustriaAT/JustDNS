@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0-rc21] - 2026-12-06 (Beta)
+
+- JustACME: Schritt-für-Schritt-Anleitung direkt im Dashboard. Im Dialog DNS-Anbieter klappt „So richtest du … ein“
+  die Schritte für Cloudflare, deSEC, Hetzner oder RFC 2136 (mit BIND-Beispiel) auf, unter Konto die für ZeroSSL.
+- Doku: JustACME-Anleitung mit Schritt-für-Schritt-Abschnitt je Anbieter.
+
 ## [0.57.0-rc20] - 2026-12-06 (Beta)
 
 - Neues Modul JustACME: echte Zertifikate von Let's Encrypt oder ZeroSSL per DNS-01, auch Wildcards. Aus, bis es
