@@ -28,7 +28,8 @@ Lege zuerst unter **DNS-Anbieter anlegen** den Zugang zu deinem DNS an:
 | **Hetzner** | API-Token aus der Hetzner Console, Projekt mit der DNS-Zone, Lesen und Schreiben |
 | **RFC 2136** | DNS-Server, Zone, TSIG-Schlüsselname, Algorithmus und TSIG-Schlüssel (Base64), etwa für BIND, Knot oder PowerDNS |
 
-Die Zone findet JustACME selbst. Mit **Testen** prüfst du für einen Namen, ob der Anbieter die
+Bei Cloudflare, deSEC und Hetzner findet JustACME die Zone selbst, bei RFC 2136 nimmt es
+die Zone, die du einträgst. Mit **Testen** prüfst du für einen Namen, ob der Anbieter die
 passende Zone findet; dabei wird nichts geändert. Token und Schlüssel liegen verschlüsselt auf
 der Node und werden im Dashboard nie wieder angezeigt. Beim Bearbeiten bleibt ein leeres Feld
 beim gespeicherten Wert. Einen Anbieter, den noch ein Zertifikat nutzt, kannst du nicht löschen.
@@ -87,7 +88,9 @@ Die Kontoschlüssel bei der CA legt JustACME beim ersten Zertifikat selbst an, e
 Mit [Hochverfügbarkeit](high-availability.de.md) bestellt und erneuert nur der **Hauptnode**.
 Anbieter, Zertifikate, Konto und Schlüssel werden auf alle Nodes abgeglichen, die fertigen
 Zertifikate kommen über den Abgleich des Zertifikatsspeichers dorthin. Auf den anderen Nodes ist
-die Seite nur lesbar. Wird eine andere Node zum Hauptnode, erneuert ab dann diese.
+die Seite nur lesbar. Wird eine andere Node zum Hauptnode, erneuert ab dann diese. In einem Cluster ohne
+Hauptnode bestellt keine Node, damit nicht jede dieselben Zertifikate holt; die Seite bittet
+dann darum, einen Hauptnode festzulegen.
 
 ## Sicherung
 

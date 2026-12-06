@@ -40,6 +40,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 const RETRY_BASE_MS: u64 = 60 * 60 * 1000;
 const RETRY_MAX_MS: u64 = 24 * 60 * 60 * 1000;
 const MS_PER_DAY: i64 = 24 * 60 * 60 * 1000;
+/// Least gap after a success, against re-issue loops.
+const SETTLE_MS: u64 = 12 * 60 * 60 * 1000;
 
 fn now_ms() -> u64 {
     super::now_ms()
@@ -295,6 +297,17 @@ fn new_id() -> String {
 // Renewal
 // ---------------------------------------------------------------------------
 
+/// Cluster without a designated primary: no node orders, else all would.
+fn needs_primary(state: &AppState) -> bool {
+    let role = super::cluster_role(state);
+    role.primary_node_id.is_none() && state.ha.enabled() && !state.ha.peers().is_empty()
+}
+
+/// This node orders and renews.
+fn may_order(state: &AppState) -> bool {
+    super::cluster_role(state).is_primary && !needs_primary(state)
+}
+
 /// Start the renewal thread. Idle unless the module is on and this node is
 /// the primary.
 pub(crate) fn spawn_renewer(state: AppState) {
@@ -302,8 +315,7 @@ pub(crate) fn spawn_renewer(state: AppState) {
         std::thread::sleep(Duration::from_secs(30));
         move || {
             let service = state.acme.clone();
-            if service.enabled() && super::cluster_role(&state).is_primary && state.certs.is_some()
-            {
+            if service.enabled() && may_order(&state) && state.certs.is_some() {
                 for order in service.snapshot().orders {
                     if due(&state, &order) {
                         run_order(&state, &order.id);
@@ -336,7 +348,10 @@ fn due(state: &AppState, order: &AcmeOrder) -> bool {
         return true;
     };
     let remaining = info.not_after_ms - now_ms() as i64;
-    if order.auto_renew && remaining < RENEW_DAYS * MS_PER_DAY {
+    // Short-lived certificates renew at a third of their lifetime.
+    let lifetime = info.not_after_ms - info.not_before_ms;
+    let window = (RENEW_DAYS * MS_PER_DAY).min(lifetime / 3);
+    if order.auto_renew && remaining < window {
         return true;
     }
     let mut have: Vec<String> = info.sans.iter().map(|s| s.to_ascii_lowercase()).collect();
@@ -369,6 +384,15 @@ fn run_order(state: &AppState, id: &str) {
     }
     let started = now_ms();
     let result = issue_order(state, &data, &order);
+    // Edited or removed while running: the result is stale.
+    let unchanged = |stored: &Stored| {
+        stored.data.orders.iter().any(|o| {
+            o.id == order.id
+                && o.domains == order.domains
+                && o.ca == order.ca
+                && o.provider_id == order.provider_id
+        })
+    };
     service
         .running
         .lock()
@@ -381,6 +405,9 @@ fn run_order(state: &AppState, id: &str) {
                 reload();
             }
             let _ = service.change(|stored| {
+                if !unchanged(stored) {
+                    return Ok(());
+                }
                 if let Some(o) = stored.data.orders.iter_mut().find(|o| o.id == order.id) {
                     o.cert_id = Some(cert_id.clone());
                 }
@@ -389,6 +416,7 @@ fn run_order(state: &AppState, id: &str) {
                     OrderStatus {
                         last_attempt_ms: started,
                         last_success_ms: now_ms(),
+                        next_try_ms: now_ms().saturating_add(SETTLE_MS),
                         ..OrderStatus::default()
                     },
                 );
@@ -406,6 +434,9 @@ fn run_order(state: &AppState, id: &str) {
                 .record();
             let mut failures = 0;
             let _ = service.change(|stored| {
+                if !unchanged(stored) {
+                    return Ok(());
+                }
                 let status = stored.status.entry(order.id.clone()).or_default();
                 status.failures = status.failures.saturating_add(1);
                 status.last_attempt_ms = started;
@@ -592,6 +623,7 @@ struct OrderView {
 pub(crate) struct AcmeView {
     enabled: bool,
     is_primary: bool,
+    needs_primary: bool,
     certs_available: bool,
     renew_days: i64,
     max_domains: usize,
@@ -665,7 +697,8 @@ fn view(state: &AppState) -> AcmeView {
         .collect();
     AcmeView {
         enabled: service.enabled(),
-        is_primary: super::cluster_role(state).is_primary,
+        is_primary: may_order(state),
+        needs_primary: needs_primary(state),
         certs_available: state.certs.is_some(),
         renew_days: RENEW_DAYS,
         max_domains: MAX_DOMAINS,

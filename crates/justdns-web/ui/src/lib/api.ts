@@ -370,6 +370,8 @@ export interface AcmeOrder {
 export interface AcmeView {
   enabled: boolean;
   isPrimary: boolean;
+  /** Cluster without a primary: nobody orders. */
+  needsPrimary: boolean;
   certsAvailable: boolean;
   renewDays: number;
   maxDomains: number;

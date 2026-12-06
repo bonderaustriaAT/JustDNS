@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -134,18 +134,24 @@ export function JustAcme() {
   const [testing, setTesting] = useState<AcmeProvider | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "order" | "provider"; id: string; name: string } | null>(null);
 
+  // Answers older than the last write are dropped.
+  const seq = useRef(0);
   const load = useCallback(
-    (signal?: AbortSignal) =>
-      api
+    (signal?: AbortSignal) => {
+      const mine = ++seq.current;
+      return api
         .acme(signal)
         .then((next) => {
+          if (mine !== seq.current) return null;
           setView(next);
+          setError((e) => (e === t("acme.loadFailed") ? null : e));
           return next;
         })
         .catch(() => {
-          if (!signal?.aborted) setError(t("acme.loadFailed"));
+          if (!signal?.aborted && mine === seq.current) setError(t("acme.loadFailed"));
           return null;
-        }),
+        });
+    },
     [t],
   );
 
@@ -173,8 +179,10 @@ export function JustAcme() {
   async function run(action: () => Promise<AcmeView | unknown>): Promise<boolean> {
     setBusy(true);
     setError(null);
+    seq.current++;
     try {
       const next = await action();
+      seq.current++;
       if (next && typeof next === "object" && "orders" in next) setView(next as AcmeView);
       else await load();
       return true;
@@ -265,7 +273,7 @@ export function JustAcme() {
       ) : null}
       {view && moduleOn && !view.isPrimary ? (
         <div className={s.notice} role="status">
-          <p>{t("acme.follower")}</p>
+          <p>{t(view.needsPrimary ? "acme.needsPrimary" : "acme.follower")}</p>
         </div>
       ) : null}
       {view && !view.certsAvailable ? (
@@ -374,6 +382,7 @@ export function JustAcme() {
                             className={rw.iconBtn}
                             title={t("acme.edit")}
                             aria-label={t("acme.edit")}
+                            disabled={busy || state === "run"}
                             onClick={() => setOrderEdit(order)}
                           >
                             {ICON.edit}
@@ -384,6 +393,7 @@ export function JustAcme() {
                             data-danger="true"
                             title={t("acme.remove")}
                             aria-label={t("acme.remove")}
+                            disabled={busy || state === "run"}
                             onClick={() => setConfirm({ kind: "order", id: order.id, name: order.name })}
                           >
                             {ICON.trash}
@@ -435,7 +445,13 @@ export function JustAcme() {
                   <span className={rw.rowActions}>
                     {canWrite ? (
                       <>
-                        <button type="button" className={rw.btnGhost} data-size="sm" onClick={() => setTesting(p)}>
+                        <button
+                          type="button"
+                          className={rw.btnGhost}
+                          data-size="sm"
+                          disabled={busy}
+                          onClick={() => setTesting(p)}
+                        >
                           {t("acme.test")}
                         </button>
                         <button
@@ -443,6 +459,7 @@ export function JustAcme() {
                           className={rw.iconBtn}
                           title={t("acme.edit")}
                           aria-label={t("acme.edit")}
+                          disabled={busy}
                           onClick={() => setProviderEdit(p)}
                         >
                           {ICON.edit}
@@ -453,7 +470,7 @@ export function JustAcme() {
                           data-danger="true"
                           title={p.usedBy > 0 ? t("acme.providerInUse") : t("acme.remove")}
                           aria-label={t("acme.remove")}
-                          disabled={p.usedBy > 0}
+                          disabled={busy || p.usedBy > 0}
                           onClick={() => setConfirm({ kind: "provider", id: p.id, name: p.name })}
                         >
                           {ICON.trash}
@@ -549,7 +566,12 @@ function Steps({ at }: { at: AcmeStep | null }) {
   return (
     <ol className={s.steps}>
       {STEPS.map((step, i) => (
-        <li key={step} data-done={i < index || undefined} data-now={i === index || undefined}>
+        <li
+          key={step}
+          data-done={i < index || undefined}
+          data-now={i === index || undefined}
+          aria-current={i === index ? "step" : undefined}
+        >
           <span className={s.stepDot} aria-hidden="true" />
           {t(STEP_LABEL[step])}
         </li>
@@ -645,7 +667,10 @@ function OrderDialog({
   const { t } = useI18n();
   const [name, setName] = useState(order?.name ?? "");
   const [domains, setDomains] = useState(order?.domains.join(", ") ?? "");
-  const [providerId, setProviderId] = useState(order?.providerId ?? view.providers[0]?.id ?? "");
+  const [providerId, setProviderId] = useState(() => {
+    const known = view.providers.some((p) => p.id === order?.providerId);
+    return known && order ? order.providerId : (view.providers[0]?.id ?? "");
+  });
   const [ca, setCa] = useState<AcmeCa>(order?.ca ?? "letsEncrypt");
   const [autoRenew, setAutoRenew] = useState(order?.autoRenew ?? true);
   const [busy, setBusy] = useState(false);
@@ -696,7 +721,12 @@ function OrderDialog({
         </label>
         <div className={s.field}>
           <span className={s.label}>{t("acme.provider")}</span>
-          <select className={rw.inp} value={providerId} onChange={(e) => setProviderId(e.target.value)}>
+          <select
+            className={rw.inp}
+            value={providerId}
+            aria-label={t("acme.provider")}
+            onChange={(e) => setProviderId(e.target.value)}
+          >
             {view.providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} ({KIND_LABEL[p.kind]})

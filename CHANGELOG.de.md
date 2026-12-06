@@ -15,13 +15,16 @@ Format Jahr-Monat-Tag.
     Benachrichtigung beim ersten Fehlschlag.
   - Zertifikate landen im Zertifikatsspeicher, Art JustACME, wählbar für DoT, DoH, Blockseite und Dashboard.
     Schlüssel ECDSA P-256.
-  - HA: nur der Hauptnode bestellt, Anbieter, Konto und Schlüssel gehen verschlüsselt an alle Nodes.
+  - HA: nur der Hauptnode bestellt (ohne Hauptnode keiner), Anbieter, Konto und Schlüssel gehen verschlüsselt an alle Nodes.
   - Sicherung enthält Anbieter, Zertifikatsliste, Konto und Schlüssel.
 - Dashboard über HTTPS: eigener Port 9443, Schalter und Zertifikat unter Zertifikate, nur für diese Node. Port 8080
   bleibt offen, Umleitung von HTTP auf HTTPS optional.
 - Zertifikate: zeigt Dashboard und JustACME unter Genutzt von, ein von JustACME verwaltetes Zertifikat lässt sich
   dort nicht löschen.
-- Bei einem Update nichts zu tun, das Modul startet aus. Docker: Port 9443 neu in docker-compose.yml.
+- Dashboard über HTTPS: Umleitung nur über HTTPS einschaltbar, vorübergehend und ohne Cache; Sitzungs-Cookie
+  Secure nach einer Anmeldung über HTTPS.
+- Bei einem Update nichts zu tun, das Modul startet aus. Docker: für das Dashboard über HTTPS `9443:9443/tcp`
+  veröffentlichen (neu in docker-compose.yml, bei `network_mode: host` nicht nötig).
 - Doku: neue Anleitung JustACME, Zertifikate, Sicherung, Hochverfügbarkeit, Einstellungen und Docker ergänzt.
 
 ## [0.57.0-rc18] - 2026-12-06 (Beta)

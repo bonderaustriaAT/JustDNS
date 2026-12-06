@@ -121,10 +121,11 @@ pub fn wait_visible(zone: &str, records: &[(String, String)], timeout: Duration)
         .collect();
     let start = Instant::now();
     loop {
+        // Deadline checked per query, a sweep can be long.
         let all = servers.iter().all(|server| {
             names
                 .iter()
-                .all(|(name, value)| has_value(*server, name, value))
+                .all(|(name, value)| start.elapsed() < timeout && has_value(*server, name, value))
         });
         if all {
             debug!(zone, "TXT values visible on all authoritative servers");

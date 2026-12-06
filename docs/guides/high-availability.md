@@ -51,7 +51,7 @@ Everything you set in the dashboard:
   each node's own key on disk. Open SSH sessions are not moved: a session runs on the
   node you are signed in to.
 - **JustACME**: DNS providers with their tokens, certificates, account and account keys.
-  Only the primary orders and renews; the certificates reach the other nodes through the
+  Only the primary orders and renews (without a primary no node does); the certificates reach the other nodes through the
   certificate store. The dashboard over HTTPS stays node-local.
 - **Users and logins** — every account with its role, password and second factor
   (TOTP secret and recovery codes). The same logins, enforced MFA included, apply on

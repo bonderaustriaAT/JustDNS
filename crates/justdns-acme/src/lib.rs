@@ -112,6 +112,9 @@ pub fn clean_domain(raw: &str) -> Result<String, AcmeError> {
 
 /// Clean, dedupe and check a name list.
 pub fn clean_domains(raw: &[String]) -> Result<Vec<String>, AcmeError> {
+    if raw.len() > MAX_DOMAINS * 2 {
+        return Err(AcmeError::Config(format!("at most {MAX_DOMAINS} names")));
+    }
     let mut out: Vec<String> = Vec::new();
     for item in raw {
         if item.trim().is_empty() {

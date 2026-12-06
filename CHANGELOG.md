@@ -14,13 +14,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
     first failure.
   - Certificates land in the certificate store, type JustACME, selectable for DoT, DoH, block page and dashboard.
     Key ECDSA P-256.
-  - HA: only the primary orders, providers, account and keys go encrypted to every node.
+  - HA: only the primary orders (none without a primary), providers, account and keys go encrypted to every node.
   - Backups contain providers, certificate list, account and keys.
 - Dashboard over HTTPS: own port 9443, switch and certificate under Certificates, this node only. Port 8080 stays
   open, redirect from HTTP to HTTPS optional.
 - Certificates: shows dashboard and JustACME under Used by, a certificate managed by JustACME cannot be deleted
   there.
-- Nothing to do on update, the module starts off. Docker: port 9443 new in docker-compose.yml.
+- Dashboard over HTTPS: redirect only switchable over HTTPS, temporary and uncached; session cookie Secure after
+  a login over HTTPS.
+- Nothing to do on update, the module starts off. Docker: to use the dashboard over HTTPS publish `9443:9443/tcp`
+  (new in docker-compose.yml, not needed with `network_mode: host`).
 - Docs: new JustACME guide, certificates, backup, high availability, settings and Docker updated.
 
 ## [0.57.0-rc18] - 2026-12-06 (Beta)

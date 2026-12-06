@@ -29,7 +29,7 @@ use tracing::{info, warn};
 use super::AppState;
 
 const POLL: Duration = Duration::from_secs(5);
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HANDSHAKES: usize = 64;
 
 /// Live state, shown on the certificates page.
@@ -72,7 +72,12 @@ impl WebHttps {
 
 /// Marks requests that came in over the HTTPS listener.
 #[derive(Clone, Copy)]
-struct ViaHttps;
+pub(crate) struct ViaHttps;
+
+/// Request arrived over the HTTPS listener.
+pub(crate) fn via_https(extensions: &axum::http::Extensions) -> bool {
+    extensions.get::<ViaHttps>().is_some()
+}
 
 /// Wanted listener state from the settings.
 #[derive(Clone, PartialEq, Eq)]
@@ -104,57 +109,55 @@ fn wanted(state: &AppState) -> Option<Wanted> {
 /// Start the supervisor: binds, swaps certificates and stops with the setting.
 pub(crate) fn spawn(state: AppState, addr: SocketAddr, app: Router) {
     tokio::spawn(async move {
+        // Applied state; differs from wanted only while something fails.
         let mut current: Option<Wanted> = None;
         let mut server: Option<(tokio::task::JoinHandle<()>, Arc<ArcSwap<ServerConfig>>)> = None;
+        let mut last_error: Option<String> = None;
         loop {
             let next = wanted(&state);
             if next != current {
-                match (&next, server.take()) {
-                    (None, Some((task, _))) => {
-                        task.abort();
-                        state.web_https.set(false, None);
-                        info!("dashboard HTTPS stopped");
-                    }
-                    (Some(want), running) => match build(&state, want) {
-                        Ok(config) => match running {
-                            Some((task, tls)) => {
-                                tls.store(Arc::new(config));
-                                server = Some((task, tls));
-                                state.web_https.set(true, None);
-                            }
-                            None => match TcpListener::bind(addr).await {
-                                Ok(listener) => {
-                                    let tls = Arc::new(ArcSwap::from_pointee(config));
-                                    let task =
-                                        tokio::spawn(run(listener, tls.clone(), app.clone()));
-                                    info!(%addr, "serving dashboard over HTTPS");
-                                    state.web_https.set(true, None);
-                                    server = Some((task, tls));
-                                }
-                                Err(error) => {
-                                    warn!(%addr, %error, "dashboard HTTPS could not bind");
-                                    state
-                                        .web_https
-                                        .set(false, Some(format!("bind {addr}: {error}")));
-                                }
-                            },
-                        },
-                        Err(error) => {
-                            warn!(%error, "dashboard HTTPS certificate unusable");
-                            if let Some((task, _)) = running {
-                                task.abort();
-                            }
-                            state.web_https.set(false, Some(error.to_string()));
+                let failure = match &next {
+                    None => {
+                        if let Some((task, _)) = server.take() {
+                            task.abort();
+                            info!("dashboard HTTPS stopped");
                         }
+                        state.web_https.set(false, None);
+                        current = None;
+                        None
+                    }
+                    Some(want) => match (build(&state, want), &server) {
+                        (Ok(config), Some((_, tls))) => {
+                            tls.store(Arc::new(config));
+                            state.web_https.set(true, None);
+                            current = next.clone();
+                            None
+                        }
+                        (Ok(config), None) => match TcpListener::bind(addr).await {
+                            Ok(listener) => {
+                                let tls = Arc::new(ArcSwap::from_pointee(config));
+                                let task = tokio::spawn(run(listener, tls.clone(), app.clone()));
+                                info!(%addr, "serving dashboard over HTTPS");
+                                state.web_https.set(true, None);
+                                server = Some((task, tls));
+                                current = next.clone();
+                                None
+                            }
+                            Err(error) => Some(format!("bind {addr}: {error}")),
+                        },
+                        // A running server keeps its previous certificate.
+                        (Err(error), _) => Some(error.to_string()),
                     },
-                    (None, None) => {}
-                }
-                // Retry a failed bind on the next round.
-                current = if server.is_some() || next.is_none() {
-                    next
-                } else {
-                    None
                 };
+                if let Some(message) = failure {
+                    if last_error.as_deref() != Some(message.as_str()) {
+                        warn!(error = %message, "dashboard HTTPS");
+                    }
+                    state.web_https.set(server.is_some(), Some(message.clone()));
+                    last_error = Some(message);
+                } else {
+                    last_error = None;
+                }
             }
             tokio::time::sleep(POLL).await;
         }
@@ -242,12 +245,16 @@ pub(crate) async fn redirect(
     request: Request,
     next: Next,
 ) -> Response {
-    if request.extensions().get::<ViaHttps>().is_none()
+    if !via_https(request.extensions())
         && let Some(location) = redirect_target(&state, &request)
     {
+        // Temporary and uncached: switching off must take effect at once.
         return (
-            StatusCode::PERMANENT_REDIRECT,
-            [(header::LOCATION, location)],
+            StatusCode::TEMPORARY_REDIRECT,
+            [
+                (header::LOCATION, location),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
         )
             .into_response();
     }
@@ -256,6 +263,14 @@ pub(crate) async fn redirect(
 
 fn redirect_target(state: &AppState, request: &Request) -> Option<HeaderValue> {
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        return None;
+    }
+    // Already HTTPS in front of a reverse proxy.
+    let forwarded = request
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok());
+    if forwarded.is_some_and(|v| v.eq_ignore_ascii_case("https")) {
         return None;
     }
     let path = request.uri().path();

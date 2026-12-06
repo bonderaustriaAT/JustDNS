@@ -28,7 +28,8 @@ First add access to your DNS under **Add DNS provider**:
 | **Hetzner** | API token from the Hetzner Console, project with the DNS zone, read and write |
 | **RFC 2136** | DNS server, zone, TSIG key name, algorithm and TSIG key (Base64), for BIND, Knot or PowerDNS for example |
 
-JustACME finds the zone itself. **Test** checks for a name whether the provider finds the right
+For Cloudflare, deSEC and Hetzner JustACME finds the zone itself; for RFC 2136 it uses the
+zone you enter. **Test** checks for a name whether the provider finds the right
 zone; nothing is changed. Tokens and keys are stored encrypted on the node and are never shown
 in the dashboard again. When editing, an empty field keeps the stored value. A provider still
 used by a certificate cannot be deleted.
@@ -85,7 +86,9 @@ JustACME creates the account keys at the CA itself with the first certificate, o
 With [high availability](high-availability.md) only the **primary** orders and renews.
 Providers, certificates, account and keys are synced to every node; the finished certificates
 reach them through the certificate store sync. On the other nodes the page is read only. When
-another node becomes the primary, that node renews from then on.
+another node becomes the primary, that node renews from then on. In a cluster without a
+primary no node orders, so that not every node fetches the same certificates; the page then
+asks you to choose a primary.
 
 ## Backup
 

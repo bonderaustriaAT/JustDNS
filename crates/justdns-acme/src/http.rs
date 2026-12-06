@@ -81,6 +81,10 @@ impl Http {
         headers: &[(&str, &str)],
         body: Option<(&str, &[u8])>,
     ) -> Result<Reply, AcmeError> {
+        // Signed ACME POSTs carry a used nonce: never resend them.
+        if body.is_some_and(|(kind, _)| kind == "application/jose+json") {
+            return self.once(method, url, headers, body);
+        }
         let mut attempt = 0;
         loop {
             let reply = self.once(method, url, headers, body)?;

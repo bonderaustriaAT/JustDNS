@@ -1949,9 +1949,11 @@ async fn auth_setup(
     State(state): State<AppState>,
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
+    https: Option<axum::Extension<web_https::ViaHttps>>,
     headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
+    let secure = state.cookie_secure || https.is_some();
     if addr.is_some_and(|ip| !is_private_source(ip)) {
         return Err((
             StatusCode::FORBIDDEN,
@@ -1982,7 +1984,7 @@ async fn auth_setup(
         AuditEntry::success(&creds.username, "setup.admin").target(&creds.username),
     );
     Ok((
-        jar.add(session_cookie(token, state.cookie_secure)),
+        jar.add(session_cookie(token, secure)),
         Json(LoginResponse {
             username: creds.username,
             status: LoginStatus::Authenticated,
@@ -2049,8 +2051,11 @@ async fn auth_login(
     State(state): State<AppState>,
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
+    https: Option<axum::Extension<web_https::ViaHttps>>,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
+    // Logged in over HTTPS: the cookie never travels over plain HTTP.
+    let secure = state.cookie_secure || https.is_some();
     // Oversized input is refused before it costs anything.
     if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
         return Err((
@@ -2104,7 +2109,7 @@ async fn auth_login(
             .sessions
             .create_pending(&username, SessionState::PendingMfa);
         return Ok((
-            jar.add(session_cookie(token, state.cookie_secure)),
+            jar.add(session_cookie(token, secure)),
             Json(LoginResponse {
                 username,
                 status: LoginStatus::Mfa,
@@ -2116,7 +2121,7 @@ async fn auth_login(
             .sessions
             .create_pending(&username, SessionState::PendingEnroll);
         return Ok((
-            jar.add(session_cookie(token, state.cookie_secure)),
+            jar.add(session_cookie(token, secure)),
             Json(LoginResponse {
                 username,
                 status: LoginStatus::Enroll,
@@ -2132,7 +2137,7 @@ async fn auth_login(
         AuditEntry::success(&username, "login.success").target(&username),
     );
     Ok((
-        jar.add(session_cookie(token, state.cookie_secure)),
+        jar.add(session_cookie(token, secure)),
         Json(LoginResponse {
             username,
             status: LoginStatus::Authenticated,
@@ -4200,11 +4205,12 @@ struct TlsSettingsBody {
 async fn put_tls(
     State(state): State<AppState>,
     identity: Identity,
+    https: Option<axum::Extension<web_https::ViaHttps>>,
     Json(body): Json<TlsSettingsBody>,
 ) -> Result<Json<TlsStatus>, (StatusCode, String)> {
-    if state.certs.is_none() {
+    let Some(store) = state.certs.as_ref() else {
         return Err(certs_unavailable());
-    }
+    };
     let mut settings = state.config.get();
     settings.encrypted_dns.dot_enabled = body.dot_enabled;
     settings.encrypted_dns.doh_enabled = body.doh_enabled;
@@ -4213,19 +4219,36 @@ async fn put_tls(
     settings.encrypted_dns.doh_cert_id = blank_to_none(body.doh_cert_id);
     if let Some(enabled) = body.web_https_enabled {
         settings.web_https.enabled = enabled;
-        settings.web_https.cert_id = blank_to_none(body.web_https_cert_id);
+    }
+    if let Some(cert_id) = body.web_https_cert_id {
+        let cert_id = blank_to_none(Some(cert_id));
+        if cert_id.as_deref().is_some_and(|id| !store.exists(id)) {
+            return Err((StatusCode::BAD_REQUEST, "unknown certificate".into()));
+        }
+        settings.web_https.cert_id = cert_id;
     }
     if let Some(redirect) = body.web_https_redirect {
+        // Switching it on over HTTPS proves the port is reachable.
+        if redirect && !settings.web_https.redirect_http && https.is_none() {
+            return Err((
+                StatusCode::CONFLICT,
+                "open the dashboard over HTTPS first, then switch on the redirect".into(),
+            ));
+        }
         settings.web_https.redirect_http = redirect;
     }
+    let web = &settings.web_https;
+    let detail = format!(
+        "dot={} doh={} webHttps={} redirect={}",
+        body.dot_enabled, body.doh_enabled, web.enabled, web.redirect_http
+    );
     state
         .config
         .set(settings)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     record(
         &state,
-        AuditEntry::success(&identity.username, "tls.update")
-            .detail(format!("dot={} doh={}", body.dot_enabled, body.doh_enabled)),
+        AuditEntry::success(&identity.username, "tls.update").detail(detail),
     );
     Ok(Json(tls_status(&state)))
 }

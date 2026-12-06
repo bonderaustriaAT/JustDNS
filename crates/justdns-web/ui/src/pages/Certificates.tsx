@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
@@ -187,8 +187,13 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
 
   // Listener starts within a few seconds of switching on.
   const starting = tls !== null && tls.webHttpsEnabled && !tls.webHttpsRunning && !tls.webHttpsError;
+  const tries = useRef(0);
   useEffect(() => {
-    if (!starting) return;
+    if (!starting) {
+      tries.current = 0;
+      return;
+    }
+    if (++tries.current > 12) return;
     const timer = window.setTimeout(() => {
       api
         .tls()
@@ -225,6 +230,9 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
   }
 
   const url = `https://${window.location.hostname}:${tls.webHttpsPort}/`;
+  // Switching the redirect on needs a working HTTPS page first.
+  const onHttps = window.location.protocol === "https:";
+  const redirectLocked = !tls.webHttpsRedirect && !onHttps;
   const state = tls.webHttpsError
     ? tls.webHttpsError
     : tls.webHttpsRunning
@@ -265,11 +273,13 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
         <div className={styles.webRedirect}>
           <span className={styles.webRedirectText}>
             <span className={styles.fieldLabel}>{t("certs.webRedirect")}</span>
-            <span className={styles.hint}>{t("certs.webRedirectHint")}</span>
+            <span className={styles.hint}>
+              {t(redirectLocked ? "certs.webRedirectNeedsHttps" : "certs.webRedirectHint")}
+            </span>
           </span>
           <Toggle
             checked={tls.webHttpsRedirect}
-            disabled={busy || !tls.webHttpsEnabled}
+            disabled={busy || !tls.webHttpsEnabled || redirectLocked}
             label={t("certs.webRedirect")}
             onChange={(v) => void save({ redirect: v })}
           />

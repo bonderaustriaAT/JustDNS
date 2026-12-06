@@ -22,7 +22,7 @@ certificate itself, its subject, the names it is valid for, its expiry (*Valid
 until*, with an *expires soon* badge in the last 30 days and *expired* after), and a
 SHA-256 fingerprint. The **Used by** column shows which features currently select
 it (DoT, DoH, the block page or the dashboard over HTTPS while they are switched on,
-plus JustACME when it renews the certificate), so you can see at a glance
+plus JustACME while it manages the certificate), so you can see at a glance
 what a change would affect.
 
 Three types:
@@ -71,9 +71,9 @@ chain brings its own issuer, so *Download CA* disappears for it.
 ## Deleting a certificate
 
 **Delete** removes a certificate from the store for good. A certificate that a
-feature still selects **cannot be deleted** — reassign DoT, DoH and the block page
-to another certificate first, then delete. This includes the store default that an
-empty selection falls back to. A certificate JustACME renews has to be removed on the
+feature still selects **cannot be deleted**: reassign DoT, DoH, the block page and the
+dashboard over HTTPS to another certificate first, then delete. This includes the store default that an
+empty selection falls back to. A certificate JustACME manages has to be removed on the
 JustACME page first. The store always keeps at least one certificate.
 
 ## Dashboard over HTTPS
@@ -87,7 +87,13 @@ it. A renewed certificate is picked up by itself.
 The normal HTTP port `8080` always stays open so you never lock yourself out. With
 **Redirect HTTP to HTTPS**, page loads over HTTP jump to the HTTPS port. The API,
 Prometheus and the sync between nodes stay on HTTP, and the redirect only applies while the
-HTTPS port is actually running.
+HTTPS port is actually running. To switch the redirect on, open the dashboard over HTTPS
+first; that proves the port is reachable. The redirect is temporary and not cached, so
+switching it off takes effect right away. Behind a reverse proxy that sends
+`X-Forwarded-Proto: https`, nothing is redirected.
+
+After a login over HTTPS the session cookie is marked *Secure* and is never sent over
+plain HTTP; on the HTTP port you then log in again.
 
 The setting applies to this node only; each node picks its own certificate. In the Docker
 container the port has to be published (`-p 9443:9443/tcp`).

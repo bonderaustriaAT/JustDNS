@@ -155,35 +155,54 @@ pub fn present(
             if !records.contains(&quoted) {
                 records.push(quoted);
             }
-            desec_put(http, access.secret, &zone, &sub, &records, min_ttl)?;
-            Ok(Placed {
+            let placed = Placed {
                 zone,
                 fqdn,
                 value: value.to_owned(),
                 handle: min_ttl.to_string(),
-            })
+            };
+            let put = desec_put(http, access.secret, &placed.zone, &sub, &records, min_ttl);
+            settle(http, access, placed, put)
         }
         ProviderKind::Hetzner => {
             let zone = hetzner_zone(http, access.secret, &fqdn)?;
             let sub = relative(&fqdn, &zone);
             let body = json!({ "records": [{ "value": format!("\"{value}\"") }] });
-            hetzner_action(http, access.secret, &zone, &sub, "add_records", &body)?;
-            Ok(Placed {
+            let added = hetzner_action(http, access.secret, &zone, &sub, "add_records", &body);
+            let placed = Placed {
                 zone,
                 fqdn,
                 value: value.to_owned(),
                 handle: String::new(),
-            })
+            };
+            settle(http, access, placed, added)
         }
         ProviderKind::Rfc2136 => {
             let zone = find_zone(http, access, &fqdn)?;
-            rfc2136(access, &zone, &fqdn, value, false)?;
-            Ok(Placed {
+            let added = rfc2136(access, &zone, &fqdn, value, false);
+            let placed = Placed {
                 zone,
                 fqdn,
                 value: value.to_owned(),
                 handle: String::new(),
-            })
+            };
+            settle(http, access, placed, added)
+        }
+    }
+}
+
+/// On error the change may still have landed: remove it, best effort.
+fn settle(
+    http: &Http,
+    access: &ProviderAccess,
+    placed: Placed,
+    result: Result<(), AcmeError>,
+) -> Result<Placed, AcmeError> {
+    match result {
+        Ok(()) => Ok(placed),
+        Err(error) => {
+            let _ = cleanup(http, access, &placed);
+            Err(error)
         }
     }
 }
@@ -486,10 +505,11 @@ fn hetzner_action(
             return Err(AcmeError::Provider(format!("Hetzner: {message}")));
         }
     }
-    if status == "error" {
-        return Err(AcmeError::Provider("Hetzner: action failed".into()));
+    match status.as_str() {
+        "error" => Err(AcmeError::Provider("Hetzner: action failed".into())),
+        "running" => Err(AcmeError::Provider("Hetzner: action still running".into())),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 // RFC 2136
@@ -520,7 +540,11 @@ fn rfc2136(
     } else {
         update_message::append(rrset, zone_name, false, false)
     };
-    let key = Zeroizing::new(decode_b64_lenient(access.secret).ok_or_else(|| bad("TSIG secret"))?);
+    let key = Zeroizing::new(
+        decode_b64_lenient(access.secret)
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| bad("TSIG secret"))?,
+    );
     let algorithm = match settings.algorithm {
         TsigAlg::HmacSha256 => TsigAlgorithm::HmacSha256,
         TsigAlg::HmacSha384 => TsigAlgorithm::HmacSha384,
@@ -533,7 +557,7 @@ fn rfc2136(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
-    message
+    let verifier = message
         .finalize(&signer, now)
         .map_err(|e| AcmeError::Provider(format!("RFC 2136: signing failed: {e}")))?;
     let wire = message
@@ -546,7 +570,14 @@ fn rfc2136(
         return Err(AcmeError::Provider("RFC 2136: answer id mismatch".into()));
     }
     match answer.metadata.response_code {
-        ResponseCode::NoError => Ok(()),
+        // Success only counts when signed with the same key.
+        ResponseCode::NoError => match verifier {
+            Some(mut verifier) => verifier
+                .verify(&reply)
+                .map(|_| ())
+                .map_err(|_| AcmeError::Provider("RFC 2136: answer signature invalid".into())),
+            None => Ok(()),
+        },
         code => Err(AcmeError::Provider(format!(
             "RFC 2136: server answered {code} (check key, algorithm and update policy)"
         ))),

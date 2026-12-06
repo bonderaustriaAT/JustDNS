@@ -22,8 +22,8 @@ Zertifikat selbst gelesenen Fakten — Betreff, die Namen, für die es gilt, das
 Ablaufdatum (*Gültig bis*, mit dem Abzeichen *läuft bald ab* in den letzten 30 Tagen
 und *abgelaufen* danach) und einen SHA-256-Fingerabdruck. Die Spalte **Genutzt von**
 zeigt, welche Funktionen es gerade auswählen (DoT, DoH, die Block-Seite oder das
-Dashboard über HTTPS, solange sie eingeschaltet sind, dazu JustACME, wenn es das
-Zertifikat erneuert), damit du auf einen Blick siehst, was eine Änderung beträfe.
+Dashboard über HTTPS, solange sie eingeschaltet sind, dazu JustACME, solange es das
+Zertifikat verwaltet), damit du auf einen Blick siehst, was eine Änderung beträfe.
 
 Drei Typen:
 
@@ -77,10 +77,10 @@ verschwindet dann für ihn.
 ## Zertifikat löschen
 
 **Löschen** entfernt ein Zertifikat endgültig aus dem Speicher. Ein Zertifikat, das
-eine Funktion noch auswählt, **lässt sich nicht löschen** — weise DoT, DoH und die
-Block-Seite zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
+eine Funktion noch auswählt, **lässt sich nicht löschen**: Weise DoT, DoH, die
+Block-Seite und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
 Speicher-Standard, auf den eine leere Auswahl zurückfällt. Ein Zertifikat, das
-JustACME erneuert, entfernst du zuerst auf der Seite JustACME. Der Speicher behält
+JustACME verwaltet, entfernst du zuerst auf der Seite JustACME. Der Speicher behält
 immer mindestens ein Zertifikat.
 
 ## Dashboard über HTTPS
@@ -94,7 +94,14 @@ einen Knopf zum Öffnen. Ein erneuertes Zertifikat übernimmt der Port von selbs
 Der normale HTTP-Port `8080` bleibt immer offen, damit du dich nie aussperrst. Mit
 **HTTP auf HTTPS umleiten** springen Seitenaufrufe über HTTP auf den HTTPS-Port. Die
 API, Prometheus und der Abgleich zwischen den Nodes bleiben auf HTTP, die Umleitung
-greift nur, solange der HTTPS-Port wirklich läuft.
+greift nur, solange der HTTPS-Port wirklich läuft. Zum Einschalten der Umleitung öffnest
+du das Dashboard zuerst über HTTPS, so ist sicher, dass der Port erreichbar ist. Die
+Umleitung ist vorübergehend und wird nicht zwischengespeichert, Ausschalten wirkt also
+sofort. Hinter einem Reverse Proxy, der `X-Forwarded-Proto: https` schickt, wird nichts
+umgeleitet.
+
+Nach einer Anmeldung über HTTPS ist das Sitzungs-Cookie als *Secure* markiert und geht
+nie über reines HTTP; am HTTP-Port meldest du dich dann neu an.
 
 Die Einstellung gilt nur für diese Node, jede Node wählt ihr eigenes Zertifikat. Im
 Docker-Container muss der Port veröffentlicht sein (`-p 9443:9443/tcp`).

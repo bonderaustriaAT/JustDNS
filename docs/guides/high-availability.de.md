@@ -57,7 +57,7 @@ Alles, was du im Dashboard einstellst:
   versiegelt. Offene SSH-Sitzungen wandern nicht mit: Eine Sitzung läuft auf der Node,
   an der du angemeldet bist.
 - **JustACME**: DNS-Anbieter mit ihren Tokens, Zertifikate, Konto und Kontoschlüssel.
-  Bestellt und erneuert wird nur auf der Hauptnode, die Zertifikate kommen über den
+  Bestellt und erneuert wird nur auf der Hauptnode (ohne Hauptnode auf keiner), die Zertifikate kommen über den
   Zertifikatsspeicher auf die anderen Nodes. Das Dashboard über HTTPS bleibt
   knotenlokal.
 - **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor
