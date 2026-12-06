@@ -15,7 +15,7 @@ DNS selbst kennt keine Ports. JustPort löst das je nach Art des Dienstes auf zw
 
 ## Einschalten
 
-Schalte das Modul unter **Einstellungen → Module** auf der Karte **JustPort** ein. Danach
+Schalte das Modul unter **Module → Übersicht** auf der Karte **JustPort** ein. Danach
 erscheint die Seite **JustPort** unter **Geräte**. Kurzadressen anlegen und ändern dürfen nur
 Admins, alle anderen sehen sie nur.
 

@@ -94,7 +94,7 @@ Jede Firma im Katalog gehört zu einer von vier Familien, jede mit eigener Farbe
 - **Wohin telefonieren deine Geräte** zeigt die Länder und Netze (ASN), in die die
   Antworten aufgelöst wurden, auf einer Weltkarte. Siehe [Weltkarte](world-map.de.md).
 - **Privatsphäre-Modul.** Ist das optionale Privatsphäre-Modul eingeschaltet
-  (Einstellungen, Module), bekommt die Seite Reiter: *Tracker* (dieses Dashboard),
+  (Module, Übersicht), bekommt die Seite Reiter: *Tracker* (dieses Dashboard),
   *Überwachungs-Graph* (eine Heatmap Gerät × Firma und eine Firmen-Rangliste, mit einem
   Knopf *Trennen* je Gerät), *DNS-Chaff* (Köder-Anfragen an die Upstreams, mit einem
   Regler *Intensität* in Anfragen pro Minute, 0 pausiert) und *Chaff-Protokoll* (die

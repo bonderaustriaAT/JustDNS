@@ -18,7 +18,7 @@ JustConnect spricht vorerst nur SSH.
 
 ## Einschalten
 
-Schalte das Modul unter **Einstellungen → Module** auf der Karte **JustConnect** ein. Die Seite
+Schalte das Modul unter **Module → Übersicht** auf der Karte **JustConnect** ein. Die Seite
 **JustConnect** erscheint dann unter **Geräte**. Solange das Modul aus ist, öffnet sich keine
 Sitzung und nichts lässt sich ändern; gespeicherte Verbindungen bleiben erhalten.
 

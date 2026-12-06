@@ -25,7 +25,7 @@ import { Phishing } from "./pages/Phishing";
 import { Privacy } from "./pages/Privacy";
 import { Reports } from "./pages/Reports";
 import { Rewrites } from "./pages/Rewrites";
-import { Settings } from "./pages/Settings";
+import { ModulesPage, Settings } from "./pages/Settings";
 import { SetupWizard } from "./pages/SetupWizard";
 import { SystemLogs } from "./pages/SystemLogs";
 import { PageAnalysis } from "./pages/PageAnalysis";
@@ -75,6 +75,7 @@ export function App() {
           <Route path="/justacme" element={<JustAcme />} />
           <Route path="/justconnect" element={<JustConnect />} />
           <Route path="/einstellungen" element={<Settings />} />
+          <Route path="/module" element={isAdmin ? <ModulesPage /> : <NoAccess />} />
           <Route
             path="/zertifikate"
             element={isAdmin ? <Certificates /> : <NoAccess />}

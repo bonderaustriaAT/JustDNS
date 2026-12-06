@@ -9,7 +9,7 @@ automatisch gespeichert, auf Basis der zuletzt gespeicherten Einstellungen; gese
 wird nur, was du geändert hast, sodass ein Speichern nie andere Einstellungen
 zurücksetzt.
 
-Links liegt die Kategorienliste, gruppiert in **Allgemein**, **Module** und **DNS**,
+Links liegt die Kategorienliste, gruppiert in **Allgemein** und **DNS**,
 darüber ein Suchfeld. Unten in der Liste sitzt der Schalter **Expertenmodus** (eine
 Einstellung pro Browser): Er blendet die technischen Kategorien **Verschlüsselung**,
 **Netzwerk**, **Cache** und **Protokollierung** ein, dazu den **Auswahlmodus** der
@@ -70,6 +70,8 @@ Discord oder Telegram) bei **Node ausgefallen / wieder da**, **Update verfügbar
 kontaktiert**. Siehe [Benachrichtigungen & Alerts](notifications.de.md).
 
 ## Module
+
+Die Schalter für alle Module liegen im eigenen Reiter **Module → Übersicht** (nur Admins). Darunter erscheinen die Seiten der eingeschalteten Just*-Module (JustHome, JustPort, JustZone, JustConnect, JustACME). Ein Schalter speichert sofort.
 
 Zuschaltbare Funktionspakete, die ruhen, bis du sie einschaltest. Das Modul
 **Privatsphäre** macht geräteübergreifende Tracking-Profile sichtbar und kann

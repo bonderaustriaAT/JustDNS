@@ -91,8 +91,8 @@ colour:
 
 - **Where your devices phone home** shows the countries and networks (ASN) the answers
   resolved into, on a world map. See [World map](world-map.md).
-- **Privacy module.** When the optional Privacy module is switched on (Settings,
-  Modules), the page gains tabs: *Trackers* (this dashboard), *Surveillance graph* (a
+- **Privacy module.** When the optional Privacy module is switched on (Modules,
+  Overview), the page gains tabs: *Trackers* (this dashboard), *Surveillance graph* (a
   heatmap of device × company and a company ranking, with a *Cut off* button per
   device), *DNS chaff* (decoy lookups to the upstreams, with an *Intensity* slider in
   lookups per minute, 0 pauses it) and *Chaff log* (the decoy lookups sent most

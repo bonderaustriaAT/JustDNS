@@ -18,7 +18,7 @@ For now JustConnect speaks SSH only.
 
 ## Turning it on
 
-Switch the module on under **Settings → Modules** on the **JustConnect** card. The **JustConnect**
+Switch the module on under **Modules → Overview** on the **JustConnect** card. The **JustConnect**
 page then appears under **Devices**. While the module is off, no session opens and nothing can be
 changed; saved connections stay.
 

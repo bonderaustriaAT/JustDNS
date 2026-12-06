@@ -426,7 +426,7 @@ export const FEATURES: FeatureEntry[] = [
     category: "nav.sectionSystem",
     titleKey: "feat.modules.title",
     descKey: "feat.modules.desc",
-    route: "/einstellungen",
+    route: "/module",
     roles: ["admin"],
     keywords: { de: ["module", "privatsphäre modul", "erweiterungen"], en: ["modules", "privacy module", "extensions"] },
     icon: "settings",

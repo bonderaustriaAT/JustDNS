@@ -13,7 +13,7 @@ other certificate for DoT, DoH, the block page or the dashboard over HTTPS.
 
 ## Switching it on
 
-Turn the module on under **Settings → Modules** on the **JustACME** card. The **JustACME** page
+Turn the module on under **Modules → Overview** on the **JustACME** card. The **JustACME** page
 then shows up under **System** next to **Certificates**. Only admins see and change it. While the
 module is off, nothing is ordered or renewed.
 

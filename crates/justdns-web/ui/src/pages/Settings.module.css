@@ -41,6 +41,20 @@
 }
 
 /* Raster: Navigation links, Bereich rechts */
+.modulesPage {
+  max-width: 760px;
+  margin-top: 32px;
+}
+
+.modulesFailed {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
 .layout {
   display: grid;
   grid-template-columns: 252px minmax(0, 760px);

@@ -13,7 +13,7 @@ import {
   type SelectHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
@@ -1079,7 +1079,7 @@ function AutoBackupSection() {
 
 /* ---------- Categories ---------- */
 
-type SettingsGroup = "allgemein" | "module" | "dns";
+type SettingsGroup = "allgemein" | "dns";
 
 interface CategoryMeta {
   id: string;
@@ -1092,7 +1092,7 @@ interface CategoryMeta {
 }
 
 /** The rail groups, in display order. */
-const SETTINGS_GROUPS: SettingsGroup[] = ["allgemein", "module", "dns"];
+const SETTINGS_GROUPS: SettingsGroup[] = ["allgemein", "dns"];
 
 /* ---------- Upstream ---------- */
 
@@ -2888,10 +2888,15 @@ function JustConnectModuleTile({
   );
 }
 
-function ModulesSection() {
+/** Alle Module mit Schalter. */
+function ModulesList({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
   const { t } = useI18n();
-  const { settings, update } = useDraftSettings();
-  const modules: ModulesSettings = settings.modules ?? DEFAULT_MODULES;
   return (
     <Group title={t("settings.hz.grp.modules")}>
       <Card>
@@ -2901,16 +2906,41 @@ function ModulesSection() {
           desc={t("settings.module.privacy.desc")}
           on={modules.privacy.enabled}
           to="/privatsphaere"
-          onToggle={(v) => update("modules", { ...modules, privacy: { ...modules.privacy, enabled: v } })}
+          onToggle={(v) => onChange({ ...modules, privacy: { ...modules.privacy, enabled: v } })}
         />
-        <ForwardingModuleTile modules={modules} onChange={(next) => update("modules", next)} />
-        <JustHomeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
-        <JustPortModuleTile modules={modules} onChange={(next) => update("modules", next)} />
-        <JustZoneModuleTile modules={modules} onChange={(next) => update("modules", next)} />
-        <JustConnectModuleTile modules={modules} onChange={(next) => update("modules", next)} />
-        <JustAcmeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+        <ForwardingModuleTile modules={modules} onChange={onChange} />
+        <JustHomeModuleTile modules={modules} onChange={onChange} />
+        <JustPortModuleTile modules={modules} onChange={onChange} />
+        <JustZoneModuleTile modules={modules} onChange={onChange} />
+        <JustConnectModuleTile modules={modules} onChange={onChange} />
+        <JustAcmeModuleTile modules={modules} onChange={onChange} />
       </Card>
     </Group>
+  );
+}
+
+/** Reiter Module > Uebersicht: Schalter speichern sofort. */
+export function ModulesPage() {
+  const { t } = useI18n();
+  const { settings, update, saveState } = useSettings();
+  const modules: ModulesSettings = settings.modules ?? DEFAULT_MODULES;
+  return (
+    <div className={styles.page}>
+      <header className={styles.head}>
+        <h1 className={styles.title}>{t("modules.title")}</h1>
+        <p className={styles.lede}>{t("settings.moduleDesc")}</p>
+      </header>
+      <div className={styles.modulesPage}>
+        {saveState === "failed" && (
+          <p className={styles.modulesFailed} role="alert">
+            {t("settings.hz.saveFailed")}
+          </p>
+        )}
+        <WriteGuard>
+          <ModulesList modules={modules} onChange={(next) => update("modules", next)} />
+        </WriteGuard>
+      </div>
+    </div>
   );
 }
 
@@ -2990,12 +3020,18 @@ export function Settings() {
   const [selected, setSelected] = useState(
     () => window.location.hash.replace(/^#/, "") || "schutz",
   );
+  // Alte Links auf die Kategorie Module: jetzt eigener Reiter.
+  const navigate = useNavigate();
   // Kategorie und URL-Hash im Gleichschritt
   useEffect(() => {
+    if (selected === "module") {
+      navigate("/module", { replace: true });
+      return;
+    }
     const current = window.location.hash.replace(/^#/, "");
     if (current === selected || (!current && selected === "schutz")) return;
     window.history.replaceState(window.history.state, "", `#${selected}`);
-  }, [selected]);
+  }, [selected, navigate]);
   useEffect(() => {
     const onHash = () => {
       const next = window.location.hash.replace(/^#/, "");
@@ -3230,7 +3266,6 @@ export function Settings() {
         group: "allgemein",
         keywordKey: "settings.cat.benachrichtigungen.kw",
       },
-      { id: "module", titleKey: "settings.cat.module", group: "module", keywordKey: "settings.cat.module.kw" },
       // Upstream hosts the speed profile, so it stays outside expert mode.
       { id: "upstream", titleKey: "settings.cat.upstream", group: "dns", keywordKey: "settings.cat.upstream.kw" },
     ];
@@ -3334,7 +3369,6 @@ export function Settings() {
                           )) ||
                         (category.id === "blockseite" && pendingKeys.has("blockPage")) ||
                         (category.id === "benachrichtigungen" && pendingKeys.has("notifications")) ||
-                        (category.id === "module" && pendingKeys.has("modules")) ||
                         (category.id === "upstream" &&
                           [
                             "customUpstreamsEnabled",
@@ -3390,12 +3424,6 @@ export function Settings() {
 
           <WriteGuard>
             <div className={styles.pane} key={`${active}-${epoch}`}>
-              {active === "module" && (
-                <Category id="module" title={t("settings.cat.module")} description={t("settings.moduleDesc")}>
-                  <ModulesSection />
-                </Category>
-              )}
-
               {active === "schutz" && (
                 <Category id="schutz" title={t("settings.cat.schutz")} description={t("settings.schutzDesc")}>
                   <Group title={t("settings.hz.grp.instance")}>

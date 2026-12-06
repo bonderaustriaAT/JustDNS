@@ -16,7 +16,7 @@ service:
 
 ## Switching it on
 
-Switch the module on under **Settings → Modules** on the **JustPort** card. The **JustPort**
+Switch the module on under **Modules → Overview** on the **JustPort** card. The **JustPort**
 page then appears under **Devices**. Only admins can create and change short names, everyone
 else sees them read-only.
 
