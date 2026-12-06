@@ -300,6 +300,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "justzone",
   },
   {
+    id: "justconnect",
+    category: "nav.sectionRules",
+    titleKey: "feat.justconnect.title",
+    descKey: "feat.justconnect.desc",
+    route: "/justconnect",
+    roles: ["viewer", "editor", "admin"],
+    guide: "justconnect",
+    since: "0.57.0",
+    keywords: {
+      de: ["justconnect", "ssh", "terminal", "konsole", "fernzugriff", "schlüssel", "host-key", "modul"],
+      en: ["justconnect", "ssh", "terminal", "console", "remote access", "key", "host key", "module"],
+    },
+    icon: "justconnect",
+  },
+  {
     id: "access",
     category: "nav.sectionSystem",
     titleKey: "feat.access.title",

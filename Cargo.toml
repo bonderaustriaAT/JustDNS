@@ -6,6 +6,7 @@ members = [
     "crates/justdns-auth",
     "crates/justdns-clients",
     "crates/justdns-config",
+    "crates/justdns-connect",
     "crates/justdns-dns",
     "crates/justdns-filter",
     "crates/justdns-geoip",

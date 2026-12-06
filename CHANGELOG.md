@@ -3,6 +3,27 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc15] - 2026-12-06 (Beta)
+
+- New module JustConnect: SSH to your devices right in the browser. Off until switched on under Settings > Modules.
+  - No extra logins, only the users from JustDNS. Rights per folder and user: connect, use credentials, manage. A
+    device can get its own rights, editors can create private connections.
+  - Credentials: generate an Ed25519 key, import a key (OpenSSH or PEM) or a password. Stored encrypted, never shown
+    again after saving.
+  - The host key is confirmed on first connect, a changed key blocks the connection.
+  - New connection with IP and port, suggestions from the device list and JustPort. The port is checked only once a
+    port is entered. Reachability of every device in the list, checked again every minute.
+  - Optional TOTP before every session, off by default.
+  - Only addresses in the local network, at most 8 sessions per user and 32 in total, no recording. The audit log
+    notes sessions and changes. API tokens have no access.
+  - HA: folders, connections, rights, host keys and credentials go to every node over the encrypted sync.
+- Backups now also contain all user accounts (role, password hash, two-factor, API tokens) and JustConnect with keys
+  and passwords. After a restore the passwords from the backup apply, the account running the restore keeps its
+  current password, MFA and admin role. Changed accounts sign in again. Older backups without accounts leave the existing accounts as they are.
+- Audit log shows JustPort changes with text instead of the internal name.
+- Nothing to do on update, the module starts off.
+- Docs: new JustConnect guide, backup, setup, high availability and users, roles and MFA updated.
+
 ## [0.57.0-rc14] - 2026-12-06 (Beta)
 
 - New: recursive resolution. On request JustDNS asks the root servers and responsible name servers itself instead of

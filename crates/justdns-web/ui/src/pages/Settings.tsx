@@ -2702,6 +2702,29 @@ function JustZoneModuleTile({
   );
 }
 
+/** The JustConnect module: switch, link. */
+function JustConnectModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const current = modules.justConnect ?? { enabled: false };
+  return (
+    <ModuleRow
+      icon={ICONS.justconnect}
+      name={t("settings.module.connect.name")}
+      desc={t("settings.module.connect.desc")}
+      on={current.enabled}
+      to="/justconnect"
+      chip={null}
+      onToggle={(v) => onChange({ ...modules, justConnect: { ...current, enabled: v } })}
+    />
+  );
+}
+
 function ModulesSection() {
   const { t } = useI18n();
   const { settings, update } = useDraftSettings();
@@ -2721,6 +2744,7 @@ function ModulesSection() {
         <JustHomeModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustPortModuleTile modules={modules} onChange={(next) => update("modules", next)} />
         <JustZoneModuleTile modules={modules} onChange={(next) => update("modules", next)} />
+        <JustConnectModuleTile modules={modules} onChange={(next) => update("modules", next)} />
       </Card>
     </Group>
   );

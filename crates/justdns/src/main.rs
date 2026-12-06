@@ -565,6 +565,12 @@ async fn run() -> ExitCode {
         rewriter.clone(),
         zone_table.clone(),
     );
+    // JustConnect: SSH hosts and sealed credentials.
+    let connect = justdns_web::connect::ConnectService::load(
+        &config.justconnect_path,
+        &config.justconnect_secrets_path,
+        sealer.clone(),
+    );
     let portal: justdns_dns::blockpage::SharedPortal =
         Some(Arc::new(justdns_dns::blockpage::PortalChain::new(vec![
             home.clone(),
@@ -754,7 +760,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone()) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone()) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;

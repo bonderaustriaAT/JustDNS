@@ -25,9 +25,9 @@ German.
 - **Set up fresh**: login, resolvers and log retention, with sensible defaults for
   everything else.
 - **Restore a backup**: bring back the settings, lists, rewrites, address objects,
-  devices, groups and schedules from a backup file.
+  devices, groups, schedules, user accounts and JustConnect from a backup file.
 
-Either way you create a new login, because a backup carries none.
+Either way you create a login first. A backup then brings its own accounts along.
 
 ## Step 2 — Create your admin account
 
@@ -62,11 +62,14 @@ click **Finish**. You land on the dashboard, signed in.
 **Backup password** it was downloaded with, then click **Restore & start**. JustDNS
 checks it's a real JustDNS backup and refuses anything else; a wrong password is
 reported as such. On success, your settings, lists, rewrites, address objects,
-devices, groups and schedules come back and you land on the dashboard. An older,
+devices, groups, schedules, user accounts and JustConnect come back and you land on
+the dashboard. An older,
 unencrypted backup still restores too: leave the password empty for it.
 
-Note: a backup never carries a login, which is why you still create an admin account
-in step 2 even when restoring.
+Note: you still create an admin account in step 2, because the restore needs a signed-in
+administrator. After the restore the other accounts from the backup apply with their old
+passwords. The account from step 2 keeps the password and second factor you just set, even
+if the backup has an account with the same name.
 
 ## What next
 

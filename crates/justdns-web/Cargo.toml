@@ -6,16 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+getrandom = "0.3"
+zeroize = "1"
 justdns-journal = { path = "../justdns-journal" }
 justdns-rewrite = { path = "../justdns-rewrite" }
 justdns-zone = { path = "../justdns-zone" }
-axum = "0.8.4"
+axum = { version = "0.8.4", features = ["ws"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
 justdns-access = { path = "../justdns-access" }
 justdns-audit = { path = "../justdns-audit" }
 justdns-auth = { path = "../justdns-auth" }
 justdns-clients = { path = "../justdns-clients" }
 justdns-config = { path = "../justdns-config" }
+justdns-connect = { path = "../justdns-connect" }
 justdns-dns = { path = "../justdns-dns" }
 justdns-filter = { path = "../justdns-filter" }
 justdns-geoip = { path = "../justdns-geoip" }

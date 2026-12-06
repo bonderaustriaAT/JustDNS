@@ -201,6 +201,8 @@ pub(crate) fn blocked_for_token(method: &axum::http::Method, path: &str) -> bool
     ((under("/api/account") || under("/api/users")) && !read_own)
         || ha_write
         || under("/api/backup")
+        // SSH sessions and stored credentials: signed-in people only.
+        || under("/api/connect")
 }
 
 #[cfg(test)]

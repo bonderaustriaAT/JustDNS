@@ -18,15 +18,19 @@ Alles, was du im Dashboard eingestellt hast:
 - Deine Erlauben- und Sperrlisten und deine Feed-Abos
 - Deine DNS-Rewrites und Adress-Objekte
 - Deine benannten Geräte, Gruppen und ihre [Richtlinien](policies.de.md)
-- Deine [Zeitpläne](schedules.de.md)
+- Deine [Zeitpläne](schedules.de.md) und JustPort-Namen
+- Alle Benutzerkonten mit Rolle, Passwort-Hash, Zwei-Faktor-Anmeldung und API-Tokens
+- [JustConnect](justconnect.de.md): Ordner, Verbindungen, Rechte, vertraute Host-Keys
+  sowie die gespeicherten SSH-Schlüssel und Passwörter
 
-**Was bewusst fehlt:** das Anfrage-Protokoll (es ist Verlauf und wird neu erzeugt), die
-Benutzerkonten mit Passwörtern und zweitem Faktor (damit die Datei keinen Login trägt)
-und die gespeicherten Zertifikate. Auch die nur-schreibbaren Geheimnisse fehlen: die
+Weil Konten und SSH-Schlüssel drinstecken, ist eine Sicherung immer verschlüsselt: mit
+deinem Passwort beim Download und beim automatischen Backup, mit dem Admin-Passwort oder
+sonst dem Schlüssel der Node bei der Sicherung vor einem Update. Behandle Datei und Passwort wie einen Passwort-Tresor.
+
+**Was bewusst fehlt:** das Anfrage-Protokoll (es ist Verlauf und wird neu erzeugt) und
+die gespeicherten Zertifikate. Auch die nur-schreibbaren Geheimnisse fehlen: die
 Webhook-URL der Benachrichtigungen, das Metrics-Token und die Passwörter des
-automatischen Backups. Eine Sicherung ist also sicher aufzubewahren, aber *kein* Weg,
-deinen Login auf eine andere Kiste zu kopieren: Auf der neuen Maschine legst du ein
-frisches Admin-Konto an.
+automatischen Backups.
 
 ## Eine Sicherung erstellen
 
@@ -58,7 +62,10 @@ Du kannst an zwei Stellen wiederherstellen:
   das Passwort ein, mit dem sie heruntergeladen wurde, und bestätige.
 
 Die Wiederherstellung ersetzt deine aktuellen Einstellungen, Listen, Rewrites,
-Adress-Objekte, Geräte, Gruppen und Zeitpläne durch den Inhalt der Datei. JustDNS prüft,
+Adress-Objekte, Geräte, Gruppen, Zeitpläne, Benutzerkonten und JustConnect durch den
+Inhalt der Datei. Danach gelten die Passwörter und der zweite Faktor aus der Sicherung.
+Das Konto, das die Wiederherstellung ausführt, behält sein aktuelles Passwort, seinen
+zweiten Faktor und die Administrator-Rolle, so sperrst du dich nie aus. Eine ältere Sicherung ohne Konten oder JustConnect lässt beides, wie es ist. JustDNS prüft,
 dass die Datei wirklich eine JustDNS-Sicherung ist, und weist alles andere ab; ein
 falsches Passwort wird als solches gemeldet, und nichts wird verändert. Scheitert ein
 Teil beim Einspielen, wird alles auf den Stand vor der Wiederherstellung zurückgesetzt.

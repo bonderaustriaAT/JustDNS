@@ -446,6 +446,7 @@ pub fn area_of(collection: &str) -> Option<&'static str> {
         "schedule" => "schedules",
         "user" => "users",
         "cert" => "certs",
+        "connectFolder" | "connectHost" | "connectCredential" => "justconnect",
         _ => return None,
     })
 }

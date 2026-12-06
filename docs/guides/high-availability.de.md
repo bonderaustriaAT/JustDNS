@@ -50,6 +50,12 @@ Alles, was du im Dashboard einstellst:
   über diesen authentifizierten Knoten-zu-Knoten-Abgleich, nie zu einem Client). Die
   Zertifikatsauswahl der Block-Seite wird mitgeteilt; die DoT/DoH-Auswahl bleibt
   knotenlokal, weil jeder Knoten seinen eigenen Hostnamen bedient.
+- **JustConnect**: Ordner, Verbindungen, Rechte, vertraute Host-Keys sowie die
+  gespeicherten SSH-Schlüssel und Passwörter, damit eine Verbindung von jeder Node aus
+  gleich funktioniert. Schlüssel und Passwörter laufen nur über den verschlüsselten
+  Sync zwischen den Nodes und werden auf jeder Node mit deren eigenem Schlüssel neu
+  versiegelt. Offene SSH-Sitzungen wandern nicht mit: Eine Sitzung läuft auf der Node,
+  an der du angemeldet bist.
 - **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor
   (TOTP-Secret und Wiederherstellungscodes). So gelten dieselben Logins, inklusive
   erzwungener MFA, auf jedem Knoten. Mit einer Hauptnode folgen die Konten der

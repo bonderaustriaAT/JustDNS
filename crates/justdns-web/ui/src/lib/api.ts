@@ -302,6 +302,8 @@ export interface ModulesSettings {
   justPort?: JustPortModuleSettings;
   /** JustZone local zones. Absent on an older server: treat as off. */
   justZone?: JustZoneModuleSettings;
+  /** JustConnect SSH sessions. Absent on an older server: treat as off. */
+  justConnect?: JustConnectModuleSettings;
 }
 
 /** The JustZone module switch. */
@@ -361,6 +363,100 @@ export interface ZoneTestView {
   kind?: ZoneRecordKind;
   answer: string[];
   ttl?: number;
+}
+
+/** Rights on a JustConnect host or folder. Matches the Rust `Rights`. */
+export interface ConnectRights {
+  connect: boolean;
+  useCredential: boolean;
+  manage: boolean;
+}
+
+/** One JustDNS user's grant. Matches the Rust `Grant`. */
+export interface ConnectGrant {
+  user: string;
+  connect?: boolean;
+  useCredential?: boolean;
+  manage?: boolean;
+}
+
+export type ConnectCredentialKind = "key" | "password";
+
+export interface ConnectFolder {
+  id: string;
+  name: string;
+  rights: ConnectRights;
+  /** Admins only. */
+  grants?: ConnectGrant[];
+}
+
+export interface ConnectHost {
+  id: string;
+  name: string;
+  address: string;
+  port: number;
+  username: string;
+  folder: string | null;
+  private: boolean;
+  credential: { id: string; name: string; kind: ConnectCredentialKind } | null;
+  /** `"<alg> SHA256:<fp>"` once trusted. */
+  hostKey: string | null;
+  rights: ConnectRights;
+  grants?: ConnectGrant[] | null;
+}
+
+export interface ConnectCredential {
+  id: string;
+  name: string;
+  kind: ConnectCredentialKind;
+  private: boolean;
+  publicKey: string | null;
+  usedBy: number;
+}
+
+/** `GET /api/connect`, filtered to what the caller may see. */
+export interface ConnectView {
+  enabled: boolean;
+  requireTotp: boolean;
+  me: { isAdmin: boolean; canOwnPrivate: boolean; mfa: boolean };
+  folders: ConnectFolder[];
+  hosts: ConnectHost[];
+  credentials: ConnectCredential[];
+}
+
+/** TCP reachability of a port. No SSH, no login. */
+export type ConnectReach = "open" | "closed" | "notAllowed" | "unresolved";
+
+/** A known device or JustPort target, without port state. */
+export interface ConnectSuggestion {
+  name: string;
+  address: string;
+  source: "device" | "justport";
+}
+
+/** Body for creating or changing a host. */
+export interface ConnectHostInput {
+  name: string;
+  address: string;
+  port: number;
+  username: string;
+  folder?: string | null;
+  private?: boolean;
+  credential?: string | null;
+  grants?: ConnectGrant[] | null;
+}
+
+/** A new secret: import, generate or password. Never sent back. */
+export type ConnectSecretInput =
+  | { mode: "importKey"; privateKey: string; passphrase?: string }
+  | { mode: "generateKey" }
+  | { mode: "password"; password: string };
+
+/** The JustConnect module switch. Matches the Rust `JustConnectModule`. */
+export interface JustConnectModuleSettings {
+  enabled: boolean;
+  /** Second factor before every session. */
+  requireTotp?: boolean;
 }
 
 /** The JustPort module switch. */
@@ -2240,6 +2336,43 @@ export const api = {
     sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(name)}`, entry),
   deletePortEntry: (name: string) =>
     sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
+  /** JustConnect: hosts, folders and credentials the caller may see. */
+  connect: (signal?: AbortSignal) => getJson<ConnectView>("/api/connect", signal),
+  createConnectFolder: (body: { name: string; grants?: ConnectGrant[] }) =>
+    sendJson<{ id: string }>("POST", "/api/connect/folders", body),
+  updateConnectFolder: (id: string, body: { name: string; grants: ConnectGrant[] }) =>
+    sendJson<void>("PUT", `/api/connect/folders/${encodeURIComponent(id)}`, body),
+  deleteConnectFolder: (id: string) =>
+    sendJson<void>("DELETE", `/api/connect/folders/${encodeURIComponent(id)}`),
+  createConnectHost: (body: ConnectHostInput) =>
+    sendJson<{ id: string }>("POST", "/api/connect/hosts", body),
+  updateConnectHost: (id: string, body: ConnectHostInput) =>
+    sendJson<void>("PUT", `/api/connect/hosts/${encodeURIComponent(id)}`, body),
+  deleteConnectHost: (id: string) =>
+    sendJson<void>("DELETE", `/api/connect/hosts/${encodeURIComponent(id)}`),
+  forgetConnectHostKey: (id: string) =>
+    sendJson<void>("POST", `/api/connect/hosts/${encodeURIComponent(id)}/forget-key`),
+  createConnectCredential: (body: { name: string; private: boolean; secret: ConnectSecretInput }) =>
+    sendJson<{ id: string; publicKey: string | null }>("POST", "/api/connect/credentials", body),
+  updateConnectCredential: (id: string, body: { name?: string; secret?: ConnectSecretInput }) =>
+    sendJson<{ id: string; publicKey: string | null }>(
+      "PUT",
+      `/api/connect/credentials/${encodeURIComponent(id)}`,
+      body,
+    ),
+  deleteConnectCredential: (id: string) =>
+    sendJson<void>("DELETE", `/api/connect/credentials/${encodeURIComponent(id)}`),
+  connectSuggestions: () =>
+    getJson<{ suggestions: ConnectSuggestion[] }>("/api/connect/suggestions"),
+  /** Saved hosts by id. */
+  probeConnectHosts: (hosts: string[]) =>
+    sendJson<{ results: Record<string, ConnectReach> }>("POST", "/api/connect/probe", { hosts }),
+  /** A free target; only with a port the user gave. */
+  probeConnectTarget: (address: string, port: number) =>
+    sendJson<{ state: ConnectReach }>("POST", "/api/connect/probe", { address, port }),
+  /** One-time ticket for `/api/connect/ws`. 428 = TOTP code needed. */
+  openConnectSession: (body: { host: string; cols: number; rows: number; code?: string }) =>
+    sendJson<{ ticket: string }>("POST", "/api/connect/sessions", body, { noAuthBounce: true }),
   /** JustHome: availability, the detected server address and all portals. */
   home: (signal?: AbortSignal) => getJson<HomeView>("/api/home", signal),
   createHomePortal: (portal: Omit<HomePortal, "id">) =>

@@ -27,9 +27,11 @@ Englisch durchlaufen.
 - **Neu einrichten**: Login, Resolver und Aufbewahrung, für alles andere sinnvolle
   Vorgaben.
 - **Sicherung einspielen**: Einstellungen, Listen, Rewrites, Adressobjekte, Geräte,
-  Gruppen und Zeitpläne aus einer Sicherungsdatei zurückholen.
+  Gruppen, Zeitpläne, Benutzerkonten und JustConnect aus einer Sicherungsdatei
+  zurückholen.
 
-Das Login legst du in beiden Fällen neu an, eine Sicherung enthält keins.
+Das Login legst du in beiden Fällen zuerst an. Eine Sicherung bringt danach ihre eigenen
+Konten mit.
 
 ## Schritt 2 — Admin-Konto anlegen
 
@@ -68,12 +70,15 @@ Dashboard.
 das **Passwort der Sicherung** ein, mit dem sie heruntergeladen wurde, und klicke
 **Wiederherstellen & starten**. JustDNS prüft, dass es eine echte JustDNS-Sicherung
 ist, und weist alles andere ab; ein falsches Passwort wird als solches gemeldet. Bei
-Erfolg kommen deine Einstellungen, Listen, Rewrites, Adressobjekte, Geräte, Gruppen
-und Zeitpläne zurück und du landest auf dem Dashboard. Eine ältere, unverschlüsselte
+Erfolg kommen deine Einstellungen, Listen, Rewrites, Adressobjekte, Geräte, Gruppen,
+Zeitpläne, Benutzerkonten und JustConnect zurück und du landest auf dem Dashboard. Eine ältere, unverschlüsselte
 Sicherung lässt sich ebenfalls wiederherstellen: Lass das Passwort dafür leer.
 
-Hinweis: Eine Sicherung trägt nie einen Login — deshalb legst du auch beim
-Wiederherstellen in Schritt 2 ein Admin-Konto an.
+Hinweis: Auch beim Wiederherstellen legst du in Schritt 2 ein Admin-Konto an, weil
+das Einspielen einen angemeldeten Administrator braucht. Danach gelten die übrigen Konten
+aus der Sicherung mit ihren alten Passwörtern. Das Konto aus Schritt 2 behält das Passwort
+und den zweiten Faktor, die du gerade gesetzt hast, auch wenn die Sicherung ein gleichnamiges
+Konto enthält.
 
 ## Wie es weitergeht
 
