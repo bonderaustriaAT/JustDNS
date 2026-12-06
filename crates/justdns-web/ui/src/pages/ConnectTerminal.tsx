@@ -130,7 +130,7 @@ export default function ConnectTerminal({
     const term = new Terminal({
       theme: THEME,
       fontFamily: '"IBM Plex Mono", ui-monospace, Consolas, monospace',
-      fontSize: 14,
+      fontSize: 15,
       lineHeight: 1.25,
       cursorBlink: true,
       scrollback: 5000,
@@ -180,6 +180,10 @@ export default function ConnectTerminal({
         );
         ws.binaryType = "arraybuffer";
         wsRef.current = ws;
+        let opened = false;
+        ws.onopen = () => {
+          opened = true;
+        };
         ws.onmessage = (event) => {
           if (typeof event.data !== "string") {
             term.write(new Uint8Array(event.data as ArrayBuffer));
@@ -224,7 +228,9 @@ export default function ConnectTerminal({
         ws.onclose = () => {
           if (wsRef.current === ws) wsRef.current = null;
           setSecret("");
-          if (!ended && !cancelled) setPhase({ kind: "error", message: t("connect.error.socket") });
+          if (!ended && !cancelled) {
+            setPhase({ kind: "error", message: t(opened ? "connect.error.socket" : "connect.error.socketBlocked") });
+          }
         };
       })
       .catch((error: unknown) => {

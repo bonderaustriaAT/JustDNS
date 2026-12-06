@@ -107,6 +107,7 @@ const KNOWN_ACTIONS = new Set([
   "connect.credential.rename",
   "connect.credential.delete",
   "connect.session.open",
+  "connect.unlock",
   "connect.session.close",
 ]);
 

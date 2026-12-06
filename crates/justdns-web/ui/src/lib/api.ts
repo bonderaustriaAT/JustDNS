@@ -418,6 +418,8 @@ export interface ConnectCredential {
 export interface ConnectView {
   enabled: boolean;
   requireTotp: boolean;
+  /** TOTP given for this sign-in, or not required. */
+  unlocked: boolean;
   me: { isAdmin: boolean; canOwnPrivate: boolean; mfa: boolean };
   folders: ConnectFolder[];
   hosts: ConnectHost[];
@@ -2338,6 +2340,7 @@ export const api = {
     sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
   /** JustConnect: hosts, folders and credentials the caller may see. */
   connect: (signal?: AbortSignal) => getJson<ConnectView>("/api/connect", signal),
+  unlockConnect: (code: string) => sendJson<void>("POST", "/api/connect/unlock", { code }),
   createConnectFolder: (body: { name: string; grants?: ConnectGrant[] }) =>
     sendJson<{ id: string }>("POST", "/api/connect/folders", body),
   updateConnectFolder: (id: string, body: { name: string; grants: ConnectGrant[] }) =>

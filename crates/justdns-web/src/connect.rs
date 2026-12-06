@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{rejection::WebSocketUpgradeRejection, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Response};
@@ -31,6 +31,8 @@ use tokio::sync::mpsc;
 use tracing::warn;
 use zeroize::Zeroizing;
 
+use axum_extra::extract::cookie::CookieJar;
+
 use super::{AppState, Identity, ReauthNeeds, reauthenticate, record};
 
 const TICKET_TTL: Duration = Duration::from_secs(30);
@@ -46,6 +48,15 @@ const PROBE_PARALLEL: usize = 16;
 const MAX_SUGGESTIONS: usize = 500;
 /// Open sessions re-check user and rights this often.
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
+/// One TOTP unlock holds this long for the sign-in session.
+const UNLOCK_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// Unlock key: hash of the session cookie, never the cookie itself.
+fn session_key(jar: &CookieJar) -> Option<String> {
+    let cookie = jar.get(super::SESSION_COOKIE)?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, cookie.value().as_bytes());
+    Some(digest.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
 
 /// JustConnect in a backup: data plus every key and password in clear text.
 /// Only ever written into a password-sealed backup.
@@ -74,6 +85,8 @@ pub struct ConnectService {
     active: Mutex<HashMap<String, usize>>,
     /// Probe budget: window start and count per user.
     probes: Mutex<HashMap<String, (Instant, u32)>>,
+    /// TOTP unlock per sign-in session: session hash -> (user, until).
+    unlocks: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 impl ConnectService {
@@ -84,6 +97,7 @@ impl ConnectService {
             tickets: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
             probes: Mutex::new(HashMap::new()),
+            unlocks: Mutex::new(HashMap::new()),
         };
         // After a fallback load the secrets stay, the data may come back.
         if !this.store.loaded_cleanly() {
@@ -142,8 +156,22 @@ impl ConnectService {
         self.secrets.replace_all(secrets)
     }
 
+    fn is_unlocked(&self, session: Option<&str>, user: &str) -> bool {
+        let Some(session) = session else { return false };
+        let mut unlocks = self.unlocks.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        unlocks.retain(|_, (_, until)| *until > now);
+        unlocks.get(session).is_some_and(|(owner, _)| owner == user)
+    }
+
+    fn unlock(&self, session: &str, user: &str) {
+        let mut unlocks = self.unlocks.lock().unwrap_or_else(PoisonError::into_inner);
+        unlocks.insert(session.to_owned(), (user.to_owned(), Instant::now() + UNLOCK_TTL));
+    }
+
     /// A deleted JustDNS user: private hosts, credentials, grants.
     pub fn remove_user(&self, user: &str) {
+        self.unlocks.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, (owner, _)| owner != user);
         if let Err(error) = credentials::remove_user(&self.store, &self.secrets, user) {
             warn!(%error, user, "JustConnect: cleanup for deleted user failed");
         }
@@ -329,13 +357,15 @@ struct Me {
 pub(crate) struct ConnectView {
     enabled: bool,
     require_totp: bool,
+    /// TOTP already given for this sign-in (or not needed).
+    unlocked: bool,
     me: Me,
     folders: Vec<FolderView>,
     hosts: Vec<HostView>,
     credentials: Vec<CredentialView>,
 }
 
-fn build_view(state: &AppState, identity: &Identity) -> ConnectView {
+fn build_view(state: &AppState, identity: &Identity, session: Option<String>) -> ConnectView {
     let data = state.connect.snapshot();
     let admin = identity.role == Role::Admin;
     let settings = state.config.get();
@@ -401,6 +431,8 @@ fn build_view(state: &AppState, identity: &Identity) -> ConnectView {
     ConnectView {
         enabled: settings.modules.just_connect.enabled,
         require_totp: settings.modules.just_connect.require_totp,
+        unlocked: !settings.modules.just_connect.require_totp
+            || state.connect.is_unlocked(session.as_deref(), &identity.username),
         me: Me {
             is_admin: admin,
             can_own_private: can_own_private(identity.role),
@@ -413,8 +445,56 @@ fn build_view(state: &AppState, identity: &Identity) -> ConnectView {
 }
 
 /// `GET /api/connect`
-pub(crate) async fn get_view(State(state): State<AppState>, identity: Identity) -> Json<ConnectView> {
-    Json(build_view(&state, &identity))
+pub(crate) async fn get_view(State(state): State<AppState>, identity: Identity, jar: CookieJar) -> Json<ConnectView> {
+    Json(build_view(&state, &identity, session_key(&jar)))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UnlockBody {
+    #[serde(default)]
+    code: Option<String>,
+}
+
+/// `POST /api/connect/unlock`: TOTP once per sign-in session.
+pub(crate) async fn unlock(
+    State(state): State<AppState>,
+    identity: Identity,
+    jar: CookieJar,
+    Json(body): Json<UnlockBody>,
+) -> Response {
+    let settings = state.config.get().modules.just_connect;
+    if !settings.enabled {
+        return module_off();
+    }
+    if !settings.require_totp {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let Some(session) = session_key(&jar) else {
+        return error(StatusCode::FORBIDDEN, "needs a signed-in session");
+    };
+    match check_totp(&state, &identity, body.code).await {
+        Ok(()) => {
+            state.connect.unlock(&session, &identity.username);
+            audit(&state, &identity, "connect.unlock", "JustConnect");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err((status, message)) => {
+            audit_fail(&state, &identity, "connect.unlock", "JustConnect", &message);
+            error(status, message)
+        }
+    }
+}
+
+async fn check_totp(state: &AppState, identity: &Identity, code: Option<String>) -> Result<(), (StatusCode, String)> {
+    if !state.users.mfa_enabled(&identity.username) {
+        return Err((StatusCode::FORBIDDEN, "set up two-factor sign-in first".into()));
+    }
+    if code.as_deref().unwrap_or("").trim().is_empty() {
+        return Err((StatusCode::PRECONDITION_REQUIRED, "two-factor code required".into()));
+    }
+    reauthenticate(state, &identity.username, None, code, ReauthNeeds::PasswordOrCode)
+        .await
+        .map_err(|(status, message)| (status, message.to_string()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1100,7 @@ fn default_rows() -> u16 {
 pub(crate) async fn create_session(
     State(state): State<AppState>,
     identity: Identity,
+    jar: CookieJar,
     Json(body): Json<SessionBody>,
 ) -> Response {
     let settings = state.config.get().modules.just_connect;
@@ -1035,17 +1116,17 @@ pub(crate) async fn create_session(
         return if rights.visible() { forbidden() } else { error(StatusCode::NOT_FOUND, "not found") };
     }
     if settings.require_totp {
-        if !state.users.mfa_enabled(&identity.username) {
-            return error(StatusCode::FORBIDDEN, "set up two-factor sign-in first");
-        }
-        if body.code.as_deref().unwrap_or("").is_empty() {
-            return error(StatusCode::PRECONDITION_REQUIRED, "two-factor code required");
-        }
-        if let Err((status, message)) =
-            reauthenticate(&state, &identity.username, None, body.code, ReauthNeeds::PasswordOrCode).await
-        {
-            audit_fail(&state, &identity, "connect.session.open", &host.name, &message);
-            return error(status, message);
+        let session = session_key(&jar);
+        if !state.connect.is_unlocked(session.as_deref(), &identity.username) {
+            if let Err((status, message)) = check_totp(&state, &identity, body.code).await {
+                if status != StatusCode::PRECONDITION_REQUIRED {
+                    audit_fail(&state, &identity, "connect.session.open", &host.name, &message);
+                }
+                return error(status, message);
+            }
+            if let Some(session) = session {
+                state.connect.unlock(&session, &identity.username);
+            }
         }
     }
     let Some(ticket) = state.connect.issue(&identity.username, &host.id, body.cols, body.rows) else {
@@ -1083,33 +1164,54 @@ pub(crate) async fn websocket(
     headers: HeaderMap,
     uri: Uri,
     Query(query): Query<WsQuery>,
-    ws: WebSocketUpgrade,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
+    let user = identity.username.as_str();
+    let ws = match ws {
+        Ok(ws) => ws,
+        Err(rejection) => {
+            warn!(user, reason = %rejection.body_text(), "JustConnect: no WebSocket upgrade in the request, a reverse proxy in front needs WebSocket support");
+            return rejection.into_response();
+        }
+    };
     if !same_origin(&headers, &uri) {
+        let origin = headers.get("origin").and_then(|v| v.to_str().ok()).unwrap_or("-");
+        let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("-");
+        warn!(user, origin, host, "JustConnect: WebSocket refused, origin does not match host (reverse proxy?)");
         return error(StatusCode::FORBIDDEN, "cross-site request refused");
     }
     if !module_on(&state) {
+        warn!(user, "JustConnect: WebSocket refused, module off");
         return module_off();
     }
     let Some(ticket) = state.connect.redeem(&query.ticket, &identity.username) else {
+        warn!(user, "JustConnect: WebSocket refused, ticket invalid or expired (other node or older than 30 s?)");
         return error(StatusCode::FORBIDDEN, "ticket invalid or expired");
     };
     let data = state.connect.snapshot();
     let Some(host) = data.host(&ticket.host).cloned() else {
+        warn!(user, host = %ticket.host, "JustConnect: WebSocket refused, host gone");
         return error(StatusCode::NOT_FOUND, "not found");
     };
     let rights = rights_for(&data, &host, &identity);
     if !rights.connect {
+        warn!(user, host = %host.name, "JustConnect: WebSocket refused, no connect right");
         return forbidden();
     }
     let auth = match (&host.credential, rights.use_credential) {
         (Some(id), true) => match &credentials::secret_for(&state.connect.store, &state.connect.secrets, id) {
             Ok(Secret::Key { openssh }) => match justdns_connect::keys::load(openssh) {
                 Ok(key) => Auth::Key(Box::new(key)),
-                Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+                Err(e) => {
+                    warn!(user, credential = %id, error = %e, "JustConnect: stored key not loadable");
+                    return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+                }
             },
             Ok(Secret::Password { password }) => Auth::Password(Zeroizing::new(password.clone())),
-            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            Err(e) => {
+                warn!(user, credential = %id, error = %e, "JustConnect: stored credential not readable");
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            }
         },
         _ => Auth::Ask,
     };
@@ -1127,6 +1229,7 @@ pub(crate) async fn websocket(
     };
     let guard = ActiveGuard::new(state.connect.clone(), &identity.username);
     ws.max_message_size(MAX_WS_MESSAGE)
+        .on_failed_upgrade(|error| warn!(%error, "JustConnect: WebSocket upgrade failed"))
         .on_upgrade(move |socket| bridge(socket, state, identity, host, params, guard))
 }
 
