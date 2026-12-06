@@ -52,6 +52,11 @@ Details eines solchen Eintrags steht „Selbst aufgelöst ab den Root-Servern“
 Filter **Resolver** bietet **Rekursiv (Root-Server)** an. Wiederholte Anfragen nach
 demselben Namen kommen aus dem Cache und zeigen dann **Cache**.
 
+In der Übersicht steht in der Karte **Resolver-Antwortzeiten** bei eingeschaltetem Modus
+**Rekursiv (Root-Server)** ganz oben. Upstreams, die in den letzten 24 Stunden geantwortet
+haben, stehen darunter mit einem Hinweis: Diese Antworten stammen von vor dem Umschalten
+oder vom Ausweichen. Sie fallen heraus, sobald sie älter als 24 Stunden sind.
+
 ## Lokale Namen bleiben lokal
 
 Namen ohne Punkt (etwa `nas`) und Namen in lokalen oder reservierten Zonen schickt JustDNS

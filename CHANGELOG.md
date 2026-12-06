@@ -17,6 +17,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
   proxy, origin, expired ticket, missing right, unreadable credential).
 - Nothing to do on update.
 - Docs: JustConnect behind a reverse proxy, second factor and folders.
+## [0.57.0-rc17] - 2026-12-06 (Beta)
+
+- Overview: with recursive resolution on, "Recursive (root servers)" sits at the top of the resolver response
+  times. Upstreams below it are marked as answers from the last 24 hours, from before switching or from falling
+  back.
+
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Query log: recursively resolved queries carry the tag "recursive". Details read "Resolved by JustDNS itself

@@ -18,6 +18,12 @@ Format Jahr-Monat-Tag.
   WebSocket-Upgrade vom Proxy, Origin, abgelaufenes Ticket, fehlendes Recht, unlesbarer Zugang).
 - Nichts zu tun beim Update.
 - Doku: JustConnect hinter einem Reverse Proxy, zweiter Faktor und Ordner.
+## [0.57.0-rc17] - 2026-12-06 (Beta)
+
+- Übersicht: Bei rekursiver Auflösung steht "Rekursiv (Root-Server)" in den Resolver-Antwortzeiten ganz oben.
+  Upstreams darunter sind als Antworten der letzten 24 Stunden gekennzeichnet, von vor dem Umschalten oder vom
+  Ausweichen.
+
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Protokoll: Rekursiv aufgelöste Anfragen tragen die Markierung "rekursiv". Details zeigen "Selbst aufgelöst ab
