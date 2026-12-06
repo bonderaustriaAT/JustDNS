@@ -94,6 +94,12 @@ the check show no status sign. The top of the page says how many checked service
 reachable and names a service that is down. Only the port is checked, not whether the page loads
 without errors.
 
+To turn the check off for the whole page, use **Reachability** under **Background and style**.
+JustDNS then checks no service on that page, and tiles, groups and the line at the top show no
+status. This fits when JustDNS itself cannot reach the services, for example because they sit in
+another network, while the devices at home can. The settings of the single tiles are kept and
+apply again once the switch is on.
+
 ## Limits
 
 - Up to 20 portals, each with 20 sections and 200 entries.
@@ -110,3 +116,4 @@ without errors.
 | The block page shows instead of the portal | The name is on a block list or taken by a rewrite. Check the warning on the portal. |
 | Sign-in fails | Is the user allowed on this portal? Accounts with two-factor sign-in need the code. After too many failed tries, wait a moment. |
 | Status rings stay dashed | The first check runs up to a minute after switching on. |
+| Everything "offline" although the services open in the browser | JustDNS itself cannot reach them (other network, firewall, Docker network). Turn reachability off for the page under **Background and style**. |

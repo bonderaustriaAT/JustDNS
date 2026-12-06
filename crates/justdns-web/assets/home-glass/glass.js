@@ -34,6 +34,8 @@ var T = {
     ownAddr: 'Eigene Adresse', ownPh: 'zum Beispiel nas.justdns:5000', addTo: 'Hinzufügen zu', orDrag: 'oder in eine Gruppe ziehen',
     bg: 'Hintergrund', bgInfo: 'Tagsüber hell, nachts mit Sternen.', photo: 'Eigenes Foto', glass: 'Glas', blur: 'Unschärfe', opacity: 'Deckkraft',
     theme: 'Hell oder dunkel', tAuto: 'Wie das Gerät', tTime: 'Nach Uhrzeit', tLight: 'Hell', tDark: 'Dunkel', timeInfo: 'Nach Uhrzeit: ab 19 Uhr Nacht, ab 7 Uhr Tag.',
+    checksAll: 'Erreichbarkeit', checksPage: 'Erreichbarkeit prüfen', checksPageInfo: 'Aus: JustDNS prüft keinen Dienst dieser Seite und zeigt keine Statuszeichen.',
+    checksPageOff: 'Für die ganze Seite ausgeschaltet (Hintergrund und Stil).',
     bgs: { berge: 'Berge', see: 'See', duenen: 'Dünen', wald: 'Wald', ruhig: 'Ruhig' },
     photoBad: 'Das Foto konnte nicht gelesen werden.', saveFail: 'Speichern fehlgeschlagen', saved: 'Gespeichert',
     needGroup: 'Lege zuerst eine Gruppe an.', badUrl: 'Adresse prüfen', logout: 'Abmelden', made: 'JustHome von JustDNS',
@@ -70,6 +72,8 @@ var T = {
     ownAddr: 'Own address', ownPh: 'for example nas.justdns:5000', addTo: 'Add to', orDrag: 'or drag into a group',
     bg: 'Background', bgInfo: 'Light by day, with stars at night.', photo: 'Own photo', glass: 'Glass', blur: 'Blur', opacity: 'Opacity',
     theme: 'Light or dark', tAuto: 'Like the device', tTime: 'By time of day', tLight: 'Light', tDark: 'Dark', timeInfo: 'By time of day: night from 7 pm, day from 7 am.',
+    checksAll: 'Reachability', checksPage: 'Check reachability', checksPageInfo: 'Off: JustDNS checks no service on this page and shows no status signs.',
+    checksPageOff: 'Turned off for the whole page (background and style).',
     bgs: { berge: 'Mountains', see: 'Lake', duenen: 'Dunes', wald: 'Forest', ruhig: 'Calm' },
     photoBad: 'The photo could not be read.', saveFail: 'Saving failed', saved: 'Saved',
     needGroup: 'Add a group first.', badUrl: 'Check the address', logout: 'Sign out', made: 'JustHome by JustDNS',
@@ -107,7 +111,7 @@ function rid(p) { return p + '-' + Math.random().toString(36).slice(2, 10); }
 
 /* Daten */
 var portal = D.portal;
-var style = Object.assign({ background: 'berge', photo: '', blur: 28, opacity: 56, theme: 'auto' }, portal.style || {});
+var style = Object.assign({ background: 'berge', photo: '', blur: 28, opacity: 56, theme: 'auto', checks: true }, portal.style || {});
 var ITEMS = {};
 var state = { groups: [], dock: [] };
 portal.sections.forEach(function (s) {
@@ -129,8 +133,9 @@ function glyph(it) {
   return '<span class="glyph t-' + tint(it) + '">' + inner + '</span>';
 }
 function shortUrl(u) { return String(u || '').replace(/^https?:\/\//, '').replace(/\/$/, ''); }
+function checked(it) { return !!(it && it.check && style.checks); }
 function st(it) {
-  if (!it.check) return null;
+  if (!checked(it)) return null;
   var s = statuses[it.id];
   if (!s || s.state === 'unknown') return { k: 'unk' };
   return s.state === 'up' ? { k: 'up', ms: s.latencyMs } : { k: 'down', since: s.since };
@@ -159,7 +164,7 @@ function itemHTML(it) {
     (EDIT ? '<button class="rm" type="button" aria-label="' + esc(L.remove(it.title)) + '">' + ui('minus') + '</button>' : '') + '</div>';
 }
 function summary(g) {
-  var ch = g.items.map(function (id) { return ITEMS[id]; }).filter(function (it) { return it && it.check; });
+  var ch = g.items.map(function (id) { return ITEMS[id]; }).filter(checked);
   if (!ch.length) return L.elements(g.items.length);
   var down = ch.filter(function (it) { var s = st(it); return s && s.k === 'down'; }).length, up = ch.length - down;
   return down ? sig('down') + L.someUp(up, ch.length) : sig('up') + (ch.length === 1 ? L.oneUp : L.allUp);
@@ -195,11 +200,11 @@ function renderDock() {
 }
 function updateCounts() {
   var ch = [];
-  state.groups.forEach(function (g) { g.items.forEach(function (id) { var it = ITEMS[id]; if (it && it.check) ch.push(it); }); });
+  state.groups.forEach(function (g) { g.items.forEach(function (id) { var it = ITEMS[id]; if (checked(it)) ch.push(it); }); });
   var down = ch.filter(function (it) { var s = st(it); return s && s.k === 'down'; });
   var pill = $('pill');
   if (ch.length) { pill.hidden = false; pill.innerHTML = sig(down.length ? 'down' : 'up', !down.length) + '<span>' + (down.length > 1 ? L.pillMany(ch.length - down.length, ch.length, down.length) : L.pill(ch.length - down.length, ch.length, down.length ? esc(down[0].title) : '')) + '</span>'; }
-  else if (editing) { pill.hidden = false; pill.innerHTML = '<span>' + esc(L.noCheck) + '</span>'; }
+  else if (editing && style.checks) { pill.hidden = false; pill.innerHTML = '<span>' + esc(L.noCheck) + '</span>'; }
   else pill.hidden = true;
   var dc = $('dcount'); if (dc) dc.textContent = L.dockCount(state.dock.length, MAX_DOCK);
   document.querySelectorAll('.panel').forEach(function (p) { var g = findGroup(p.dataset.g); if (g) p.querySelector('.cnt').innerHTML = summary(g); });
@@ -511,6 +516,7 @@ function refreshItem(id, withFlip) {
   markDirty(); updateCounts();
 }
 function liveLine(it) {
+  if (!style.checks) return '<div class="gm-live off">' + esc(L.checksPageOff) + '</div>';
   if (!it.check) return '<div class="gm-live off">' + esc(L.checkOff) + '</div>';
   var s = st(it);
   if (s.k === 'unk') return '<div class="gm-live">' + sig('unk') + esc(L.checkWait) + '</div>';
@@ -594,7 +600,8 @@ function refreshSheet() {
       BGS.map(function (k) { return '<button type="button" class="bgt" role="radio" aria-checked="' + (cur === k) + '" data-bg="' + k + '"><span class="th pal-' + k + '">' + bgSVG(k) + '</span>' + esc(L.bgs[k]) + '</button>'; }).join('') +
       '<button type="button" class="bgt" role="radio" aria-checked="' + (cur === 'foto') + '" data-bg="foto"><span class="th"><span class="fo">' + (style.photo ? '' : ui('photo')) + '</span></span>' + esc(L.photo) + '</button></div>' +
       '<div class="sec2"><h3>' + esc(L.glass) + '</h3><div class="sliders"><div class="sl"><label for="r-blur">' + esc(L.blur) + ' <span id="v-blur">' + style.blur + ' px</span></label><input type="range" id="r-blur" min="0" max="48" value="' + style.blur + '"></div><div class="sl"><label for="r-ga">' + esc(L.opacity) + ' <span id="v-ga">' + style.opacity + ' %</span></label><input type="range" id="r-ga" min="20" max="90" value="' + style.opacity + '"></div></div></div>' +
-      '<div class="sec2"><h3>' + esc(L.theme) + '</h3><div class="seg" role="radiogroup">' + [['auto', L.tAuto], ['zeit', L.tTime], ['light', L.tLight], ['dark', L.tDark]].map(function (a) { return '<button type="button" role="radio" data-mode="' + a[0] + '" aria-checked="' + (style.theme === a[0]) + '">' + esc(a[1]) + '</button>'; }).join('') + '</div><p class="cap">' + esc(L.timeInfo) + '</p></div>';
+      '<div class="sec2"><h3>' + esc(L.theme) + '</h3><div class="seg" role="radiogroup">' + [['auto', L.tAuto], ['zeit', L.tTime], ['light', L.tLight], ['dark', L.tDark]].map(function (a) { return '<button type="button" role="radio" data-mode="' + a[0] + '" aria-checked="' + (style.theme === a[0]) + '">' + esc(a[1]) + '</button>'; }).join('') + '</div><p class="cap">' + esc(L.timeInfo) + '</p></div>' +
+      '<div class="sec2"><h3>' + esc(L.checksAll) + '</h3><div class="gm-card"><div class="gm-row"><span><b>' + esc(L.checksPage) + '</b><small>' + esc(L.checksPageInfo) + '</small></span><button type="button" class="tog" role="switch" data-t="checks" aria-checked="' + !!style.checks + '" aria-label="' + esc(L.checksPage) + '"></button></div></div></div>';
     if (style.photo) sbody.querySelector('.fo').style.backgroundImage = 'url("' + style.photo + '")';
     $('r-blur').oninput = function (e) { style.blur = +e.target.value; applyGlass(); $('v-blur').textContent = style.blur + ' px'; markDirty(); };
     $('r-ga').oninput = function (e) { style.opacity = +e.target.value; applyGlass(); $('v-ga').textContent = style.opacity + ' %'; markDirty(); };
@@ -603,6 +610,7 @@ function refreshSheet() {
 sbody.addEventListener('click', function (e) {
   var a = e.target.closest('[data-add]'); if (a) { addTo(a.dataset.add); return; }
   var b = e.target.closest('[data-bg]'); if (b) { if (b.dataset.bg === 'foto' && !style.photo) { $('file').click(); return; } style.background = b.dataset.bg; applyBg(); markDirty(); refreshSheet(); return; }
+  var c = e.target.closest('[data-t=checks]'); if (c) { style.checks = !style.checks; c.setAttribute('aria-checked', style.checks); markDirty(); refreshStatus(); renderDock(); return; }
   var m = e.target.closest('[data-mode]'); if (m) { style.theme = m.dataset.mode; applyTheme(); markDirty(); refreshSheet(); }
 });
 $('file').onchange = function (e) {

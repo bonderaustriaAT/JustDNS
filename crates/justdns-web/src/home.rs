@@ -621,6 +621,7 @@ fn normalize_style(style: &HomeStyle) -> Result<HomeStyle, String> {
         blur: style.blur.min(48),
         opacity: style.opacity.clamp(20, 90),
         theme,
+        checks: style.checks,
     })
 }
 
@@ -769,24 +770,27 @@ impl HomeService {
                 .map(|host| (host.clone(), ips.clone()))
                 .collect::<Vec<_>>(),
         );
+        // Only checked entries keep status and open problems.
         let live: HashSet<&str> = by_host
             .values()
+            .filter(|p| p.style.checks)
             .flat_map(|p| p.sections.iter())
             .flat_map(|s| s.entries.iter())
+            .filter(|e| e.check)
             .map(|e| e.id.as_str())
             .collect();
         self.status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|id, _| live.contains(id.as_str()));
-        // Removed entries: their check problems no longer apply.
+        // Removed or unchecked entries: their check problems no longer apply.
         justdns_journal::resolve_keys(
             justdns_journal::Area::Home,
             |key| {
                 key.strip_prefix("check:")
                     .is_some_and(|id| !live.contains(id))
             },
-            "entry removed",
+            "check removed",
         );
         *self.table.write().unwrap_or_else(PoisonError::into_inner) =
             Arc::new(Table { active, by_host });
@@ -863,6 +867,7 @@ impl HomeService {
         let targets: Vec<(String, String, u16)> = table
             .by_host
             .values()
+            .filter(|p| p.style.checks)
             .flat_map(|p| p.sections.iter())
             .flat_map(|s| s.entries.iter())
             .filter(|e| e.check)
@@ -1391,6 +1396,9 @@ fn portal_statuses(
     portal: &HomePortal,
     all: &HashMap<String, EntryStatus>,
 ) -> HashMap<String, EntryStatus> {
+    if !portal.style.checks {
+        return HashMap::new();
+    }
     portal
         .sections
         .iter()
@@ -2280,6 +2288,7 @@ mod tests {
             blur: 200,
             opacity: 5,
             theme: "neon".into(),
+            checks: true,
         };
         let out = normalize_portal(&p, &[]).unwrap();
         assert_eq!(out.dock, vec![out.sections[0].entries[0].id.clone()]);
@@ -2296,6 +2305,27 @@ mod tests {
         assert_eq!(normalize_portal(&p, &[]).unwrap().style.background, "berge");
         p.style.photo = "data:text/html;base64,PGI+".into();
         assert!(normalize_portal(&p, &[]).is_err());
+    }
+
+    #[test]
+    fn page_checks_off_hides_statuses() {
+        let mut p = normalize_portal(&portal("home"), &[]).unwrap();
+        let id = p.sections[0].entries[0].id.clone();
+        let all = HashMap::from([(
+            id.clone(),
+            EntryStatus {
+                state: CheckState::Down,
+                latency_ms: None,
+                checked_at: Some(1),
+                since: Some(1),
+            },
+        )]);
+        assert!(portal_statuses(&p, &all).contains_key(&id));
+        p.style.checks = false;
+        assert!(portal_statuses(&p, &all).is_empty());
+        // Older configs without the field keep checking.
+        let old: HomeStyle = serde_json::from_str(r#"{"background":"see"}"#).unwrap();
+        assert!(old.checks);
     }
 
     #[test]
