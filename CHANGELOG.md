@@ -15,19 +15,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - JustConnect: if the WebSocket to JustDNS does not open, the session says so and points to the reverse proxy,
   instead of a plain "connection dropped". JustDNS logs why it refused a session (no WebSocket upgrade from the
   proxy, origin, expired ticket, missing right, unreadable credential).
-- Nothing to do on update.
-- Docs: JustConnect behind a reverse proxy, second factor and folders.
-## [0.57.0-rc17] - 2026-12-06 (Beta)
-
 - Overview: with recursive resolution on, "Recursive (root servers)" sits at the top of the resolver response
   times. Upstreams below it are marked as answers from the last 24 hours, from before switching or from falling
   back.
+- Nothing to do on update.
+- Docs: JustConnect behind a reverse proxy, second factor and folders; recursive resolution in the overview.
 
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Query log: recursively resolved queries carry the tag "recursive". Details read "Resolved by JustDNS itself
   from the root servers", the resolver filter and the overview show "Recursive (root servers)".
-
 
 ## [0.57.0-rc15] - 2026-12-06 (Beta)
 

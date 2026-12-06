@@ -16,19 +16,16 @@ Format Jahr-Monat-Tag.
 - JustConnect: Öffnet sich der WebSocket zu JustDNS nicht, sagt die Sitzung das und verweist auf den Reverse Proxy,
   statt nur "Verbindung abgebrochen". JustDNS schreibt ins Log, warum es eine Sitzung abgelehnt hat (kein
   WebSocket-Upgrade vom Proxy, Origin, abgelaufenes Ticket, fehlendes Recht, unlesbarer Zugang).
-- Nichts zu tun beim Update.
-- Doku: JustConnect hinter einem Reverse Proxy, zweiter Faktor und Ordner.
-## [0.57.0-rc17] - 2026-12-06 (Beta)
-
 - Übersicht: Bei rekursiver Auflösung steht "Rekursiv (Root-Server)" in den Resolver-Antwortzeiten ganz oben.
   Upstreams darunter sind als Antworten der letzten 24 Stunden gekennzeichnet, von vor dem Umschalten oder vom
   Ausweichen.
+- Nichts zu tun beim Update.
+- Doku: JustConnect hinter einem Reverse Proxy, zweiter Faktor und Ordner; rekursive Auflösung in der Übersicht.
 
 ## [0.57.0-rc16] - 2026-12-06 (Beta)
 
 - Protokoll: Rekursiv aufgelöste Anfragen tragen die Markierung "rekursiv". Details zeigen "Selbst aufgelöst ab
   den Root-Servern", Resolver-Filter und Übersicht "Rekursiv (Root-Server)".
-
 
 ## [0.57.0-rc15] - 2026-12-06 (Beta)
 
