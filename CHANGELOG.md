@@ -3,6 +3,14 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Web UI faster: switching tabs no longer reloads the whole app (sign-in, settings and account were fetched again on
+  every click). Overview shows the last figures right away when you come back, clock and nodes load in the background.
+- Pages load on first open, start bundle 1.5 MB to 0.8 MB, UI files sent gzip compressed (about 250 kB instead of 825 kB).
+- Query log: two read connections, overview clock, nodes and range no longer wait for each other. Privacy evaluations
+  cached for 60 seconds.
+
 ## [0.57.0-rc23] - 2026-12-06 (Beta)
 
 - Certificates for DNS rewrites and JustZone entries: when adding or editing, pick an existing certificate,

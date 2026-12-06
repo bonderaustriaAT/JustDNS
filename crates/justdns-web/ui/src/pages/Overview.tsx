@@ -10,6 +10,7 @@ import { RECURSIVE_RESOLVER, resolverLabel } from "../lib/dns";
 import { useBlockingPause } from "../lib/useBlockingPause";
 import { useI18n } from "../lib/i18n";
 import { ICONS } from "../lib/icons";
+import { onSessionReset } from "../lib/sessionCache";
 import { useOverview } from "../lib/useOverview";
 import { useAuth } from "../state/auth";
 import { useSettings } from "../state/settings";
@@ -66,6 +67,10 @@ function resolverRows(all: ResolverStat[], recursiveOn: boolean) {
   return { pinned, rest: all.filter((r) => r.resolver !== RECURSIVE_RESOLVER).slice(0, 3) };
 }
 
+/** 24-h-Zahlen je Node, modulweit fuer sofortige Anzeige nach Tabwechsel. */
+const dayStatsCache = new Map<string, RangeStats>();
+onSessionReset(() => dayStatsCache.clear());
+
 export function Overview() {
   const { t, locale } = useI18n();
   const { saved: savedSettings, loaded: settingsLoaded } = useSettings();
@@ -93,7 +98,7 @@ export function Overview() {
   const [range, setRange] = useState<ClockRange | null>(null);
   const [pinned, setPinned] = useState(false);
   const [rangeStats, setRangeStats] = useState<RangeStats | null>(null);
-  const [dayStats, setDayStats] = useState<RangeStats | null>(null);
+  const [dayStats, setDayStats] = useState<RangeStats | null>(() => dayStatsCache.get(node) ?? null);
   const [clearToken, setClearToken] = useState(0);
   const [allowed, setAllowed] = useState<Record<string, boolean>>({});
   const [allowBusy, setAllowBusy] = useState(false);
@@ -126,7 +131,9 @@ export function Overview() {
     const load = async () => {
       try {
         const to = Date.now();
-        setDayStats(await api.statsRange(to - 86_400_000, to, node, controller.signal));
+        const stats = await api.statsRange(to - 86_400_000, to, node, controller.signal);
+        dayStatsCache.set(node, stats);
+        setDayStats(stats);
       } catch {
         /* keep last figures */
       }

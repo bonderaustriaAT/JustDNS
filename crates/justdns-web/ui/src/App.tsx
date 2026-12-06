@@ -1,38 +1,84 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Shell } from "./components/Shell";
-import { AccessRequests } from "./pages/AccessRequests";
-import { Account } from "./pages/Account";
-import { AuditLog } from "./pages/AuditLog";
-import { BlockedServices } from "./pages/BlockedServices";
-import { Certificates } from "./pages/Certificates";
-import { Clients } from "./pages/Clients";
-import { ConditionalForwarding } from "./pages/ConditionalForwarding";
-import { Dnssec } from "./pages/Dnssec";
-import { HighAvailability } from "./pages/HighAvailability";
-import { JustHome } from "./pages/JustHome";
-import { JustHomeSettings } from "./pages/JustHomeSettings";
-import { JustConnect } from "./pages/JustConnect";
-import { JustPort } from "./pages/JustPort";
-import { JustZone } from "./pages/JustZone";
-import { JustAcme } from "./pages/JustAcme";
-import { Lists } from "./pages/Lists";
 import { Login } from "./pages/Login";
-import { Logs } from "./pages/Logs";
 import { NoAccess } from "./pages/NoAccess";
 import { Overview } from "./pages/Overview";
-import { Phishing } from "./pages/Phishing";
-import { Privacy } from "./pages/Privacy";
-import { Reports } from "./pages/Reports";
-import { Rewrites } from "./pages/Rewrites";
-import { ModulesPage, Settings } from "./pages/Settings";
 import { SetupWizard } from "./pages/SetupWizard";
-import { SystemLogs } from "./pages/SystemLogs";
-import { PageAnalysis } from "./pages/PageAnalysis";
-import { Users } from "./pages/Users";
-import { Zeitplaene } from "./pages/Zeitplaene";
 import { useAuth } from "./state/auth";
 import { SettingsProvider } from "./state/settings";
+
+// Seiten erst beim Oeffnen laden, Start-Bundle klein.
+const RELOAD_KEY = "justdns.chunkReload";
+
+/** sessionStorage-Zugriff, gesperrter Speicher liefert undefined statt Ausnahme. */
+function storage<T>(access: () => T): T | undefined {
+  try {
+    return access();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Lazy-Seite; fehlt der Chunk nach einem Update, einmal neu laden. */
+function page<K extends string, M extends Record<K, ComponentType<any>>>(load: () => Promise<M>, name: K) {
+  return lazy<M[K]>(async () => {
+    try {
+      const mod = await load();
+      storage(() => sessionStorage.removeItem(RELOAD_KEY));
+      return { default: mod[name] };
+    } catch (error) {
+      // Ohne Speicher kein Schutz vor Schleife: dann nicht neu laden.
+      const marked = storage(() => sessionStorage.getItem(RELOAD_KEY));
+      const stored =
+        marked === null &&
+        storage(() => {
+          sessionStorage.setItem(RELOAD_KEY, "1");
+          return true;
+        });
+      if (stored) {
+        window.location.reload();
+        return new Promise<never>(() => {});
+      }
+      throw error;
+    }
+  });
+}
+const AccessRequests = page(() => import("./pages/AccessRequests"), "AccessRequests");
+const Account = page(() => import("./pages/Account"), "Account");
+const AuditLog = page(() => import("./pages/AuditLog"), "AuditLog");
+const BlockedServices = page(() => import("./pages/BlockedServices"), "BlockedServices");
+const Certificates = page(() => import("./pages/Certificates"), "Certificates");
+const Clients = page(() => import("./pages/Clients"), "Clients");
+const ConditionalForwarding = page(() => import("./pages/ConditionalForwarding"), "ConditionalForwarding");
+const Dnssec = page(() => import("./pages/Dnssec"), "Dnssec");
+const HighAvailability = page(() => import("./pages/HighAvailability"), "HighAvailability");
+const JustHome = page(() => import("./pages/JustHome"), "JustHome");
+const JustHomeSettings = page(() => import("./pages/JustHomeSettings"), "JustHomeSettings");
+const JustConnect = page(() => import("./pages/JustConnect"), "JustConnect");
+const JustPort = page(() => import("./pages/JustPort"), "JustPort");
+const JustZone = page(() => import("./pages/JustZone"), "JustZone");
+const JustAcme = page(() => import("./pages/JustAcme"), "JustAcme");
+const Lists = page(() => import("./pages/Lists"), "Lists");
+const Logs = page(() => import("./pages/Logs"), "Logs");
+const Phishing = page(() => import("./pages/Phishing"), "Phishing");
+const Privacy = page(() => import("./pages/Privacy"), "Privacy");
+const Reports = page(() => import("./pages/Reports"), "Reports");
+const Rewrites = page(() => import("./pages/Rewrites"), "Rewrites");
+const ModulesPage = page(() => import("./pages/Settings"), "ModulesPage");
+const Settings = page(() => import("./pages/Settings"), "Settings");
+const SystemLogs = page(() => import("./pages/SystemLogs"), "SystemLogs");
+const PageAnalysis = page(() => import("./pages/PageAnalysis"), "PageAnalysis");
+const Users = page(() => import("./pages/Users"), "Users");
+const Zeitplaene = page(() => import("./pages/Zeitplaene"), "Zeitplaene");
+
+/** Frische Boundary je Seite: Absturz sperrt die Navigation nicht, App bleibt montiert. */
+function PageBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
+}
 
 export function App() {
   const { status, configured, authenticated, isAdmin } = useAuth();
@@ -50,6 +96,8 @@ export function App() {
   return (
     <SettingsProvider>
       <Shell>
+        <PageBoundary>
+        <Suspense fallback={null}>
         <Routes>
           <Route path="/" element={<Overview />} />
           <Route path="/protokoll" element={<Logs />} />
@@ -96,6 +144,8 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
+        </PageBoundary>
       </Shell>
     </SettingsProvider>
   );

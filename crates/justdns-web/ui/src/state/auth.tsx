@@ -4,11 +4,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 
 import { api, setUnauthorizedHandler, type LoginStatus, type Role } from "../lib/api";
+import { resetSessionCaches } from "../lib/sessionCache";
 
 /// What the whole app needs to know about who is signed in. `status` drives the
 /// top-level gate: while it is "loading" nothing is shown, so the dashboard
@@ -60,6 +62,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [configured, setConfigured] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [username, setUsername] = useState<string | null>(null);
+  // Letzter angemeldeter Benutzer, fuer Cache-Reset beim Wechsel.
+  const usernameRef = useRef<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   // Default to writable: an older server without the field, or an unreachable one,
   // behaves exactly as before this feature rather than locking the UI.
@@ -77,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setConfigured(state.configured);
         setAuthenticated(state.authenticated);
         setUsername(state.username);
+        usernameRef.current = state.username;
         setRole(state.role ?? null);
         // Fail closed: a payload without the flag is treated as a read-only
         // follower, never silently writable. The server always sends it, so this
@@ -87,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         setConfigured(true);
         setAuthenticated(false);
+        resetSessionCaches();
         setUsername(null);
         setRole(null);
       })
@@ -99,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthenticated(false);
+      resetSessionCaches();
       setUsername(null);
       setRole(null);
     });
@@ -109,6 +116,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // a second factor), so the role gating is correct from the first render.
   const finalize = useCallback(async () => {
     const state = await api.authState();
+    if (state.username !== usernameRef.current) resetSessionCaches();
+    usernameRef.current = state.username;
     setConfigured(state.configured);
     setAuthenticated(state.authenticated);
     setUsername(state.username);
@@ -173,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Even if the request fails, clear the local view so the user is not
       // stuck on a dashboard they think they left.
       setAuthenticated(false);
+      resetSessionCaches();
       setUsername(null);
       setRole(null);
     }

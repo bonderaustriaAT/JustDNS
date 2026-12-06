@@ -139,6 +139,53 @@ fn relock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Lese-Verbindungen fuer Auswertungen. Mehrere, damit Uhr, Cluster und Bereich
+/// parallel statt nacheinander laufen. Speicherlimit gilt fuer die ganze DB.
+const READERS: usize = 2;
+
+struct ReaderPool {
+    readers: Vec<Mutex<DuckReader>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl ReaderPool {
+    fn new(duck: &DuckStore) -> Result<Self, StoreError> {
+        let readers = (0..READERS)
+            .map(|_| duck.reader().map(Mutex::new))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            readers,
+            next: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// Freie Verbindung, sonst reihum warten.
+    fn get(&self) -> MutexGuard<'_, DuckReader> {
+        for reader in &self.readers {
+            match reader.try_lock() {
+                Ok(guard) => return guard,
+                Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+        let index =
+            self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.readers.len();
+        relock(&self.readers[index])
+    }
+
+    /// Alle Verbindungen frei: Guards fuer die Dauer der Cache-Freigabe.
+    fn try_all(&self) -> Option<Vec<MutexGuard<'_, DuckReader>>> {
+        self.readers
+            .iter()
+            .map(|reader| match reader.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
+            })
+            .collect()
+    }
+}
+
 /// A cloneable handle to the query store.
 #[derive(Clone)]
 pub struct Store {
@@ -150,11 +197,11 @@ pub struct Store {
     clients_cache: Arc<ClientsCache>,
     /// Wakes the alert evaluator the moment an alert-worthy event is recorded.
     alert: Arc<AlertWaker>,
-    /// A second DuckDB connection for reading the full history. Cloned from the
-    /// writer's connection before it was moved into the writer task, so it sees
-    /// flushed rows. Behind a `Mutex` because a DuckDB connection is `!Sync`; a
+    /// DuckDB connections for reading the full history. Cloned from the
+    /// writer's connection before it was moved into the writer task, so they see
+    /// flushed rows. Each behind a `Mutex` because a DuckDB connection is `!Sync`; a
     /// history read is a quick, blocking statement and never held across await.
-    reader: Arc<Mutex<DuckReader>>,
+    reader: Arc<ReaderPool>,
 }
 
 impl Store {
@@ -207,7 +254,7 @@ impl Store {
 
         // Clone the read connection off the same database before the original is
         // moved into the writer thread; afterwards the web layer cannot reach it.
-        let reader = Arc::new(Mutex::new(duck.reader()?));
+        let reader = Arc::new(ReaderPool::new(&duck)?);
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
         let idle_reader = reader.clone();
@@ -240,9 +287,9 @@ impl Store {
         ))
     }
 
-    /// Lock the history reader, recovering it if a panic poisoned the mutex.
+    /// Lock a history reader, recovering it if a panic poisoned the mutex.
     fn reader(&self) -> MutexGuard<'_, DuckReader> {
-        relock(&self.reader)
+        self.reader.get()
     }
 
     /// Record a handled query: into the hot view at once, and queued for the
@@ -820,7 +867,7 @@ impl Pending {
 /// Drain events into batches and persist them, flushing on size or on a timer,
 /// and once more when every sender has been dropped. Runs on its own thread, so
 /// the blocking DuckDB work never stalls the async runtime.
-fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>, reader: &Mutex<DuckReader>) {
+fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>, reader: &ReaderPool) {
     let mut pending = Pending::new();
     let mut next_tick = Instant::now() + FLUSH_INTERVAL;
     let mut next_release = Instant::now() + RELEASE_INTERVAL;
@@ -870,12 +917,10 @@ fn writer_loop(duck: DuckStore, rx: mpsc::Receiver<WriterMsg>, reader: &Mutex<Du
 
 /// DuckDB-Puffer-Cache leeren, wenn kein Lesezugriff laeuft. Schreiber ist
 /// dieser Thread selbst, Leser blockiert der gehaltene Reader-Lock.
-fn release_idle_cache(duck: &DuckStore, reader: &Mutex<DuckReader>) {
-    let _guard = match reader.try_lock() {
-        Ok(guard) => guard,
-        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        // Abfrage laeuft: naechster Takt.
-        Err(TryLockError::WouldBlock) => return,
+fn release_idle_cache(duck: &DuckStore, reader: &ReaderPool) {
+    // Abfrage laeuft: naechster Takt.
+    let Some(_guards) = reader.try_all() else {
+        return;
     };
     let before = match duck.memory_usage_bytes() {
         Ok(bytes) if bytes >= RELEASE_MIN_BYTES => bytes,
@@ -933,12 +978,24 @@ mod tests {
     #[test]
     fn cache_release_waits_while_a_read_holds_the_reader() {
         let duck = DuckStore::open_in_memory().unwrap();
-        let reader = Mutex::new(duck.reader().unwrap());
-        let held = reader.lock().unwrap();
+        let pool = ReaderPool::new(&duck).unwrap();
+        let held = pool.get();
         // Darf nicht blockieren: Lock belegt, Freigabe faellt aus.
-        release_idle_cache(&duck, &reader);
+        release_idle_cache(&duck, &pool);
         drop(held);
-        release_idle_cache(&duck, &reader);
+        release_idle_cache(&duck, &pool);
+    }
+
+    #[test]
+    fn reader_pool_serves_parallel_reads() {
+        let duck = DuckStore::open_in_memory().unwrap();
+        let pool = ReaderPool::new(&duck).unwrap();
+        let first = pool.get();
+        // Zweite Verbindung frei, kein Warten auf die erste.
+        let second = pool.get();
+        assert!(pool.try_all().is_none());
+        drop((first, second));
+        assert!(pool.try_all().is_some());
     }
 
     use std::net::{IpAddr, Ipv4Addr};
