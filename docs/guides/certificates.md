@@ -75,6 +75,8 @@ feature still selects **cannot be deleted**: reassign DoT, DoH, the block page a
 dashboard over HTTPS to another certificate first, then delete. This includes the store default that an
 empty selection falls back to. A certificate JustACME manages has to be removed on the
 JustACME page first. The store always keeps at least one certificate.
+A certificate linked to a [DNS rewrite](rewrites.md#linking-a-certificate) or a JustZone
+entry cannot be deleted either; the **Used by** column then shows Rewrite or JustZone.
 
 ## Dashboard over HTTPS
 

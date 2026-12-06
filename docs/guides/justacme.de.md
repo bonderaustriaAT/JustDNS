@@ -134,6 +134,16 @@ Minuten. Der Schlüssel jedes Zertifikats ist ECDSA P-256.
 Ein Wechsel der CA legt einen neuen Eintrag im Zertifikatsspeicher an, sonst wird derselbe
 Eintrag an Ort und Stelle ersetzt, und alles, was ihn ausgewählt hat, arbeitet weiter.
 
+### Aus Rewrites und Zonen
+
+Im Dialog eines [DNS-Rewrites](rewrites.de.md#zertifikat-verknüpfen) oder eines
+[JustZone](justzone.de.md)-Eintrags gibt es **Neues Zertifikat anfordern**. Das legt hier ein
+Zertifikat mit den Namen des Eintrags an (Let's Encrypt, automatisch erneuern) und holt es
+sofort. Ist nur ein DNS-Anbieter mit API-Token hinterlegt, wird er genommen, sonst wählst du
+einen aus. Deckt ein vorhandener JustACME-Eintrag die Namen schon ab, auch über eine Wildcard,
+wird kein neuer angelegt. Wiederverwendet werden nur Einträge mit automatischer Erneuerung, nicht
+für Let's Encrypt Staging und, falls du einen Anbieter gewählt hast, nur von diesem Anbieter.
+
 ## Erneuern
 
 **Auto-Erneuern** ist bei jedem Zertifikat einzeln schaltbar, direkt in der Tabelle oder im
@@ -183,3 +193,6 @@ JustACME sie von selbst neu. Die Datei liegt unter `/data/justacme.json`
 **Entfernen** bei einem Zertifikat beendet nur die Erneuerung. Das bereits geholte Zertifikat
 bleibt im Zertifikatsspeicher. Solange JustACME ein Zertifikat verwaltet, lässt es sich dort
 nicht löschen; entferne es zuerst hier.
+
+Ein Zertifikat, das noch mit einem Rewrite oder Zoneneintrag verknüpft ist, lässt sich hier
+nicht entfernen. JustDNS nennt die Einträge, löse dort zuerst die Verknüpfung.

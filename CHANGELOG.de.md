@@ -4,6 +4,21 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Zertifikate für DNS-Rewrites und JustZone-Einträge: beim Anlegen oder Bearbeiten ein vorhandenes Zertifikat
+  wählen, keines (Standard) oder über JustACME ein neues anfordern, sofern ein DNS-Anbieter mit API-Token hinterlegt ist.
+  - Passende Zertifikate stehen in der Auswahl oben, ein passender JustACME-Eintrag wird wiederverwendet statt
+    doppelt bestellt.
+  - Schloss in der Liste zeigt den Zustand: gültig, läuft in 30 Tagen ab, wird angefordert, fehlgeschlagen, fehlt
+    oder deckt den Namen nicht ab.
+  - Lokale Namen (.lan, .home.arpa, fritz.box und ähnliche) können keines anfordern, dafür stellt keine
+    öffentliche CA aus.
+  - Ein verknüpftes Zertifikat oder ein verknüpfter JustACME-Eintrag lässt sich nicht löschen, solange ein Rewrite
+    oder Zonen-Eintrag darauf zeigt.
+  - HA: Verknüpfungen gelten auf allen Nodes, ältere Nodes reichen sie unverändert weiter.
+- Doku: Anleitungen zu Rewrites, JustZone, JustACME und Zertifikaten ergänzt.
+
 ## [0.57.0-rc22] - 2026-12-06 (Beta)
 
 - Neuer Reiter Module rechts neben Einstellungen: Übersicht mit allen Modul-Schaltern (Admins), darunter die Seiten

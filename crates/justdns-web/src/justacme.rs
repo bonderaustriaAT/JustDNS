@@ -1122,6 +1122,18 @@ pub(crate) async fn delete_order(
 ) -> Response {
     let result = (|| -> Result<AcmeView, AcmeApiError> {
         require_on(&state)?;
+        if !has_order(&state.acme, &id) {
+            return Err((StatusCode::NOT_FOUND, "unknown certificate".to_owned()));
+        }
+        let users = super::cert_link_users(&state, |link| {
+            link.acme_order_id.as_deref() == Some(id.as_str())
+        });
+        if !users.is_empty() {
+            return Err((
+                StatusCode::CONFLICT,
+                format!("certificate is linked to {}", users.join(", ")),
+            ));
+        }
         let name = state.acme.change(|stored| {
             let index = stored
                 .data
@@ -1180,6 +1192,304 @@ pub(crate) async fn issue_now(
             AuditEntry::success(&identity.username, "acme.order.issue").target(&order.name),
         );
         Ok(view(&state))
+    })();
+    api(result)
+}
+
+// ---------------------------------------------------------------------------
+// Certificates for rewrites and zone entries
+// ---------------------------------------------------------------------------
+
+/// Suffixes no public CA issues for.
+const LOCAL_SUFFIXES: &[&str] = &[
+    "lan",
+    "local",
+    "home",
+    "internal",
+    "intranet",
+    "corp",
+    "private",
+    "localdomain",
+    "localhost",
+    "test",
+    "invalid",
+    "example",
+    "arpa",
+];
+
+/// Whether a public CA can issue for `name`.
+pub(crate) fn public_name(name: &str) -> bool {
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    let tld = name.rsplit('.').next().unwrap_or_default();
+    let fritz = name == "fritz.box" || name.ends_with(".fritz.box");
+    clean_domain(&name).is_ok() && !LOCAL_SUFFIXES.contains(&tld) && !fritz
+}
+
+/// Whether certificate name `pattern` covers `name` (one-label wildcards).
+pub(crate) fn covers(pattern: &str, name: &str) -> bool {
+    let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if pattern == name {
+        return true;
+    }
+    match (pattern.strip_prefix("*."), name.split_once('.')) {
+        (Some(base), Some((first, rest))) => first != "*" && rest == base,
+        _ => false,
+    }
+}
+
+/// Whether the order with `id` exists.
+pub(crate) fn has_order(service: &AcmeService, id: &str) -> bool {
+    service.snapshot().orders.iter().any(|o| o.id == id)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptionCert {
+    id: String,
+    name: String,
+    kind: justdns_dns::cert_store::CertKind,
+    sans: Vec<String>,
+    not_after_ms: i64,
+    expired: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptionOrder {
+    id: String,
+    name: String,
+    domains: Vec<String>,
+    /// Issued certificate.
+    cert: Option<CertView>,
+    step: Option<&'static str>,
+    last_error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptionProvider {
+    id: String,
+    name: String,
+    kind: ProviderKind,
+}
+
+/// What the certificate picker of the rewrite and zone dialogs needs.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CertOptions {
+    /// Stored certificates not managed by an order.
+    certs: Vec<OptionCert>,
+    orders: Vec<OptionOrder>,
+    /// Caller may request a new certificate here.
+    can_request: bool,
+    /// Providers with a token, only with `can_request`.
+    providers: Vec<OptionProvider>,
+}
+
+/// `GET /api/cert-options`
+pub(crate) async fn get_cert_options(
+    State(state): State<AppState>,
+    identity: Identity,
+) -> Json<CertOptions> {
+    let admin = identity.role.at_least(justdns_auth::Role::Admin);
+    let service = &state.acme;
+    let data = service.snapshot();
+    let store = state.certs.as_ref();
+    let managed: HashSet<String> = data
+        .orders
+        .iter()
+        .filter_map(|o| o.cert_id.clone())
+        .collect();
+    let certs = store
+        .map(|s| s.list())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|info| !managed.contains(&info.id))
+        .map(|info| OptionCert {
+            id: info.id,
+            name: info.name,
+            kind: info.kind,
+            sans: info.sans,
+            not_after_ms: info.not_after_ms,
+            expired: info.expired,
+        })
+        .collect();
+    let running = service
+        .running
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let status = service
+        .state
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .status
+        .clone();
+    let orders = data
+        .orders
+        .iter()
+        .map(|o| OptionOrder {
+            id: o.id.clone(),
+            name: o.name.clone(),
+            domains: o.domains.clone(),
+            cert: o
+                .cert_id
+                .as_deref()
+                .and_then(|id| store.and_then(|s| s.info(id)))
+                .map(|info| CertView {
+                    id: info.id,
+                    not_after_ms: info.not_after_ms,
+                    sans: info.sans,
+                    expired: info.expired,
+                }),
+            step: running.get(&o.id).copied(),
+            // Provider error text: admins only.
+            last_error: admin
+                .then(|| status.get(&o.id).and_then(|s| s.last_error.clone()))
+                .flatten(),
+        })
+        .collect();
+    let can_request = admin
+        && service.enabled()
+        && store.is_some()
+        && data.providers.iter().any(|p| !p.secret.is_empty());
+    let providers = if can_request {
+        data.providers
+            .iter()
+            .filter(|p| !p.secret.is_empty())
+            .map(|p| OptionProvider {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                kind: p.kind,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Json(CertOptions {
+        certs,
+        orders,
+        can_request,
+        providers,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RequestBody {
+    domains: Vec<String>,
+    #[serde(default)]
+    provider_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestResult {
+    order_id: String,
+    /// An existing order already covers the names.
+    reused: bool,
+}
+
+/// Order to reuse: covers all names, trusted CA, renews, matching provider.
+fn reusable(data: &AcmeBackup, domains: &[String], provider: Option<&str>) -> Option<String> {
+    data.orders
+        .iter()
+        .find(|o| {
+            o.ca != Ca::LetsEncryptStaging
+                && o.auto_renew
+                && provider.is_none_or(|p| p == o.provider_id)
+                && domains
+                    .iter()
+                    .all(|d| o.domains.iter().any(|have| covers(have, d)))
+        })
+        .map(|o| o.id.clone())
+}
+
+/// `POST /api/acme/request`: an order for names from a rewrite or zone entry.
+/// Reuses an order that covers them all.
+pub(crate) async fn request_cert(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(body): Json<RequestBody>,
+) -> Response {
+    let result = (|| -> Result<RequestResult, AcmeApiError> {
+        require_on(&state)?;
+        if state.certs.is_none() {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "certificate store unavailable".to_owned(),
+            ));
+        }
+        let domains = clean_domains(&body.domains).map_err(|e| bad(e.to_string()))?;
+        if let Some(local) = domains.iter().find(|d| !public_name(d)) {
+            return Err(bad(format!(
+                "{local} is not a public name, no CA issues for it"
+            )));
+        }
+        let wanted = body.provider_id.as_deref().filter(|id| !id.is_empty());
+        let reuse = |id: String| RequestResult {
+            order_id: id,
+            reused: true,
+        };
+        if let Some(id) = reusable(&state.acme.snapshot(), &domains, wanted) {
+            return Ok(reuse(id));
+        }
+        let (result, created) = state.acme.change(|stored| {
+            let data = &stored.data;
+            if let Some(id) = reusable(data, &domains, wanted) {
+                return Ok((reuse(id), None));
+            }
+            let usable: Vec<&AcmeProvider> = data
+                .providers
+                .iter()
+                .filter(|p| !p.secret.is_empty())
+                .collect();
+            let provider = match wanted {
+                Some(id) => usable
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| bad("unknown DNS provider or no token set"))?,
+                None => match usable.as_slice() {
+                    [only] => only,
+                    [] => return Err(bad("no DNS provider with a token")),
+                    _ => return Err(bad("choose a DNS provider")),
+                },
+            };
+            if data.orders.len() >= MAX_ORDERS {
+                return Err(bad(format!("at most {MAX_ORDERS} certificates")));
+            }
+            let name: String = domains[0].chars().take(MAX_NAME).collect();
+            let order = AcmeOrder {
+                id: new_id(),
+                name: name.clone(),
+                domains: domains.clone(),
+                ca: Ca::LetsEncrypt,
+                provider_id: provider.id.clone(),
+                cert_id: None,
+                created_ms: now_ms(),
+                auto_renew: true,
+            };
+            let id = order.id.clone();
+            stored.data.orders.push(order);
+            Ok((
+                RequestResult {
+                    order_id: id,
+                    reused: false,
+                },
+                Some(name),
+            ))
+        })?;
+        if let Some(name) = created {
+            state.acme.nudge();
+            record(
+                &state,
+                AuditEntry::success(&identity.username, "acme.order.create")
+                    .target(&name)
+                    .detail(domains.join(", ")),
+            );
+        }
+        Ok(result)
     })();
     api(result)
 }
@@ -1336,6 +1646,22 @@ mod tests {
         let svc = service(dir.path());
         assert!(svc.export().orders.is_empty());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn cover_and_public_names() {
+        assert!(covers("nas.example.com", "NAS.example.com."));
+        assert!(covers("*.example.com", "nas.example.com"));
+        assert!(!covers("*.example.com", "a.b.example.com"));
+        assert!(!covers("*.example.com", "example.com"));
+        assert!(!covers("*.example.com", "*.example.com.x"));
+        assert!(covers("*.apps.example.com", "web.apps.example.com"));
+        assert!(public_name("nas.example.com"));
+        assert!(public_name("*.apps.example.com"));
+        assert!(!public_name("nas.home.lan"));
+        assert!(!public_name("router.home.arpa"));
+        assert!(!public_name("nas.fritz.box"));
+        assert!(!public_name("nas"));
     }
 
     #[test]

@@ -38,7 +38,7 @@ use justdns_geoip::{GeoDb, GeoInfo};
 use justdns_lists::{
     ListEntry, ListError, ListKind, ListStore, ListsView, RefreshOutcome, Subscription, UserLists,
 };
-use justdns_rewrite::{Alias, Rewrite, RewriteError, RewriteStore, RewritesView};
+use justdns_rewrite::{Alias, CertLink, Rewrite, RewriteError, RewriteStore, RewritesView};
 use justdns_schedule::{
     Schedule, ScheduleDraft, ScheduleError, ScheduleStore, ScheduleTarget, TargetScope, parse_tz,
 };
@@ -969,6 +969,8 @@ fn router(state: AppState) -> Router {
             put(justacme::update_order).delete(justacme::delete_order),
         )
         .route("/api/acme/orders/{id}/issue", post(justacme::issue_now))
+        .route("/api/acme/request", post(justacme::request_cert))
+        .route("/api/cert-options", get(justacme::get_cert_options))
         .route("/api/justzone", get(justzone::get_zones))
         .route("/api/justzone/test", get(justzone::test_name))
         .route("/api/justzone/zones", post(justzone::create_zone))
@@ -1328,6 +1330,10 @@ fn required_role(method: &Method, path: &str) -> Role {
     // JustPort names point the network at chosen targets.
     if path.starts_with("/api/justport") && is_write {
         return Role::Admin;
+    }
+    // Certificate picker of the rewrite and zone dialogs.
+    if path == "/api/cert-options" {
+        return Role::Editor;
     }
     // JustZone answers names network-wide, CNAME targets unfiltered.
     if path.starts_with("/api/justzone") && is_write {
@@ -3273,6 +3279,7 @@ fn rewrite_error(error: RewriteError) -> (StatusCode, String) {
         | RewriteError::InvalidIp(_)
         | RewriteError::NoIps
         | RewriteError::InvalidAliasName(_)
+        | RewriteError::InvalidCert
         | RewriteError::UnknownAlias(_) => StatusCode::BAD_REQUEST,
         RewriteError::Unknown(_) => StatusCode::NOT_FOUND,
         // The object is still referenced, so the delete conflicts with live state;
@@ -3300,14 +3307,39 @@ struct RewriteBody {
     /// address-only rewrite posts just `ips`.
     #[serde(default)]
     aliases: Vec<String>,
+    /// Absent = keep, empty object = none.
+    #[serde(default)]
+    cert: Option<CertLink>,
+}
+
+/// Stored links of `names`, allowed to dangle on a re-save.
+fn kept_rewrite_links(rewrites: &RewriteStore, names: &[String]) -> Vec<CertLink> {
+    let names: Vec<String> = names
+        .iter()
+        .map(|n| justdns_rewrite::normalise(n))
+        .collect();
+    rewrites
+        .snapshot()
+        .into_iter()
+        .filter(|r| names.contains(&r.name))
+        .map(|r| r.cert)
+        .collect()
 }
 
 async fn set_rewrite(
-    State(rewrites): State<RewriteStore>,
+    State(state): State<AppState>,
     Json(body): Json<RewriteBody>,
 ) -> Result<Json<RewritesView>, (StatusCode, String)> {
+    let rewrites = &state.rewrites;
+    let cert = match &body.cert {
+        Some(link) => {
+            let kept = kept_rewrite_links(rewrites, &body.names);
+            Some(check_cert_link(&state, link, &kept)?)
+        }
+        None => None,
+    };
     rewrites
-        .set_many(&body.names, &body.ips, &body.aliases)
+        .set_many_with(&body.names, &body.ips, &body.aliases, cert.as_ref())
         .map_err(rewrite_error)?;
     Ok(Json(rewrites.view()))
 }
@@ -3323,14 +3355,31 @@ struct RewriteEditBody {
     ips: Vec<String>,
     #[serde(default)]
     aliases: Vec<String>,
+    /// Absent = keep, empty object = none.
+    #[serde(default)]
+    cert: Option<CertLink>,
 }
 
 async fn edit_rewrite(
-    State(rewrites): State<RewriteStore>,
+    State(state): State<AppState>,
     Json(body): Json<RewriteEditBody>,
 ) -> Result<Json<RewritesView>, (StatusCode, String)> {
+    let rewrites = &state.rewrites;
+    let cert = match &body.cert {
+        Some(link) => {
+            let kept = kept_rewrite_links(rewrites, std::slice::from_ref(&body.old_name));
+            Some(check_cert_link(&state, link, &kept)?)
+        }
+        None => None,
+    };
     rewrites
-        .edit(&body.old_name, &body.name, &body.ips, &body.aliases)
+        .edit_with(
+            &body.old_name,
+            &body.name,
+            &body.ips,
+            &body.aliases,
+            cert.as_ref(),
+        )
         .map_err(rewrite_error)?;
     Ok(Json(rewrites.view()))
 }
@@ -4463,12 +4512,88 @@ fn cert_usage(settings: &Settings, id: &str, default_id: Option<&str>) -> Vec<St
     used
 }
 
+/// Certificate links of rewrites and zone entries: kind, name, link.
+pub(crate) fn cert_links(state: &AppState) -> Vec<(&'static str, String, CertLink)> {
+    let mut out = Vec::new();
+    for rewrite in state.rewrites.snapshot() {
+        if !rewrite.cert.is_empty() {
+            out.push(("rewrite", rewrite.name, rewrite.cert));
+        }
+    }
+    for zone in state.zones.snapshot() {
+        for entry in zone.records {
+            if !entry.cert.is_empty() {
+                let name = justdns_zone::full_name(&zone.name, &entry.label);
+                out.push(("zone", name, entry.cert));
+            }
+        }
+    }
+    out
+}
+
+/// `rewrite` / `zone` when such entries link the stored certificate `id`.
+fn cert_link_kinds(links: &[(&'static str, String, CertLink)], id: &str) -> Vec<String> {
+    let mut kinds: Vec<String> = Vec::new();
+    for (kind, _, link) in links {
+        if link.cert_id.as_deref() == Some(id) && !kinds.iter().any(|k| k == kind) {
+            kinds.push((*kind).to_owned());
+        }
+    }
+    kinds
+}
+
+/// Rewrites and zone entries whose link matches, for refusal messages.
+pub(crate) fn cert_link_users(
+    state: &AppState,
+    matches: impl Fn(&CertLink) -> bool,
+) -> Vec<String> {
+    cert_links(state)
+        .into_iter()
+        .filter(|(_, _, link)| matches(link))
+        .map(|(kind, name, _)| match kind {
+            "rewrite" => format!("rewrite {name}"),
+            _ => format!("zone entry {name}"),
+        })
+        .collect()
+}
+
+/// A new link must point at a stored certificate or an existing order; one in
+/// `kept` (already stored) may dangle.
+pub(crate) fn check_cert_link(
+    state: &AppState,
+    link: &CertLink,
+    kept: &[CertLink],
+) -> Result<CertLink, (StatusCode, String)> {
+    let link = link.cleaned().ok_or((
+        StatusCode::BAD_REQUEST,
+        "invalid certificate link".to_owned(),
+    ))?;
+    if link.is_empty() || kept.contains(&link) {
+        return Ok(link);
+    }
+    if let Some(id) = &link.cert_id {
+        if !state.certs.as_ref().is_some_and(|store| store.exists(id)) {
+            return Err((StatusCode::BAD_REQUEST, "unknown certificate".to_owned()));
+        }
+    }
+    if let Some(id) = &link.acme_order_id {
+        if !justacme::has_order(&state.acme, id) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "unknown JustACME certificate".to_owned(),
+            ));
+        }
+    }
+    Ok(link)
+}
+
 /// The full catalogue with usage, for the certificates page and the selectors.
 pub(crate) fn cert_list(state: &AppState) -> Result<Vec<CertListItem>, (StatusCode, String)> {
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let settings = state.config.get();
     let default_id = store.default_id();
     let managed = justacme::managed_cert_ids(&state.acme);
+    let links = cert_links(state);
     Ok(store
         .list()
         .into_iter()
@@ -4477,6 +4602,7 @@ pub(crate) fn cert_list(state: &AppState) -> Result<Vec<CertListItem>, (StatusCo
             if managed.iter().any(|(id, _)| *id == info.id) {
                 used_by.push("acme".to_owned());
             }
+            used_by.extend(cert_link_kinds(&links, &info.id));
             CertListItem { info, used_by }
         })
         .collect())
@@ -4583,6 +4709,9 @@ async fn delete_cert(
             .filter(|(cert, _)| *cert == id)
             .map(|(_, name)| format!("JustACME \"{name}\"")),
     );
+    used_by.extend(cert_link_users(&state, |link| {
+        link.cert_id.as_deref() == Some(id.as_str())
+    }));
     let deleted = if used_by.is_empty() {
         store
             .delete(&id)
@@ -5613,7 +5742,17 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for sub in &lists.subscriptions {
         put("subscription", &sub.id, serde_json::to_value(sub));
     }
-    for rewrite in state.rewrites.snapshot() {
+    // Cert links travel in "certLink": older nodes drop unknown fields and
+    // would spread the stripped entity, a separate collection they pass through.
+    for mut rewrite in state.rewrites.snapshot() {
+        let cert = std::mem::take(&mut rewrite.cert);
+        if !cert.is_empty() {
+            put(
+                "certLink",
+                &ha_cert_key("rewrite", &rewrite.name, None),
+                serde_json::to_value(&cert),
+            );
+        }
         put(
             "rewrite",
             &rewrite.name.clone(),
@@ -5623,7 +5762,17 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for alias in state.rewrites.alias_snapshot() {
         put("alias", &alias.name.clone(), serde_json::to_value(alias));
     }
-    for zone in state.zones.snapshot() {
+    for mut zone in state.zones.snapshot() {
+        for record in &mut zone.records {
+            let cert = std::mem::take(&mut record.cert);
+            if !cert.is_empty() {
+                put(
+                    "certLink",
+                    &ha_cert_key("zone", &zone.name, Some(&record.label)),
+                    serde_json::to_value(&cert),
+                );
+            }
+        }
         put("zone", &zone.name.clone(), serde_json::to_value(zone));
     }
     for entry in state.port.snapshot() {
@@ -5748,7 +5897,15 @@ fn forget_vanished_users(state: &AppState, before: &[User]) {
 }
 
 /// Collections this build knows how to apply.
-const HA_KNOWN_COLLECTIONS: [&str; 24] = [
+/// Key of a cert link in "certLink": `rewrite/<name>` or `zone/<zone>/<label>`.
+fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
+    match label {
+        Some(label) => format!("{kind}/{name}/{label}"),
+        None => format!("{kind}/{name}"),
+    }
+}
+
+const HA_KNOWN_COLLECTIONS: [&str; 25] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5761,6 +5918,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 24] = [
     "alias",
     "justport",
     "zone",
+    "certLink",
     "device",
     "group",
     "schedule",
@@ -5811,6 +5969,8 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         // Invalid here = foreign, kept for newer nodes instead of a tombstone.
         "zone" => serde_json::from_value::<justdns_zone::Zone>(value.clone())
             .is_ok_and(|zone| justzone::readable(&zone)),
+        "certLink" => serde_json::from_value::<CertLink>(value.clone())
+            .is_ok_and(|link| link.cleaned().is_some()),
         "justport" => serde_json::from_value::<justport::PortEntry>(value.clone())
             .is_ok_and(|entry| justport::normalise_entry(&entry).is_ok()),
         "device" => ok::<Device>(value),
@@ -5856,6 +6016,58 @@ fn ha_split_foreign(
         }
     }
     (readable, foreign)
+}
+
+/// Cert links whose target is foreign go foreign too (passed through, not
+/// tombstoned). Links without a target are dropped from the merge.
+fn ha_route_cert_links(
+    merged: &mut BTreeMap<String, ha::Collection>,
+    readable: &mut BTreeMap<String, ha::Collection>,
+    foreign: &mut BTreeMap<String, ha::Collection>,
+) {
+    let Some(links) = readable.remove("certLink") else {
+        return;
+    };
+    let has = |map: &BTreeMap<String, ha::Collection>, collection: &str, id: &str| {
+        map.get(collection).is_some_and(|c| c.contains_key(id))
+    };
+    let mut kept = ha::Collection::new();
+    for (key, value) in links {
+        let (collection, id, label) = match key.split_once('/') {
+            Some(("rewrite", name)) => ("rewrite", name, None),
+            Some(("zone", rest)) => match rest.split_once('/') {
+                Some((zone, label)) => ("zone", zone, Some(label)),
+                None => ("", "", None),
+            },
+            _ => ("", "", None),
+        };
+        if !collection.is_empty() && has(foreign, collection, id) {
+            foreign
+                .entry("certLink".to_owned())
+                .or_default()
+                .insert(key, value);
+            continue;
+        }
+        let target = readable.get(collection).and_then(|c| c.get(id));
+        let present = match (target, label) {
+            (Some(_), None) => true,
+            (Some(zone), Some(label)) => zone["records"]
+                .as_array()
+                .is_some_and(|records| records.iter().any(|r| r["label"] == label)),
+            _ => false,
+        };
+        if present {
+            kept.insert(key, value);
+        } else if let Some(merged_links) = merged.get_mut("certLink") {
+            merged_links.remove(&key);
+        }
+    }
+    if merged.get("certLink").is_some_and(|c| c.is_empty()) {
+        merged.remove("certLink");
+    }
+    if !kept.is_empty() {
+        readable.insert("certLink".to_owned(), kept);
+    }
 }
 
 /// Deserialise one merged collection back into a `Vec<T>`. An absent collection
@@ -6191,14 +6403,38 @@ fn ha_apply(
         })
         .map_err(|error| format!("JustACME: {error}"))?;
 
-    let rewrites: Vec<Rewrite> = ha_collect(collections, "rewrite")?;
+    // Links come from "certLink" only; no entry = no link.
+    let links: BTreeMap<String, CertLink> = collections
+        .get("certLink")
+        .map(|entities| {
+            entities
+                .iter()
+                .filter_map(|(key, value)| {
+                    serde_json::from_value(value.clone())
+                        .ok()
+                        .map(|link| (key.clone(), link))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let link = |key: String| links.get(&key).cloned().unwrap_or_default();
+
+    let mut rewrites: Vec<Rewrite> = ha_collect(collections, "rewrite")?;
+    for rewrite in &mut rewrites {
+        rewrite.cert = link(ha_cert_key("rewrite", &rewrite.name, None));
+    }
     let aliases: Vec<Alias> = ha_collect(collections, "alias")?;
     state
         .rewrites
         .replace_all(rewrites, aliases)
         .map_err(|error| error.to_string())?;
 
-    let zones: Vec<justdns_zone::Zone> = ha_collect(collections, "zone")?;
+    let mut zones: Vec<justdns_zone::Zone> = ha_collect(collections, "zone")?;
+    for zone in &mut zones {
+        for record in &mut zone.records {
+            record.cert = link(ha_cert_key("zone", &zone.name, Some(&record.label)));
+        }
+    }
     state.zones.replace(zones).map_err(|(_, message)| message)?;
 
     let port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
@@ -6504,21 +6740,28 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
         roster: state.ha.roster(),
         meta: None,
     };
-    let merged = merge_config(&local, remote);
+    let mut merged = merge_config(&local, remote);
 
     // Split off what this build cannot read; it is passed through, not applied.
     let (mut readable, mut foreign) = ha_split_foreign(&merged.collections);
+    ha_route_cert_links(&mut merged.collections, &mut readable, &mut foreign);
     if state.certs.is_none() {
         // No certificate store here: pass certificates through untouched.
         if let Some(certs) = readable.remove("cert") {
             foreign.entry("cert".to_owned()).or_default().extend(certs);
         }
     }
+    // Readable now, foreign before (after an upgrade): the stores lack it yet.
+    let adopted = state.ha.foreign().iter().any(|(name, entities)| {
+        readable
+            .get(name)
+            .is_some_and(|now| entities.keys().any(|id| now.contains_key(id)))
+    });
     state.ha.set_foreign(foreign);
 
     // Only touch the stores when the merge actually changed local state, so a
     // steady state does not reload lists or rewrite the config every cycle.
-    if merged.collections != local_collections {
+    if merged.collections != local_collections || adopted {
         state.ha.set_pending_ledger(Some(merged.ledger.clone()));
         if let Err(error) = ha_apply(state, &readable) {
             state.ha.set_pending_ledger(None);
@@ -13789,6 +14032,175 @@ mod tests {
         );
     }
 
+    fn linked_node() -> AppState {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        let link = CertLink {
+            cert_id: Some("wild".into()),
+            acme_order_id: None,
+        };
+        state
+            .rewrites
+            .set_many_with(
+                &["nas.example.com".into()],
+                &["10.0.0.5".into()],
+                &[],
+                Some(&link),
+            )
+            .unwrap();
+        let zone: justdns_zone::Zone = serde_json::from_value(serde_json::json!({
+            "name": "home.example.com",
+            "records": [{"label": "nas", "ips": ["10.0.0.6"], "acmeOrderId": "o1"}]
+        }))
+        .unwrap();
+        state.zones.replace(vec![zone]).unwrap();
+        state
+    }
+
+    #[tokio::test]
+    async fn cert_links_sync_in_their_own_collection() {
+        let node1 = linked_node();
+        let cols = ha_collections(&node1);
+        let rewrite = &cols["rewrite"]["nas.example.com"];
+        assert!(
+            rewrite.get("certId").is_none(),
+            "entity as an older node exports it"
+        );
+        let zone = &cols["zone"]["home.example.com"];
+        assert!(zone["records"][0].get("acmeOrderId").is_none());
+        assert_eq!(
+            cols["certLink"]["rewrite/nas.example.com"]["certId"],
+            "wild"
+        );
+        assert_eq!(
+            cols["certLink"]["zone/home.example.com/nas"]["acmeOrderId"],
+            "o1"
+        );
+
+        let (store2, _w2) = Store::in_memory(100).unwrap();
+        let node2 = test_state(store2);
+        ha_apply(&node2, &cols).unwrap();
+        let rewrite = node2.rewrites.snapshot().remove(0);
+        assert_eq!(rewrite.cert.cert_id.as_deref(), Some("wild"));
+        let zone = node2.zones.snapshot().remove(0);
+        assert_eq!(zone.records[0].cert.acme_order_id.as_deref(), Some("o1"));
+
+        // Link removed: the entry goes, so does the link on the peer.
+        let mut cols = cols;
+        cols.remove("certLink");
+        ha_apply(&node2, &cols).unwrap();
+        assert!(node2.rewrites.snapshot()[0].cert.is_empty());
+        assert!(node2.zones.snapshot()[0].records[0].cert.is_empty());
+    }
+
+    #[tokio::test]
+    async fn upgraded_node_adopts_passed_through_cert_links() {
+        let peer = linked_node();
+        let (cols, ledger) = ha_refresh(&peer);
+        let remote = ha::SyncSnapshot {
+            node_id: peer.ha.node_id(),
+            collections: cols.clone(),
+            ledger: ledger.clone(),
+            version: String::new(),
+            roster: BTreeMap::new(),
+            meta: None,
+        };
+
+        // Older node after sync: entities in its stores, links held as foreign.
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let node = test_state(store);
+        let mut stores = cols.clone();
+        let links = stores.remove("certLink").unwrap();
+        ha_apply(&node, &stores).unwrap();
+        node.ha
+            .set_foreign(BTreeMap::from([("certLink".to_owned(), links)]));
+        node.ha.set_ledger(ledger);
+
+        // Upgraded: first sync must move the links into the stores.
+        sync_peer_config(&node, &remote).unwrap();
+        assert_eq!(
+            node.rewrites.snapshot()[0].cert.cert_id.as_deref(),
+            Some("wild")
+        );
+        assert_eq!(
+            node.zones.snapshot()[0].records[0].cert.acme_order_id.as_deref(),
+            Some("o1")
+        );
+        let (after, _) = ha_refresh(&node);
+        assert!(
+            after["certLink"].contains_key("rewrite/nas.example.com"),
+            "not tombstoned"
+        );
+    }
+
+    #[test]
+    fn cert_links_follow_their_target() {
+        let mut merged: BTreeMap<String, ha::Collection> = BTreeMap::new();
+        let link = serde_json::json!({"certId": "wild"});
+        merged.entry("rewrite".into()).or_default().insert(
+            "a.example.com".into(),
+            serde_json::json!({"name": "a.example.com", "ips": ["10.0.0.1"]}),
+        );
+        merged.entry("zone".into()).or_default().insert(
+            "z.example.com".into(),
+            serde_json::json!({"name": "z.example.com", "records": [{"label": "nas", "kind": "future"}]}),
+        );
+        let links = merged.entry("certLink".into()).or_default();
+        links.insert("rewrite/a.example.com".into(), link.clone());
+        links.insert("rewrite/gone.example.com".into(), link.clone());
+        links.insert("zone/z.example.com/nas".into(), link.clone());
+
+        let (mut readable, mut foreign) = ha_split_foreign(&merged);
+        assert!(foreign["zone"].contains_key("z.example.com"));
+        ha_route_cert_links(&mut merged, &mut readable, &mut foreign);
+        assert!(readable["certLink"].contains_key("rewrite/a.example.com"));
+        assert!(
+            foreign["certLink"].contains_key("zone/z.example.com/nas"),
+            "link of a foreign zone passes through"
+        );
+        assert!(
+            !merged["certLink"].contains_key("rewrite/gone.example.com"),
+            "orphan dropped from the merge"
+        );
+        assert!(!readable["certLink"].contains_key("rewrite/gone.example.com"));
+    }
+
+    #[tokio::test]
+    async fn older_node_edit_keeps_cert_links() {
+        let node = linked_node();
+        let mut cols = ha_collections(&node);
+        // Older node: no idea of certLink, passes it through as foreign, and
+        // spreads its own edit of the rewrite without cert fields.
+        let (readable, foreign) = {
+            let mut known = cols.clone();
+            let unknown = known.remove("certLink").unwrap();
+            (known, BTreeMap::from([("certLink".to_owned(), unknown)]))
+        };
+        let mut edited = readable;
+        edited.get_mut("rewrite").unwrap().insert(
+            "nas.example.com".into(),
+            serde_json::json!({"name": "nas.example.com", "ips": ["10.0.0.9"]}),
+        );
+        for (name, entities) in foreign {
+            edited.entry(name).or_default().extend(entities);
+        }
+        cols = edited;
+
+        let (readable, foreign) = ha_split_foreign(&cols);
+        assert!(foreign.is_empty(), "certLink is readable here");
+        ha_apply(&node, &readable).unwrap();
+        let rewrite = node.rewrites.snapshot().remove(0);
+        assert_eq!(
+            rewrite.ips,
+            vec!["10.0.0.9".parse::<std::net::IpAddr>().unwrap()]
+        );
+        assert_eq!(
+            rewrite.cert.cert_id.as_deref(),
+            Some("wild"),
+            "link survives"
+        );
+    }
+
     #[tokio::test]
     async fn unreadable_entities_pass_through_instead_of_being_deleted() {
         let (store, _writer) = Store::in_memory(100).unwrap();
@@ -14829,6 +15241,71 @@ mod tests {
             body.contains("vendor telemetry") && !body.contains("smart-TV"),
             "note replaced: {body}"
         );
+    }
+
+    #[tokio::test]
+    async fn rewrite_cert_link_is_checked_and_kept() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+        let send = |method: &str, body: &'static str| {
+            Request::builder()
+                .method(method)
+                .uri("/api/rewrites")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap()
+        };
+
+        // Unknown certificate: refused, nothing stored.
+        let res = app
+            .clone()
+            .oneshot(send(
+                "POST",
+                r#"{"names":["nas.example.com"],"ips":["10.0.0.5"],"cert":{"certId":"nope"}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // Both kinds at once: refused.
+        let res = app
+            .clone()
+            .oneshot(send(
+                "POST",
+                r#"{"names":["nas.example.com"],"ips":["10.0.0.5"],"cert":{"certId":"a","acmeOrderId":"b"}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // No link: fine, and the field stays out of the JSON.
+        let res = app
+            .clone()
+            .oneshot(send(
+                "POST",
+                r#"{"names":["nas.example.com"],"ips":["10.0.0.5"],"cert":{}}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(!body.contains("certId"), "{body}");
+
+        // Picker data is readable.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/cert-options")
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(body.contains("\"canRequest\":false"), "{body}");
     }
 
     #[tokio::test]

@@ -88,6 +88,13 @@ Einträge können auf Adressobjekte der DNS-Rewrites zeigen. Änderst du die IPs
 antworten alle Einträge sofort mit den neuen Adressen. Benennst du ein Objekt um, ziehen die
 Zonen mit. Ein Objekt, das eine Zone noch nutzt, lässt sich nicht löschen.
 
+## Zertifikat
+
+Jeder Eintrag kann ein Zertifikat verknüpfen, genau wie ein
+[DNS-Rewrite](rewrites.de.md#zertifikat-verknüpfen): kein Zertifikat, ein bestehendes oder ein
+neues über JustACME. Geprüft wird gegen den vollen Namen des Eintrags, bei einem `*`-Eintrag
+also gegen die Wildcard. Die Zeile zeigt den Zustand mit einem Schloss.
+
 ## Cluster und Backup
 
 Die Zonen gelten auf allen Nodes eines [Clusters](high-availability.de.md), jede Zone wird

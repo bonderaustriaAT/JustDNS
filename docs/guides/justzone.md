@@ -85,6 +85,12 @@ Entries can point at the address objects of the DNS rewrites. Change an object's
 entry answers with the new addresses at once. Rename an object and the zones follow. An object
 a zone still uses cannot be deleted.
 
+## Certificate
+
+Every entry can link a certificate, just like a [DNS rewrite](rewrites.md#linking-a-certificate):
+no certificate, an existing one or a new one through JustACME. It is checked against the full
+name of the entry, for a `*` entry that is the wildcard. The row shows the state with a lock.
+
 ## Cluster and backup
 
 Zones apply on every node of a [cluster](high-availability.md), each zone is synced on its own.

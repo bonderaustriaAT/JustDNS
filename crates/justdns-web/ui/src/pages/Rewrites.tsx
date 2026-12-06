@@ -1,10 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import {
+  CertBadge,
+  CertPicker,
+  dropCreatedOrder,
+  linkToChoice,
+  requestError,
+  resolveCertChoice,
+  useCertOptions,
+  type CertChoice,
+} from "../components/CertPicker";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
-import { ApiError, api, type Alias, type Rewrite, type RewritesView } from "../lib/api";
+import { ApiError, api, type Alias, type CertLink, type CertOptions, type Rewrite, type RewritesView } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import styles from "./Rewrites.module.css";
@@ -35,6 +45,11 @@ function rich(text: string, values: ReactNode[]): ReactNode[] {
   return text.split(/§(\d)§/).map((part, i) =>
     i % 2 === 1 ? <b key={i}>{values[Number(part)]}</b> : part,
   );
+}
+
+/** First provider, used when only one exists. */
+function defaultProvider(options: CertOptions | null): string {
+  return options?.providers[0]?.id ?? "";
 }
 
 const ARROW = (
@@ -74,6 +89,9 @@ export function Rewrites() {
   const [name, setName] = useState("");
   const [ips, setIps] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [certChoice, setCertChoice] = useState<CertChoice>("");
+  const [certProvider, setCertProvider] = useState("");
+  const { options: certOptions, reload: reloadCerts } = useCertOptions();
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
 
@@ -129,6 +147,31 @@ export function Rewrites() {
     });
   }
 
+  /** Resolve the certificate choice, then save; a created order is undone on failure. */
+  async function saveLinked(
+    key: string,
+    names: string[],
+    choice: CertChoice,
+    provider: string,
+    save: (cert: CertLink) => Promise<RewritesView>,
+  ): Promise<boolean> {
+    let resolved: Awaited<ReturnType<typeof resolveCertChoice>>;
+    mark(key, true);
+    setError(null);
+    try {
+      resolved = await resolveCertChoice(choice, names, provider || defaultProvider(certOptions));
+    } catch (err) {
+      setError(t("certLink.requestFailed", { error: requestError(err) }));
+      return false;
+    } finally {
+      mark(key, false);
+    }
+    const ok = await run(key, () => save(resolved.link));
+    if (!ok) await dropCreatedOrder(resolved.createdOrder);
+    if (choice === "new") reloadCerts();
+    return ok;
+  }
+
   function submitAdd(event: FormEvent) {
     event.preventDefault();
     const addresses = splitTokens(ips);
@@ -137,21 +180,32 @@ export function Rewrites() {
     if (names.length === 0) return;
     // A rewrite needs at least one target: an address or an object.
     if (addresses.length === 0 && aliases.length === 0) return;
-    run("add", () => api.setRewrites(names, addresses, aliases)).then((ok) => {
+    saveLinked("add", names, certChoice, certProvider, (cert) =>
+      // No choice keeps the link of an existing name.
+      api.setRewrites(names, addresses, aliases, cert.certId || cert.acmeOrderId ? cert : undefined),
+    ).then((ok) => {
       if (ok) {
         setName("");
         setIps("");
         setPicked(new Set());
+        setCertChoice("");
       }
     });
   }
 
-  function saveEdit(original: string, newName: string, addresses: string[], aliases: string[]) {
-    run(`edit:${original}`, () => api.editRewrite(original, newName, addresses, aliases)).then(
-      (ok) => {
-        if (ok) setEditing(null);
-      },
-    );
+  function saveEdit(
+    original: string,
+    newName: string,
+    addresses: string[],
+    aliases: string[],
+    choice: CertChoice,
+    provider: string,
+  ) {
+    saveLinked(`edit:${original}`, [newName], choice, provider, (cert) =>
+      api.editRewrite(original, newName, addresses, aliases, cert),
+    ).then((ok) => {
+      if (ok) setEditing(null);
+    });
   }
 
   function confirmRemove() {
@@ -311,6 +365,16 @@ export function Rewrites() {
               onToggle={togglePicked}
               busy={busy}
             />
+            <CertPicker
+              options={certOptions}
+              names={splitTokens(name)}
+              value={certChoice}
+              onChange={setCertChoice}
+              providerId={certProvider || defaultProvider(certOptions)}
+              onProvider={setCertProvider}
+              busy={busy}
+              showUnavailable
+            />
             <p className={styles.hint}>
               {t("rewrites.multiHint")} {t("rewrites.targetHint")}
             </p>
@@ -343,6 +407,7 @@ export function Rewrites() {
                     rewrite={rewrite}
                     aliasIps={aliasIpMap}
                     available={view.aliases}
+                    certOptions={certOptions}
                     editing={editing === rewrite.name}
                     busy={
                       pending.has(`edit:${rewrite.name}`) ||
@@ -354,8 +419,8 @@ export function Rewrites() {
                       setEditing(rewrite.name);
                     }}
                     onCancelEdit={() => setEditing(null)}
-                    onSaveEdit={(newName, addresses, aliases) =>
-                      saveEdit(rewrite.name, newName, addresses, aliases)
+                    onSaveEdit={(newName, addresses, aliases, choice, provider) =>
+                      saveEdit(rewrite.name, newName, addresses, aliases, choice, provider)
                     }
                     onToggle={(enabled) =>
                       run(`en:${rewrite.name}`, () => api.setRewriteEnabled(rewrite.name, enabled))
@@ -521,6 +586,7 @@ function RewriteRow({
   rewrite,
   aliasIps,
   available,
+  certOptions,
   editing,
   busy,
   onStartEdit,
@@ -532,11 +598,12 @@ function RewriteRow({
   rewrite: Rewrite;
   aliasIps: Map<string, string[]>;
   available: Alias[];
+  certOptions: CertOptions | null;
   editing: boolean;
   busy: boolean;
   onStartEdit: () => void;
   onCancelEdit: () => void;
-  onSaveEdit: (name: string, ips: string[], aliases: string[]) => void;
+  onSaveEdit: (name: string, ips: string[], aliases: string[], cert: CertChoice, provider: string) => void;
   onToggle: (enabled: boolean) => void;
   onRemove: () => void;
 }) {
@@ -562,6 +629,7 @@ function RewriteRow({
         <RewriteEditor
           rewrite={rewrite}
           available={available}
+          certOptions={certOptions}
           busy={busy}
           onSave={onSaveEdit}
           onCancel={onCancelEdit}
@@ -592,6 +660,7 @@ function RewriteRow({
                 {aliasName}
               </span>
             ))}
+            <CertBadge link={rewrite} options={certOptions} names={[rewrite.name]} />
           </span>
           <span className={styles.rowActions}>
             <button
@@ -628,6 +697,7 @@ function RewriteRow({
 function RewriteEditor({
   rewrite,
   available,
+  certOptions,
   busy,
   onSave,
   onCancel,
@@ -635,13 +705,16 @@ function RewriteEditor({
   rewrite: Rewrite;
   available: Alias[];
   busy: boolean;
-  onSave: (name: string, ips: string[], aliases: string[]) => void;
+  certOptions: CertOptions | null;
+  onSave: (name: string, ips: string[], aliases: string[], cert: CertChoice, provider: string) => void;
   onCancel: () => void;
 }) {
   const { t } = useI18n();
   const [draftName, setDraftName] = useState(rewrite.name);
   const [draftIps, setDraftIps] = useState(rewrite.ips.join(", "));
   const [draftAliases, setDraftAliases] = useState<Set<string>>(new Set(rewrite.aliases));
+  const [draftCert, setDraftCert] = useState<CertChoice>(linkToChoice(rewrite));
+  const [draftProvider, setDraftProvider] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -665,7 +738,7 @@ function RewriteEditor({
     const target = draftName.trim();
     if (!target) return;
     if (addresses.length === 0 && aliases.length === 0) return;
-    onSave(target, addresses, aliases);
+    onSave(target, addresses, aliases, draftCert, draftProvider);
   }
 
   return (
@@ -693,6 +766,15 @@ function RewriteEditor({
         />
       </div>
       <AliasPicker available={available} selected={draftAliases} onToggle={toggle} busy={busy} />
+      <CertPicker
+        options={certOptions}
+        names={draftName.trim() ? [draftName.trim()] : []}
+        value={draftCert}
+        onChange={setDraftCert}
+        providerId={draftProvider || defaultProvider(certOptions)}
+        onProvider={setDraftProvider}
+        busy={busy}
+      />
       <div className={styles.editActions}>
         <button type="button" className={styles.btnGhost} data-size="sm" onClick={onCancel} disabled={busy}>
           {t("rewrites.cancel")}
