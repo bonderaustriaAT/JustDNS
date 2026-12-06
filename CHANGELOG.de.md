@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [0.57.0-rc19] - 2026-12-06 (Beta)
+## [0.57.0-rc20] - 2026-12-06 (Beta)
 
 - Neues Modul JustACME: echte Zertifikate von Let's Encrypt oder ZeroSSL per DNS-01, auch Wildcards. Aus, bis es
   unter Einstellungen > Module eingeschaltet wird.
@@ -26,6 +26,16 @@ Format Jahr-Monat-Tag.
 - Bei einem Update nichts zu tun, das Modul startet aus. Docker: für das Dashboard über HTTPS `9443:9443/tcp`
   veröffentlichen (neu in docker-compose.yml, bei `network_mode: host` nicht nötig).
 - Doku: neue Anleitung JustACME, Zertifikate, Sicherung, Hochverfügbarkeit, Einstellungen und Docker ergänzt.
+
+## [0.57.0-rc19] - 2026-12-06 (Beta)
+
+- Eigene Upstream-Resolver: DoT nur mit Hostnamen, DoH mit URL samt eigenem Pfad, IP optional.
+- Ohne IP: Bootstrap über Profil-Server bzw. `JUSTDNS_UPSTREAMS`, nie über den Server selbst; Prüfung alle 30 Minuten
+  und bei jeder Änderung, bis zu zwei IPs je Hostname.
+- Testen funktioniert auch ohne IP.
+- JustHome: neuer Schalter „Erreichbarkeit prüfen“ je Seite (Hintergrund und Stil). Aus: keine Checks, keine
+  Statuszeichen auf Kacheln und Gruppen. Schalter je Kachel bleiben erhalten.
+- Doku: Einstellungen (eigene Resolver), JustHome.
 
 ## [0.57.0-rc18] - 2026-12-06 (Beta)
 

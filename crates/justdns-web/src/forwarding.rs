@@ -461,6 +461,8 @@ pub(crate) async fn test_rule(
         Ok(record_type) => record_type,
         Err(e) => return unprocessable(e),
     };
+    let mut rule = rule;
+    bootstrap_targets(&state.upstreams, &mut rule.targets).await;
     let live = state.forwarder.table();
     match forward::test_rule(
         &rule,
@@ -473,6 +475,50 @@ pub(crate) async fn test_rule(
     {
         Ok(report) => Json(report).into_response(),
         Err(e) => unprocessable(e),
+    }
+}
+
+/// DoT/DoH-Ziel ohne IP (leer oder nur `:port`): IP aus dem Servernamen
+/// ueber den Live-Resolver einsetzen. Ohne Treffer bleibt das Ziel, die
+/// Pruefung meldet dann den Fehler.
+async fn bootstrap_targets(
+    resolver: &justdns_dns::router::SharedRouter,
+    targets: &mut [ForwardTarget],
+) {
+    for target in targets {
+        if target.protocol == ForwardProtocol::Plain {
+            continue;
+        }
+        let address = target.address.trim();
+        let port = match address.strip_prefix(':') {
+            Some(port) => match port.parse::<u16>() {
+                Ok(port) => Some(port),
+                Err(_) => continue,
+            },
+            None if address.is_empty() => None,
+            None => continue,
+        };
+        let Some(host) = target.server_name.as_deref().map(str::trim) else {
+            continue;
+        };
+        // Servername ist selbst eine IP: direkt nutzen.
+        let ip = match host.parse::<std::net::IpAddr>() {
+            Ok(ip) => ip,
+            Err(_) => {
+                let mut ips = justdns_dns::router::lookup_ips(resolver, host, false).await;
+                if ips.is_empty() {
+                    ips = justdns_dns::router::lookup_ips(resolver, host, true).await;
+                }
+                let Some(ip) = ips.into_iter().next() else {
+                    continue;
+                };
+                ip
+            }
+        };
+        target.address = match port {
+            Some(port) => std::net::SocketAddr::new(ip, port).to_string(),
+            None => ip.to_string(),
+        };
     }
 }
 

@@ -99,6 +99,13 @@ zeigen kein Statuszeichen. Oben steht, wie viele geprüfte Dienste erreichbar si
 ein ausgefallener Dienst wird beim Namen genannt. Geprüft wird nur,
 ob der Port antwortet, nicht ob die Seite fehlerfrei lädt.
 
+Für die ganze Seite lässt sich die Prüfung unter **Hintergrund und Stil** bei
+**Erreichbarkeit** ausschalten. Dann prüft JustDNS keinen Dienst dieser Seite, und Kacheln,
+Gruppen und die Zeile oben zeigen keinen Status mehr. Das passt, wenn JustDNS die Dienste
+selbst nicht erreicht, etwa weil sie in einem anderen Netz liegen, die Geräte im Heimnetz
+aber schon. Die Einstellungen der einzelnen Kacheln bleiben erhalten und gelten wieder,
+sobald der Schalter an ist.
+
 ## Grenzen
 
 - Bis zu 20 Portale, je 20 Abschnitte und 200 Einträge.
@@ -116,3 +123,4 @@ ob der Port antwortet, nicht ob die Seite fehlerfrei lädt.
 | Statt dem Portal kommt die Block-Seite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
 | Login klappt nicht | Ist der Benutzer beim Portal erlaubt? Konten mit Zwei-Faktor-Anmeldung brauchen den Code. Nach zu vielen Fehlversuchen kurz warten. |
 | Status-Ringe bleiben gestrichelt | Die erste Prüfung läuft bis zu einer Minute nach dem Einschalten. |
+| Alles „offline“, obwohl die Dienste im Browser gehen | JustDNS selbst erreicht die Dienste nicht (anderes Netz, Firewall, Docker-Netz). Erreichbarkeit unter **Hintergrund und Stil** für die Seite ausschalten. |

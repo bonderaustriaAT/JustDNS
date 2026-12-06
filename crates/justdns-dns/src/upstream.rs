@@ -20,9 +20,12 @@ pub enum Transport {
     /// DNS-over-TLS. `server_name` is the certificate name presented over the
     /// TLS connection, which differs from the IP address a client dials.
     Dot { server_name: String },
-    /// DNS-over-HTTPS. `server_name` is the TLS host; the query path defaults
-    /// to `/dns-query`.
-    Doh { server_name: String },
+    /// DNS-over-HTTPS. `server_name` is the TLS host; `path` defaults to
+    /// `/dns-query`.
+    Doh {
+        server_name: String,
+        path: Option<String>,
+    },
 }
 
 /// A single resolver to forward to.
@@ -58,15 +61,26 @@ impl Upstream {
             port: 443,
             transport: Transport::Doh {
                 server_name: server_name.into(),
+                path: None,
             },
         }
+    }
+
+    /// Eigener DoH-Pfad (nur DoH, sonst ohne Wirkung).
+    pub fn with_doh_path(mut self, custom: Option<String>) -> Self {
+        if let Transport::Doh { path, .. } = &mut self.transport {
+            *path = custom;
+        }
+        self
     }
 
     /// The TLS certificate name this upstream presents, or `None` for plaintext.
     pub fn server_name(&self) -> Option<&str> {
         match &self.transport {
             Transport::Plain => None,
-            Transport::Dot { server_name } | Transport::Doh { server_name } => Some(server_name),
+            Transport::Dot { server_name } | Transport::Doh { server_name, .. } => {
+                Some(server_name)
+            }
         }
     }
 
@@ -77,7 +91,9 @@ impl Upstream {
     pub fn label(&self) -> String {
         match &self.transport {
             Transport::Plain => self.address.to_string(),
-            Transport::Dot { server_name } | Transport::Doh { server_name } => server_name.clone(),
+            Transport::Dot { server_name } | Transport::Doh { server_name, .. } => {
+                server_name.clone()
+            }
         }
     }
 
@@ -89,7 +105,7 @@ impl Upstream {
     pub fn with_encryption(&self, encrypt: bool) -> Upstream {
         match (encrypt, &self.transport) {
             (true, Transport::Dot { .. }) | (_, Transport::Plain) => self.clone(),
-            (true, Transport::Doh { server_name }) => Upstream::dot(self.address, server_name),
+            (true, Transport::Doh { server_name, .. }) => Upstream::dot(self.address, server_name),
             (false, _) => Upstream::plain(self.address),
         }
     }

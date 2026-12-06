@@ -74,8 +74,20 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
   **Fall back to upstreams on errors** (off by default) lets the resolvers below step in
   when resolving yourself fails. See [Recursive resolution](recursive-dns.md).
 - **Use my own resolvers**: switch this on to use your own resolvers instead of the
-  profile's servers. Each entry has an address, a transport (plain DNS,
-  DNS-over-TLS (DoT) or DNS-over-HTTPS (DoH)) and an optional TLS server name.
+  profile's servers. Each entry has a transport (plain DNS, DNS-over-TLS (DoT) or
+  DNS-over-HTTPS (DoH)):
+  - **Plaintext**: IP address, e.g. `9.9.9.9`.
+  - **DoT**: hostname, optionally with a port, e.g. `dns.quad9.net` or
+    `dns.example.net:8853`.
+  - **DoH**: URL including its path, e.g. `https://dns.quad9.net/dns-query` or
+    `https://dns.example.net/custom-path`. Without a path `/dns-query` is used.
+
+  For DoT and DoH the IP is optional. Without it JustDNS resolves the hostname
+  itself (bootstrap), through the profile servers or `JUSTDNS_UPSTREAMS`, never
+  through the listed server itself. The addresses are checked again every 30
+  minutes and on every change, up to two IPs per hostname are used (IPv6 only when there is no IPv4). While a
+  hostname is not resolved yet the entry is skipped; if no entry is usable, the
+  profile servers stay active. **Test** works without an IP too.
 - **Speed profile** (shown while your own resolvers are off): one switch that
   balances privacy against speed: **Privacy**, **Balanced** (recommended) or
   **Speed**. It picks the resolvers and how eagerly answers are cached. Below it,

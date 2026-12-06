@@ -1134,11 +1134,59 @@ function looksLikeIp(value: string): boolean {
   return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
 }
 
-/** A custom resolver is usable once its address parses and, for the encrypted
- *  transports, it carries a certificate name. */
+/** Hostname (mit Punkt) oder IP-Literal, wie ihn ein TLS-Zertifikat nennt. */
+function looksLikeHost(value: string): boolean {
+  const v = value.trim().replace(/\.$/, "");
+  if (looksLikeIp(v)) return true;
+  return v.length <= 253 && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(v);
+}
+
+/** Wie der Server: `/...`, max. 128 Zeichen, ohne Leer-/Steuerzeichen. */
+function validDohPath(path: string): boolean {
+  return path.startsWith("/") && path.length > 1 && path.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(path);
+}
+
+/** DoT: `host[:port]` (optional `tls://`), DoH: `[https://]host[:port][/pfad]`.
+ *  Ungueltiger Port bleibt Teil des Hosts, damit die Eingabe erhalten bleibt. */
+function parseServer(
+  transport: CustomTransport,
+  text: string,
+): Pick<CustomUpstream, "serverName" | "port" | "path"> {
+  let rest = text.trim().replace(transport === "doh" ? /^https:\/\//i : /^tls:\/\//i, "");
+  let path: string | null = null;
+  if (transport === "doh") {
+    const slash = rest.indexOf("/");
+    if (slash >= 0) {
+      path = rest.slice(slash);
+      rest = rest.slice(0, slash);
+      // Nur "/" = Standardpfad.
+      if (path === "/") path = null;
+    }
+  }
+  let port: number | null = null;
+  const m = /^(.*[^:]):(\d{1,5})$/.exec(rest);
+  if (m && !m[1].includes(":") && Number(m[2]) >= 1 && Number(m[2]) <= 65535) {
+    rest = m[1];
+    port = Number(m[2]);
+  }
+  return { serverName: rest || null, port, path };
+}
+
+/** Anzeige-/Eingabeform passend zu `parseServer`. */
+function serverText(entry: CustomUpstream): string {
+  const host = (entry.serverName ?? "").trim();
+  const port = entry.port !== null ? `:${entry.port}` : "";
+  if (entry.transport === "doh") return host ? `https://${host}${port}${entry.path ?? ""}` : "";
+  return `${host}${port}`;
+}
+
+/** Plain: IP noetig. DoT/DoH: Hostname noetig, IP optional (sonst Bootstrap). */
 function customUpstreamValid(entry: CustomUpstream): boolean {
-  if (!looksLikeIp(entry.address)) return false;
-  if (entry.transport !== "plain" && !(entry.serverName ?? "").trim()) return false;
+  if (entry.transport === "plain") return looksLikeIp(entry.address);
+  if (!looksLikeHost(entry.serverName ?? "")) return false;
+  if (entry.address.trim() && !looksLikeIp(entry.address)) return false;
+  const path = entry.path ?? "";
+  if (path && !validDohPath(path)) return false;
   return true;
 }
 
@@ -1179,6 +1227,7 @@ async function probeUpstream(target: ForwardTarget, limited: string, failed: str
 function targetAddress(entry: CustomUpstream): string {
   const addr = entry.address.trim();
   if (entry.port === null) return addr;
+  if (!addr) return `:${entry.port}`;
   return addr.includes(":") ? `[${addr}]:${entry.port}` : `${addr}:${entry.port}`;
 }
 
@@ -1280,9 +1329,40 @@ function ProfileResolvers() {
   );
 }
 
+/** Server-Eingabe einer Zeile mit eigenem Text, damit Tippen nicht springt. */
+function ServerField({
+  entry,
+  onChange,
+}: {
+  entry: CustomUpstream;
+  onChange: (patch: Partial<CustomUpstream>) => void;
+}) {
+  const { t } = useI18n();
+  const [text, setText] = useState(() => serverText(entry));
+  const doh = entry.transport === "doh";
+  return (
+    <label className={styles.field}>
+      <span className={styles.fieldLabel}>{t(doh ? "settings.customUrlLabel" : "settings.customHostLabel")}</span>
+      <input
+        className={styles.input}
+        data-mono
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parseServer(entry.transport, e.target.value));
+        }}
+        placeholder={t(doh ? "settings.customUrlPlaceholder" : "settings.customHostPlaceholder")}
+        aria-invalid={!looksLikeHost(entry.serverName ?? "") || undefined}
+        spellCheck={false}
+      />
+    </label>
+  );
+}
+
 /** Editor for the user's own resolver list, shown when "use my own resolvers"
  *  is on. Rows show name, transport and address with a test; an edit opens the
- *  fields in place. The add line validates before it appends. */
+ *  fields in place. The add line validates before it appends. Plain braucht
+ *  eine IP, DoT/DoH einen Hostnamen bzw. eine URL, die IP ist dort optional. */
 function CustomUpstreamsEditor() {
   const { t } = useI18n();
   const { settings, update } = useDraftSettings();
@@ -1290,12 +1370,12 @@ function CustomUpstreamsEditor() {
   const { results, run } = useProbes();
   const [editing, setEditing] = useState<number | null>(null);
 
-  const [addr, setAddr] = useState("");
-  const [transport, setTransport] = useState<CustomTransport>("plain");
-  const [serverName, setServerName] = useState("");
-  const [addError, setAddError] = useState<"ip" | "name" | null>(null);
-  const addrRef = useRef<HTMLInputElement>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
+  const [transport, setTransport] = useState<CustomTransport>("dot");
+  const [server, setServer] = useState("");
+  const [ip, setIp] = useState("");
+  const [addError, setAddError] = useState<"ip" | "name" | "path" | null>(null);
+  const serverRef = useRef<HTMLInputElement>(null);
+  const ipRef = useRef<HTMLInputElement>(null);
   const errId = useId();
 
   const setEntry = (index: number, patch: Partial<CustomUpstream>) =>
@@ -1313,32 +1393,63 @@ function CustomUpstreamsEditor() {
 
   function add(event: FormEvent) {
     event.preventDefault();
-    if (!looksLikeIp(addr)) {
-      setAddError("ip");
-      addrRef.current?.focus();
-      return;
+    if (transport === "plain") {
+      if (!looksLikeIp(server)) {
+        setAddError("ip");
+        serverRef.current?.focus();
+        return;
+      }
+      update("customUpstreams", [
+        ...entries,
+        { address: server.trim(), port: null, transport, serverName: null, path: null },
+      ]);
+    } else {
+      const parsed = parseServer(transport, server);
+      if (!looksLikeHost(parsed.serverName ?? "")) {
+        setAddError("name");
+        serverRef.current?.focus();
+        return;
+      }
+      if (parsed.path && !validDohPath(parsed.path)) {
+        setAddError("path");
+        serverRef.current?.focus();
+        return;
+      }
+      if (ip.trim() && !looksLikeIp(ip)) {
+        setAddError("ip");
+        ipRef.current?.focus();
+        return;
+      }
+      update("customUpstreams", [
+        ...entries,
+        { address: ip.trim(), transport, ...parsed, serverName: (parsed.serverName ?? "").trim() },
+      ]);
     }
-    if (transport !== "plain" && !serverName.trim()) {
-      setAddError("name");
-      nameRef.current?.focus();
-      return;
-    }
-    update("customUpstreams", [
-      ...entries,
-      {
-        address: addr.trim(),
-        port: null,
-        transport,
-        serverName: transport === "plain" ? null : serverName.trim(),
-      },
-    ]);
-    setAddr("");
-    setServerName("");
+    setServer("");
+    setIp("");
     setAddError(null);
   }
 
   const anyValid = entries.some(customUpstreamValid);
-  const needsName = transport !== "plain";
+  const encrypted = transport !== "plain";
+  const serverLabel =
+    transport === "plain"
+      ? "settings.customAddrLabel"
+      : transport === "doh"
+        ? "settings.customUrlLabel"
+        : "settings.customHostLabel";
+  const serverPlaceholder =
+    transport === "plain"
+      ? "settings.customAddrPlaceholder"
+      : transport === "doh"
+        ? "settings.customUrlPlaceholder"
+        : "settings.customHostPlaceholder";
+  const errorText =
+    addError === "ip"
+      ? t("settings.hz.addErrIp")
+      : addError === "path"
+        ? t("settings.hz.addErrPath")
+        : t("settings.hz.addErrName");
 
   return (
     <>
@@ -1353,14 +1464,16 @@ function CustomUpstreamsEditor() {
         ) : (
           entries.map((entry, index) => {
             const invalid = !customUpstreamValid(entry);
-            const key = `${entry.address}|${entry.transport}|${entry.serverName ?? ""}|${entry.port ?? ""}`;
+            const key = `${entry.address}|${entry.transport}|${entry.serverName ?? ""}|${entry.port ?? ""}|${entry.path ?? ""}`;
             const open = editing === index;
+            const plain = entry.transport === "plain";
+            const autoIp = !plain && !entry.address.trim();
             return (
               <div key={index} className={styles.upBlock} data-invalid={invalid || undefined}>
                 <div className={styles.up}>
                   <div className={styles.upMain}>
                     <span className={styles.upName}>
-                      {(entry.serverName ?? "").trim() || (
+                      {(!plain && (entry.serverName ?? "").trim()) || (
                         <span className={styles.mono}>{entry.address || t("settings.customAddrLabel")}</span>
                       )}
                       <TransportTag transport={entry.transport} />
@@ -1372,9 +1485,18 @@ function CustomUpstreamsEditor() {
                           {t("settings.hz.invalidRow")}
                         </span>
                       </span>
-                    ) : (entry.serverName ?? "").trim() || entry.port !== null ? (
-                      <span className={styles.upAddr}>{targetAddress(entry)}</span>
-                    ) : null}
+                    ) : plain ? (
+                      entry.port !== null ? <span className={styles.upAddr}>{targetAddress(entry)}</span> : null
+                    ) : (
+                      <span className={styles.upAddr}>
+                        {entry.transport === "doh"
+                          ? `${serverText(entry)} · `
+                          : entry.port !== null
+                            ? `${t("settings.customPort", { port: entry.port })} · `
+                            : ""}
+                        {autoIp ? t("settings.customIpAuto") : entry.address.trim()}
+                      </span>
+                    )}
                   </div>
                   <ProbeResultView result={results[key]} />
                   <div className={styles.upActions}>
@@ -1385,8 +1507,8 @@ function CustomUpstreamsEditor() {
                           run(key, {
                             protocol: entry.transport,
                             address: targetAddress(entry),
-                            serverName:
-                              entry.transport === "plain" ? undefined : (entry.serverName ?? undefined),
+                            serverName: plain ? undefined : (entry.serverName ?? undefined),
+                            path: entry.transport === "doh" ? (entry.path ?? undefined) : undefined,
                           })
                         }
                       />
@@ -1414,24 +1536,13 @@ function CustomUpstreamsEditor() {
                 {open ? (
                   <div className={styles.upEdit}>
                     <label className={styles.field}>
-                      <span className={styles.fieldLabel}>{t("settings.customAddrLabel")}</span>
-                      <input
-                        className={styles.input}
-                        data-mono
-                        value={entry.address}
-                        onChange={(e) => setEntry(index, { address: e.target.value })}
-                        placeholder={t("settings.customAddrPlaceholder")}
-                        aria-invalid={!looksLikeIp(entry.address) || undefined}
-                        spellCheck={false}
-                      />
-                    </label>
-                    <label className={styles.field}>
                       <span className={styles.fieldLabel}>{t("settings.customTransportLabel")}</span>
                       <Select
                         value={entry.transport}
-                        onChange={(e) =>
-                          setEntry(index, { transport: e.target.value as CustomTransport })
-                        }
+                        onChange={(e) => {
+                          const next = e.target.value as CustomTransport;
+                          setEntry(index, { transport: next, path: next === "doh" ? entry.path : null });
+                        }}
                       >
                         {TRANSPORTS.map((tr) => (
                           <option key={tr} value={tr}>
@@ -1440,20 +1551,30 @@ function CustomUpstreamsEditor() {
                         ))}
                       </Select>
                     </label>
-                    {entry.transport !== "plain" ? (
-                      <label className={styles.field}>
-                        <span className={styles.fieldLabel}>{t("settings.customNameLabel")}</span>
-                        <input
-                          className={styles.input}
-                          data-mono
-                          value={entry.serverName ?? ""}
-                          onChange={(e) => setEntry(index, { serverName: e.target.value || null })}
-                          placeholder={t("settings.customNamePlaceholder")}
-                          aria-invalid={!(entry.serverName ?? "").trim() || undefined}
-                          spellCheck={false}
-                        />
-                      </label>
-                    ) : null}
+                    {plain ? null : (
+                      <ServerField
+                        key={entry.transport}
+                        entry={entry}
+                        onChange={(patch) => setEntry(index, patch)}
+                      />
+                    )}
+                    <label className={styles.field}>
+                      <span className={styles.fieldLabel}>
+                        {t(plain ? "settings.customAddrLabel" : "settings.customIpOptLabel")}
+                      </span>
+                      <input
+                        className={styles.input}
+                        data-mono
+                        value={entry.address}
+                        onChange={(e) => setEntry(index, { address: e.target.value })}
+                        placeholder={t(plain ? "settings.customAddrPlaceholder" : "settings.customIpOptPlaceholder")}
+                        aria-invalid={
+                          (plain ? !looksLikeIp(entry.address) : !!entry.address.trim() && !looksLikeIp(entry.address)) ||
+                          undefined
+                        }
+                        spellCheck={false}
+                      />
+                    </label>
                   </div>
                 ) : null}
               </div>
@@ -1462,28 +1583,12 @@ function CustomUpstreamsEditor() {
         )}
 
         <form className={styles.addup} onSubmit={add} noValidate aria-label={t("settings.hz.addAria")}>
-          <input
-            ref={addrRef}
-            className={styles.input}
-            data-mono
-            value={addr}
-            placeholder={t("settings.customAddrPlaceholder")}
-            aria-label={t("settings.customAddrLabel")}
-            aria-invalid={addError === "ip" || undefined}
-            aria-describedby={addError ? errId : undefined}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => {
-              setAddr(e.target.value);
-              if (addError === "ip") setAddError(null);
-            }}
-          />
           <Select
             value={transport}
             aria-label={t("settings.customTransportLabel")}
             onChange={(e) => {
               setTransport(e.target.value as CustomTransport);
-              if (addError === "name") setAddError(null);
+              setAddError(null);
             }}
           >
             {TRANSPORTS.map((tr) => (
@@ -1492,21 +1597,38 @@ function CustomUpstreamsEditor() {
               </option>
             ))}
           </Select>
-          {needsName ? (
+          <input
+            ref={serverRef}
+            className={styles.input}
+            data-mono
+            value={server}
+            placeholder={t(serverPlaceholder)}
+            aria-label={t(serverLabel)}
+            aria-invalid={(addError !== null && (addError !== "ip" || !encrypted)) || undefined}
+            aria-describedby={addError ? errId : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => {
+              setServer(e.target.value);
+              setAddError(null);
+            }}
+          />
+          {encrypted ? (
             <input
-              ref={nameRef}
+              ref={ipRef}
               className={styles.input}
               data-mono
-              value={serverName}
-              placeholder={t("settings.customNamePlaceholder")}
-              aria-label={t("settings.customNameLabel")}
-              aria-invalid={addError === "name" || undefined}
+              data-narrow
+              value={ip}
+              placeholder={t("settings.customIpOptPlaceholder")}
+              aria-label={t("settings.customIpOptLabel")}
+              aria-invalid={(addError === "ip" && encrypted) || undefined}
               aria-describedby={addError ? errId : undefined}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => {
-                setServerName(e.target.value);
-                if (addError === "name") setAddError(null);
+                setIp(e.target.value);
+                setAddError(null);
               }}
             />
           ) : null}
@@ -1517,7 +1639,7 @@ function CustomUpstreamsEditor() {
           {addError ? (
             <p id={errId} className={styles.fieldError} role="alert">
               <IconX />
-              {addError === "ip" ? t("settings.hz.addErrIp") : t("settings.hz.addErrName")}
+              {errorText}
             </p>
           ) : null}
         </form>

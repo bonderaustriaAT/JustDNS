@@ -9,12 +9,13 @@ mod observer;
 mod policy;
 mod upgrade;
 
+use std::collections::HashMap;
 use std::env;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use arc_swap::ArcSwapOption;
@@ -28,10 +29,10 @@ use justdns_dns::cert_store::CertStore;
 use justdns_dns::forward::Forwarder;
 use justdns_dns::observer::QueryObserver;
 use justdns_dns::pipeline::{BlockPageTarget, Pipeline, PipelineOptions};
-use justdns_dns::router::{Router, SharedRouter};
+use justdns_dns::router::{Router, SharedRouter, lookup_ips};
 use justdns_dns::server::Server;
 use justdns_dns::tls::TlsManager;
-use justdns_dns::upstream::{Upstream, UpstreamConfig};
+use justdns_dns::upstream::{Upstream, UpstreamConfig, UpstreamMode as DnsUpstreamMode};
 use justdns_filter::{
     Blocker, DomainSet, IpBlocker, PhishingConfig, PhishingDetector, PhishingMode, PolicyEngine,
 };
@@ -432,12 +433,27 @@ async fn run() -> ExitCode {
     let recursive = Arc::new(justdns_dns::recursive::RecursiveClient::new(
         dnssec_validate.clone(),
     ));
+    let bootstrap: Bootstrap = Arc::default();
+    let bootstrap_wake = Arc::new(tokio::sync::Notify::new());
+    // Ein Schreiber zur Zeit fuer den Upstream-Pool (on_change + Bootstrap).
+    let pool_lock = Arc::new(Mutex::new(()));
     let shared_router = SharedRouter::new(Router::from_config_shared(
-        &upstreams_for(&settings, overridden, &pinned),
+        &upstreams_for(&settings, overridden, &pinned, &bootstrap),
         dnssec_validate.clone(),
         &recursive,
     ));
     spawn_upstream_keepalive(shared_router.clone());
+    spawn_upstream_bootstrap(UpstreamBootstrap {
+        config_store: config_store.clone(),
+        router: shared_router.clone(),
+        bootstrap: bootstrap.clone(),
+        wake: bootstrap_wake.clone(),
+        pool_lock: pool_lock.clone(),
+        dnssec_validate: dnssec_validate.clone(),
+        recursive: recursive.clone(),
+        overridden,
+        pinned: pinned.clone(),
+    });
     // The cache's tuning is published behind a shared handle so the same profile
     // change retunes it live. One cache, shared by the resolver pipeline and the
     // web layer's "clear cache" action (the handle is cheap to clone).
@@ -628,6 +644,9 @@ async fn run() -> ExitCode {
         let zones = zones.clone();
         let dnssec_validate = dnssec_validate.clone();
         let recursive = recursive.clone();
+        let bootstrap = bootstrap.clone();
+        let bootstrap_wake = bootstrap_wake.clone();
+        let pool_lock = pool_lock.clone();
         let rebuilds = rebuilds.clone();
         let forwarder = forwarder.clone();
         let forward_clients = clients.clone();
@@ -670,12 +689,17 @@ async fn run() -> ExitCode {
                     return;
                 }
             }
-            let upstreams = upstreams_for(settings, overridden, &pinned);
-            router.store(Router::from_config_shared(
-                &upstreams,
-                dnssec_validate.clone(),
-                &recursive,
-            ));
+            {
+                let _pool = pool_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                let upstreams = upstreams_for(settings, overridden, &pinned, &bootstrap);
+                router.store(Router::from_config_shared(
+                    &upstreams,
+                    dnssec_validate.clone(),
+                    &recursive,
+                ));
+            }
+            // Neue Hostnamen ohne IP: Bootstrap sofort.
+            bootstrap_wake.notify_one();
             if !settings.recursive_enabled {
                 // Abgeschaltet: offenes Problem schliessen, beim naechsten Einschalten frisch.
                 recursive.reset();
@@ -1613,31 +1637,203 @@ fn cache_tuning_for(profile: SpeedProfile) -> CacheTuning {
     }
 }
 
-/// Turn one hand-entered resolver into an [`Upstream`], or `None` when it does
-/// not make sense: an address that will not parse, or DoT/DoH without a
-/// certificate name (TLS cannot verify a nameless host). A half-finished entry
-/// the user is still typing is simply skipped rather than breaking the pool.
-fn map_custom(entry: &CustomUpstream) -> Option<Upstream> {
-    let address: IpAddr = entry.address.trim().parse().ok()?;
-    let with_port = |mut upstream: Upstream| {
+/// Hostname -> per Bootstrap aufgeloeste IPs (eigene DoT/DoH ohne IP).
+type Bootstrap = Arc<RwLock<HashMap<String, Vec<IpAddr>>>>;
+
+/// Max. IPs je Bootstrap-Hostname.
+const BOOTSTRAP_MAX_IPS: usize = 2;
+
+/// Hostname normalisiert (klein, ohne Punkt am Ende), `None` wenn leer.
+fn bootstrap_key(name: Option<&str>) -> Option<String> {
+    let name = name?.trim().trim_end_matches('.').to_ascii_lowercase();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Turn one hand-entered resolver into upstreams, or none when it does not
+/// make sense: an address that will not parse, or DoT/DoH without a
+/// certificate name (TLS cannot verify a nameless host). DoT/DoH ohne IP:
+/// Adressen aus `resolved` (Bootstrap), noch unbekannt = uebersprungen.
+fn map_custom(entry: &CustomUpstream, resolved: &HashMap<String, Vec<IpAddr>>) -> Vec<Upstream> {
+    let typed = entry.address.trim();
+    let build = |address: IpAddr| -> Option<Upstream> {
+        let mut upstream = match entry.transport {
+            CustomTransport::Plain => Upstream::plain(address),
+            CustomTransport::Dot | CustomTransport::Doh => {
+                let name = entry.server_name.as_deref().map(str::trim).unwrap_or("");
+                if name.is_empty() {
+                    return None;
+                }
+                match entry.transport {
+                    CustomTransport::Doh => Upstream::doh(address, name).with_doh_path(
+                        entry
+                            .path
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|p| valid_doh_path(p))
+                            .map(str::to_owned),
+                    ),
+                    _ => Upstream::dot(address, name),
+                }
+            }
+        };
         if let Some(port) = entry.port {
             upstream.port = port;
         }
-        upstream
+        Some(upstream)
     };
-    match entry.transport {
-        CustomTransport::Plain => Some(with_port(Upstream::plain(address))),
-        CustomTransport::Dot | CustomTransport::Doh => {
-            let name = entry.server_name.as_deref().map(str::trim).unwrap_or("");
-            if name.is_empty() {
-                return None;
-            }
-            Some(with_port(match entry.transport {
-                CustomTransport::Doh => Upstream::doh(address, name),
-                _ => Upstream::dot(address, name),
-            }))
-        }
+    if let Ok(address) = typed.parse::<IpAddr>() {
+        return build(address).into_iter().collect();
     }
+    if !typed.is_empty() || entry.transport == CustomTransport::Plain {
+        return Vec::new();
+    }
+    let Some(key) = bootstrap_key(entry.server_name.as_deref()) else {
+        return Vec::new();
+    };
+    // Servername ist selbst eine IP: kein Bootstrap noetig.
+    if let Ok(address) = key.parse::<IpAddr>() {
+        return build(address).into_iter().collect();
+    }
+    resolved
+        .get(&key)
+        .map(|ips| ips.iter().filter_map(|ip| build(*ip)).collect())
+        .unwrap_or_default()
+}
+
+/// Eigener DoH-Pfad: beginnt mit `/`, nicht nur `/`, max. 128 Zeichen, ohne
+/// Leer-/Steuerzeichen (wie beim Weiterleitungs-Test).
+fn valid_doh_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() > 1
+        && path.len() <= 128
+        && !path.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Hostnamen eigener DoT/DoH-Upstreams ohne IP.
+fn bootstrap_hosts(settings: &Settings) -> Vec<String> {
+    if !settings.custom_upstreams_enabled {
+        return Vec::new();
+    }
+    let mut hosts: Vec<String> = settings
+        .custom_upstreams
+        .iter()
+        .filter(|e| e.transport != CustomTransport::Plain && e.address.trim().is_empty())
+        .filter_map(|e| bootstrap_key(e.server_name.as_deref()))
+        .filter(|host| host.parse::<IpAddr>().is_err())
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Profil- bzw. gepinnte Resolver mit Verschluesselungs-Schalter.
+fn default_pool(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> Vec<Upstream> {
+    let base: Vec<Upstream> = if overridden {
+        pinned.to_vec()
+    } else {
+        profile_resolvers(settings.speed_profile)
+    };
+    base.iter()
+        .map(|upstream| upstream.with_encryption(settings.encrypt_upstream))
+        .collect()
+}
+
+struct UpstreamBootstrap {
+    config_store: ConfigStore,
+    router: SharedRouter,
+    bootstrap: Bootstrap,
+    wake: Arc<tokio::sync::Notify>,
+    pool_lock: Arc<Mutex<()>>,
+    dnssec_validate: Arc<AtomicBool>,
+    recursive: Arc<justdns_dns::recursive::RecursiveClient>,
+    overridden: bool,
+    pinned: Vec<Upstream>,
+}
+
+/// Bootstrap-Erneuerung, wenn alles aufgeloest ist.
+const BOOTSTRAP_REFRESH: Duration = Duration::from_secs(30 * 60);
+/// Erster neuer Versuch, solange ein Hostname offen ist (verdoppelt bis Refresh).
+const BOOTSTRAP_RETRY: Duration = Duration::from_secs(30);
+
+/// Loest Hostnamen eigener DoT/DoH-Upstreams ueber die Profil-Resolver auf
+/// (nie ueber den Upstream selbst), baut den Router bei Aenderung neu.
+fn spawn_upstream_bootstrap(task: UpstreamBootstrap) {
+    tokio::spawn(async move {
+        let mut retry = BOOTSTRAP_RETRY;
+        loop {
+            let settings = task.config_store.get();
+            let hosts = bootstrap_hosts(&settings);
+            let mut pending = false;
+            if !hosts.is_empty() {
+                let resolver = Router::from_config(
+                    &UpstreamConfig {
+                        mode: DnsUpstreamMode::Racing,
+                        upstreams: default_pool(&settings, task.overridden, &task.pinned),
+                        rules: Vec::new(),
+                        recursive: None,
+                    },
+                    Arc::new(AtomicBool::new(false)),
+                );
+                let old = task
+                    .bootstrap
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let mut next = HashMap::new();
+                for host in &hosts {
+                    // AAAA nur ohne A (IPv6-Erreichbarkeit unbekannt).
+                    let mut ips = lookup_ips(&resolver, host, false).await;
+                    if ips.is_empty() {
+                        ips = lookup_ips(&resolver, host, true).await;
+                    }
+                    // Stabile Reihenfolge, sonst Umbau bei rotierenden Antworten.
+                    ips.sort();
+                    ips.dedup();
+                    ips.truncate(BOOTSTRAP_MAX_IPS);
+                    if ips.is_empty() {
+                        pending = true;
+                        warn!(host = %host, "upstream bootstrap: hostname not resolved");
+                        // Alter Stand bleibt, besser als gar keiner.
+                        if let Some(prev) = old.get(host) {
+                            next.insert(host.clone(), prev.clone());
+                        }
+                    } else {
+                        next.insert(host.clone(), ips);
+                    }
+                }
+                if next != old {
+                    info!(hosts = ?next, "upstream bootstrap: addresses changed, rebuilding pool");
+                    let _pool = task
+                        .pool_lock
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    *task
+                        .bootstrap
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner) = next;
+                    // Aktuelle Settings, nicht der Stand vom Rundenbeginn.
+                    let current = task.config_store.get();
+                    task.router.store(Router::from_config_shared(
+                        &upstreams_for(&current, task.overridden, &task.pinned, &task.bootstrap),
+                        task.dnssec_validate.clone(),
+                        &task.recursive,
+                    ));
+                }
+            }
+            let wait = if pending {
+                let wait = retry;
+                retry = (retry * 2).min(BOOTSTRAP_REFRESH);
+                wait
+            } else {
+                retry = BOOTSTRAP_RETRY;
+                BOOTSTRAP_REFRESH
+            };
+            tokio::select! {
+                () = task.wake.notified() => {}
+                () = tokio::time::sleep(wait) => {}
+            }
+        }
+    });
 }
 
 /// The upstream pool to run for `settings`. The user's own resolvers win when
@@ -1645,8 +1841,13 @@ fn map_custom(entry: &CustomUpstream) -> Option<Upstream> {
 /// pinned env resolvers (`JUSTDNS_UPSTREAMS`) or the profile's resolvers are
 /// used, with the encryption toggle choosing DoT vs plaintext. The mode always
 /// chooses how the resolvers are combined.
-fn upstreams_for(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> UpstreamConfig {
-    let mut config = forward_upstreams(settings, overridden, pinned);
+fn upstreams_for(
+    settings: &Settings,
+    overridden: bool,
+    pinned: &[Upstream],
+    bootstrap: &Bootstrap,
+) -> UpstreamConfig {
+    let mut config = forward_upstreams(settings, overridden, pinned, bootstrap);
     // Rekursiv: Upstream-Liste bleibt nur als Fallback-Pool.
     if settings.recursive_enabled {
         config.recursive = Some(justdns_dns::upstream::RecursiveMode {
@@ -1657,14 +1858,20 @@ fn upstreams_for(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> 
 }
 
 /// Upstream-Pool fuer die Weiterleitung (ohne rekursiven Modus).
-fn forward_upstreams(settings: &Settings, overridden: bool, pinned: &[Upstream]) -> UpstreamConfig {
+fn forward_upstreams(
+    settings: &Settings,
+    overridden: bool,
+    pinned: &[Upstream],
+    bootstrap: &Bootstrap,
+) -> UpstreamConfig {
     let mode = to_dns_mode(settings.upstream_mode);
 
     if settings.custom_upstreams_enabled {
+        let resolved = bootstrap.read().unwrap_or_else(PoisonError::into_inner);
         let custom: Vec<Upstream> = settings
             .custom_upstreams
             .iter()
-            .filter_map(map_custom)
+            .flat_map(|entry| map_custom(entry, &resolved))
             .collect();
         // Only replace the defaults once there is something usable, so an empty
         // or still-being-typed list never leaves the resolver with no upstream.
@@ -1678,18 +1885,9 @@ fn forward_upstreams(settings: &Settings, overridden: bool, pinned: &[Upstream])
         }
     }
 
-    let base: Vec<Upstream> = if overridden {
-        pinned.to_vec()
-    } else {
-        profile_resolvers(settings.speed_profile)
-    };
-    let upstreams = base
-        .iter()
-        .map(|upstream| upstream.with_encryption(settings.encrypt_upstream))
-        .collect();
     UpstreamConfig {
         mode,
-        upstreams,
+        upstreams: default_pool(settings, overridden, pinned),
         rules: Vec::new(),
         recursive: None,
     }
@@ -1726,6 +1924,112 @@ async fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn custom(address: &str, transport: CustomTransport, name: Option<&str>) -> CustomUpstream {
+        CustomUpstream {
+            address: address.to_owned(),
+            port: None,
+            transport,
+            server_name: name.map(str::to_owned),
+            path: None,
+        }
+    }
+
+    #[test]
+    fn custom_upstream_without_ip_uses_bootstrap_addresses() {
+        let mut resolved = HashMap::new();
+        resolved.insert(
+            "dns.example.net".to_owned(),
+            vec![IpAddr::from([192, 0, 2, 1]), IpAddr::from([192, 0, 2, 2])],
+        );
+        let mut doh = custom("", CustomTransport::Doh, Some("DNS.Example.net."));
+        doh.path = Some("/custom".to_owned());
+        doh.port = Some(8443);
+        let pool = map_custom(&doh, &resolved);
+        assert_eq!(pool.len(), 2, "eine Upstream-Instanz je IP");
+        assert_eq!(pool[0].port, 8443);
+        assert_eq!(
+            pool[0].transport,
+            justdns_dns::upstream::Transport::Doh {
+                server_name: "DNS.Example.net.".to_owned(),
+                path: Some("/custom".to_owned()),
+            }
+        );
+        // Noch nicht aufgeloest: uebersprungen.
+        assert!(
+            map_custom(
+                &custom("", CustomTransport::Dot, Some("other.example")),
+                &resolved
+            )
+            .is_empty()
+        );
+        // Klartext ohne IP und Unsinn bleiben ungueltig.
+        assert!(map_custom(&custom("", CustomTransport::Plain, None), &resolved).is_empty());
+        assert!(
+            map_custom(
+                &custom(
+                    "dns.example.net",
+                    CustomTransport::Dot,
+                    Some("dns.example.net")
+                ),
+                &resolved
+            )
+            .is_empty()
+        );
+        // IP als Servername: direkt.
+        assert_eq!(
+            map_custom(
+                &custom("", CustomTransport::Dot, Some("192.0.2.9")),
+                &resolved
+            )
+            .len(),
+            1
+        );
+        // Feste IP gewinnt.
+        let fixed = map_custom(
+            &custom("9.9.9.9", CustomTransport::Dot, Some("dns.quad9.net")),
+            &resolved,
+        );
+        assert_eq!(fixed.len(), 1);
+        assert_eq!(fixed[0].address, IpAddr::from([9, 9, 9, 9]));
+    }
+
+    #[test]
+    fn doh_path_rules_match_the_forward_test() {
+        assert!(valid_doh_path("/dns-query"));
+        assert!(!valid_doh_path("/"));
+        assert!(!valid_doh_path("dns-query"));
+        assert!(!valid_doh_path("/a b"));
+        assert!(!valid_doh_path(&format!("/{}", "a".repeat(128))));
+        let mut doh = custom("9.9.9.9", CustomTransport::Doh, Some("dns.quad9.net"));
+        doh.path = Some("/".to_owned());
+        assert_eq!(
+            map_custom(&doh, &HashMap::new())[0].transport,
+            justdns_dns::upstream::Transport::Doh {
+                server_name: "dns.quad9.net".to_owned(),
+                path: None,
+            },
+            "nur / = Standardpfad"
+        );
+    }
+
+    #[test]
+    fn bootstrap_hosts_lists_only_encrypted_entries_without_ip() {
+        let mut settings = Settings {
+            custom_upstreams_enabled: true,
+            custom_upstreams: vec![
+                custom("", CustomTransport::Doh, Some("B.example.")),
+                custom("", CustomTransport::Dot, Some("b.example")),
+                custom("9.9.9.9", CustomTransport::Dot, Some("dns.quad9.net")),
+                custom("", CustomTransport::Plain, None),
+                custom("", CustomTransport::Dot, Some("  ")),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(bootstrap_hosts(&settings), vec!["b.example".to_owned()]);
+        settings.custom_upstreams_enabled = false;
+        assert!(bootstrap_hosts(&settings).is_empty());
+    }
 
     #[test]
     fn rebuild_requests_coalesce_into_one_pass() {

@@ -16,7 +16,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use hickory_proto::ProtoError;
 use hickory_proto::op::{DnsResponse, ResponseCode};
-use hickory_proto::rr::{Name, RecordType};
+use hickory_proto::rr::{Name, RData, RecordType};
 
 use crate::client::UpstreamClient;
 use crate::observer::DnssecStatus;
@@ -417,6 +417,40 @@ impl SharedRouter {
     }
 }
 
+/// A-/AAAA-Adressen eines Hostnamens ueber `resolver` (Bootstrap).
+/// Leer bei Fehler oder ungueltigem Namen.
+pub async fn lookup_ips<R: Resolve>(
+    resolver: &R,
+    host: &str,
+    want_v6: bool,
+) -> Vec<std::net::IpAddr> {
+    let host = host.trim().trim_end_matches('.');
+    let Ok(name) = Name::from_ascii(format!("{host}.")) else {
+        return Vec::new();
+    };
+    let mut types = vec![RecordType::A];
+    if want_v6 {
+        types.push(RecordType::AAAA);
+    }
+    let mut out = Vec::new();
+    for record_type in types {
+        if let Ok(resolved) = resolver.resolve(name.clone(), record_type).await {
+            out.extend(
+                resolved
+                    .response
+                    .answers
+                    .iter()
+                    .filter_map(|r| match &r.data {
+                        RData::A(a) => Some(std::net::IpAddr::V4(a.0)),
+                        RData::AAAA(a) => Some(std::net::IpAddr::V6(a.0)),
+                        _ => None,
+                    }),
+            );
+        }
+    }
+    out
+}
+
 impl Resolve for SharedRouter {
     async fn resolve(&self, name: Name, record_type: RecordType) -> Result<Resolved, ProtoError> {
         self.current().resolve(name, record_type).await
@@ -505,6 +539,20 @@ mod tests {
         fn is_healthy(&self) -> bool {
             self.healthy
         }
+    }
+
+    #[tokio::test]
+    async fn lookup_ips_reads_the_answer_addresses() {
+        let ok = Mock::ok(Ipv4Addr::new(9, 9, 9, 9));
+        assert_eq!(
+            lookup_ips(&ok, "dns.example.net.", false).await,
+            vec![std::net::IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))]
+        );
+        assert!(
+            lookup_ips(&Mock::failing(), "dns.example.net", false)
+                .await
+                .is_empty()
+        );
     }
 
     fn marker_of(resolved: &Resolved) -> Ipv4Addr {

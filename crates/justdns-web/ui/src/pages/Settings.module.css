@@ -1088,6 +1088,10 @@
   flex: 0 1 190px;
 }
 
+.addup > .input[data-narrow] {
+  flex: 0 1 170px;
+}
+
 .addup > .fieldError {
   flex-basis: 100%;
   margin: 2px 0 0 4px;
