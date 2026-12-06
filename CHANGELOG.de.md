@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- Web-UI schneller: Tabwechsel lädt nicht mehr die ganze App neu (Anmeldung, Einstellungen, Konto wurden bei jedem
+  Klick neu geholt). Übersicht zeigt beim Zurückkehren sofort die letzten Zahlen, Uhr und Nodes laden im Hintergrund.
+- Seiten laden erst beim ersten Öffnen, Start-Paket 1,5 MB auf 0,8 MB, UI-Dateien gzip-komprimiert (rund 250 kB statt 825 kB).
+- Abfrage-Log: zwei Leseverbindungen, Uhr, Nodes und Zeitraum der Übersicht warten nicht mehr aufeinander.
+  Privatsphäre-Auswertungen 60 Sekunden zwischengespeichert.
+
 ## [0.57.0-rc23] - 2026-12-06 (Beta)
 
 - Zertifikate für DNS-Rewrites und JustZone-Einträge: beim Anlegen oder Bearbeiten ein vorhandenes Zertifikat

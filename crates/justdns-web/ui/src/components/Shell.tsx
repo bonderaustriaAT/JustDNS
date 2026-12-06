@@ -594,8 +594,9 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // Pending access requests, badge on Freigaben. Re-read on navigation.
+  // Pending access requests, badge on Freigaben. Neu lesen beim Verlassen/Betreten von Freigaben.
   const [accessPending, setAccessPending] = useState(0);
+  const onAccessPage = path.startsWith("/freigaben");
   useEffect(() => {
     if (!isAdmin) {
       setAccessPending(0);
@@ -616,7 +617,7 @@ export function Shell({ children }: { children: ReactNode }) {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [isAdmin, path]);
+  }, [isAdmin, onAccessPage]);
 
   const areas = useAreas(accessPending);
   const active = areaOf(areas, path);

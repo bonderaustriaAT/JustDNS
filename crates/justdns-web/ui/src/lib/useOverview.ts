@@ -12,6 +12,7 @@ import {
 } from "./api";
 import { displayName, recordTypeLabel, sourceLabel } from "./dns";
 import { useI18n, type Lang } from "./i18n";
+import { onSessionReset } from "./sessionCache";
 
 const REFRESH_MS = 5_000;
 const RECENT_LIMIT = 5;
@@ -77,6 +78,39 @@ export interface OverviewState {
   loading: boolean;
 }
 
+interface SlowCache {
+  at: number;
+  node: string;
+  clock: ClockStats | null;
+  cluster: ClusterStats | null;
+  statsDay: DayStats | null;
+  /** Zeitpunkt des letzten stats/day-Abrufs. */
+  dayAt: number;
+  resolvers: ResolverStat[];
+}
+
+// Modulweit: ueberlebt Tabwechsel, Rueckkehr zeigt sofort letzte Werte.
+const EMPTY_SLOW: SlowCache = { at: 0, node: "all", clock: null, cluster: null, statsDay: null, dayAt: 0, resolvers: [] };
+let slowCache: SlowCache = EMPTY_SLOW;
+const lastData = new Map<string, OverviewData>();
+onSessionReset(() => {
+  slowCache = EMPTY_SLOW;
+  lastData.clear();
+});
+
+/** Gemerkte Daten ohne veraltete Live-Werte. */
+function restored(data: OverviewData | undefined): OverviewData | null {
+  if (!data) return null;
+  const now = Date.now();
+  const age = (row: RecentQuery) => ({ ...row, secondsAgo: Math.max(0, Math.round((now - row.atMs) / 1000)) });
+  return {
+    ...data,
+    liveRatePerSec: null,
+    recent: data.recent.map(age),
+    lastBlocked: data.lastBlocked ? age(data.lastBlocked) : null,
+  };
+}
+
 function toRecent(rows: QueryRow[], lang: Lang): RecentQuery[] {
   const now = Date.now();
   return rows.map((row) => ({
@@ -94,10 +128,9 @@ function toRecent(rows: QueryRow[], lang: Lang): RecentQuery[] {
 
 export function useOverview(node = "all"): OverviewState {
   const { lang, t } = useI18n();
-  const [state, setState] = useState<OverviewState>({
-    data: null,
-    error: null,
-    loading: true,
+  const [state, setState] = useState<OverviewState>(() => {
+    const cached = restored(lastData.get(node));
+    return { data: cached, error: null, loading: !cached };
   });
 
   // The live rate is the change in the cumulative total between two polls. The
@@ -105,14 +138,6 @@ export function useOverview(node = "all"): OverviewState {
   // but reset when the effect re-runs (e.g. on a language switch).
   const sampleRef = useRef<{ total: number; at: number } | null>(null);
   const rateRef = useRef<number | null>(null);
-  const slowRef = useRef<{
-    at: number;
-    node: string;
-    clock: ClockStats | null;
-    cluster: ClusterStats | null;
-    statsDay: DayStats | null;
-    resolvers: ResolverStat[];
-  }>({ at: 0, node, clock: null, cluster: null, statsDay: null, resolvers: [] });
 
   useEffect(() => {
     let active = true;
@@ -120,24 +145,51 @@ export function useOverview(node = "all"): OverviewState {
     sampleRef.current = null;
     rateRef.current = null;
 
+    // Uhr und Cluster getrennt laden: schnelle Zahlen warten nicht auf den Log-Scan.
+    let slowPending: Promise<void> | null = null;
+    function loadSlow() {
+      if (slowPending) return;
+      const sameNode = slowCache.node === node;
+      slowPending = Promise.all([
+        api.resolverStats(controller.signal).catch(() => (sameNode ? slowCache.resolvers : [])),
+        api.statsClock(node, controller.signal).catch(() => (sameNode ? slowCache.clock : null)),
+        api.clusterStats(undefined, undefined, controller.signal).catch(() => null),
+      ])
+        .then(([resolvers, clock, cluster]) => {
+          if (!active) return;
+          slowCache = { ...slowCache, at: Date.now(), node, clock, cluster, resolvers };
+          const data = lastData.get(node);
+          if (data) {
+            const next = { ...data, clock, cluster, resolvers };
+            lastData.set(node, next);
+            setState({ data: next, error: null, loading: false });
+          }
+        })
+        .finally(() => {
+          slowPending = null;
+        });
+    }
+
     async function load() {
       try {
-        const slow = slowRef.current;
-        const slowDue = slow.node !== node || Date.now() - slow.at > SLOW_REFRESH_MS;
+        const slow = slowCache;
         const sameNode = slow.node === node;
+        const slowDue = !sameNode || Date.now() - slow.at > SLOW_REFRESH_MS;
+        if (slowDue) loadSlow();
         // 24 h figures change slowly: refreshed with the clock, not every tick.
-        const [stats, queries, statsDay, resolvers, clock, cluster] = await Promise.all([
+        const dayDue = !slow.statsDay || Date.now() - slow.dayAt > SLOW_REFRESH_MS;
+        const [stats, queries, statsDay] = await Promise.all([
           api.stats(controller.signal),
           api.queries(FEED_LIMIT, "", controller.signal),
-          slowDue || !slow.statsDay ? api.statsDay(controller.signal) : slow.statsDay,
-          slowDue ? api.resolverStats(controller.signal).catch(() => slow.resolvers) : slow.resolvers,
-          slowDue
-            ? api.statsClock(node, controller.signal).catch(() => (sameNode ? slow.clock : null))
-            : slow.clock,
-          slowDue ? api.clusterStats(undefined, undefined, controller.signal).catch(() => null) : slow.cluster,
+          dayDue ? api.statsDay(controller.signal) : (slow.statsDay as DayStats),
         ]);
         if (!active) return;
-        if (slowDue) slowRef.current = { at: Date.now(), node, clock, cluster, statsDay, resolvers };
+        if (dayDue) slowCache = { ...slowCache, statsDay, dayAt: Date.now() };
+        const current = slowCache.node === node ? slowCache : null;
+        const prevData = lastData.get(node);
+        const clock = current?.clock ?? prevData?.clock ?? null;
+        const cluster = current?.cluster ?? prevData?.cluster ?? null;
+        const resolvers = current?.resolvers.length ? current.resolvers : (prevData?.resolvers ?? []);
         const feed = toRecent(queries, lang);
 
         // Derive the per-second rate from the delta since the last sample, then
@@ -156,30 +208,28 @@ export function useOverview(node = "all"): OverviewState {
         }
         sampleRef.current = { total: stats.total, at: now };
 
-        setState({
-          data: {
-            total: stats.total,
-            blocked: stats.blocked,
-            cacheRate: stats.total === 0 ? 0 : Math.round((stats.cache_hits / stats.total) * 100),
-            activeClients: stats.active_clients,
-            recent: feed.slice(0, RECENT_LIMIT),
-            lastBlocked: feed.find((row) => row.kind === "blocked") ?? null,
-            clock,
-            cluster,
-            liveRatePerSec,
-            day: {
-              total: statsDay.total,
-              blocked: statsDay.blocked,
-              avgDurationMs: statsDay.avg_duration_ms,
-              medianDurationMs: statsDay.median_duration_ms,
-              p95DurationMs: statsDay.p95_duration_ms,
-            },
-            topClients: statsDay.top_clients,
-            resolvers,
+        const data: OverviewData = {
+          total: stats.total,
+          blocked: stats.blocked,
+          cacheRate: stats.total === 0 ? 0 : Math.round((stats.cache_hits / stats.total) * 100),
+          activeClients: stats.active_clients,
+          recent: feed.slice(0, RECENT_LIMIT),
+          lastBlocked: feed.find((row) => row.kind === "blocked") ?? null,
+          clock,
+          cluster,
+          liveRatePerSec,
+          day: {
+            total: statsDay.total,
+            blocked: statsDay.blocked,
+            avgDurationMs: statsDay.avg_duration_ms,
+            medianDurationMs: statsDay.median_duration_ms,
+            p95DurationMs: statsDay.p95_duration_ms,
           },
-          error: null,
-          loading: false,
-        });
+          topClients: statsDay.top_clients,
+          resolvers,
+        };
+        lastData.set(node, data);
+        setState({ data, error: null, loading: false });
       } catch (error) {
         if (!active || controller.signal.aborted) return;
         setState((prev) => ({

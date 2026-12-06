@@ -222,6 +222,8 @@ export function DayClock({
   const label = (r: Sel): string => {
     const g0 = groups[r.g0];
     const g1 = groups[r.g1];
+    // Uhrdaten noch nicht da
+    if (!g0 || !g1 || !slots[g0.a]) return "";
     const last = r.g1 === groups.length - 1;
     // ms aus den Slots: Stundengrenze statt Ende der Viertelstunde
     const fromMs = startOfDay(slots[g0.a].slotMs) + g0.m0 * 60_000;

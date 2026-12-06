@@ -330,6 +330,8 @@ struct AppState {
     cache: DnsCache,
     /// Live-Upstream-Pool (Bootstrap beim Upstream-Test).
     upstreams: justdns_dns::router::SharedRouter,
+    /// Kurzzeit-Cache der Privacy-Auswertungen.
+    privacy_cache: Arc<PrivacyCache>,
     users: UserStore,
     sessions: SessionStore,
     /// The append-only security audit log (logins, account and settings changes).
@@ -426,6 +428,12 @@ struct AppState {
     web_https: Arc<web_https::WebHttps>,
     /// Short-lived cache for `/api/stats/clock`.
     clock_cache: clock::ClockCache,
+}
+
+impl FromRef<AppState> for Arc<PrivacyCache> {
+    fn from_ref(state: &AppState) -> Self {
+        state.privacy_cache.clone()
+    }
 }
 
 impl FromRef<AppState> for Store {
@@ -620,6 +628,7 @@ pub async fn serve(
         access,
         cache,
         upstreams: resolver.clone(),
+        privacy_cache: Arc::default(),
         users,
         sessions,
         audit,
@@ -9898,7 +9907,65 @@ fn network_companies(
 /// name through the compiled tracker catalogue, and aggregate per device and per
 /// company — blocked lookups counted apart from the ones that got through.
 /// Node-local only. Readable by any signed-in user, like the other stats views.
+/// Privacy-Scans ueber Tage: Ergebnis kurz merken, gleichzeitige Aufrufe warten
+/// auf denselben Scan statt ihn mehrfach zu starten.
+const PRIVACY_CACHE_TTL: Duration = Duration::from_secs(60);
+
+type PrivacySlot = Arc<tokio::sync::Mutex<Option<(Instant, axum::body::Bytes)>>>;
+
+#[derive(Default)]
+struct PrivacyCache {
+    slots: Mutex<HashMap<String, PrivacySlot>>,
+}
+
+impl PrivacyCache {
+    /// Je Schluessel eigene Sperre. Scan laeuft als eigener Task: bricht die Anfrage
+    /// ab, landet das Ergebnis trotzdem im Cache.
+    async fn get_or<T, F, Fut>(&self, key: String, compute: F) -> Response
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<Json<T>, StatusCode>> + Send + 'static,
+    {
+        let slot = {
+            let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            slots.entry(key).or_default().clone()
+        };
+        let task = tokio::spawn(async move {
+            let mut cached = slot.lock_owned().await;
+            if let Some((at, body)) = cached.as_ref() {
+                if at.elapsed() < PRIVACY_CACHE_TTL {
+                    return Ok(body.clone());
+                }
+            }
+            let Json(value) = compute().await?;
+            let bytes =
+                serde_json::to_vec(&value).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let body = axum::body::Bytes::from(bytes);
+            *cached = Some((Instant::now(), body.clone()));
+            Ok::<_, StatusCode>(body)
+        });
+        match task.await {
+            Ok(Ok(body)) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
+            Ok(Err(status)) => status.into_response(),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    }
+}
+
 async fn privacy_trackers(
+    State(cache): State<Arc<PrivacyCache>>,
+    store: State<Store>,
+    clients: State<ClientStore>,
+    params: Query<TrackerParams>,
+) -> Response {
+    let key = format!("trackers:{}", params.window.as_deref().unwrap_or("day"));
+    cache
+        .get_or(key, || privacy_trackers_scan(store, clients, params))
+        .await
+}
+
+async fn privacy_trackers_scan(
     State(store): State<Store>,
     State(clients): State<ClientStore>,
     Query(params): Query<TrackerParams>,
@@ -10377,6 +10444,19 @@ struct DeviceNetAccum {
 /// so the UI can hide the section. Readable by any signed-in user, like the rest
 /// of the query log.
 async fn privacy_networks(
+    State(cache): State<Arc<PrivacyCache>>,
+    store: State<Store>,
+    clients: State<ClientStore>,
+    geo: State<Option<Arc<GeoDb>>>,
+    params: Query<TrackerParams>,
+) -> Response {
+    let key = format!("networks:{}", params.window.as_deref().unwrap_or("day"));
+    cache
+        .get_or(key, || privacy_networks_scan(store, clients, geo, params))
+        .await
+}
+
+async fn privacy_networks_scan(
     State(store): State<Store>,
     State(clients): State<ClientStore>,
     State(geo): State<Option<Arc<GeoDb>>>,
@@ -11374,17 +11454,18 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response 
 
 /// Serve the requested asset, falling back to `index.html` for client-side
 /// routes (any path without a file extension) so the SPA can handle them.
-async fn static_handler(uri: Uri) -> Response {
+async fn static_handler(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
+    let gzip = accepts_gzip(&headers);
 
-    if let Some(response) = serve_asset(path) {
+    if let Some(response) = serve_asset(path, gzip) {
         return response;
     }
 
     // A path with no extension is a client route, not a missing file.
     if !last_segment_has_extension(path) {
-        if let Some(response) = serve_asset("index.html") {
+        if let Some(response) = serve_asset("index.html", gzip) {
             return response;
         }
     }
@@ -11392,19 +11473,90 @@ async fn static_handler(uri: Uri) -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-fn serve_asset(path: &str) -> Option<Response> {
+fn serve_asset(path: &str, gzip: bool) -> Option<Response> {
     let file = Assets::get(path)?;
     let content_type = file.metadata.mimetype();
+    let cache = asset_cache_control(path);
+    if gzip && compressible(content_type) && file.data.len() >= GZIP_MIN_BYTES {
+        if let Some(body) = gzipped_asset(path, &file.data) {
+            return Some(
+                (
+                    [
+                        (header::CONTENT_TYPE, content_type.to_owned()),
+                        (header::CACHE_CONTROL, cache.to_owned()),
+                        (header::CONTENT_ENCODING, "gzip".to_owned()),
+                        (header::VARY, "Accept-Encoding".to_owned()),
+                    ],
+                    body,
+                )
+                    .into_response(),
+            );
+        }
+    }
     Some(
         (
             [
                 (header::CONTENT_TYPE, content_type.to_owned()),
-                (header::CACHE_CONTROL, asset_cache_control(path).to_owned()),
+                (header::CACHE_CONTROL, cache.to_owned()),
+                (header::VARY, "Accept-Encoding".to_owned()),
             ],
             file.data,
         )
             .into_response(),
     )
+}
+
+/// Kleinere Assets lohnen gzip nicht.
+const GZIP_MIN_BYTES: usize = 1024;
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    // Expliziter gzip-Eintrag schlaegt "*".
+    let mut gzip = None;
+    let mut star = None;
+    for part in headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+    {
+        let mut fields = part.split(';');
+        let name = fields.next().unwrap_or("").trim();
+        let q = fields
+            .filter_map(|field| field.trim().strip_prefix("q="))
+            .find_map(|q| q.trim().parse::<f32>().ok())
+            .unwrap_or(1.0);
+        if name.eq_ignore_ascii_case("gzip") {
+            gzip = Some(q);
+        } else if name == "*" {
+            star = Some(q);
+        }
+    }
+    gzip.or(star).is_some_and(|q| q > 0.0)
+}
+
+fn compressible(content_type: &str) -> bool {
+    content_type.starts_with("text/")
+        || content_type.contains("javascript")
+        || content_type.contains("json")
+        || content_type.contains("svg")
+        || content_type.contains("manifest")
+}
+
+/// gzip je Asset einmal erzeugen, danach aus dem Speicher. Assets sind im Binary
+/// fest, der Inhalt aendert sich pro Pfad nie.
+fn gzipped_asset(path: &str, data: &[u8]) -> Option<axum::body::Bytes> {
+    use std::io::Write as _;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, axum::body::Bytes>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().ok()?.get(path) {
+        return Some(hit.clone());
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    encoder.write_all(data).ok()?;
+    let body = axum::body::Bytes::from(encoder.finish().ok()?);
+    cache.lock().ok()?.insert(path.to_owned(), body.clone());
+    Some(body)
 }
 
 /// The `Cache-Control` for a served asset. The app shell and the service worker
@@ -11756,6 +11908,7 @@ mod tests {
                     Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 ),
             ),
+            privacy_cache: Arc::default(),
             blocker,
             users,
             sessions: SessionStore::new(justdns_auth::DEFAULT_SESSION_TTL),
@@ -14477,6 +14630,68 @@ mod tests {
         let response = get(store, "/api/stats/top-domains?client=10.0.0.9").await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(body_of(response).await, "[]");
+    }
+
+    #[test]
+    fn gzip_only_when_accepted() {
+        let with = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, value.parse().unwrap());
+            accepts_gzip(&headers)
+        };
+        assert!(with("gzip, deflate, br"));
+        assert!(with("br;q=1.0, GZIP;q=0.5"));
+        assert!(with("*"));
+        assert!(!with("br"));
+        assert!(!with("gzip;q=0"));
+        assert!(!with("gzip;q=0, *"));
+        assert!(with("br;q=0, *"));
+        assert!(!accepts_gzip(&HeaderMap::new()));
+    }
+
+    #[test]
+    fn gzipped_asset_round_trips() {
+        use std::io::Read as _;
+        let data = "const x = 1;\n".repeat(500);
+        let body = gzipped_asset("test/round-trip.js", data.as_bytes()).unwrap();
+        assert!(body.len() < data.len());
+        let mut out = String::new();
+        flate2::read::GzDecoder::new(&body[..])
+            .read_to_string(&mut out)
+            .unwrap();
+        assert_eq!(out, data);
+        // Zweiter Aufruf aus dem Cache, gleicher Inhalt.
+        assert_eq!(
+            gzipped_asset("test/round-trip.js", data.as_bytes()).unwrap(),
+            body
+        );
+    }
+
+    #[tokio::test]
+    async fn privacy_cache_reuses_the_result() {
+        let cache = PrivacyCache::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..2 {
+            let calls = calls.clone();
+            let response = cache
+                .get_or("k".to_owned(), move || async move {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(Json(serde_json::json!({ "n": 1 })))
+                })
+                .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(body_of(response).await, r#"{"n":1}"#);
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Fehler werden nicht gemerkt.
+        let failed = cache
+            .get_or::<serde_json::Value, _, _>("e".to_owned(), || async {
+                Err(StatusCode::BAD_REQUEST)
+            })
+            .await;
+        assert_eq!(failed.status(), StatusCode::BAD_REQUEST);
+        let slot = cache.slots.lock().unwrap().get("e").cloned().unwrap();
+        assert!(slot.lock().await.is_none());
     }
 
     #[tokio::test]
