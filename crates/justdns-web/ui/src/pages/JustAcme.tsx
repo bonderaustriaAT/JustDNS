@@ -245,7 +245,7 @@ export function JustAcme() {
           </h1>
           <p className={rw.say}>
             {orders.length > 0
-              ? rich(t("acme.sentence", { n: "§0§", run: "§1§", err: "§2§" }), [
+              ? rich(t(orders.length === 1 ? "acme.sentenceOne" : "acme.sentence", { n: "§0§", run: "§1§", err: "§2§" }), [
                   orders.length,
                   runningCount,
                   attention,
@@ -333,9 +333,9 @@ export function JustAcme() {
                       </span>
                       {state === "run" && order.step !== "queued" ? <Steps at={order.step} /> : null}
                       {err ? (
-                        <span className={s.errLine}>
+                        <span className={s.errLine} title={err}>
                           {ICON.warn}
-                          {err}
+                          <span className={s.errText}>{err}</span>
                         </span>
                       ) : null}
                     </span>

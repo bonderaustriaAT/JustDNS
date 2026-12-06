@@ -170,15 +170,20 @@ fn build(state: &AppState, want: &Wanted) -> io::Result<ServerConfig> {
 }
 
 async fn run(listener: TcpListener, tls: Arc<ArcSwap<ServerConfig>>, app: Router) {
+    use std::future::IntoFuture;
     let (tx, rx) = mpsc::channel(MAX_HANDSHAKES);
-    tokio::spawn(accept_loop(listener, tls, tx));
     let app = app.layer(axum::Extension(ViaHttps));
     // tap_io gives ConnectInfo<SocketAddr> for a custom listener.
-    let _ = axum::serve(
+    let serve = axum::serve(
         axum::serve::ListenerExt::tap_io(Handshaken(rx), |_| {}),
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .await;
+    .into_future();
+    // One task: aborting it also drops the listener and frees the port.
+    tokio::select! {
+        () = accept_loop(listener, tls, tx) => {}
+        _ = serve => {}
+    }
 }
 
 /// Accept TCP and run handshakes in parallel, so a slow client blocks no one.

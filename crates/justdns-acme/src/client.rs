@@ -52,18 +52,30 @@ impl Problem {
             .next()
             .filter(|s| !s.is_empty())
             .unwrap_or("error");
-        let mut text = if self.detail.is_empty() {
+        // Boulder repeats the same text per name: keep the first, drop prefixes.
+        let tail = |d: &str| d.rsplit(" :: ").next().unwrap_or(d).trim().to_owned();
+        let mut parts: Vec<String> = Vec::new();
+        for detail in
+            std::iter::once(&self.detail).chain(self.subproblems.iter().map(|p| &p.detail))
+        {
+            let detail = tail(detail);
+            if !detail.is_empty() && !parts.contains(&detail) {
+                parts.push(detail);
+            }
+        }
+        let mut text = if parts.is_empty() {
             short.to_owned()
         } else {
-            format!("{short}: {}", self.detail)
+            format!("{short}: {}", parts.join("; "))
         };
-        for sub in self.subproblems.iter().take(3) {
-            text.push_str("; ");
-            text.push_str(&sub.detail);
+        if text.chars().count() > MAX_MESSAGE {
+            text = text.chars().take(MAX_MESSAGE).collect::<String>() + " …";
         }
         text
     }
 }
+
+const MAX_MESSAGE: usize = 240;
 
 #[derive(Debug, Deserialize)]
 pub struct Order {
@@ -314,6 +326,18 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(p.message(), "rateLimited: too many; a");
+    }
+
+    #[test]
+    fn problem_message_drops_repeats() {
+        let same = "Error creating new order :: forbidden by policy";
+        let p: Problem = serde_json::from_value(json!({
+            "type": "urn:ietf:params:acme:error:rejectedIdentifier",
+            "detail": same,
+            "subproblems": [{"detail": same}, {"detail": same}]
+        }))
+        .unwrap();
+        assert_eq!(p.message(), "rejectedIdentifier: forbidden by policy");
     }
 
     #[test]
