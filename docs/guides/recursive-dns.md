@@ -51,6 +51,11 @@ of such an entry say "Resolved by JustDNS itself from the root servers", and the
 **Resolver** filter offers **Recursive (root servers)**. Repeated queries for the same
 name come from the cache and show **Cache** instead.
 
+On the overview, the **Resolver response times** card shows **Recursive (root servers)**
+at the top while the mode is on. Upstreams that answered in the last 24 hours appear
+below it with a note: those answers came before switching to recursive, or from falling
+back. They drop out once they are older than 24 hours.
+
 ## Local names stay local
 
 Names without a dot (such as `nas`) and names in local or reserved zones are never sent
