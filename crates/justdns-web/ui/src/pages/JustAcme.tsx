@@ -37,6 +37,43 @@ const CA_LABEL: Record<AcmeCa, string> = {
   zeroSsl: "ZeroSSL",
 };
 
+/** Setup steps shown in the dialogs, one list per provider or CA. */
+type GuideTopic = AcmeProviderKind | "zeroSsl";
+const GUIDE_STEPS: Record<GuideTopic, MessageKey[]> = {
+  cloudflare: ["acme.guideCf1", "acme.guideCf2", "acme.guideCf3", "acme.guideCf4", "acme.guideCf5"],
+  desec: ["acme.guideDesec1", "acme.guideDesec2", "acme.guideDesec3", "acme.guideDesec4"],
+  hetzner: ["acme.guideHetzner1", "acme.guideHetzner2", "acme.guideHetzner3", "acme.guideHetzner4", "acme.guideHetzner5"],
+  rfc2136: ["acme.guideRfc1", "acme.guideRfc2", "acme.guideRfc3", "acme.guideRfc4"],
+  zeroSsl: ["acme.guideZero1", "acme.guideZero2", "acme.guideZero3", "acme.guideZero4"],
+};
+const BIND_SNIPPET = `key "acme-update" {
+    algorithm hmac-sha256;
+    secret "…";
+};
+
+zone "example.com" {
+    type primary;
+    file "/var/lib/bind/example.com.zone";
+    update-policy { grant acme-update zonesub TXT; };
+};`;
+
+function SetupGuide({ topic, wide }: { topic: GuideTopic; wide?: boolean }) {
+  const { t } = useI18n();
+  const name = topic === "zeroSsl" ? "ZeroSSL" : KIND_LABEL[topic];
+  return (
+    <details className={s.guide} data-wide={wide || undefined}>
+      <summary>{t("acme.guideTitle", { name })}</summary>
+      <ol className={s.guideSteps}>
+        {GUIDE_STEPS[topic].map((key) => (
+          <li key={key}>{t(key)}</li>
+        ))}
+      </ol>
+      {topic === "rfc2136" ? <pre className={s.guideCode}>{BIND_SNIPPET}</pre> : null}
+      {topic !== "zeroSsl" ? <p className={rw.hint}>{t("acme.guideAfter")}</p> : null}
+    </details>
+  );
+}
+
 const KIND_LABEL: Record<AcmeProviderKind, string> = {
   cloudflare: "Cloudflare",
   desec: "deSEC",
@@ -643,6 +680,7 @@ function AccountForm({
           onChange={(e) => setHmac(e.target.value)}
         />
       </label>
+      <SetupGuide topic="zeroSsl" wide />
       <span className={s.accountSave}>
         <p className={rw.hint}>{t("acme.accountHint")}</p>
         <button type="submit" className={rw.btn} disabled={disabled}>
@@ -843,6 +881,7 @@ function ProviderDialog({
             options={(Object.keys(KIND_LABEL) as AcmeProviderKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] }))}
           />
         </div>
+        <SetupGuide key={kind} topic={kind} />
         <label className={s.field}>
           <span className={s.label}>{t("acme.name")}</span>
           <input

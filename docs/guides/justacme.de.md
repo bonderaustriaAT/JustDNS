@@ -34,6 +34,84 @@ passende Zone findet; dabei wird nichts geändert. Token und Schlüssel liegen v
 der Node und werden im Dashboard nie wieder angezeigt. Beim Bearbeiten bleibt ein leeres Feld
 beim gespeicherten Wert. Einen Anbieter, den noch ein Zertifikat nutzt, kannst du nicht löschen.
 
+## Schritt für Schritt
+
+Dieselben Schritte stehen auch direkt im Dashboard: Im Dialog **DNS-Anbieter anlegen** klappt
+**So richtest du … ein** die Anleitung für den gewählten Anbieter auf, unter **Konto** die für
+ZeroSSL.
+
+### Cloudflare
+
+1. Unter dash.cloudflare.com anmelden und oben rechts über das Profil **API Tokens** öffnen.
+2. **Create Token** klicken und die Vorlage **Edit zone DNS** wählen. Sie gibt das Recht
+   *Zone · DNS · Edit*.
+3. Bei **Zone Resources** *Include*, *Specific zone* und deine Domain wählen. So darf der Token
+   nur diese eine Zone ändern.
+4. **Continue to summary** und **Create Token** klicken. Den Token sofort kopieren, Cloudflare
+   zeigt ihn nur einmal.
+5. In JustDNS **Cloudflare** wählen, einen Namen vergeben, den Token beim Feld **API-Token**
+   einfügen und speichern.
+
+### deSEC
+
+1. Unter desec.io anmelden und **Token Management** öffnen.
+2. Mit **+** einen neuen Token anlegen, als Namen etwa *JustDNS*.
+3. Den Token sofort kopieren, deSEC zeigt ihn nur einmal.
+4. In JustDNS **deSEC** wählen, einen Namen vergeben, den Token einfügen und speichern. deSEC
+   verlangt eine TTL von mindestens einer Stunde, das Ausstellen dauert daher etwas länger.
+
+### Hetzner
+
+1. Unter console.hetzner.com anmelden und das Projekt öffnen, in dem deine DNS-Zone liegt.
+   Zonen aus der alten DNS Console vorher in die Hetzner Console umziehen.
+2. Links **Security** öffnen, dann den Reiter **API Tokens** und **Generate API Token**.
+3. Eine Beschreibung eingeben und die Rechte **Read & Write** wählen.
+4. Den Token sofort kopieren, Hetzner zeigt ihn nur einmal.
+5. In JustDNS **Hetzner** wählen, einen Namen vergeben, den Token einfügen und speichern.
+
+### RFC 2136 (am Beispiel BIND)
+
+1. Auf dem DNS-Server einen Schlüssel erzeugen: `tsig-keygen -a hmac-sha256 acme-update`
+2. Die Ausgabe in die `named.conf` übernehmen und der Zone Updates für TXT-Einträge mit diesem
+   Schlüssel erlauben. Die Zone muss dynamisch beschreibbar sein:
+
+```
+key "acme-update" {
+    algorithm hmac-sha256;
+    secret "…";
+};
+
+zone "example.com" {
+    type primary;
+    file "/var/lib/bind/example.com.zone";
+    update-policy { grant acme-update zonesub TXT; };
+};
+```
+
+3. BIND neu laden, etwa mit `rndc reconfig`.
+4. In JustDNS **RFC 2136** wählen und eintragen: **DNS-Server** (IP oder Name, JustDNS spricht
+   DNS über TCP Port 53), **Zone**, **Schlüsselname** `acme-update`, **Algorithmus**
+   `hmac-sha256` und als **TSIG-Schlüssel** den Wert hinter `secret`.
+
+### Danach
+
+1. Beim Anbieter **Testen** klicken und eine Domain eingeben. JustACME meldet die gefundene Zone.
+2. **Zertifikat anlegen**, als CA zuerst **Staging** wählen und speichern. Die Tabelle zeigt die
+   Schritte live.
+3. Klappt das, das Zertifikat bearbeiten und auf **Let's Encrypt** umstellen. JustACME holt dann
+   gleich das echte Zertifikat.
+4. Unter **Zertifikate** das neue Zertifikat für DoT, DoH, die Block-Seite oder das
+   [Dashboard über HTTPS](certificates.de.md#dashboard-über-https) wählen.
+
+### ZeroSSL
+
+1. Unter app.zerossl.com ein Konto anlegen oder anmelden.
+2. **Developer** öffnen und bei **EAB Credentials for ACME Clients** auf **Generate** klicken.
+3. *EAB KID* und *EAB HMAC Key* in JustDNS unter **Konto** bei **ZeroSSL EAB Key-ID** und
+   **HMAC-Key** eintragen und speichern.
+4. Beim Zertifikat als CA **ZeroSSL** wählen. Die Kontoschlüssel legt JustACME beim ersten
+   Zertifikat selbst an.
+
 ## Zertifikat anlegen
 
 **Zertifikat anlegen** öffnet das Formular:

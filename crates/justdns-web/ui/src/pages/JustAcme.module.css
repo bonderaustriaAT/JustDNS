@@ -300,3 +300,45 @@ li.grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Setup guide */
+.guide {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  padding: 10px 14px;
+}
+
+.guide[data-wide] {
+  grid-column: 1 / -1;
+}
+
+.guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--signal-strong);
+}
+
+.guide[open] summary {
+  margin-bottom: 8px;
+}
+
+.guideSteps {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding-left: 1.3em;
+  line-height: 1.5;
+}
+
+.guideCode {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  overflow-x: auto;
+  white-space: pre;
+}

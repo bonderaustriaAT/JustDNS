@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0-rc21] - 2026-12-06 (Beta)
+
+- JustACME: step by step guide right in the dashboard. In the DNS provider dialog "How to set up …" opens the
+  steps for Cloudflare, deSEC, Hetzner or RFC 2136 (with BIND example), under Account the steps for ZeroSSL.
+- Docs: JustACME guide with a step by step section per provider.
+
 ## [0.57.0-rc20] - 2026-12-06 (Beta)
 
 - New module JustACME: real certificates from Let's Encrypt or ZeroSSL via DNS-01, wildcards included. Off until
