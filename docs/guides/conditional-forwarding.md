@@ -14,7 +14,7 @@ your own instead of the normal upstreams. Typical cases:
 
 ## Switching it on
 
-The module is off by default. Turn it on under **Settings → Modules** on the
+The module is off by default. Turn it on under **Modules → Overview** on the
 **Conditional Forwarding** card. A **Conditional Forwarding** page then appears in the
 menu under *Rules*. The first time you open it, a short three-step guide explains how a
 rule works. With **Don't show again** it stays away, even if you cancel it; **Guide** at

@@ -148,7 +148,7 @@ export function JustHome() {
       {loaded && !moduleOn ? (
         <div className={styles.notice} role="status">
           <p>{t("home.moduleOff")}</p>
-          <NavLink to="/einstellungen" className={styles.noticeLink}>
+          <NavLink to="/module" className={styles.noticeLink}>
             {t("home.moduleOffLink")}
           </NavLink>
         </div>

@@ -15,7 +15,7 @@ exactly one name, a zone can do more:
 
 ## Turning it on
 
-Switch the module on under **Settings → Modules** on the **JustZone** card. The **JustZone**
+Switch the module on under **Modules → Overview** on the **JustZone** card. The **JustZone**
 page then appears under **Devices**. Only admins can create and change zones, everyone else can
 only see them. While the module is off, no zone answers anything.
 

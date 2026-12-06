@@ -8,7 +8,7 @@ applies to your whole network. (To make exceptions per device or group, see
 them, on top of the latest stored settings; only what you changed is sent, so a save
 never resets other settings.
 
-The page has a category list on the left, grouped into **General**, **Modules** and
+The page has a category list on the left, grouped into **General** and
 **DNS**, with a search field above it. At the bottom of the list sits the **Expert
 mode** switch (a per-browser preference): it reveals the technical categories
 **Encryption**, **Network**, **Cache** and **Logging**, and the **Selection mode** of
@@ -62,6 +62,8 @@ Telegram) for **Node down / back up**, **Update available**, **Certificate expir
 [Notifications & alerts](notifications.md).
 
 ## Modules
+
+The switches for all modules live in their own tab **Modules → Overview** (admins only). Below it the pages of the switched on Just* modules appear (JustHome, JustPort, JustZone, JustConnect, JustACME). A switch saves right away.
 
 Opt-in feature sets that stay dormant until switched on. The **Privacy** module makes
 cross-device tracking profiles visible and can generate DNS noise against profiling;

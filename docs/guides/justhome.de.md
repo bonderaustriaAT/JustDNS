@@ -16,7 +16,7 @@ Portale anlegen, zum Beispiel eines für die Familie und eines nur für Admins.
 
 ## Einschalten
 
-Schalte das Modul unter **Einstellungen → Module** auf der Karte **JustHome** ein.
+Schalte das Modul unter **Module → Übersicht** auf der Karte **JustHome** ein.
 Danach erscheint die Seite **JustHome** im Menü. Portale anlegen
 und ändern dürfen nur Admins, alle anderen sehen sie nur.
 

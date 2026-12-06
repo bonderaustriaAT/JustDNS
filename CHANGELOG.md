@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- New top tab Modules right of Settings: Overview with all module switches (admins), below it the pages of
+  JustHome, JustPort, JustZone, JustConnect and JustACME. Removed from Devices and Settings. Old links to
+  Settings > Modules lead to the new tab.
+
 ## [0.57.0-rc21] - 2026-12-06 (Beta)
 
 - JustACME: step by step guide right in the dashboard. In the DNS provider dialog "How to set up …" opens the

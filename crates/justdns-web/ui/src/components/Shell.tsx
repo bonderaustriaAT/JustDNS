@@ -47,7 +47,7 @@ function useAreas(accessPending: number): Area[] {
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
-  return [
+  const areas: Area[] = [
     {
       key: "overview",
       labelKey: "nav.overview",
@@ -81,12 +81,6 @@ function useAreas(accessPending: number): Area[] {
         ...(cfOn
           ? [{ to: "/conditional-forwarding", icon: "forwarding", labelKey: "nav.forwarding" as MessageKey }]
           : []),
-        ...(homeOn ? [{ to: "/justhome", icon: "justhome", labelKey: "nav.justhome" as MessageKey }] : []),
-        ...(portOn ? [{ to: "/justport", icon: "justport", labelKey: "nav.justport" as MessageKey }] : []),
-        ...(zoneOn ? [{ to: "/justzone", icon: "justzone", labelKey: "nav.justzone" as MessageKey }] : []),
-        ...(connectOn
-          ? [{ to: "/justconnect", icon: "justconnect", labelKey: "nav.justconnect" as MessageKey }]
-          : []),
       ],
     },
     {
@@ -108,7 +102,6 @@ function useAreas(accessPending: number): Area[] {
         { to: "/einstellungen", icon: "settings", labelKey: "nav.settings" },
         ...admin<Page>({ to: "/ha", icon: "ha", labelKey: "nav.ha" }),
         ...admin<Page>({ to: "/zertifikate", icon: "certs", labelKey: "nav.certs" }),
-        ...(acmeOn ? admin<Page>({ to: "/justacme", icon: "justacme", labelKey: "nav.justacme" }) : []),
         ...admin<Page>({ to: "/freigaben", icon: "release", labelKey: "nav.access", badge: accessPending }),
         ...admin<Page>({ to: "/benutzer", icon: "users", labelKey: "nav.users" }),
         ...admin<Page>({ to: "/berichte", icon: "reports", labelKey: "nav.reports" }),
@@ -117,7 +110,21 @@ function useAreas(accessPending: number): Area[] {
       ],
       extra: ["/konto"],
     },
+    {
+      key: "modules",
+      labelKey: "nav.modules",
+      icon: "modules",
+      pages: [
+        ...admin<Page>({ to: "/module", icon: "modules", labelKey: "nav.modulesOverview" }),
+        ...(homeOn ? [{ to: "/justhome", icon: "justhome", labelKey: "nav.justhome" as MessageKey }] : []),
+        ...(portOn ? [{ to: "/justport", icon: "justport", labelKey: "nav.justport" as MessageKey }] : []),
+        ...(zoneOn ? [{ to: "/justzone", icon: "justzone", labelKey: "nav.justzone" as MessageKey }] : []),
+        ...(connectOn ? [{ to: "/justconnect", icon: "justconnect", labelKey: "nav.justconnect" as MessageKey }] : []),
+        ...(acmeOn ? admin<Page>({ to: "/justacme", icon: "justacme", labelKey: "nav.justacme" }) : []),
+      ],
+    },
   ];
+  return areas.filter((area) => area.pages.length > 0);
 }
 
 function matches(path: string, prefix: string, end?: boolean): boolean {
@@ -623,6 +630,7 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/conditional-forwarding");
   const needsAdmin =
     path.startsWith("/einstellungen") ||
+    path.startsWith("/module") ||
     path.startsWith("/zertifikate") ||
     path.startsWith("/justhome") ||
     path.startsWith("/justport") ||

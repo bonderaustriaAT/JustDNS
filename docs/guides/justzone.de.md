@@ -15,7 +15,7 @@ einen Namen kennt, kann eine Zone mehr:
 
 ## Einschalten
 
-Schalte das Modul unter **Einstellungen → Module** auf der Karte **JustZone** ein. Danach
+Schalte das Modul unter **Module → Übersicht** auf der Karte **JustZone** ein. Danach
 erscheint die Seite **JustZone** unter **Geräte**. Zonen anlegen und ändern dürfen nur Admins,
 alle anderen sehen sie nur. Solange das Modul aus ist, beantwortet keine Zone etwas.
 

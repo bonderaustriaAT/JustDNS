@@ -131,7 +131,7 @@ export function JustPort() {
       {loaded && !moduleOn ? (
         <div className={styles.notice} role="status">
           <p>{t("port.moduleOff")}</p>
-          <NavLink to="/einstellungen" className={styles.noticeLink}>
+          <NavLink to="/module" className={styles.noticeLink}>
             {t("port.moduleOffLink")}
           </NavLink>
         </div>

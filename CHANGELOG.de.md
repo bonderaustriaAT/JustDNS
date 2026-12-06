@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- Neuer Reiter Module rechts neben Einstellungen: Übersicht mit allen Modul-Schaltern (Admins), darunter die Seiten
+  von JustHome, JustPort, JustZone, JustConnect und JustACME. Aus Geräte und Einstellungen entfernt. Alte Links auf
+  Einstellungen > Module führen zum neuen Reiter.
+
 ## [0.57.0-rc21] - 2026-12-06 (Beta)
 
 - JustACME: Schritt-für-Schritt-Anleitung direkt im Dashboard. Im Dialog DNS-Anbieter klappt „So richtest du … ein“

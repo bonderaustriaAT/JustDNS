@@ -13,7 +13,7 @@ wie jedes andere Zertifikat für DoT, DoH, die Block-Seite oder das Dashboard ü
 
 ## Einschalten
 
-Schalte das Modul unter **Einstellungen → Module** auf der Karte **JustACME** ein. Danach
+Schalte das Modul unter **Module → Übersicht** auf der Karte **JustACME** ein. Danach
 erscheint die Seite **JustACME** unter **System** neben **Zertifikate**. Nur Admins sehen und
 ändern sie. Solange das Modul aus ist, wird nichts bestellt oder erneuert.
 

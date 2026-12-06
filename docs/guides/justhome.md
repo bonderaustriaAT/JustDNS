@@ -16,7 +16,7 @@ portals, for example one for the family and one for admins only.
 
 ## Turning it on
 
-Switch the module on under **Settings → Modules** on the **JustHome** card. The
+Switch the module on under **Modules → Overview** on the **JustHome** card. The
 **JustHome** page then shows up in the menu. Only admins can create and
 change portals, everyone else can view them.
 

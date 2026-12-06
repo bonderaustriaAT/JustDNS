@@ -166,7 +166,7 @@ export function ConditionalForwarding() {
       {loaded && !moduleOn ? (
         <div className={styles.notice} role="status">
           <p>{t("cf.moduleOff")}</p>
-          <NavLink to="/einstellungen" className={styles.noticeLink}>
+          <NavLink to="/module" className={styles.noticeLink}>
             {t("cf.moduleOffLink")}
           </NavLink>
         </div>

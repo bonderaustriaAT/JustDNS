@@ -233,7 +233,7 @@ export function JustZone() {
       {loaded && !moduleOn ? (
         <div className={styles.notice} role="status">
           <p>{t("zone.moduleOff")}</p>
-          <NavLink to="/einstellungen" className={styles.noticeLink}>
+          <NavLink to="/module" className={styles.noticeLink}>
             {t("zone.moduleOffLink")}
           </NavLink>
         </div>

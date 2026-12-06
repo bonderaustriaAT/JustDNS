@@ -303,7 +303,7 @@ export function JustAcme() {
       {loaded && !moduleOn ? (
         <div className={s.notice} role="status">
           <p>{t("acme.moduleOff")}</p>
-          <NavLink to="/einstellungen" className={s.noticeLink}>
+          <NavLink to="/module" className={s.noticeLink}>
             {t("acme.moduleOffLink")}
           </NavLink>
         </div>

@@ -14,7 +14,7 @@ eigenen DNS-Server statt an die normalen Upstreams. Typische Fälle:
 
 ## Einschalten
 
-Das Modul ist standardmäßig aus. Schalte es unter **Einstellungen → Module** auf der
+Das Modul ist standardmäßig aus. Schalte es unter **Module → Übersicht** auf der
 Karte **Conditional Forwarding** ein. Danach erscheint im Menü unter *Regeln* die Seite
 **Conditional Forwarding**. Beim ersten Öffnen erklärt eine kurze Anleitung in drei
 Schritten, wie eine Regel funktioniert. Mit **Nicht mehr anzeigen** bleibt sie weg, auch
