@@ -25,6 +25,7 @@ const LOCAL_SUFFIXES = new Set([
   "invalid",
   "example",
   "arpa",
+  "justdns",
 ]);
 
 /** Whether a public CA can issue for `name` (mirror of the server check). */
@@ -109,6 +110,8 @@ export function CertPicker({
   onProvider,
   busy,
   showUnavailable = false,
+  requestAlways = false,
+  infoText,
 }: {
   options: CertOptions | null;
   /** Full names the certificate should cover. */
@@ -119,12 +122,16 @@ export function CertPicker({
   onProvider: (id: string) => void;
   busy: boolean;
   showUnavailable?: boolean;
+  /** Offer "new" before the name is known (it is typed after choosing). */
+  requestAlways?: boolean;
+  /** Replaces the default info text. */
+  infoText?: string;
 }) {
   const { t, locale } = useI18n();
   const local = names.find((name) => !publicName(name));
-  const mayRequest = !!options?.canRequest && names.length > 0 && !local;
+  const mayRequest = !!options?.canRequest && (requestAlways || (names.length > 0 && !local));
   // "new" no longer possible (name now local): fall back to none.
-  const blocked = !!options && (!options.canRequest || !!local);
+  const blocked = !!options && (!options.canRequest || (!requestAlways && !!local));
   useEffect(() => {
     if (value === "new" && blocked) onChange("");
   }, [value, blocked, onChange]);
@@ -168,7 +175,10 @@ export function CertPicker({
 
   let note: string | null = null;
   let warn = false;
-  if (value === "new") {
+  if (value === "new" && local) {
+    note = t("certLink.requestLocal", { name: local });
+    warn = true;
+  } else if (value === "new") {
     note = t("certLink.requestHint");
   } else if (selected && !selected.match && names.length > 0) {
     note = t("certLink.noMatch", { name: names.join(", ") });
@@ -184,7 +194,7 @@ export function CertPicker({
       <div className={styles.field}>
         <span className={styles.label}>
           {t("certLink.label")}
-          <InfoHint label={t("certLink.label")} text={t("certLink.infoHint")} />
+          <InfoHint label={t("certLink.label")} text={infoText ?? t("certLink.infoHint")} />
         </span>
         <select
           className={styles.select}

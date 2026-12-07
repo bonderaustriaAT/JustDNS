@@ -609,6 +609,10 @@ export interface PortEntry {
   /** URL for web, `ip[:port]` otherwise (normalised by the server). */
   target: string;
   enabled: boolean;
+  /** Own domain for HTTPS, web only, only together with a certificate. */
+  publicName?: string;
+  certId?: string;
+  acmeOrderId?: string;
 }
 
 /** `GET /api/justport`. */
@@ -2485,6 +2489,11 @@ export const api = {
   createPortEntry: (entry: PortEntry) => sendJson<PortEntry>("POST", "/api/justport/entries", entry),
   updatePortEntry: (name: string, entry: PortEntry) =>
     sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(name)}`, entry),
+  /** Server checks only, nothing stored (before ordering a certificate). */
+  checkPortEntry: (oldName: string | null, entry: PortEntry) =>
+    oldName === null
+      ? sendJson<PortEntry>("POST", "/api/justport/entries?check=1", entry)
+      : sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(oldName)}?check=1`, entry),
   deletePortEntry: (name: string) =>
     sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
   /** JustConnect: hosts, folders and credentials the caller may see. */

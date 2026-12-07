@@ -7,7 +7,9 @@
 //! * Web service: the name resolves to this node, the block-page listener
 //!   answers with a 302 to the target plus path and query. HTTPS for the name
 //!   is refused before any certificate, so an HTTPS-first browser falls back
-//!   to HTTP.
+//!   to HTTP. With a certificate the entry also has an own domain
+//!   (`kino.example.com`): answered locally like the short name, HTTPS on the
+//!   block-page port 443 with that certificate (SNI per name).
 //! * Minecraft: the name resolves to the target IP, the port comes by SRV
 //!   (`_minecraft._tcp.<name>`).
 //! * Other: the name resolves to the target IP, the port stays.
@@ -30,7 +32,9 @@ use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::AuditEntry;
 use justdns_config::ConfigStore;
 use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
-use justdns_rewrite::{Rewriter, SrvRecord};
+use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
+use justdns_rewrite::{CertLink, Rewriter, SrvRecord};
+use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
@@ -44,6 +48,10 @@ pub const MAX_ENTRIES: usize = 200;
 const MAX_TARGET: usize = 512;
 const MINECRAFT_PORT: u16 = 25565;
 const STATUS_TTL: Duration = Duration::from_secs(20);
+/// Built TLS configs are re-read after this (renewal, HA sync).
+const TLS_TTL: Duration = Duration::from_secs(60);
+/// Shorter for "nothing to serve" (certificate still arriving).
+const TLS_MISS_TTL: Duration = Duration::from_secs(5);
 
 /// Probe time, probed entry list, result.
 type StatusCache = (Instant, Arc<Vec<PortEntry>>, HashMap<String, Reach>);
@@ -72,6 +80,40 @@ pub struct PortEntry {
     pub target: String,
     #[serde(default = "enabled_default")]
     pub enabled: bool,
+    /// Own domain for HTTPS, web only, only with a certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_name: Option<String>,
+    /// Certificate for HTTPS, only with `public_name`.
+    #[serde(flatten)]
+    pub cert: CertLink,
+}
+
+/// HTTPS part of an entry, own HA collection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortTls {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_name: Option<String>,
+    #[serde(flatten)]
+    pub cert: CertLink,
+}
+
+impl PortEntry {
+    /// Split off the HTTPS part; `None` when there is none.
+    pub fn take_tls(&mut self) -> Option<PortTls> {
+        let tls = PortTls {
+            public_name: self.public_name.take(),
+            cert: std::mem::take(&mut self.cert),
+        };
+        (tls.public_name.is_some() || !tls.cert.is_empty()).then_some(tls)
+    }
+
+    /// Entry without HTTPS fields.
+    pub fn without_tls(mut self) -> Self {
+        self.public_name = None;
+        self.cert = CertLink::default();
+        self
+    }
 }
 
 fn enabled_default() -> bool {
@@ -235,6 +277,23 @@ fn parse_addr(raw: &str, default_port: Option<u16>) -> Result<(String, Target), 
     Ok((text, Target::Addr { ip, port }))
 }
 
+/// Normalise a typed own domain; `None` when blank.
+pub fn normalise_public_name(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(name) = raw
+        .map(justdns_rewrite::normalise)
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(None);
+    };
+    if !justdns_rewrite::valid_host(&name) || !name.contains('.') {
+        return Err("own domain is not a valid name".into());
+    }
+    if name == PORTAL_DOMAIN || name.ends_with(&format!(".{PORTAL_DOMAIN}")) {
+        return Err("own domain must not be a .justdns name".into());
+    }
+    Ok(Some(name))
+}
+
 /// Validate and normalise one entry (syntax only).
 pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String> {
     let name = normalise_name(&entry.name);
@@ -242,12 +301,27 @@ pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String>
         return Err("name: letters, digits and hyphen only, no dots".into());
     }
     let (target, parsed) = parse_target(entry.kind, &entry.target)?;
+    let public_name = normalise_public_name(entry.public_name.as_deref())?;
+    let cert = entry
+        .cert
+        .cleaned()
+        .ok_or_else(|| "invalid certificate link".to_owned())?;
+    if (public_name.is_some() || !cert.is_empty()) && entry.kind != PortKind::Web {
+        return Err("own domain and certificate only for web services".into());
+    }
+    match (&public_name, cert.is_empty()) {
+        (Some(_), true) => return Err("an own domain needs a certificate".into()),
+        (None, false) => return Err("a certificate needs an own domain".into()),
+        _ => {}
+    }
     Ok((
         PortEntry {
             name,
             kind: entry.kind,
             target,
             enabled: entry.enabled,
+            public_name,
+            cert,
         },
         parsed,
     ))
@@ -276,7 +350,23 @@ struct Table {
     active: bool,
     /// Host → (base, path) of enabled web entries.
     web: HashMap<String, (String, String)>,
+    /// Host → certificate link; `true` = served only if the certificate covers
+    /// the host (the `.justdns` name).
+    tls: HashMap<String, (CertLink, bool)>,
 }
+
+/// Link to stored certificate id.
+pub type CertResolver = Box<dyn Fn(&CertLink) -> Option<String> + Send + Sync>;
+
+/// Where certificates come from (set by the binary).
+struct TlsSource {
+    store: Arc<CertStore>,
+    /// Link to stored certificate id (JustACME order to its certificate).
+    resolve: CertResolver,
+}
+
+/// Host → (built at, config); `None` = nothing to serve.
+type TlsCache = HashMap<String, (Instant, Option<Arc<ServerConfig>>)>;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Stored {
@@ -317,6 +407,10 @@ pub struct PortService {
     status: tokio::sync::Mutex<Option<StatusCache>>,
     /// Re-runs the listener reconcile after an entry change (set by the binary).
     on_change: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    tls_source: OnceLock<TlsSource>,
+    tls_cache: Mutex<TlsCache>,
+    /// Bumped by `reload_certs`; a build from an older round is not cached.
+    tls_round: std::sync::atomic::AtomicU64,
 }
 
 /// Store error: HTTP status and message.
@@ -371,6 +465,9 @@ impl PortService {
             web_up: std::sync::atomic::AtomicBool::new(false),
             status: tokio::sync::Mutex::new(None),
             on_change: OnceLock::new(),
+            tls_source: OnceLock::new(),
+            tls_cache: Mutex::new(HashMap::new()),
+            tls_round: std::sync::atomic::AtomicU64::new(0),
         });
         this.refresh();
         this
@@ -379,6 +476,111 @@ impl PortService {
     /// Hook run after an entry change, e.g. to reconcile the listeners.
     pub fn set_on_change(&self, hook: Box<dyn Fn() + Send + Sync>) {
         let _ = self.on_change.set(hook);
+    }
+
+    /// Certificate source for HTTPS of entries with an own domain.
+    pub fn set_tls_source(&self, store: Arc<CertStore>, resolve: CertResolver) {
+        let _ = self.tls_source.set(TlsSource { store, resolve });
+        self.reload_certs();
+    }
+
+    /// Drop built TLS configs, e.g. after a certificate change.
+    pub fn reload_certs(&self) {
+        self.tls_round
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.tls_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Error when a stored certificate does not cover `host`. A JustACME order
+    /// without certificate yet passes.
+    fn check_cover(&self, host: &str, link: &CertLink) -> Result<(), PortError> {
+        let Some(source) = self.tls_source.get() else {
+            return Ok(());
+        };
+        let Some(id) = (source.resolve)(link) else {
+            return Ok(());
+        };
+        match source.store.info(&id) {
+            Some(info)
+                if info
+                    .sans
+                    .iter()
+                    .any(|san| super::justacme::covers(san, host)) =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(bad(format!("the certificate does not cover {host}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// TLS config for `sni`, if the entry has a usable certificate.
+    pub fn tls_for(&self, sni: &str) -> Option<Arc<ServerConfig>> {
+        let table = self.table();
+        if !table.active {
+            return None;
+        }
+        let (link, must_cover) = table.tls.get(sni)?;
+        {
+            let cache = self
+                .tls_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some((at, config)) = cache.get(sni)
+                && at.elapsed()
+                    < if config.is_some() {
+                        TLS_TTL
+                    } else {
+                        TLS_MISS_TTL
+                    }
+            {
+                return config.clone();
+            }
+        }
+        // Build without the lock (file read); stale round not cached.
+        let round = self.tls_round.load(std::sync::atomic::Ordering::SeqCst);
+        let built = self.build_tls(sni, link, *must_cover);
+        let mut cache = self
+            .tls_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.tls_round.load(std::sync::atomic::Ordering::SeqCst) == round {
+            cache.insert(sni.to_owned(), (Instant::now(), built.clone()));
+        }
+        built
+    }
+
+    fn build_tls(
+        &self,
+        host: &str,
+        link: &CertLink,
+        must_cover: bool,
+    ) -> Option<Arc<ServerConfig>> {
+        let source = self.tls_source.get()?;
+        let id = (source.resolve)(link)?;
+        // No fallback to the default certificate.
+        if !source.store.exists(&id) {
+            return None;
+        }
+        let info = source.store.info(&id)?;
+        if must_cover
+            && !info
+                .sans
+                .iter()
+                .any(|san| super::justacme::covers(san, host))
+        {
+            return None;
+        }
+        match source.store.build_config(Some(&id), ALPN_HTTPS) {
+            Ok(config) => Some(Arc::new(config)),
+            Err(error) => {
+                warn!(%host, %error, "JustPort certificate unusable");
+                None
+            }
+        }
     }
 
     /// The stored entries.
@@ -426,6 +628,7 @@ impl PortService {
         let mut names: Vec<(String, Vec<IpAddr>)> = Vec::new();
         let mut srv: Vec<(String, SrvRecord)> = Vec::new();
         let mut web = HashMap::new();
+        let mut tls = HashMap::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
                 let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
@@ -435,6 +638,15 @@ impl PortService {
                 match (entry.kind, target) {
                     (PortKind::Web, Target::Web { base, path, .. }) => {
                         names.push((host.clone(), node.clone()));
+                        if let Some(public) = &entry.public_name
+                            && !entry.cert.is_empty()
+                        {
+                            // Own domain: answered here, never upstream.
+                            names.push((public.clone(), node.clone()));
+                            web.insert(public.clone(), (base.clone(), path.clone()));
+                            tls.insert(public.clone(), (entry.cert.clone(), false));
+                            tls.insert(host.clone(), (entry.cert.clone(), true));
+                        }
                         web.insert(host, (base, path));
                     }
                     (PortKind::Minecraft, Target::Addr { ip, port }) => {
@@ -460,7 +672,8 @@ impl PortService {
         let active = enabled && !web.is_empty() && !node.is_empty();
         let was = self.table();
         *self.table.write().unwrap_or_else(PoisonError::into_inner) =
-            Arc::new(Table { active, web });
+            Arc::new(Table { active, web, tls });
+        self.reload_certs();
         if !enabled && !was.active && was.web.is_empty() {
             return active;
         }
@@ -488,6 +701,20 @@ impl PortService {
 
     /// Create (`old` = `None`) or update the entry named `old`.
     pub fn save(&self, old: Option<&str>, entry: &PortEntry) -> Result<PortEntry, PortError> {
+        self.save_inner(old, entry, false)
+    }
+
+    /// All checks of [`Self::save`], nothing stored.
+    pub fn check(&self, old: Option<&str>, entry: &PortEntry) -> Result<PortEntry, PortError> {
+        self.save_inner(old, entry, true)
+    }
+
+    fn save_inner(
+        &self,
+        old: Option<&str>,
+        entry: &PortEntry,
+        dry: bool,
+    ) -> Result<PortEntry, PortError> {
         let (entry, _) = normalise_entry(entry).map_err(bad)?;
         let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         let mut entries = self.snapshot();
@@ -526,6 +753,48 @@ impl PortService {
         }
         if renamed && self.rewriter.has_manual(&host) {
             return Err(bad("this name already has a DNS rewrite"));
+        }
+        if let Some(public) = &entry.public_name {
+            if entries
+                .iter()
+                .enumerate()
+                .any(|(i, e)| Some(i) != index && e.public_name.as_deref() == Some(public.as_str()))
+            {
+                return Err(bad("this own domain is already used by JustPort"));
+            }
+            let before = index.and_then(|i| entries[i].public_name.as_deref());
+            if before != Some(public.as_str()) {
+                if self.rewriter.has_manual(public) {
+                    return Err(bad("this own domain already has a DNS rewrite"));
+                }
+                if self.rewriter.managed_by_other(OWNER, public)
+                    || self
+                        .config
+                        .get()
+                        .home
+                        .portals
+                        .iter()
+                        .any(|p| p.host == *public)
+                {
+                    return Err(bad("this own domain is already used by another module"));
+                }
+                let landing = self.config.get().block_page.redirect_url.clone();
+                if justdns_dns::blockpage::Landing::parse(&landing)
+                    .is_some_and(|l| l.host == *public)
+                {
+                    return Err(bad("this own domain is the block page address"));
+                }
+            }
+        }
+        // Changed link or domain: the certificate must cover the domain.
+        let before = index.map(|i| &entries[i]);
+        let changed =
+            before.is_none_or(|b| b.public_name != entry.public_name || b.cert != entry.cert);
+        if changed && let Some(public) = &entry.public_name {
+            self.check_cover(public, &entry.cert)?;
+        }
+        if dry {
+            return Ok(entry);
         }
         match index {
             Some(index) => entries[index] = entry.clone(),
@@ -648,6 +917,10 @@ impl PortService {
 }
 
 impl PortalHandler for PortService {
+    fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
+        self.tls_for(sni)
+    }
+
     fn claims(&self, host: &str) -> bool {
         let table = self.table();
         table.active && table.web.contains_key(host)
@@ -670,12 +943,35 @@ impl PortalHandler for PortService {
     }
 }
 
-/// Valid entries only, first of each name wins, capped.
+/// Valid entries only, first of each name wins, capped. A bad HTTPS part is
+/// dropped, the entry kept; an own domain used twice stays with the first.
 fn clean(entries: Vec<PortEntry>) -> Vec<PortEntry> {
     let mut out: Vec<PortEntry> = Vec::new();
     for entry in entries {
-        match normalise_entry(&entry) {
-            Ok((entry, _)) if !out.iter().any(|e| e.name == entry.name) => out.push(entry),
+        let normalised = normalise_entry(&entry).or_else(|error| {
+            let plain = normalise_entry(&entry.clone().without_tls());
+            if plain.is_ok() {
+                warn!(name = %entry.name, %error, "JustPort HTTPS settings dropped");
+            }
+            plain
+        });
+        match normalised {
+            Ok((mut entry, _)) if !out.iter().any(|e| e.name == entry.name) => {
+                if entry.public_name.is_some()
+                    && out.iter().any(|e| e.public_name == entry.public_name)
+                {
+                    warn!(name = %entry.name, "JustPort own domain used twice, dropped");
+                    justdns_journal::warn(justdns_journal::Area::Home, "justport-domain-dropped")
+                        .detail(format!(
+                            "JustPort {}: own domain {} already used by another entry, HTTPS removed",
+                            host_of(&entry.name),
+                            entry.public_name.as_deref().unwrap_or_default(),
+                        ))
+                        .record();
+                    entry = entry.without_tls();
+                }
+                out.push(entry);
+            }
             Ok(_) => {}
             Err(error) => warn!(name = %entry.name, %error, "JustPort entry skipped"),
         }
@@ -745,7 +1041,10 @@ fn view(state: &AppState) -> PortView {
         .iter()
         .filter(|e| {
             let host = host_of(&e.name);
-            port.rewriter.has_manual(&host) || portals.contains(&host.as_str())
+            let public = e.public_name.as_deref();
+            port.rewriter.has_manual(&host)
+                || portals.contains(&host.as_str())
+                || public.is_some_and(|p| port.rewriter.has_manual(p) || portals.contains(&p))
         })
         .map(|e| e.name.clone())
         .collect();
@@ -773,13 +1072,37 @@ pub(crate) async fn get_port(State(state): State<AppState>) -> Json<PortView> {
     Json(view(&state))
 }
 
+/// `?check=1`: validate only, before a certificate is ordered.
+#[derive(Deserialize, Default)]
+pub(crate) struct CheckQuery {
+    #[serde(default)]
+    check: Option<String>,
+}
+
+/// Dry run with a placeholder link, so the own domain can be checked first.
+fn dry_run(state: &AppState, old: Option<&str>, body: &PortEntry) -> Response {
+    let mut body = body.clone();
+    if body.public_name.is_some() && body.cert.is_empty() {
+        body.cert.acme_order_id = Some("check".to_owned());
+    }
+    match state.port.check(old, &body) {
+        Ok(entry) => Json(entry.without_tls()).into_response(),
+        Err((status, message)) => error(status, message),
+    }
+}
+
 /// `POST /api/justport/entries`
 pub(crate) async fn create_entry(
     State(state): State<AppState>,
     identity: Identity,
+    axum::extract::Query(query): axum::extract::Query<CheckQuery>,
     Json(body): Json<PortEntry>,
 ) -> Response {
-    match state.port.save(None, &body) {
+    if query.check.is_some() {
+        return dry_run(&state, None, &body);
+    }
+    let checked = super::check_cert_link(&state, &body.cert, &[]).map(|_| ());
+    match checked.and_then(|()| state.port.save(None, &body)) {
         Ok(entry) => {
             record(
                 &state,
@@ -806,9 +1129,33 @@ pub(crate) async fn update_entry(
     State(state): State<AppState>,
     identity: Identity,
     Path(name): Path<String>,
-    Json(body): Json<PortEntry>,
+    axum::extract::Query(query): axum::extract::Query<CheckQuery>,
+    Json(raw): Json<serde_json::Value>,
 ) -> Response {
-    match state.port.save(Some(&name), &body) {
+    let mut body: PortEntry = match serde_json::from_value(raw.clone()) {
+        Ok(body) => body,
+        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+    };
+    let stored = state
+        .port
+        .snapshot()
+        .into_iter()
+        .find(|e| e.name == normalise_name(&name));
+    // No HTTPS keys sent (older client): keep the stored part.
+    let sent = ["publicName", "certId", "acmeOrderId"]
+        .iter()
+        .any(|key| raw.get(key).is_some());
+    if !sent && let Some(stored) = &stored {
+        body.public_name.clone_from(&stored.public_name);
+        body.cert = stored.cert.clone();
+    }
+    if query.check.is_some() {
+        return dry_run(&state, Some(&name), &body);
+    }
+    // Own stored link allowed even if dangling.
+    let kept: Vec<CertLink> = stored.into_iter().map(|e| e.cert).collect();
+    let checked = super::check_cert_link(&state, &body.cert, &kept).map(|_| ());
+    match checked.and_then(|()| state.port.save(Some(&name), &body)) {
         Ok(entry) => {
             record(
                 &state,
@@ -997,6 +1344,8 @@ mod tests {
             kind: PortKind::Web,
             target: "1.2.3.4:80".into(),
             enabled: true,
+            public_name: None,
+            cert: CertLink::default(),
         };
         assert!(normalise_entry(&entry).is_err(), "dots refused");
     }
@@ -1032,18 +1381,24 @@ mod tests {
                 kind: PortKind::Web,
                 target: "1.2.3.4:8096".into(),
                 enabled: true,
+                public_name: None,
+                cert: CertLink::default(),
             },
             PortEntry {
                 name: "Kino".into(),
                 kind: PortKind::Web,
                 target: "1.2.3.5:8096".into(),
                 enabled: true,
+                public_name: None,
+                cert: CertLink::default(),
             },
             PortEntry {
                 name: "bad".into(),
                 kind: PortKind::Minecraft,
                 target: "http://x".into(),
                 enabled: true,
+                public_name: None,
+                cert: CertLink::default(),
             },
         ];
         let cleaned = clean(entries);

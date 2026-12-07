@@ -4557,6 +4557,11 @@ pub(crate) fn cert_links(state: &AppState) -> Vec<(&'static str, String, CertLin
             }
         }
     }
+    for entry in state.port.snapshot() {
+        if !entry.cert.is_empty() {
+            out.push(("port", justport::host_of(&entry.name), entry.cert));
+        }
+    }
     out
 }
 
@@ -4581,6 +4586,7 @@ pub(crate) fn cert_link_users(
         .filter(|(_, _, link)| matches(link))
         .map(|(kind, name, _)| match kind {
             "rewrite" => format!("rewrite {name}"),
+            "port" => format!("JustPort {name}"),
             _ => format!("zone entry {name}"),
         })
         .collect()
@@ -5804,7 +5810,11 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
         }
         put("zone", &zone.name.clone(), serde_json::to_value(zone));
     }
-    for entry in state.port.snapshot() {
+    // HTTPS part in own collection "justportCert".
+    for mut entry in state.port.snapshot() {
+        if let Some(tls) = entry.take_tls() {
+            put("justportCert", &entry.name, serde_json::to_value(&tls));
+        }
         put("justport", &entry.name.clone(), serde_json::to_value(entry));
     }
     for device in state.clients.snapshot() {
@@ -5934,7 +5944,7 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
     }
 }
 
-const HA_KNOWN_COLLECTIONS: [&str; 25] = [
+const HA_KNOWN_COLLECTIONS: [&str; 26] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5948,6 +5958,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 25] = [
     "justport",
     "zone",
     "certLink",
+    "justportCert",
     "device",
     "group",
     "schedule",
@@ -6002,6 +6013,17 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
             .is_ok_and(|link| link.cleaned().is_some()),
         "justport" => serde_json::from_value::<justport::PortEntry>(value.clone())
             .is_ok_and(|entry| justport::normalise_entry(&entry).is_ok()),
+        // Only the known complete shape, anything else stays foreign.
+        "justportCert" => {
+            value.as_object().is_some_and(|map| {
+                map.keys()
+                    .all(|k| matches!(k.as_str(), "publicName" | "certId" | "acmeOrderId"))
+            }) && serde_json::from_value::<justport::PortTls>(value.clone()).is_ok_and(|tls| {
+                tls.cert.cleaned().is_some_and(|c| !c.is_empty())
+                    && justport::normalise_public_name(tls.public_name.as_deref())
+                        .is_ok_and(|p| p.is_some())
+            })
+        }
         "device" => ok::<Device>(value),
         "group" => ok::<Group>(value),
         "schedule" => ok::<Schedule>(value),
@@ -6096,6 +6118,40 @@ fn ha_route_cert_links(
     }
     if !kept.is_empty() {
         readable.insert("certLink".to_owned(), kept);
+    }
+}
+
+/// JustPort HTTPS parts follow their entry: foreign entry = foreign part,
+/// missing entry = dropped from the merge.
+fn ha_route_port_tls(
+    merged: &mut BTreeMap<String, ha::Collection>,
+    readable: &mut BTreeMap<String, ha::Collection>,
+    foreign: &mut BTreeMap<String, ha::Collection>,
+) {
+    let Some(parts) = readable.remove("justportCert") else {
+        return;
+    };
+    let has = |map: &BTreeMap<String, ha::Collection>, name: &str| {
+        map.get("justport").is_some_and(|c| c.contains_key(name))
+    };
+    let mut kept = ha::Collection::new();
+    for (name, value) in parts {
+        if has(foreign, &name) {
+            foreign
+                .entry("justportCert".to_owned())
+                .or_default()
+                .insert(name, value);
+        } else if has(readable, &name) {
+            kept.insert(name, value);
+        } else if let Some(merged_parts) = merged.get_mut("justportCert") {
+            merged_parts.remove(&name);
+        }
+    }
+    if merged.get("justportCert").is_some_and(|c| c.is_empty()) {
+        merged.remove("justportCert");
+    }
+    if !kept.is_empty() {
+        readable.insert("justportCert".to_owned(), kept);
     }
 }
 
@@ -6466,7 +6522,25 @@ fn ha_apply(
     }
     state.zones.replace(zones).map_err(|(_, message)| message)?;
 
-    let port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
+    let mut port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
+    let port_tls: BTreeMap<String, justport::PortTls> = collections
+        .get("justportCert")
+        .map(|entities| {
+            entities
+                .iter()
+                .filter_map(|(key, value)| {
+                    serde_json::from_value(value.clone())
+                        .ok()
+                        .map(|tls| (key.clone(), tls))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for entry in &mut port_entries {
+        let tls = port_tls.get(&entry.name).cloned().unwrap_or_default();
+        entry.public_name = tls.public_name;
+        entry.cert = tls.cert;
+    }
     state
         .port
         .replace(port_entries)
@@ -6536,6 +6610,7 @@ fn ha_apply(
         store
             .replace_from_records(&certs)
             .map_err(|error| error.to_string())?;
+        state.port.reload_certs();
     }
 
     // When the settings blob itself was not readable (a newer release's field), the
@@ -6774,6 +6849,7 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
     // Split off what this build cannot read; it is passed through, not applied.
     let (mut readable, mut foreign) = ha_split_foreign(&merged.collections);
     ha_route_cert_links(&mut merged.collections, &mut readable, &mut foreign);
+    ha_route_port_tls(&mut merged.collections, &mut readable, &mut foreign);
     if state.certs.is_none() {
         // No certificate store here: pass certificates through untouched.
         if let Some(certs) = readable.remove("cert") {
@@ -17894,7 +17970,282 @@ mod tests {
                 kind: justport::PortKind::Web,
                 target: target.into(),
                 enabled: true,
+                public_name: None,
+                cert: CertLink::default(),
             }
+        }
+
+        fn tls_entry(name: &str, public: &str, cert: &str) -> justport::PortEntry {
+            justport::PortEntry {
+                public_name: Some(public.into()),
+                cert: CertLink {
+                    cert_id: Some(cert.into()),
+                    acme_order_id: None,
+                },
+                ..entry(name, "1.2.3.4:8096")
+            }
+        }
+
+        fn with_certs(mut state: AppState) -> (AppState, Arc<CertStore>, std::path::PathBuf) {
+            let dir = std::env::temp_dir().join(format!(
+                "justdns-web-portcert-{}-{}",
+                std::process::id(),
+                now_ms()
+            ));
+            let store = CertStore::load_or_init(&dir, None, "dns.lan", &[]).unwrap();
+            state.certs = Some(store.clone());
+            let acme = state.acme.clone();
+            state.port.set_tls_source(
+                store.clone(),
+                Box::new(move |link| justacme::cert_id_of(&acme, link)),
+            );
+            (state, store, dir)
+        }
+
+        #[tokio::test]
+        async fn own_domain_answers_locally_and_serves_its_certificate() {
+            let (state, _) = admin_state();
+            let (state, store, dir) = with_certs(state);
+            let id = store.generate("kino", "kino.example.com", &[]).unwrap();
+            state
+                .port
+                .save(None, &tls_entry("kino", "Kino.Example.com.", &id))
+                .unwrap();
+            let saved = state.port.snapshot().remove(0);
+            assert_eq!(saved.public_name.as_deref(), Some("kino.example.com"));
+            // Answered here, never upstream.
+            assert_eq!(
+                state.port.rewriter_lookup("kino.example.com"),
+                Some(vec!["192.168.1.5".parse().unwrap()])
+            );
+            assert!(state.port.claims("kino.example.com"));
+            assert!(state.port.tls_config("kino.example.com").is_some());
+            // Short name: the certificate does not cover it, so refused as before.
+            assert!(state.port.tls_config("kino.justdns").is_none());
+            assert!(state.port.refuse_tls("kino.justdns"));
+            // Certificate gone: nothing served, HTTP still redirects.
+            std::fs::remove_dir_all(dir.join(&id)).unwrap();
+            state.port.reload_certs();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[tokio::test]
+        async fn https_fields_are_checked() {
+            let (state, cookie) = admin_state();
+            let (state, store, dir) = with_certs(state);
+            let id = store.generate("a", "a.example.com", &[]).unwrap();
+            let app = router(state.clone());
+            let post =
+                |body: String| json_req(Method::POST, "/api/justport/entries", &cookie, &body);
+            for (body, want) in [
+                // Unknown certificate.
+                (
+                    r#"{"name":"a","kind":"web","target":"1.2.3.4:80","publicName":"a.example.com","certId":"nope"}"#.to_owned(),
+                    StatusCode::BAD_REQUEST,
+                ),
+                // Domain without certificate.
+                (
+                    r#"{"name":"a","kind":"web","target":"1.2.3.4:80","publicName":"a.example.com"}"#.to_owned(),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+                // Certificate without domain.
+                (
+                    format!(r#"{{"name":"a","kind":"web","target":"1.2.3.4:80","certId":"{id}"}}"#),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+                // .justdns as own domain.
+                (
+                    format!(r#"{{"name":"a","kind":"web","target":"1.2.3.4:80","publicName":"b.justdns","certId":"{id}"}}"#),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+                // Not a web service.
+                (
+                    format!(r#"{{"name":"a","kind":"minecraft","target":"1.2.3.4","publicName":"a.example.com","certId":"{id}"}}"#),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+                (
+                    format!(r#"{{"name":"a","kind":"web","target":"1.2.3.4:80","publicName":"a.example.com","certId":"{id}"}}"#),
+                    StatusCode::CREATED,
+                ),
+                // Certificate does not cover the domain.
+                (
+                    format!(r#"{{"name":"z","kind":"web","target":"1.2.3.4:80","publicName":"z.example.com","certId":"{id}"}}"#),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+                // Same own domain twice.
+                (
+                    format!(r#"{{"name":"b","kind":"web","target":"1.2.3.4:80","publicName":"a.example.com","certId":"{id}"}}"#),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+            ] {
+                let res = send(&app, post(body.clone())).await;
+                assert_eq!(res.status(), want, "{body}");
+            }
+            // PUT without HTTPS keys keeps the part, empty removes it.
+            let put = |body: &str| json_req(Method::PUT, "/api/justport/entries/a", &cookie, body);
+            let res = send(
+                &app,
+                put(r#"{"name":"a","kind":"web","target":"1.2.3.5:80"}"#),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let a = |state: &AppState| {
+                state
+                    .port
+                    .snapshot()
+                    .into_iter()
+                    .find(|e| e.name == "a")
+                    .unwrap()
+            };
+            assert_eq!(a(&state).public_name.as_deref(), Some("a.example.com"));
+            assert_eq!(a(&state).target, "http://1.2.3.5");
+            // Linked certificate cannot be deleted.
+            let res = send(
+                &app,
+                json_req(Method::DELETE, &format!("/api/certs/{id}"), &cookie, ""),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            // Domain taken by a manual rewrite.
+            state
+                .rewrites
+                .set_many(&["c.example.com".into()], &["10.0.0.1".into()], &[])
+                .unwrap();
+            let res = send(
+                &app,
+                post(format!(
+                    r#"{{"name":"c","kind":"web","target":"1.2.3.4:80","publicName":"c.example.com","certId":"{id}"}}"#
+                )),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            // Check only: domain without certificate passes, nothing stored.
+            let before = state.port.snapshot().len();
+            let res = send(
+                &app,
+                json_req(
+                    Method::POST,
+                    "/api/justport/entries?check=1",
+                    &cookie,
+                    r#"{"name":"d","kind":"web","target":"1.2.3.4:80","publicName":"d.example.com"}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(state.port.snapshot().len(), before);
+            // Block page landing host refused.
+            state
+                .config
+                .update(|s| s.block_page.redirect_url = "https://bp.example.com/x".into())
+                .unwrap();
+            let res = send(
+                &app,
+                post(format!(
+                    r#"{{"name":"e","kind":"web","target":"1.2.3.4:80","publicName":"bp.example.com","certId":"{id}"}}"#
+                )),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let res = send(
+                &app,
+                json_req(
+                    Method::PUT,
+                    "/api/justport/entries/a",
+                    &cookie,
+                    r#"{"name":"a","kind":"web","target":"1.2.3.5:80","publicName":""}"#,
+                ),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let a = state
+                .port
+                .snapshot()
+                .into_iter()
+                .find(|e| e.name == "a")
+                .unwrap();
+            assert!(a.public_name.is_none() && a.cert.is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn old_file_without_https_fields_loads() {
+            let entry: justport::PortEntry = serde_json::from_str(
+                r#"{"name":"kino","kind":"web","target":"http://1.2.3.4:8096","enabled":true}"#,
+            )
+            .unwrap();
+            assert!(entry.public_name.is_none() && entry.cert.is_empty());
+            let json = serde_json::to_string(&entry).unwrap();
+            assert!(
+                !json.contains("publicName") && !json.contains("certId"),
+                "{json}"
+            );
+        }
+
+        #[tokio::test]
+        async fn https_part_syncs_in_its_own_collection() {
+            let (node1, _) = admin_state();
+            node1
+                .port
+                .replace(vec![tls_entry("kino", "kino.example.com", "wild")])
+                .unwrap();
+            let cols = ha_collections(&node1);
+            let plain = &cols["justport"]["kino"];
+            assert!(plain.get("publicName").is_none() && plain.get("certId").is_none());
+            assert_eq!(
+                cols["justportCert"]["kino"]["publicName"],
+                "kino.example.com"
+            );
+            assert_eq!(cols["justportCert"]["kino"]["certId"], "wild");
+
+            let (node2, _) = admin_state();
+            ha_apply(&node2, &cols).unwrap();
+            let entry = node2.port.snapshot().remove(0);
+            assert_eq!(entry.public_name.as_deref(), Some("kino.example.com"));
+            assert_eq!(entry.cert.cert_id.as_deref(), Some("wild"));
+
+            // Older node edits the entry without the HTTPS part: it survives.
+            let mut edited = cols.clone();
+            edited.get_mut("justport").unwrap().insert(
+                "kino".into(),
+                serde_json::json!({"name": "kino", "kind": "web", "target": "http://1.2.3.9:8096"}),
+            );
+            ha_apply(&node2, &edited).unwrap();
+            let entry = node2.port.snapshot().remove(0);
+            assert_eq!(entry.target, "http://1.2.3.9:8096");
+            assert_eq!(entry.public_name.as_deref(), Some("kino.example.com"));
+
+            // Part removed: link gone on the peer.
+            let mut cols = cols;
+            cols.remove("justportCert");
+            ha_apply(&node2, &cols).unwrap();
+            assert!(node2.port.snapshot()[0].public_name.is_none());
+        }
+
+        #[test]
+        fn https_parts_follow_their_entry() {
+            let mut merged: BTreeMap<String, ha::Collection> = BTreeMap::new();
+            let part = serde_json::json!({"publicName": "a.example.com", "certId": "wild"});
+            merged.entry("justport".into()).or_default().insert(
+                "a".into(),
+                serde_json::json!({"name": "a", "kind": "web", "target": "http://1.2.3.4"}),
+            );
+            merged.entry("justport".into()).or_default().insert(
+                "f".into(),
+                serde_json::json!({"name": "f", "kind": "future", "target": "x"}),
+            );
+            let parts = merged.entry("justportCert".into()).or_default();
+            parts.insert("a".into(), part.clone());
+            parts.insert("f".into(), part.clone());
+            parts.insert("gone".into(), part);
+
+            let (mut readable, mut foreign) = ha_split_foreign(&merged);
+            ha_route_port_tls(&mut merged, &mut readable, &mut foreign);
+            assert!(readable["justportCert"].contains_key("a"));
+            assert!(foreign["justportCert"].contains_key("f"), "passes through");
+            assert!(
+                !merged["justportCert"].contains_key("gone"),
+                "orphan dropped"
+            );
         }
 
         #[test]

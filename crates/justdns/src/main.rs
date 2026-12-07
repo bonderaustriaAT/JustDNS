@@ -593,6 +593,14 @@ async fn run() -> ExitCode {
         sealer.clone(),
         config_store.clone(),
     );
+    // JustPort HTTPS: certificate per own domain, JustACME order to its certificate.
+    if let Some(store) = &certs {
+        let acme = acme.clone();
+        port.set_tls_source(
+            store.clone(),
+            Box::new(move |link| justdns_web::justacme::cert_id_of(&acme, link)),
+        );
+    }
     let portal: justdns_dns::blockpage::SharedPortal =
         Some(Arc::new(justdns_dns::blockpage::PortalChain::new(vec![
             home.clone(),
@@ -758,7 +766,9 @@ async fn run() -> ExitCode {
         (tls, block_page) => {
             let tls = tls.clone();
             let block_page = block_page.clone();
+            let port = port.clone();
             Some(Arc::new(move || {
+                port.reload_certs();
                 if let Some(tls) = &tls {
                     let result = tls.reload();
                     if let Err(error) = &result {

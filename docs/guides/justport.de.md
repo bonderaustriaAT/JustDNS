@@ -63,7 +63,48 @@ Gut zu wissen:
 - Versucht ein Browser zuerst HTTPS, bricht JustDNS die Verbindung für JustPort-Namen vor dem
   Zertifikat ab. Der Browser fällt dann auf HTTP zurück. Ist im Browser „Immer sichere
   Verbindungen“ aktiv, erscheint vorher ein Hinweis, den du einmal bestätigst. Wer
-  `https://kino.justdns` ausdrücklich eintippt, bekommt einen Verbindungsfehler.
+  `https://kino.justdns` ausdrücklich eintippt, bekommt einen Verbindungsfehler. Für HTTPS
+  ohne Warnung siehe den nächsten Abschnitt.
+
+## HTTPS mit eigener Domain
+
+Standard ist immer die Kurzadresse `.justdns` ohne Zertifikat. Für `.justdns` stellt keine
+öffentliche CA ein Zertifikat aus. Wer eine Webseite per HTTPS ohne Zertifikatswarnung
+erreichen will, hängt an den Eintrag eine eigene Domain samt Zertifikat:
+
+1. Im Bereich **HTTPS** ein **Zertifikat** wählen: ein vorhandenes aus
+   [Zertifikate](certificates.de.md), ein [JustACME](justacme.de.md)-Zertifikat oder
+   **Neues Zertifikat anfordern (JustACME)**. Anfordern geht, sobald JustACME an ist und ein
+   DNS-Anbieter mit API-Token hinterlegt ist (nur Admins). Ein JustACME-Zertifikat, das die
+   Domain schon abdeckt, wird wiederverwendet statt doppelt bestellt.
+2. Danach erscheint **Deine Domain**. Trage genau den Namen ein, den das Zertifikat abdeckt,
+   etwa `kino.example.com`. Bei einem Wildcard-Zertifikat `*.example.com` schlägt JustPort
+   `<name>.example.com` vor.
+3. Speichern.
+
+Was dann passiert:
+
+- JustDNS beantwortet die Domain selbst mit der IP dieser Node, wie die Kurzadresse. Die
+  Anfrage geht nie zu einem Upstream, ein eigener [DNS-Rewrite](rewrites.de.md) ist nicht
+  nötig, JustDNS legt den Namen intern an.
+- Der Browser verbindet sich auf Port 443, denselben Port wie die Block-Seite. JustDNS wählt
+  das Zertifikat anhand des Namens im TLS-Aufbau (SNI), die Block-Seite behält ihr eigenes
+  Zertifikat. Danach folgt dieselbe `302`-Weiterleitung zum Ziel.
+- `https://kino.example.com` funktioniert ohne Warnung. Die Kurzadresse `kino.justdns` bleibt
+  wie bisher HTTP, außer das Zertifikat deckt auch sie ab (eigene CA mit `*.justdns`).
+- Ein erneuertes Zertifikat wird ohne Neustart ausgeliefert.
+- In der Liste zeigt ein Schloss den Zustand: gültig, läuft binnen 30 Tagen ab, abgelaufen,
+  wird angefordert, fehlgeschlagen, fehlt oder deckt die Domain nicht ab.
+- Ein Zertifikat oder JustACME-Eintrag, an dem ein JustPort-Eintrag hängt, lässt sich nicht
+  löschen. Unter **Zertifikate** steht dann **JustPort** bei „verwendet von“.
+- Zertifikat auf **Kein Zertifikat** stellen entfernt auch die Domain.
+
+Nur für die Art **Webseite**. Die Domain darf nicht schon als eigener Rewrite, als
+JustHome-Portal oder bei einem anderen JustPort-Eintrag vergeben sein. Eine Domain unter
+`.justdns` wird abgelehnt, ebenso ein Zertifikat, das die Domain nicht abdeckt (eine noch
+laufende JustACME-Anforderung ausgenommen). Kommt im Cluster dieselbe Domain gleichzeitig an
+zwei Einträgen an, behält sie der erste, der andere verliert HTTPS mit einem Eintrag im
+Journal.
 
 ## Minecraft
 
@@ -83,4 +124,8 @@ Port nötig: nimm dafür die Art **Sonstiges**.
 Die Kurzadressen gelten auf allen Nodes eines [Clusters](high-availability.de.md), jeder
 Eintrag wird einzeln abgeglichen. Webseiten-Namen zeigt jede Node auf ihre eigene IP. Die
 Einträge liegen in `justport.json` im Datenverzeichnis (änderbar mit
-`JUSTDNS_JUSTPORT_PATH`) und sind Teil des [Backups](backup.de.md).
+`JUSTDNS_JUSTPORT_PATH`) und sind Teil des [Backups](backup.de.md). Eigene Domain und
+Zertifikat stehen als optionale Felder `publicName` und `certId` bzw. `acmeOrderId` im
+Eintrag, ältere Dateien laden unverändert. Im Cluster wandern sie in einer eigenen Sammlung,
+ältere Nodes reichen sie unverändert weiter. Das Zertifikat selbst gleicht der Cluster wie
+alle Zertifikate ab, JustACME bestellt nur auf der Hauptnode.

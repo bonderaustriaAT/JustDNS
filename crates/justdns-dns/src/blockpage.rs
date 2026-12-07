@@ -126,6 +126,10 @@ pub trait PortalHandler: Send + Sync {
     fn refuse_tls(&self, _sni: &str) -> bool {
         false
     }
+    /// Own TLS config for `sni`, served instead of the block-page certificate.
+    fn tls_config(&self, _sni: &str) -> Option<Arc<ServerConfig>> {
+        None
+    }
 }
 
 /// The portal handler shared with the serving tasks, if one is wired.
@@ -176,6 +180,11 @@ impl PortalHandler for PortalChain {
     fn refuse_tls(&self, sni: &str) -> bool {
         self.claimant(sni)
             .is_some_and(|handler| handler.refuse_tls(sni))
+    }
+
+    fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
+        self.claimant(sni)
+            .and_then(|handler| handler.tls_config(sni))
     }
 }
 
@@ -320,6 +329,9 @@ pub async fn serve_https(
                     .server_name()
                     .map(bare_host)
                     .unwrap_or_default();
+                if let Some(own) = refuse.as_ref().and_then(|portal| portal.tls_config(&sni)) {
+                    return start.into_stream(own).await.map(Some);
+                }
                 if refuse
                     .as_ref()
                     .is_some_and(|portal| portal.refuse_tls(&sni))

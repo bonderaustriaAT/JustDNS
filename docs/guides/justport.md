@@ -64,7 +64,44 @@ Good to know:
 - If a browser tries HTTPS first, JustDNS closes the connection for JustPort names before any
   certificate. The browser then falls back to HTTP. With "Always use secure connections" on,
   the browser shows a notice first that you confirm once. Typing `https://kino.justdns` on
-  purpose gives a connection error.
+  purpose gives a connection error. For HTTPS without a warning see the next section.
+
+## HTTPS with your own domain
+
+The default is always the short address `.justdns` without a certificate. No public CA issues
+a certificate for `.justdns`. To reach a web page over HTTPS without a certificate warning,
+give the entry a domain of your own plus a certificate:
+
+1. Under **HTTPS** pick a **Certificate**: one from [Certificates](certificates.md), a
+   [JustACME](justacme.md) certificate or **Request a new certificate (JustACME)**. Requesting
+   works once JustACME is on and a DNS provider with an API token is set up (admins only). A
+   JustACME certificate that already covers the domain is reused instead of ordered twice.
+2. **Your domain** shows up next. Enter exactly the name the certificate covers, for example
+   `kino.example.com`. With a wildcard certificate `*.example.com` JustPort suggests
+   `<name>.example.com`.
+3. Save.
+
+What happens then:
+
+- JustDNS answers the domain itself with this node's IP, like the short address. The query
+  never goes to an upstream, a [DNS rewrite](rewrites.md) of your own is not needed, JustDNS
+  sets the name up internally.
+- The browser connects on port 443, the same port as the block page. JustDNS picks the
+  certificate by the name in the TLS handshake (SNI), the block page keeps its own
+  certificate. The same `302` redirect to the target follows.
+- `https://kino.example.com` works without a warning. The short address `kino.justdns` stays
+  HTTP as before, unless the certificate covers it too (own CA with `*.justdns`).
+- A renewed certificate is served without a restart.
+- In the list a lock shows the state: valid, expires within 30 days, expired, being requested,
+  failed, missing or does not cover the domain.
+- A certificate or JustACME entry a JustPort entry links cannot be deleted. **Certificates**
+  then lists **JustPort** under "used by".
+- Setting the certificate to **No certificate** removes the domain as well.
+
+Web pages only. The domain must not already be a rewrite of your own, a JustHome portal or
+used by another JustPort entry. A domain under `.justdns` is refused, so is a certificate that does not cover the domain
+(a JustACME request still running excepted). If the same domain reaches two entries at once
+in a cluster, the first keeps it, the other loses HTTPS with an entry in the journal.
 
 ## Minecraft
 
@@ -84,4 +121,7 @@ needed there: use the kind **Other** for it.
 Short names apply on every node of a [cluster](high-availability.md), each entry is synced on
 its own. Each node points web page names at its own IP. The entries are stored in
 `justport.json` in the data directory (change with `JUSTDNS_JUSTPORT_PATH`) and are part of
-the [backup](backup.md).
+the [backup](backup.md). Own domain and certificate are the optional fields `publicName` and
+`certId` or `acmeOrderId` of an entry, older files load unchanged. In a cluster they travel
+in a collection of their own, older nodes pass them on unchanged. The certificate itself syncs
+like every certificate, JustACME orders only on the main node.
