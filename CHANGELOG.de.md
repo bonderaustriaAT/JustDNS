@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustPort: **Erlaubte Konten** beim JustDNS-Login ist jetzt eine Liste aller Konten der Instanz zum Anklicken statt eines Textfelds. Nichts gewählt = jedes Konto. Gelöschte, noch gespeicherte Konten stehen als „gelöscht“ da und lassen sich abwählen.
+- Doku: JustPort.
+
 ## [0.57.0-rc33] - 2026-12-07 (Beta)
 
 - Rekursives DNS: keine `exceeded max validation depth` Fehler mehr im Protokoll, z. B. bei `mtalk.google.com` (DNSSEC-Prüfung lief bei unsignierten Unterzonen wie `l.google.com` im Kreis).

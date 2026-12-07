@@ -221,8 +221,8 @@ Zeilen, jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderun
 - **Aus** (Standard), **JustDNS-Login** oder **Basic-Auth**.
 - **JustDNS-Login**: Wer nicht angemeldet ist, landet auf
   `https://<deine Domain>/.justport/login` und meldet sich mit seinem JustDNS-Konto an, mit
-  Zwei-Faktor-Anmeldung wie im Dashboard. Unter **Erlaubte Konten** schränkst du auf bestimmte Konten ein,
-  leer heißt jedes Konto. Die Anmeldung gilt 12 Stunden für diese Domain, abmelden über
+  Zwei-Faktor-Anmeldung wie im Dashboard. Unter **Erlaubte Konten** stehen alle Konten dieser
+  Instanz zum Anklicken. Gewählte Konten dürfen sich anmelden, ist nichts gewählt, darf es jedes Konto. Die Anmeldung gilt 12 Stunden für diese Domain, abmelden über
   `/.justport/logout`. Das Ziel bekommt das Anmelde-Cookie nicht zu sehen und kann es nicht
   überschreiben. Neues Passwort, zurückgesetzte Zwei-Faktor-Anmeldung oder ein gelöschtes Konto beenden
   die Anmeldung sofort.
