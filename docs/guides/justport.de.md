@@ -89,9 +89,28 @@ Was dann passiert:
   nötig, JustDNS legt den Namen intern an.
 - Der Browser verbindet sich auf Port 443, denselben Port wie die Block-Seite. JustDNS wählt
   das Zertifikat anhand des Namens im TLS-Aufbau (SNI), die Block-Seite behält ihr eigenes
-  Zertifikat. Danach folgt dieselbe `302`-Weiterleitung zum Ziel.
-- `https://kino.example.com` funktioniert ohne Warnung. Die Kurzadresse `kino.justdns` bleibt
-  wie bisher HTTP, außer das Zertifikat deckt auch sie ab (eigene CA mit `*.justdns`).
+  Zertifikat.
+- JustDNS arbeitet für die Domain als Reverse-Proxy: Es holt die Seite vom Ziel und gibt sie
+  weiter, statt den Browser umzuleiten. Die Adresszeile bleibt `https://kino.example.com`, IP
+  und Port des Ziels sieht der Browser nicht. WebSockets laufen mit durch.
+- Das Ziel darf selbst HTTP oder HTTPS sprechen. Ein Zertifikat des Ziels wird nicht geprüft,
+  selbst signierte Zertifikate im Heimnetz gehen also. Das Ziel bekommt `Host` mit deiner
+  Domain sowie `X-Forwarded-For`, `X-Forwarded-Proto: https` und `X-Forwarded-Host`.
+  Weiterleitungen des Ziels auf seine eigene Adresse schreibt JustDNS auf deine Domain um.
+- Enthält das Ziel einen Pfad (etwa `/web/index.html`), führt ein Seitenaufruf von `/` dorthin,
+  alle anderen Anfragen gehen unverändert ans Ziel.
+- `http://kino.example.com` und die Kurzadresse `kino.justdns` leiten auf
+  `https://kino.example.com` um, solange das Zertifikat ausgeliefert wird. Fehlt es oder ist es
+  noch nicht ausgestellt, gilt wieder die `302`-Weiterleitung zum Ziel. Einträge ohne eigene
+  Domain bleiben bei der `302`-Weiterleitung.
+- Wichtig für den Zugriff: Über den Proxy erreicht jedes Gerät das Ziel, das Port 443 dieser Node
+  erreicht, auch aus einem Gast-VLAN oder, bei Portweiterleitung, aus dem Internet. Das Ziel
+  selbst muss dafür nicht erreichbar sein. Schütze das Ziel also mit eigener Anmeldung oder
+  begrenze den Zugriff auf Port 443.
+- Die Weiterleitung auf HTTPS nennt keinen Port. Der HTTPS-Port der Block-Seite muss daher 443
+  sein, auch bei Docker-Portzuordnungen.
+- Steht vor JustDNS ein anderer Reverse-Proxy, der TLS beendet, muss er `X-Forwarded-Proto:
+  https` mitschicken, sonst leitet die Domain immer wieder auf HTTPS um.
 - Ein erneuertes Zertifikat wird ohne Neustart ausgeliefert.
 - In der Liste zeigt ein Schloss den Zustand: gültig, läuft binnen 30 Tagen ab, abgelaufen,
   wird angefordert, fehlgeschlagen, fehlt oder deckt die Domain nicht ab.

@@ -9,6 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -84,6 +85,9 @@ pub async fn accept(
 pub struct IdleTimeout<S> {
     inner: S,
     timeout: Duration,
+    /// Longer limit once the flag is set (reverse-proxy connections).
+    long: Option<(Duration, Arc<AtomicBool>)>,
+    last: Instant,
     deadline: Pin<Box<Sleep>>,
 }
 
@@ -92,22 +96,46 @@ impl<S> IdleTimeout<S> {
         Self {
             inner,
             timeout,
+            long: None,
+            last: Instant::now(),
             deadline: Box::pin(tokio::time::sleep(timeout)),
         }
     }
 
+    /// Use `long` instead while `flag` is set.
+    pub fn with_long(mut self, long: Duration, flag: Arc<AtomicBool>) -> Self {
+        self.long = Some((long, flag));
+        self
+    }
+
+    fn limit(&self) -> Duration {
+        match &self.long {
+            Some((long, flag)) if flag.load(Ordering::Relaxed) => *long,
+            _ => self.timeout,
+        }
+    }
+
     fn touch(&mut self) {
-        let next = Instant::now() + self.timeout;
+        self.last = Instant::now();
+        let next = self.last + self.limit();
         self.deadline.as_mut().reset(next);
     }
 
     fn check<T>(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<T>> {
-        match self.deadline.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "connection idle timeout",
-            ))),
-            Poll::Pending => Poll::Pending,
+        loop {
+            match self.deadline.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    let due = self.last + self.limit();
+                    if due <= Instant::now() {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "connection idle timeout",
+                        )));
+                    }
+                    self.deadline.as_mut().reset(due);
+                }
+                Poll::Pending => return Poll::Pending,
+            }
         }
     }
 }
