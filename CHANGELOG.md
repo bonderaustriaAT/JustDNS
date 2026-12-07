@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc30] - 2026-12-07 (Beta)
 
 - JustPort: page rebuilt in three steps: target with live check, open in the home network only or with an own domain and HTTPS, proxy settings as collapsed rows with a summary.
 - Proxy settings per entry with an own domain:

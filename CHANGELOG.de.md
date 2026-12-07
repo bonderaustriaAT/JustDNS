@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc30] - 2026-12-07 (Beta)
 
 - JustPort: Seite neu aufgebaut in drei Schritten: Ziel mit Live-Prüfung, öffnen nur im Heimnetz oder mit eigener Domain und HTTPS, Proxy-Einstellungen als eingeklappte Zeilen mit Zusammenfassung.
 - Proxy-Einstellungen je Eintrag mit eigener Domain:
