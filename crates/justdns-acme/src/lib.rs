@@ -177,6 +177,87 @@ pub struct Issued {
     pub account_url: String,
 }
 
+/// DER of the first PEM block labelled `label`.
+fn pem_block(pem: &str, label: &str) -> Option<Vec<u8>> {
+    let begin = format!("-----BEGIN {label}-----");
+    let end = format!("-----END {label}-----");
+    let start = pem.find(&begin)? + begin.len();
+    let stop = start + pem[start..].find(&end)?;
+    let body: String = pem[start..stop].split_whitespace().collect();
+    jws::decode_b64_lenient(&body)
+}
+
+/// Issuing CA of a leaf, from the issuer name bytes.
+pub fn ca_of(cert_pem: &str) -> Option<Ca> {
+    let der = pem_block(cert_pem, "CERTIFICATE")?;
+    let has = |needle: &[u8]| der.windows(needle.len()).any(|w| w == needle);
+    if has(b"(STAGING)") {
+        Some(Ca::LetsEncryptStaging)
+    } else if has(b"Let's Encrypt") {
+        Some(Ca::LetsEncrypt)
+    } else if has(b"ZeroSSL") {
+        Some(Ca::ZeroSsl)
+    } else {
+        None
+    }
+}
+
+/// Revocation reason cessationOfOperation (RFC 5280).
+const REASON_CESSATION: u8 = 5;
+/// Revocation waits less than issuance: the dashboard is waiting.
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Revoke a certificate at `ca`, signed with its own key (works without the
+/// account that ordered it; CAs may log it as key compromise). Already
+/// revoked counts as done.
+pub fn revoke(ca: Ca, cert_pem: &str, key_pem: &str) -> Result<(), AcmeError> {
+    let cert = pem_block(cert_pem, "CERTIFICATE")
+        .ok_or_else(|| AcmeError::Config("certificate unreadable".into()))?;
+    let key = zeroize::Zeroizing::new(
+        pem_block(key_pem, "PRIVATE KEY")
+            .ok_or_else(|| AcmeError::Config("certificate key is not PKCS#8".into()))?,
+    );
+    let key = AccountKey::from_pkcs8(&key)
+        .map_err(|_| AcmeError::Config("certificate key is not P-256".into()))?;
+    let http = Http::with_timeout(REVOKE_TIMEOUT);
+    let mut client = client::Client::connect(http, ca.directory(), key)?;
+    client.revoke(&cert, None)?;
+    info!(ca = ca.key(), "JustACME: certificate revoked (certificate key)");
+    Ok(())
+}
+
+/// Revoke via the ordering account (reason cessationOfOperation). A CA
+/// refusal (other account, e.g. new ZeroSSL EAB) falls back to the
+/// certificate key; network errors do not.
+pub fn revoke_as_account(
+    ca: Ca,
+    account: &AccountKey,
+    contact: Option<&str>,
+    eab: Option<Eab>,
+    cert_pem: &str,
+    key_pem: &str,
+) -> Result<(), AcmeError> {
+    let cert = pem_block(cert_pem, "CERTIFICATE")
+        .ok_or_else(|| AcmeError::Config("certificate unreadable".into()))?;
+    let http = Http::with_timeout(REVOKE_TIMEOUT);
+    let key = AccountKey::from_pkcs8(account.pkcs8())?;
+    let mut client = client::Client::connect(http, ca.directory(), key)?;
+    let result = client
+        .account(contact, eab.as_ref().map(|e| (e.kid, e.hmac)))
+        .and_then(|_| client.revoke(&cert, Some(REASON_CESSATION)));
+    match result {
+        Ok(()) => {
+            info!(ca = ca.key(), "JustACME: certificate revoked");
+            Ok(())
+        }
+        Err(AcmeError::Ca(message)) => {
+            warn!(ca = ca.key(), %message, "JustACME: account may not revoke, using certificate key");
+            revoke(ca, cert_pem, key_pem)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Konto anlegen oder nachschlagen, ohne Zertifikat. Gibt die Konto-URL.
 pub fn register(
     ca: Ca,
@@ -313,6 +394,38 @@ fn run_challenges(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn self_signed(org: &str) -> (String, String) {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["a.example.com".into()]).unwrap();
+        params
+            .distinguished_name
+            .push(rcgen::DnType::OrganizationName, org);
+        let cert = params.self_signed(&key).unwrap();
+        (cert.pem(), key.serialize_pem())
+    }
+
+    #[test]
+    fn ca_from_issuer() {
+        assert_eq!(ca_of(&self_signed("ZeroSSL").0), Some(Ca::ZeroSsl));
+        assert_eq!(ca_of(&self_signed("Let's Encrypt").0), Some(Ca::LetsEncrypt));
+        assert_eq!(
+            ca_of(&self_signed("(STAGING) Let's Encrypt").0),
+            Some(Ca::LetsEncryptStaging)
+        );
+        assert_eq!(ca_of(&self_signed("Home CA").0), None);
+        assert_eq!(ca_of("no pem"), None);
+    }
+
+    #[test]
+    fn certificate_key_signs_the_revocation() {
+        let (_, key_pem) = self_signed("ZeroSSL");
+        let der = pem_block(&key_pem, "PRIVATE KEY").unwrap();
+        assert!(AccountKey::from_pkcs8(&der).is_ok());
+        assert!(pem_block("-----BEGIN RSA PRIVATE KEY-----
+AA==
+-----END RSA PRIVATE KEY-----", "PRIVATE KEY").is_none());
+    }
 
     #[test]
     fn domains_are_cleaned() {

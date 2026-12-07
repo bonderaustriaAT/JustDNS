@@ -23,6 +23,8 @@ struct Directory {
     new_account: String,
     new_order: String,
     #[serde(default)]
+    revoke_cert: Option<String>,
+    #[serde(default)]
     meta: DirectoryMeta,
 }
 
@@ -234,6 +236,32 @@ impl Client {
             .ok_or_else(|| AcmeError::Protocol("CA sent no account URL".into()))?;
         self.kid = Some(kid.clone());
         Ok(kid)
+    }
+
+    /// Revoke `cert_der`: with the account (`kid`) after [`Self::account`],
+    /// else signed with the client key as `jwk` (certificate key). Already
+    /// revoked counts as done.
+    pub fn revoke(&mut self, cert_der: &[u8], reason: Option<u8>) -> Result<(), AcmeError> {
+        let url = self
+            .dir
+            .revoke_cert
+            .clone()
+            .ok_or_else(|| AcmeError::Protocol("CA offers no revocation".into()))?;
+        let mut payload = json!({ "certificate": crate::jws::b64(cert_der) });
+        if let Some(reason) = reason {
+            payload["reason"] = json!(reason);
+        }
+        let result = if self.kid.is_some() {
+            self.post(&url, Some(&payload))
+        } else {
+            let jwk = self.key.jwk();
+            self.post_with(&url, Some(&payload), Some(&jwk))
+        };
+        match result {
+            Ok(_) => Ok(()),
+            Err(AcmeError::Ca(message)) if message.starts_with("alreadyRevoked") => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn new_order(&mut self, domains: &[String]) -> Result<(String, Order), AcmeError> {

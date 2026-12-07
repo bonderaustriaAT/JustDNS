@@ -64,6 +64,7 @@ futures-core = "0.3"
 nfs = ["dep:libnfs", "dep:nix"]
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 tempfile = "3.23.0"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
 tower = { version = "0.5.2", features = ["util"] }

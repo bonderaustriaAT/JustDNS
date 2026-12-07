@@ -7,7 +7,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
-import { ApiError, api, type CertListItem, type TlsStatus } from "../lib/api";
+import { ApiError, api, apiErrorText, type CertListItem, type TlsStatus } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
@@ -384,6 +384,8 @@ export function Certificates() {
   const [error, setError] = useState<string | null>(null);
   const [renewTarget, setRenewTarget] = useState<CertListItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CertListItem | null>(null);
+  // Revocation at the CA failed: next confirm deletes without it.
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
@@ -417,11 +419,13 @@ export function Certificates() {
     setDeleteBusy(true);
     setError(null);
     try {
-      const list = await api.deleteCert(deleteTarget.id);
+      const list = await api.deleteCert(deleteTarget.id, revokeError !== null);
       setCerts(list);
       setDeleteTarget(null);
+      setRevokeError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : t("certs.saveError"));
+      if (e instanceof ApiError && e.status === 502) setRevokeError((apiErrorText(e) ?? e.message).replace(/^revocation failed: /, ""));
+      else setError(e instanceof ApiError ? e.message : t("certs.saveError"));
     } finally {
       setDeleteBusy(false);
     }
@@ -568,12 +572,18 @@ export function Certificates() {
       {deleteTarget ? (
         <ConfirmDialog
           title={t("certs.deleteConfirmTitle")}
-          body={t("certs.deleteConfirmBody", { name: deleteTarget.name })}
-          confirmLabel={t("certs.deleteConfirmAction")}
+          body={t(deleteTarget.kind === "acme" ? "certs.deleteConfirmBodyAcme" : "certs.deleteConfirmBody", {
+            name: deleteTarget.name,
+          })}
+          details={revokeError ? <p role="alert">{t("acme.revokeFailed", { error: revokeError })}</p> : undefined}
+          confirmLabel={revokeError ? t("acme.removeUnrevoked") : t("certs.deleteConfirmAction")}
           cancelLabel={t("certs.cancel")}
           busy={deleteBusy}
           onConfirm={confirmDelete}
-          onCancel={() => setDeleteTarget(null)}
+          onCancel={() => {
+            setDeleteTarget(null);
+            setRevokeError(null);
+          }}
         />
       ) : null}
     </div>

@@ -3016,7 +3016,9 @@ export const api = {
   createAcmeOrder: (body: AcmeOrderBody) => sendJson<AcmeView>("POST", "/api/acme/orders", body),
   updateAcmeOrder: (id: string, body: AcmeOrderBody) =>
     sendJson<AcmeView>("PUT", `/api/acme/orders/${encodeURIComponent(id)}`, body),
-  deleteAcmeOrder: (id: string) => sendJson<AcmeView>("DELETE", `/api/acme/orders/${encodeURIComponent(id)}`),
+  /** Revokes at the CA, then removes order and certificate; `force` skips a failed revocation. */
+  deleteAcmeOrder: (id: string, force = false) =>
+    sendJson<AcmeView>("DELETE", `/api/acme/orders/${encodeURIComponent(id)}${force ? "?force=true" : ""}`),
   /** Konto bei der CA anlegen oder pruefen. */
   checkAcmeAccount: (ca: AcmeCa) =>
     sendJson<AcmeView>("POST", `/api/acme/accounts/${ACME_CA_KEY[ca]}/check`),
@@ -3043,9 +3045,10 @@ export const api = {
    *  chain and key. Refused when the replacement is expired or not yet valid. */
   renewCert: (id: string, cert: string, key: string) =>
     sendJson<CertListItem[]>("POST", `/api/certs/${encodeURIComponent(id)}/renew`, { cert, key }),
-  /** Remove a stored certificate. Refused while any feature still selects it. */
-  deleteCert: (id: string) =>
-    sendJson<CertListItem[]>("DELETE", `/api/certs/${encodeURIComponent(id)}`),
+  /** Remove a stored certificate. Refused while any feature still selects it.
+   *  A JustACME certificate is revoked at its CA first; `force` skips a failed revocation. */
+  deleteCert: (id: string, force = false) =>
+    sendJson<CertListItem[]>("DELETE", `/api/certs/${encodeURIComponent(id)}${force ? "?force=true" : ""}`),
   /** Download a minted certificate's local CA (PEM) as a Blob. 404 for an
    *  uploaded certificate, which has no CA. */
   downloadCertCa: async (id: string): Promise<Blob> => {
