@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc29] - 2026-12-07 (Beta)
 
 - JustACME, account: one tile per CA with state (Ready, Not checked, Error, Credentials missing), check marks for credentials, account key, registration and certificates.
 - **Check now** creates the account at the CA right away, the CA's answer shows in the tile, audit `acme.account.check`. ZeroSSL: **Save and check**.
