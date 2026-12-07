@@ -162,10 +162,12 @@ function RiskMeter({ level }: { level: number }) {
 /** Longest note we keep, matching the server's cap. */
 const NOTE_MAX = 200;
 
-/** Client-side shape check for a rule; URLs go through to the server, which
- *  extracts the host itself. */
+/** Client-side shape check for a rule; URLs and Adblock rules (`@@||x^`,
+ *  `||x^`) go through to the server: an allow takes the host, a block
+ *  accepts only `||x^` and rejects the rest. */
 function looksLikeDomain(value: string): boolean {
   if (value.includes("://")) return true;
+  if (value.startsWith("@@") || value.startsWith("||")) return true;
   return /^(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)+\.?$/i.test(value);
 }
 

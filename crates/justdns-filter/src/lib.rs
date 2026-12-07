@@ -18,7 +18,9 @@ mod phishing;
 mod services;
 mod trackers;
 
-pub use domain::{DomainSet, FEED_INDEX_MAX, FeedIndex, FeedIndexBuilder, parse_rule};
+pub use domain::{
+    DomainSet, FEED_INDEX_MAX, FeedIndex, FeedIndexBuilder, parse_allow_rule, parse_rule,
+};
 pub use ip::{BUILTIN_ANSWER_ALLOW, IpBlocker, IpSet};
 pub use phishing::{
     BRANDS, Brand, BrandGroup, PhishingConfig, PhishingDetector, PhishingHit, PhishingKind,
@@ -313,6 +315,9 @@ pub struct Policy {
     /// This scope's own additions on top (a group's or device's allow entries).
     /// Kept separate and small so sharing the base costs nothing.
     allow_extra: DomainSet,
+    /// Eigene globale Freigaben ohne Abos. Nur eigene Freigaben heben
+    /// Phishing/NRD, CNAME-Uncloaking und Antwort-IP auf.
+    allow_own: Arc<DomainSet>,
     block_sources: Vec<BlockSource>,
     /// When set, this scope blocks *every* name — a scheduled "internet pause".
     /// The allow set still wins, so allow-listed names stay reachable even during
@@ -329,11 +334,20 @@ impl Policy {
         block_sources: Vec<BlockSource>,
     ) -> Self {
         Self {
+            allow_own: Arc::clone(&allow),
             allow,
             allow_extra,
             block_sources,
             block_all: None,
         }
+    }
+
+    /// Eigene globale Freigaben (ohne Abos) setzen, siehe [`allows_name`](Self::allows_name).
+    /// Ohne Aufruf zaehlt die ganze Basis.
+    #[must_use]
+    pub fn with_own_allow(mut self, own: Arc<DomainSet>) -> Self {
+        self.allow_own = own;
+        self
     }
 
     /// Turn this resolved policy into a paused one: block everything, keeping the
@@ -350,6 +364,14 @@ impl Policy {
     /// additions first, then the shared base.
     fn allows(&self, name: &str) -> bool {
         self.allow_extra.blocks_normalised(name) || self.allow.blocks_normalised(name)
+    }
+
+    /// Ob `name` per eigener Freigabe dieses Geltungsbereichs frei ist
+    /// (global, Gruppe, Geraet, Zeitplan; ohne Abos). Solche Freigaben
+    /// schlagen auch Phishing/NRD, CNAME-Uncloaking und Antwort-IP.
+    pub fn allows_name(&self, name: &str) -> bool {
+        let name = &domain::normalise(name);
+        self.allow_extra.blocks_normalised(name) || self.allow_own.blocks_normalised(name)
     }
 
     /// The category that blocks `name`, or `None` if it is allowed or on no
@@ -473,6 +495,12 @@ impl PolicyEngine {
     /// The category that blocks `name` for `client`, or `None`.
     pub fn classify(&self, client: IpAddr, name: &str) -> Option<BlockCategory> {
         self.resolved.load().policy_for(client).classify(name)
+    }
+
+    /// Ob `name` fuer `client` per eigener Freigabe frei ist, siehe
+    /// [`Policy::allows_name`].
+    pub fn allows(&self, client: IpAddr, name: &str) -> bool {
+        self.resolved.load().policy_for(client).allows_name(name)
     }
 
     /// Whether `name` is blocked for `client`.
@@ -934,6 +962,71 @@ example.org
         assert!(
             policy.explain("school.example").is_none(),
             "allow still wins"
+        );
+    }
+
+    #[test]
+    fn engine_allows_reports_each_scope() {
+        let engine = PolicyEngine::new();
+        let global = Policy::new(
+            Arc::new(DomainSet::from_rules(
+                "global.example
+",
+            )),
+            DomainSet::new(),
+            vec![],
+        );
+        let device = Policy::new(
+            Arc::new(DomainSet::from_rules(
+                "global.example
+",
+            )),
+            DomainSet::from_rules(
+                "device.example
+",
+            ),
+            vec![],
+        )
+        .into_paused("Pause".to_owned());
+        let matcher = justdns_clients::parse_target("10.0.0.7").unwrap();
+        engine.publish(global, vec![(matcher, device)]);
+        let dev: IpAddr = "10.0.0.7".parse().unwrap();
+        let other: IpAddr = "10.0.0.8".parse().unwrap();
+        assert!(engine.allows(dev, "WWW.Global.Example."));
+        assert!(engine.allows(dev, "cdn.device.example"));
+        assert!(engine.allows(other, "global.example"));
+        assert!(!engine.allows(other, "device.example"), "device scope only");
+        assert!(!engine.allows(dev, "other.example"));
+    }
+
+    #[test]
+    fn feed_allows_lift_list_blocks_but_not_the_security_layers() {
+        // Basis = eigene Eintraege + Abo; eigene allein = own.example.
+        let p = Policy::new(
+            Arc::new(DomainSet::from_rules(
+                "own.example
+feed.example
+",
+            )),
+            DomainSet::new(),
+            vec![source(
+                BlockCategory::Custom,
+                "Liste",
+                "own.example
+feed.example
+",
+            )],
+        )
+        .with_own_allow(Arc::new(DomainSet::from_rules(
+            "own.example
+",
+        )));
+        assert!(!p.blocks("feed.example"), "Abo hebt Listenblock auf");
+        assert!(!p.blocks("own.example"));
+        assert!(p.allows_name("www.own.example"));
+        assert!(
+            !p.allows_name("feed.example"),
+            "Abo hebt keine Sicherheitsschicht auf"
         );
     }
 

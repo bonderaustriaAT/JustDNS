@@ -96,6 +96,11 @@ the group once and every device in it follows.
 
 - A device is matched by its **IP address** or by a **range** (see the technical
   note below). The most specific match wins.
+- When a device also asks JustDNS over IPv6, it arrives with a different address
+  than over IPv4. An entry for `192.168.20.10` then does not cover its IPv6 queries,
+  those run under the global default. For allows and rules to hold there too, add a
+  range for the IPv6 network (say `2001:db8:1:2::/64`) or hand JustDNS to devices as
+  DNS server over IPv4 only.
 - Deleting a group does not delete its devices, they only lose the assignment and
   keep their own rules on top of the global default.
 - [Schedules](schedules.md) add time-based rules on top of all of this.
@@ -116,7 +121,11 @@ entry, and the other way round. A device that only carries a name (no group, no
 rules) has no policy of its own: it takes the settings of the most specific named
 range around it that has a group or rules, else the global default. A device with
 its own group or rules uses only those; a surrounding range's group and rules are
-not added on top. Schedules aimed at a range also reach every device inside it, and a
+not added on top. Allows are the exception: a device with rules of its own but no
+group of its own keeps what is allowed for the range, its group or their schedules
+active right now. A device with a group of its own inherits no allows, so a range
+never loosens a stricter group.
+Schedules aimed at a range also reach every device inside it, and a
 schedule on one device keeps the group and rules it gets from its range.
 
 **How inheritance is resolved.** Each scope stores only a *delta* against what it

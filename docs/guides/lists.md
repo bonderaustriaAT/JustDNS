@@ -29,6 +29,20 @@ by mistake.
   `xn--bcher-kva.example`), which is the form queries arrive in, so it matches.
 
 **An allow always wins over a block.** It is the strongest rule in the system.
+An allow of your own (global, group, device, schedule) holds against every block
+source: block lists and subscriptions, your own rules, blocked services, schedules
+and internet pauses, the phishing and NRD block, CNAME uncloaking (an allowed domain
+stays open even when its CNAME target is on a list) and the response-IP filter
+(threat IPs). It applies exactly in its scope and to all subdomains, so do not allow
+whole hosters like `github.io`. Entries from subscribed allow lists only lift block
+lists and services, never phishing, NRD, CNAME uncloaking or threat IPs.
+
+An allow can be entered the way you have it at hand: as a domain, as an Adblock
+exception (`@@||example.com^`, also with `$important`), as `||example.com^` or as a
+URL (`https://www.example.com/page` allows `www.example.com`). The same goes for
+allows on devices, groups and schedules and for allow subscriptions in AdGuard format.
+Rules with narrowing options (`$client=`, `$dnstype=`) are skipped, and
+`||example.com^$important` without `@@` is a block, not an allow.
 
 ### 2. Always block
 

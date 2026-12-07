@@ -337,6 +337,29 @@ impl DomainSet {
         });
     }
 
+    /// Wie [`add_rule`](Self::add_rule), fuer Freigaben: zusaetzlich
+    /// `@@||domain^`, `$important` und URLs (Host wird genommen).
+    pub fn add_allow_rule(&mut self, line: &str) {
+        let table = self.own_mut();
+        let mut any = false;
+        for_each_rule(line, |domain| {
+            table.insert(domain.as_bytes(), 0);
+            any = true;
+        });
+        if !any {
+            if let Some(domain) = parse_allow_rule(line) {
+                table.insert(domain.as_bytes(), 0);
+            }
+        }
+    }
+
+    /// Alle Zeilen von `text` per [`add_allow_rule`](Self::add_allow_rule).
+    pub fn add_allow_rules(&mut self, text: &str) {
+        for line in text.lines() {
+            self.add_allow_rule(line);
+        }
+    }
+
     fn own_mut(&mut self) -> &mut Table {
         if let Inner::View(view) = &self.inner {
             let mut table = Table::default();
@@ -466,6 +489,58 @@ pub fn parse_rule(line: &str) -> Option<String> {
     first
 }
 
+/// Eine Freigabe-Zeile als Domain: alles was [`parse_rule`] kennt, dazu
+/// Adblock-Ausnahmen (`@@||domain^`, `@@||domain^$important`) und URLs (`https://www.example.com/pfad` ergibt `www.example.com`).
+/// Optionen die den Geltungsbereich einschraenken (`$client=`, `$dnstype=` ...)
+/// werden abgelehnt, damit eine Freigabe nie breiter wirkt als gemeint.
+pub fn parse_allow_rule(line: &str) -> Option<String> {
+    let line = strip_inline_comment(line.trim_start_matches('\u{FEFF}')).trim();
+    if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+        return None;
+    }
+    let exception = line.strip_prefix("@@");
+    let line = exception.unwrap_or(line);
+    let line = match line.split_once('$') {
+        // `||x^$important` ohne `@@` ist eine Sperre.
+        Some(_) if exception.is_none() => return None,
+        Some((rule, options)) => {
+            let harmless = options
+                .split(',')
+                .all(|option| matches!(option.trim(), "important" | "all"));
+            if !harmless {
+                return None;
+            }
+            rule
+        }
+        None => line,
+    };
+    if let Some(rest) = line.strip_prefix("||") {
+        let domain = rest.strip_suffix('^').unwrap_or(rest);
+        return accept_host(domain);
+    }
+    if let Some(host) = url_host(line) {
+        return accept_host(host);
+    }
+    parse_rule(line)
+}
+
+/// Host aus einer URL (`scheme://[user@]host[:port][/...]`), sonst `None`.
+fn url_host(line: &str) -> Option<&str> {
+    let (scheme, rest) = line.split_once("://")?;
+    if scheme.is_empty() || !scheme.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    // `\` gilt im Browser wie `/`.
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    // IPv6-Literal: kein Domainname.
+    if host.starts_with('[') {
+        return None;
+    }
+    let host = host.split_once(':').map_or(host, |(h, _)| h);
+    (!host.is_empty()).then_some(host)
+}
+
 /// Every domain on one rule line, in order. Strips a UTF-8 BOM and an inline
 /// ` # comment`; a hosts line yields each host after the address.
 fn for_each_rule(line: &str, mut emit: impl FnMut(String)) {
@@ -568,6 +643,65 @@ fn is_ip_like(field: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allow_rules_accept_exception_syntax_and_urls() {
+        for (line, want) in [
+            ("example.com", "example.com"),
+            ("Example.COM.", "example.com"),
+            ("*.example.com", "example.com"),
+            ("||example.com^", "example.com"),
+            ("@@||example.com^", "example.com"),
+            ("@@||example.com^$important", "example.com"),
+            ("@@||Sub.Example.com^", "sub.example.com"),
+            ("https://www.example.com/pfad?x=1", "www.example.com"),
+            ("http://user@example.com:8080/", "example.com"),
+            ("HTTPS://Example.com", "example.com"),
+            ("bücher.example", "xn--bcher-kva.example"),
+            ("https://bücher.example/", "xn--bcher-kva.example"),
+            ("0.0.0.0 example.com", "example.com"),
+            ("https://evil.example\\@good.example/", "evil.example"),
+        ] {
+            assert_eq!(parse_allow_rule(line).as_deref(), Some(want), "{line}");
+        }
+        for line in [
+            "",
+            "# comment",
+            "@@||example.com^$client=10.0.0.1",
+            "@@||example.com^$dnstype=A",
+            "https://[2001:db8::1]/",
+            "||example.com^$important",
+            "||example.com^$all",
+            "not a domain",
+        ] {
+            assert_eq!(parse_allow_rule(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn allow_set_matches_what_the_user_typed() {
+        let mut set = DomainSet::new();
+        set.add_allow_rules(
+            "@@||adblock.example^\nhttps://www.url.example/a/b\n0.0.0.0 h1.example h2.example\n",
+        );
+        assert!(set.blocks("adblock.example"));
+        assert!(set.blocks("cdn.adblock.example"));
+        assert!(set.blocks("www.url.example"));
+        assert!(set.blocks("h1.example"));
+        assert!(set.blocks("h2.example"), "every host of a hosts line");
+        assert!(!set.blocks("url.example"), "only the URL's host");
+    }
+
+    #[test]
+    fn block_rules_never_take_an_exception_line_as_a_block() {
+        let set = DomainSet::from_rules("@@||allowed.example^\n@@||x.example^$important\n");
+        assert!(set.is_empty(), "an @@ line is an exception, never a block");
+        assert_eq!(
+            parse_rule("https://evil.example/x"),
+            None,
+            "URL lists stay strict"
+        );
+    }
 
     #[test]
     fn a_rule_with_umlauts_matches_its_punycode_query() {

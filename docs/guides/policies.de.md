@@ -99,6 +99,11 @@ jedes Kindes der Gruppe zu. Änderst du die Gruppe einmal, folgt jedes Gerät da
 
 - Ein Gerät wird über seine **IP-Adresse** oder über einen **Bereich** erkannt
   (siehe technischen Hinweis unten). Der genaueste Treffer gewinnt.
+- Fragt ein Gerät JustDNS auch über IPv6, kommt es mit einer anderen Adresse an als
+  über IPv4. Ein Eintrag für `192.168.20.10` gilt dann nicht für seine IPv6-Anfragen,
+  die laufen über die globale Vorgabe. Damit Freigaben und Regeln auch dort greifen,
+  leg für das IPv6-Netz einen Bereich an (etwa `2001:db8:1:2::/64`) oder gib JustDNS
+  den Geräten nur per IPv4 als DNS-Server.
 - Eine Gruppe zu löschen löscht ihre Geräte nicht, sie verlieren nur die Zuordnung
   und behalten ihre eigenen Regeln auf der globalen Vorgabe.
 - [Zeitpläne](schedules.de.md) legen zeitabhängige Regeln über all das.
@@ -120,7 +125,10 @@ umgekehrt. Ein Gerät, das nur einen Namen trägt (keine Gruppe, keine Regeln), 
 keine eigene Richtlinie: Es übernimmt die Einstellungen des genauesten benannten
 Bereichs um es herum, der eine Gruppe oder Regeln hat, sonst die globale Vorgabe. Ein
 Gerät mit eigener Gruppe oder eigenen Regeln nutzt nur diese; Gruppe und Regeln eines
-umgebenden Bereichs kommen nicht obendrauf. Zeitpläne für einen Bereich erreichen auch
+umgebenden Bereichs kommen nicht obendrauf. Ausnahme sind Freigaben: Hat das Gerät
+eigene Regeln, aber keine eigene Gruppe, bleibt frei, was für den Bereich, seine Gruppe
+oder deren gerade aktive Zeitpläne freigegeben ist. Ein Gerät mit eigener Gruppe erbt
+keine Freigaben, so lockert ein Bereich keine strengere Gruppe. Zeitpläne für einen Bereich erreichen auch
 jedes Gerät darin, und ein Zeitplan auf einem einzelnen Gerät behält die Gruppe und die
 Regeln, die es von seinem Bereich bekommt.
 

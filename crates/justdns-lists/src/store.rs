@@ -422,6 +422,8 @@ pub struct BlockFeedEntry {
 pub struct ResolvedLists {
     /// The global allow set: manual allow entries plus every enabled allow feed.
     pub allow: Arc<DomainSet>,
+    /// Nur die eigenen globalen Freigaben, ohne Abos.
+    pub own_allow: Arc<DomainSet>,
     /// The user's own manual block entries, as one set (always on globally).
     pub own_block: DomainSet,
     /// Every block feed subscription, resolved, with its global enabled flag.
@@ -530,6 +532,11 @@ impl ListStore {
         let lists = self.read();
 
         let allow = self.merged_allow(&lists);
+        let mut own_allow = DomainSet::new();
+        for entry in &lists.allow {
+            own_allow.add_allow_rule(&entry.domain);
+        }
+        own_allow.shrink_to_fit();
 
         let mut own_block = DomainSet::new();
         for entry in &lists.block {
@@ -564,6 +571,7 @@ impl ListStore {
 
         ResolvedLists {
             allow,
+            own_allow: Arc::new(own_allow),
             own_block,
             block_feeds,
             warn,
@@ -724,10 +732,10 @@ impl ListStore {
         }
         let mut set = DomainSet::new();
         for entry in &lists.allow {
-            set.add_rule(&entry.domain);
+            set.add_allow_rule(&entry.domain);
         }
         for (id, _) in &feeds {
-            stream_into(&mut set, &self.cache_file(id));
+            stream_allow_into(&mut set, &self.cache_file(id));
         }
         set.shrink_to_fit();
         store_cached(&self.inner.merged_allow, key, set)
@@ -990,8 +998,9 @@ impl ListStore {
         note: Option<&str>,
         which: Which,
     ) -> Result<String, ListError> {
-        let normalised =
-            parse_rule(domain).ok_or_else(|| ListError::InvalidDomain(domain.to_owned()))?;
+        let normalised = which
+            .parse(domain)
+            .ok_or_else(|| ListError::InvalidDomain(domain.to_owned()))?;
         let note = clean_note(note);
         let mut lists = self.write();
         let bucket = which.bucket_mut(&mut lists);
@@ -1018,7 +1027,9 @@ impl ListStore {
     }
 
     fn set_note(&self, domain: &str, note: Option<&str>, which: Which) -> Result<(), ListError> {
-        let target = parse_rule(domain).unwrap_or_else(|| domain.trim().to_ascii_lowercase());
+        let target = which
+            .parse(domain)
+            .unwrap_or_else(|| domain.trim().to_ascii_lowercase());
         let note = clean_note(note);
         let mut lists = self.write();
         let bucket = which.bucket_mut(&mut lists);
@@ -1035,7 +1046,9 @@ impl ListStore {
     fn remove_entry(&self, domain: &str, which: Which) -> Result<(), ListError> {
         // Normalise so "Doubleclick.net" removes "doubleclick.net"; fall back to
         // the raw string so an entry that predates stricter parsing can still go.
-        let target = parse_rule(domain).unwrap_or_else(|| domain.trim().to_ascii_lowercase());
+        let target = which
+            .parse(domain)
+            .unwrap_or_else(|| domain.trim().to_ascii_lowercase());
         let mut lists = self.write();
         let bucket = which.bucket_mut(&mut lists);
         bucket.retain(|entry| entry.domain != target && entry.domain != domain);
@@ -1481,6 +1494,14 @@ enum Which {
 }
 
 impl Which {
+    /// Eintrag normalisieren; Freigaben verstehen auch `@@||x^` und URLs.
+    fn parse(self, domain: &str) -> Option<String> {
+        match self {
+            Which::Allow => justdns_filter::parse_allow_rule(domain),
+            Which::Block => parse_rule(domain),
+        }
+    }
+
     fn bucket_mut(self, lists: &mut UserLists) -> &mut Vec<ListEntry> {
         match self {
             Which::Allow => &mut lists.allow,
@@ -1548,6 +1569,17 @@ fn stream_into(set: &mut DomainSet, path: &Path) {
     }
 }
 
+/// Wie [`stream_into`], fuer Freigabe-Feeds (`@@||x^` usw.).
+fn stream_allow_into(set: &mut DomainSet, path: &Path) {
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        set.add_allow_rule(&line);
+    }
+}
+
 /// Parse a feed file into a fresh set, the streaming way. `None` when the file
 /// does not exist.
 fn stream_domain_set(path: &Path) -> Option<DomainSet> {
@@ -1564,6 +1596,9 @@ fn stream_domain_set(path: &Path) -> Option<DomainSet> {
 /// Whether a feed line is a usable rule for `kind`: an IPv4 address or range
 /// for an IP feed (mirrors the filter crate's IP parser), else a domain rule.
 fn is_feed_rule(line: &str, kind: ListKind) -> bool {
+    if kind == ListKind::Allow {
+        return justdns_filter::parse_allow_rule(line).is_some();
+    }
     if kind != ListKind::BlockIp {
         return parse_rule(line).is_some();
     }
@@ -1949,6 +1984,58 @@ mod tests {
             "a new download is parsed anew"
         );
         assert!(d.set.blocks("other.feed.example"));
+    }
+
+    #[test]
+    fn allow_feed_and_entries_in_exception_syntax_or_as_url_take_effect() {
+        let (_dir, store, blocker) = store();
+        let id = store
+            .add_subscription(
+                "AdGuard-Ausnahmen",
+                "https://example.invalid/exceptions.txt",
+                ListKind::Allow,
+            )
+            .unwrap();
+        store
+            .write_cache(
+                &id,
+                "! Ausnahmen
+@@||doubleclick.net^$important
+",
+            )
+            .unwrap();
+        store
+            .add_allow("https://www.Example.com/pfad?x=1", None)
+            .unwrap();
+        assert!(store.resolved().allow.blocks("ad.doubleclick.net"));
+        assert!(
+            !blocker.blocks("doubleclick.net"),
+            "allow feed in @@ syntax wins"
+        );
+
+        let view = store.view();
+        assert_eq!(
+            view.allow[0].domain, "www.example.com",
+            "URL stored as host"
+        );
+        let resolved = store.resolved();
+        assert!(resolved.own_allow.blocks("www.example.com"));
+        assert!(
+            !resolved.own_allow.blocks("doubleclick.net"),
+            "Abo nicht in den eigenen Freigaben"
+        );
+        store.add_allow("@@||nas.home.example^", None).unwrap();
+        assert!(store.resolved().allow.blocks("nas.home.example"));
+        store.remove_allow("https://www.example.com/").unwrap();
+        store.remove_allow("@@||nas.home.example^").unwrap();
+        assert!(
+            store.view().allow.is_empty(),
+            "removed by the same spelling"
+        );
+        assert!(
+            store.add_block("@@||x.example^", None).is_err(),
+            "never a block"
+        );
     }
 
     #[test]
@@ -2377,6 +2464,27 @@ mod tests {
         assert!(
             set.blocks("also.example"),
             "lines after the bad byte survive"
+        );
+    }
+
+    #[test]
+    fn exception_syntax_allow_feed_is_counted_and_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("allow.tmp");
+        let text = b"! AdGuard
+@@||a.example^
+@@||b.example^$important
+||c.example^$important
+";
+        assert_eq!(
+            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Allow).unwrap(),
+            2,
+            "nur @@-Zeilen; ||x^$important ist eine Sperre"
+        );
+        assert_eq!(
+            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap(),
+            0,
+            "@@ nie als Sperre"
         );
     }
 

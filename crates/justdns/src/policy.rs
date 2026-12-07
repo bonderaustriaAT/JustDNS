@@ -48,6 +48,8 @@ struct ServiceObject {
 /// box past its memory limit when several large lists were switched on.
 struct Catalog {
     allow: Arc<DomainSet>,
+    /// Eigene globale Freigaben ohne Abos.
+    own_allow: Arc<DomainSet>,
     own_block: Arc<DomainSet>,
     ads: Arc<DomainSet>,
     ads_default: bool,
@@ -73,6 +75,7 @@ impl Catalog {
             .collect();
         Self {
             allow: resolved.allow,
+            own_allow: resolved.own_allow,
             own_block: Arc::new(resolved.own_block),
             ads: Arc::new(bundled_ads()),
             ads_default: settings.block_ads_trackers,
@@ -128,7 +131,7 @@ impl Catalog {
         let mut allow_extra = DomainSet::new();
         for list in extra_allow {
             for domain in *list {
-                allow_extra.add_rules(domain);
+                allow_extra.add_allow_rules(domain);
             }
         }
 
@@ -180,6 +183,7 @@ impl Catalog {
         }
 
         Policy::new(Arc::clone(&self.allow), allow_extra, sources)
+            .with_own_allow(Arc::clone(&self.own_allow))
     }
 }
 
@@ -320,6 +324,29 @@ pub fn rebuild(
         let mut extra_block: Vec<BlockSource> = global_block.clone();
         let mut pause = global_pause.clone();
 
+        // Geraet ohne eigene Gruppe: Freigaben aller umfassenden Bereiche und
+        // ihrer Gruppen (auch aktive Gruppen-Zeitplaene) gelten weiter. Mit
+        // eigener Gruppe nicht, sonst lockert ein Bereich eine strengere Gruppe.
+        if let Some(own) = source.filter(|d| d.group.is_none()) {
+            for (m, outer) in &settings_sources {
+                if !covers(*m, matcher) || std::ptr::eq(own, *outer) {
+                    continue;
+                }
+                extra_allow.push(&outer.policy.allow);
+                let Some(group_id) = &outer.group else {
+                    continue;
+                };
+                if let Some(group) = groups.iter().find(|g| &g.id == group_id) {
+                    extra_allow.push(&group.policy.allow);
+                }
+                for &schedule in group_scheds.get(group_id).into_iter().flatten() {
+                    if schedule.effect.mode == EffectMode::Block {
+                        extra_allow.push(&schedule.effect.delta.allow);
+                    }
+                }
+            }
+        }
+
         if let Some(device) = source {
             if let Some(group_id) = &device.group {
                 if let Some(group) = groups.iter().find(|g| &g.id == group_id) {
@@ -406,6 +433,7 @@ pub fn rebuild(
 
 /// Whether `outer` contains every address of `inner` (equal counts).
 fn covers(outer: ClientMatch, inner: ClientMatch) -> bool {
+    let (outer, inner) = (canonical(outer), canonical(inner));
     let base = match inner {
         ClientMatch::Ip(addr) => addr,
         ClientMatch::Net { base, .. } => base,
@@ -845,6 +873,215 @@ mod tests {
         assert!(
             !engine.blocks(client, "youtube.com"),
             "an allow entry pierces a blocked service"
+        );
+    }
+
+    #[test]
+    fn device_and_group_allows_typed_as_url_or_exception_take_effect() {
+        let (_dir, lists, clients, settings) = harness();
+        lists.add_block("tracker.example", None).unwrap();
+        lists.add_block("cdn.example", None).unwrap();
+        let group = clients
+            .add_group(
+                "Buero",
+                PolicyDelta {
+                    allow: vec!["@@||cdn.example^".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        clients
+            .set_device_policy(
+                "192.168.20.10",
+                Some(&group.id),
+                PolicyDelta {
+                    allow: vec!["https://www.tracker.example/pfad".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let engine = PolicyEngine::new();
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+        let device: IpAddr = "192.168.20.10".parse().unwrap();
+        let other: IpAddr = "192.168.20.11".parse().unwrap();
+        assert!(!engine.blocks(device, "www.tracker.example"), "URL allow");
+        assert!(
+            engine.blocks(device, "tracker.example"),
+            "only the URL host"
+        );
+        assert!(
+            !engine.blocks(device, "img.cdn.example"),
+            "@@ allow on the group"
+        );
+        assert!(
+            engine.blocks(other, "www.tracker.example"),
+            "scope stays the device"
+        );
+    }
+
+    #[test]
+    fn host_device_inside_a_range_keeps_the_range_and_group_allows() {
+        let (_dir, lists, clients, settings) = harness();
+        for domain in [
+            "school.example",
+            "range.example",
+            "game.example",
+            "ads.example",
+        ] {
+            lists.add_block(domain, None).unwrap();
+        }
+        let group = clients
+            .add_group(
+                "Kids",
+                PolicyDelta {
+                    allow: vec!["school.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        clients
+            .set_device_policy(
+                "192.168.80.0/24",
+                Some(&group.id),
+                PolicyDelta {
+                    allow: vec!["range.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // Benanntes Host-Geraet ohne Gruppe mit eigener Freigabe.
+        clients
+            .set_device_policy(
+                "192.168.80.7",
+                None,
+                PolicyDelta {
+                    allow: vec!["game.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let engine = PolicyEngine::new();
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+        let host: IpAddr = "192.168.80.7".parse().unwrap();
+        let neighbour: IpAddr = "192.168.80.8".parse().unwrap();
+        let outside: IpAddr = "192.168.81.7".parse().unwrap();
+        assert!(!engine.blocks(host, "game.example"), "own allow");
+        assert!(
+            !engine.blocks(host, "school.example"),
+            "group allow of the range"
+        );
+        assert!(!engine.blocks(host, "range.example"), "allow of the range");
+        assert!(engine.blocks(host, "ads.example"));
+        assert!(!engine.blocks(neighbour, "school.example"));
+        assert!(
+            engine.blocks(neighbour, "game.example"),
+            "host allow stays on the host"
+        );
+        assert!(engine.blocks(outside, "school.example"));
+        assert!(engine.blocks(outside, "range.example"));
+    }
+
+    #[test]
+    fn device_in_a_stricter_group_inside_a_looser_range_inherits_nothing() {
+        let (_dir, lists, clients, settings) = harness();
+        lists.add_block("tiktok.example", None).unwrap();
+        let adults = clients
+            .add_group(
+                "Erwachsene",
+                PolicyDelta {
+                    allow: vec!["tiktok.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let kids = clients.add_group("Kinder", PolicyDelta::default()).unwrap();
+        clients
+            .set_device_policy(
+                "192.168.20.0/24",
+                Some(&adults.id),
+                PolicyDelta {
+                    allow: vec!["range.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        clients
+            .set_device_policy("192.168.20.50", Some(&kids.id), PolicyDelta::default())
+            .unwrap();
+        lists.add_block("range.example", None).unwrap();
+        let engine = PolicyEngine::new();
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+        let tablet: IpAddr = "192.168.20.50".parse().unwrap();
+        let laptop: IpAddr = "192.168.20.9".parse().unwrap();
+        assert!(
+            engine.blocks(tablet, "tiktok.example"),
+            "Kinder-Gruppe bleibt streng"
+        );
+        assert!(engine.blocks(tablet, "range.example"));
+        assert!(!engine.allows(tablet, "tiktok.example"));
+        assert!(!engine.blocks(laptop, "tiktok.example"));
+    }
+
+    #[test]
+    fn groupless_host_inherits_range_group_schedule_allows_but_not_range_blocks() {
+        let (_dir, lists, clients, settings) = harness();
+        lists.add_block("school.example", None).unwrap();
+        let kids = clients
+            .add_group(
+                "Kids",
+                PolicyDelta {
+                    block: vec!["games.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        clients
+            .set_device_policy("192.168.80.0/24", Some(&kids.id), PolicyDelta::default())
+            .unwrap();
+        clients
+            .set_device_policy(
+                "192.168.80.7",
+                None,
+                PolicyDelta {
+                    allow: vec!["own.example".to_owned()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let homework = Schedule {
+            id: "h".to_owned(),
+            name: "Hausaufgaben".to_owned(),
+            enabled: true,
+            days: all_days(),
+            start: "00:00".to_owned(),
+            end: "00:00".to_owned(),
+            target: ScheduleTarget {
+                scope: TargetScope::Group,
+                id: Some(kids.id.clone()),
+            },
+            effect: ScheduleEffect {
+                mode: EffectMode::Block,
+                delta: PolicyDelta {
+                    allow: vec!["school.example".to_owned()],
+                    ..Default::default()
+                },
+            },
+        };
+        let engine = PolicyEngine::new();
+        rebuild(&engine, &lists, &clients, &settings, &[&homework]);
+        let host: IpAddr = "192.168.80.7".parse().unwrap();
+        assert!(
+            !engine.blocks(host, "school.example"),
+            "Zeitplan-Freigabe der Bereichsgruppe"
+        );
+        assert!(
+            !engine.blocks(host, "games.example"),
+            "Sperren des Bereichs werden weiter nicht geerbt"
+        );
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+        assert!(
+            engine.blocks(host, "school.example"),
+            "ausserhalb des Zeitfensters"
         );
     }
 }
