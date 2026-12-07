@@ -47,8 +47,8 @@ Unten in jeder Zone steht das Feld für einen neuen Eintrag:
 - **TTL**: leer lassen für den Standard der Zone.
 - **Weiterreichen**: der Chip bei **Antwort** macht aus dem Eintrag eine Ausnahme. Die Zone
   beantwortet diesen Namen nicht, er geht den normalen Weg mit Conditional Forwarding,
-  Sperrlisten und den Upstream-Resolvern. Ziel und TTL entfallen. Typisch: `*` zeigt auf den
-  eigenen Server, `mail` soll aber die öffentliche Adresse vom Upstream bekommen.
+  Blocklisten und den Upstream-Servern. Ziel und TTL entfallen. Typisch: `*` zeigt auf den
+  eigenen Server, `mail` soll aber die öffentliche Adresse vom Upstream-Server bekommen.
 
 Jeden Namen gibt es in einer Zone nur einmal. Ein CNAME steht immer allein und nie auf `@`.
 Kreise wie `a` zeigt auf `b`, `b` zeigt auf `a` lehnt JustDNS beim Speichern ab, ebenso Ketten
@@ -59,10 +59,10 @@ mit mehr als 8 Schritten.
 1. Ein eigener DNS-Rewrite und die Namen von JustHome und JustPort gehen immer vor. Ein
    Rewrite eignet sich so auch als Ausnahme unter einer Wildcard. Verdeckt ein Rewrite einen
    Eintrag, zeigt die Zone einen Hinweis.
-2. Liegt ein Name in mehreren Zonen, gewinnt die längste (`lab.home.example` vor
+2. Liegt ein Name in mehreren Zonen, hat die längste Vorrang (`lab.home.example` vor
    `home.example`). Steht die innere Zone auf *weiterreichen*, geht ein Name ohne Eintrag dort
    den normalen Weg und fällt nicht auf eine Wildcard der äußeren Zone zurück.
-3. In der Zone gewinnt der exakte Eintrag vor jeder Wildcard, eine längere Wildcard vor einer
+3. In der Zone hat der exakte Eintrag Vorrang vor jeder Wildcard, eine längere Wildcard vor einer
    kürzeren. Das gilt auch für **Weiterreichen**: `mail` als Weiterreichen schlägt `*`, ein
    Weiterreichen auf `*.cdn` nimmt alle Namen unter `cdn` aus.
 4. `*.home.example` trifft nur Subdomains, nicht `home.example` selbst. Dafür gibt es `@`.
@@ -81,12 +81,12 @@ Weg.
 ## CNAME und Filter
 
 Zeigt ein CNAME auf einen Namen in einer anderen Zone oder einen Rewrite, beantwortet JustDNS
-die ganze Kette selbst. Liegt das Ziel draußen, fragt JustDNS den Upstream, beachtet dabei
-Conditional Forwarding und den Cache, aber **keine Sperrlisten und keinen Response-IP-Filter**.
+die ganze Kette selbst. Liegt das Ziel draußen, fragt JustDNS den Upstream-Server, beachtet dabei
+Conditional Forwarding und den Cache, aber **keine Blocklisten und keinen Response-IP-Filter**.
 Deine eigenen Einträge gelten als vertraut. Die Zeile trägt dafür die Marke **ungefiltert**.
 Das gilt auch, wenn das Ziel ein Eintrag mit Weiterreichen ist.
 
-Im [Abfrage-Protokoll](query-log.de.md) zeigt der Entscheidungsweg bei solchen Antworten den
+Im [Anfrage-Protokoll](query-log.de.md) zeigt der Entscheidungsweg bei solchen Antworten den
 Eintrag, etwa `JustZone: *.home.example` oder `JustZone: cloud.home.example → mein.dyndns.org`.
 
 ## Adressobjekte
@@ -105,7 +105,7 @@ also gegen die Wildcard. Die Zeile zeigt den Zustand mit einem Schloss.
 ## Cluster und Backup
 
 Die Zonen gelten auf allen Nodes eines [Clusters](high-availability.de.md), jede Zone wird
-einzeln abgeglichen. Sie liegen in `zones.json` im Datenverzeichnis (änderbar mit
+einzeln synchronisiert. Sie liegen in `zones.json` im Datenverzeichnis (änderbar mit
 `JUSTDNS_ZONES_PATH`) und sind Teil des [Backups](backup.de.md). Ein älteres Backup ohne
 Zonen lässt die vorhandenen Zonen beim Einspielen unverändert. Beim Update ist nichts zu tun:
 ohne Datei gibt es keine Zonen.

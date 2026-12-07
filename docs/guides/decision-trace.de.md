@@ -20,7 +20,7 @@ damit du das Protokoll überfliegen und die Ursache sehen kannst, ohne etwas zu 
   Antwort-IP-[Bedrohungsliste](lists.de.md) auf, also wurde die ganze Antwort verweigert.
 - **Phishing** und **Warnung**: ein [Phishing](phishing.de.md)-Block oder ein reiner
   Warn-Treffer. Diese Zeilen zeigen statt eines eigenen Tags den **Phishing**-Marker, rot
-  für eine Sperre und gelb für eine Warnung.
+  für einen Block und gelb für eine Warnung.
 
 ## Den Trace öffnen
 
@@ -29,10 +29,10 @@ der Abschnitt **Entscheidung**: die Stufen, die die Anfrage durchlaufen hat, in 
 Reihenfolge, in der sie liefen.
 
 Jeder Schritt zeigt die **Stufe**, ein **Zeichen** für das, was sie tat, und optional ein
-Detail (der antwortende Resolver, die nachgeahmte Marke, der Antwort-Code):
+Detail (der antwortende Upstream-Server, die nachgeahmte Marke, der Antwort-Code):
 
 - **✕ Treffer** — diese Stufe hat geblockt. Es gibt immer nur eine.
-- **! Warnung** — diese Stufe hat die Anfrage markiert, aber durchgelassen.
+- **! Warnung** — diese Stufe hat die Anfrage markiert, aber erlaubt.
 - **✓ bestanden** — dieses Gate lief und ließ die Anfrage durch.
 - **· Info** — ein neutraler Hinweis, etwa die Quelle der Antwort oder der Antwort-Code.
 
@@ -81,8 +81,8 @@ diese Node den Trace speichert. Um ihn zu sehen, öffne das Protokoll auf dieser
 
 Der Trace wird einmal gebaut, während die Anfrage behandelt wird, aus den Signalen, die
 der Resolver ohnehin hat: welche Stufe eine geblockte Antwort verweigert hat, ob die
-Schutz-Pause aktiv war, das Phishing-Urteil, Quelle und Resolver der Antwort, das
-DNSSEC-Urteil und der Antwort-Code. Das Grund-Tag wird aus der entscheidenden Stufe
+Schutz-Pause aktiv war, das Phishing-Ergebnis, Quelle und Upstream-Server der Antwort, das
+DNSSEC-Ergebnis und der Antwort-Code. Das Grund-Tag wird aus der entscheidenden Stufe
 abgeleitet (ein Namens- oder CNAME-Block → *Blockliste*, ein Antwort-IP-Block →
 *Threat-IP*, ein Phishing-Block → *Phishing*, ein reiner Warn-Treffer → *Warnung*).
 
@@ -94,7 +94,7 @@ Wenn du einen Eintrag öffnest, holt die Oberfläche den Trace bei Bedarf für g
 Zeile (`GET /api/queries/trace`, abgeglichen über Zeit, Client, Name und Record-Typ der
 Zeile). So kostet die Erklärbarkeit nichts auf dem Anfrage-Pfad und nichts im
 Arbeitsspeicher des Resolvers, und eine ältere Zeile, die vor diesem Feature aufgezeichnet
-wurde, zeigt schlicht keinen Trace. Der Cluster-Abgleich bringt die Zeile samt
+wurde, zeigt schlicht keinen Trace. Die Cluster-Synchronisierung bringt die Zeile samt
 Grund-Tag zu den Partnern, die Trace-Spalte aber nicht.
 
 **Warum bestandene Schritte behalten werden.** Der Trace hält die Gates fest, die

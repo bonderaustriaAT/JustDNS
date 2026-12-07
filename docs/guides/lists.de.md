@@ -1,23 +1,23 @@
-# Sperr- & Erlauben-Listen
+# Block- & Freigabelisten
 
 *Eine englische Fassung dieser Anleitung liegt in [lists.md](lists.md).*
 
 Hier entscheidest du, was JustDNS standardmäßig fürs ganze Netzwerk blockt und was
-immer durchgelassen werden soll. Öffne die Seite **Block/Allow**.
+immer erlaubt werden soll. Öffne die Seite **Block- & Freigabelisten**.
 
-Alles hier setzt die **globale Vorgabe** — die Basis, die jeder Client bekommt. Für
+Alles hier setzt die **globale Vorgabe** — die Basis, die jedes Gerät bekommt. Für
 Ausnahmen bei einem Gerät oder einer Gruppe siehe [Richtlinien](policies.de.md).
 
 ## Die drei Dinge auf dieser Seite
 
-In der Seitenleiste klappt **Block/Allow** in zwei Unterseiten auf: **Eigene Listen
-per URL** enthält *Immer erlauben*, *Immer blockieren* und deine Feeds per URL;
+In der Seitenleiste klappt **Block- & Freigabelisten** in zwei Unterseiten auf: **Eigene Listen
+per URL** enthält *Immer erlauben*, *Immer blocken* und deine Feeds per URL;
 **Fertige Listen** enthält den Katalog.
 
 ### 1. Immer erlauben
 
 Domains auf dieser Liste werden **nie** geblockt — auch dann nicht, wenn eine aktive
-Sperrliste sie blocken würde. So behebst du einen *Fehlalarm* (false positive): eine
+Blockliste sie blocken würde. So behebst du einen *Fehlalarm* (false positive): eine
 Seite, die du willst, die eine Liste aber fälschlich erwischt.
 
 - Füge eine Domain hinzu (z. B. `meine-bank.example`), optional mit einer Notiz, warum.
@@ -29,14 +29,14 @@ Seite, die du willst, die eine Liste aber fälschlich erwischt.
   (Punycode, `xn--bcher-kva.example`), in der auch die Anfragen ankommen, und greift
   deshalb.
 
-**Eine Freigabe gewinnt immer über eine Sperre.** Sie ist die stärkste Regel im System.
-Eine eigene Freigabe (global, Gruppe, Gerät, Zeitplan) gilt gegen jede Sperrquelle:
-Sperrlisten und Abos, eigene Regeln, gesperrte Dienste, Zeitpläne und Internet-Pausen,
-die Phishing- und NRD-Sperre, CNAME-Uncloaking (eine freigegebene Domain bleibt frei,
+**Eine Freigabe hat immer Vorrang vor einem Block.** Sie ist die stärkste Regel im System.
+Eine eigene Freigabe (global, Gruppe, Gerät, Zeitplan) gilt gegen jede Blockquelle:
+Blocklisten und Abos, eigene Regeln, geblockte Dienste, Zeitpläne und Internet-Pausen,
+den Phishing- und NRD-Block, CNAME-Uncloaking (eine freigegebene Domain bleibt frei,
 auch wenn ihr CNAME-Ziel auf einer Liste steht) und den Response-IP-Filter
 (Threat-IPs). Sie gilt genau in ihrem Geltungsbereich und auch für alle Subdomains,
 gib deshalb keine ganzen Hoster wie `github.io` frei. Einträge aus abonnierten
-Freigabe-Listen heben nur Sperrlisten und Dienste auf, nie Phishing, NRD,
+Freigabelisten heben nur Blocklisten und Dienste auf, nie Phishing, NRD,
 CNAME-Uncloaking oder Threat-IPs.
 
 Eine Freigabe darf so eingetragen werden, wie sie gerade vorliegt: als Domain, als
@@ -44,16 +44,16 @@ Adblock-Ausnahme (`@@||example.com^`, auch mit `$important`), als `||example.com
 als URL (`https://www.example.com/seite` gibt `www.example.com` frei). Das gilt auch für
 Freigaben an Geräten, Gruppen und Zeitplänen und für Freigabe-Abos im AdGuard-Format.
 Regeln mit einschränkenden Optionen (`$client=`, `$dnstype=`) werden nicht übernommen,
-und `||example.com^$important` ohne `@@` ist eine Sperre, keine Freigabe.
+und `||example.com^$important` ohne `@@` ist ein Block, keine Freigabe.
 
-### 2. Immer blockieren
+### 2. Immer blocken
 
-Deine eigene manuelle Sperrliste — Domains, die weg sollen, egal welches Abo. Es gilt
-dieselbe Subdomain-Regel (`tracker.example` sperrt auch `ads.tracker.example`).
+Deine eigene manuelle Blockliste — Domains, die weg sollen, egal welches Abo. Es gilt
+dieselbe Subdomain-Regel (`tracker.example` blockt auch `ads.tracker.example`).
 
 ### 3. Abos & der Katalog
 
-Ein **Abo** ist eine externe Sperrliste (ein „Feed“), die JustDNS herunterlädt und
+Ein **Abo** ist eine externe Blockliste (ein „Feed“), die JustDNS herunterlädt und
 aktuell hält — zum Beispiel die kuratierten
 [Hagezi](https://github.com/hagezi/dns-blocklists)-Listen. Der **Katalog** bietet eine
 Reihe fertiger Feeds (Hagezi, OISD, StevenBlack, Frogeye, URLhaus, Phishing Army und
@@ -69,11 +69,11 @@ tragen zusätzlich ein **„Empfohlen"**-Badge, die sinnvollen Standardwahlen, w
 nicht jeden Eintrag einzeln abwägen willst: aktuell *Hagezi Normal* fürs Blocken von
 Werbung/Trackern, *Hagezi Threat Intelligence* für den Sicherheitsschutz, *JustDNS
 DACH* für deutschsprachige Reichweitenmessung und *JustDNS Threat-IPs* (siehe
-[Response-IP-Listen](#response-ip-listen-nach-antwort-adresse-sperren)).
+[Response-IP-Listen](#response-ip-listen-nach-antwort-adresse-blocken)).
 
 Unter **Eigene Listen per URL** fügst du auch einen eigenen Feed hinzu: einen Namen
-(optional), die URL (`http://` oder `https://`) und den Typ (**Sperrliste**,
-**Freigabe** oder **IP-Sperrliste**), dann **Abonnieren**. JustDNS lädt ihn sofort.
+(optional), die URL (`http://` oder `https://`) und den Typ (**Blockliste**,
+**Freigabeliste** oder **IP-Blockliste**), dann **Abonnieren**. JustDNS lädt ihn sofort.
 Ein Feed darf eine schlichte Liste mit einer Domain pro Zeile sein, eine hosts-Datei
 (`0.0.0.0 ads.example.com tracker.example.com`, jeder Name in der Zeile zählt) oder
 Host-Regeln im Adblock-Stil (`||ads.example.com^`). Zeilen, die mit `#` oder `!`
@@ -84,44 +84,44 @@ aktualisieren sie sich alle 12 Stunden. Ein Feed, dessen Download fehlgeschlagen
 wird eigens nach 5, dann 15, dann alle 60 Minuten erneut versucht, bis er wieder
 klappt.
 
-**Erst testen, dann übernehmen.** Jede Sperrliste im Katalog und jedes per URL
+**Erst testen, dann übernehmen.** Jede Blockliste im Katalog und jedes per URL
 abonnierte Block-Feed trägt einen **Testen**-Knopf, der die Liste gegen dein eigenes
 [Protokoll](query-log.de.md) der letzten 24 Stunden oder 7 Tage misst, ohne etwas
 einzuschalten. Er zeigt, wie viele Anfragen die Liste zusätzlich blocken würde,
 aufgeschlüsselt nach Gerät und nach Domain, und markiert Namen, die du ausdrücklich
 erlaubst und die sie trotzdem erwischen würde, damit du Wirkung und Kollateralschaden
-vor dem Übernehmen siehst. Erlauben-Feeds und IP-Sperrlisten haben keinen
+vor dem Übernehmen siehst. Freigabe-Feeds und IP-Blocklisten haben keinen
 Testen-Knopf.
 
-## Response-IP-Listen (nach Antwort-Adresse sperren)
+## Response-IP-Listen (nach Antwort-Adresse blocken)
 
 Die Listen oben greifen alle auf den **Namen**, der nachgefragt wird. Eine
 **Response-IP-Liste** greift stattdessen auf die **Adresse, auf die eine Antwort
-auflöst**. Liefert ein Resolver eine Antwort, prüft JustDNS jede IPv4-Adresse darin
-gegen die Liste; bei einem Treffer wird die **ganze Antwort verworfen** und der Client
-bekommt dieselbe Block-Antwort wie bei einem gesperrten Namen (Block-Page-IP, sonst
+auflöst**. Liefert ein Upstream-Server eine Antwort, prüft JustDNS jede IPv4-Adresse darin
+gegen die Liste; bei einem Treffer wird die **ganze Antwort verworfen** und das Gerät
+bekommt dieselbe Block-Antwort wie bei einem geblockten Namen (Blockseiten-IP, sonst
 Null-IP, sonst NXDOMAIN). Das erwischt einen bösartigen Host auch dann, wenn seine
-Domain auf keiner Sperrliste steht, und eine wechselnde Domain, die immer auf dieselbe
+Domain auf keiner Blockliste steht, und eine wechselnde Domain, die immer auf dieselbe
 Schad-Adresse zeigt.
 
-- Füge sie als Abo vom Typ **IP-Sperrliste** hinzu und trag die Feed-URL ein, genau wie
+- Füge sie als Abo vom Typ **IP-Blockliste** hinzu und trag die Feed-URL ein, genau wie
   bei einem Domain-Feed. Listen enthalten einzelne IPv4-Adressen und CIDR-Bereiche
   (z. B. `203.0.113.0/24`), eine pro Zeile, mit `#`-Kommentaren.
 - Der Katalog bringt **JustDNS Threat-IPs** mit, unsere eigene Liste von C2-, Dropper-
   und Malware-Adressen aus dem Honeypot-Netz (Empfohlen-Badge, nicht automatisch an).
-- Ein Treffer zählt im [Protokoll](query-log.de.md) als **Blockiert** mit dem Grund
-  `threat-ip`, damit du eine Antwort-IP-Sperre von einer Namens-Sperre unterscheidest.
+- Ein Treffer zählt im [Protokoll](query-log.de.md) als **Geblockt** mit dem Grund
+  `threat-ip`, damit du einen Antwort-IP-Block von einem Namens-Block unterscheidest.
 
-Response-IP-Listen sind **global** (sie gelten für jeden Client) und decken aktuell
+Response-IP-Listen sind **global** (sie gelten für jedes Gerät) und decken aktuell
 **IPv4**-Antworten ab. Eine `AAAA`-Antwort wird ebenfalls verworfen, wenn die schon
-zwischengespeicherte `A`-Antwort desselben Namens die Liste trifft, damit die Sperre
-nicht über IPv6 umgangen wird. Eine Domain auf deiner Immer-erlauben-Liste überschreibt eine
-Response-IP-Sperre **nicht**: die Adresse ist die Bedrohung.
+zwischengespeicherte `A`-Antwort desselben Namens die Liste trifft, damit der Block
+nicht über IPv6 umgangen wird. Eine Domain auf deiner Immer-erlauben-Liste überschreibt einen
+Response-IP-Block **nicht**: die Adresse ist die Bedrohung.
 
 Damit eine einzelne gelistete Adresse in einem großen, geteilten CDN keinen großen
 Dienst lahmlegt, nimmt JustDNS die veröffentlichten IPv4-Bereiche der großen
 Netze (Google/YouTube, Cloudflare, Fastly) immer vom Response-IP-Block aus. Diese
-eingebaute Allowlist ist dauerhaft aktiv, braucht keine Einrichtung und wird in der
+eingebaute Freigabeliste ist dauerhaft aktiv, braucht keine Einrichtung und wird in der
 Listen-UI nicht angezeigt; sie greift nur, solange eine Response-IP-Liste aktiv ist.
 Eine direkte Schad-IP liegt nicht in diesem Raum und bleibt geblockt, und ein
 bösartiger **Name** hinter so einem CDN wird weiterhin vom normalen Namens-Block
@@ -129,20 +129,20 @@ erfasst.
 
 ## Die eingebauten Kategorien
 
-Zwei Sperrmengen stecken fest in JustDNS und werden über einfache Schalter unter
+Zwei Block-Mengen stecken fest in JustDNS und werden über einfache Schalter unter
 [Einstellungen](settings.de.md) gesteuert, nicht hier:
 
-- **Werbung & Tracker blockieren**
-- **Schadsoftware blockieren** (Phishing-, Malware- und Betrugs-Domains)
+- **Werbung & Tracker blocken**
+- **Malware blocken** (Phishing-, Malware- und Betrugs-Domains)
 
 Im [Richtlinien](policies.de.md)-Editor verhalten sie sich wie jede andere Liste und
-erscheinen dort unter ihren eingebauten Namen `Werbung & Tracker` und `Schadsoftware`.
+erscheinen dort unter ihren eingebauten Namen `Werbung & Tracker` und `Malware`.
 
 ## Gut zu wissen
 
-- Erlauben- und Sperr-Einträge, deine Abos und welche Katalog-Feeds an sind, stecken
-  alle in deiner [Sicherung](backup.de.md).
-- Änderungen gelten live für neue Abfragen.
+- Block- und Freigabe-Einträge, deine Abos und welche Katalog-Feeds an sind, stecken
+  alle in deinem [Backup](backup.de.md).
+- Änderungen gelten live für neue Anfragen.
 
 ---
 
@@ -154,20 +154,20 @@ für `example.com` trifft `example.com` und jedes `*.example.com`, aber nicht
 wie `example.com` behandelt; Teil-Wildcards wie `ads.*.com` nicht.
 
 **Auflösungs-Reihenfolge.** Zur Rebuild-Zeit verschmelzen deine manuellen
-Erlauben-Einträge und jeder aktive *Allow*-Feed zu einer Erlauben-Menge; deine
-manuellen Sperr-Einträge und jeder aktive *Block*-Feed werden zu Sperrquellen; die
-eingebauten Werbung/Schadsoftware-Mengen kommen je nach Schalter hinzu. Die
-[Richtlinien-Engine](policies.de.md) prüft dann zuerst Erlauben (eine Freigabe bricht
-ab), dann die Sperrquellen in fester Reihenfolge. Die erste treffende Sperrquelle ist
-das, was das [Protokoll](query-log.de.md) als Grund nennt. Eine Response-IP-Sperre
-läuft **nach** dem Eintreffen der Antwort (aus Cache oder Upstream), sodass ein Name,
+Freigabe-Einträge und jeder aktive *Freigabe*-Feed zu einer Freigabe-Menge; deine
+manuellen Block-Einträge und jeder aktive *Block*-Feed werden zu Blockquellen; die
+eingebauten Werbung/Malware-Mengen kommen je nach Schalter hinzu. Die
+[Richtlinien-Engine](policies.de.md) prüft dann zuerst die Freigaben (eine Freigabe bricht
+ab), dann die Blockquellen in fester Reihenfolge. Die erste treffende Blockquelle ist
+das, was das [Protokoll](query-log.de.md) als Grund nennt. Ein Response-IP-Block
+läuft **nach** dem Eintreffen der Antwort (aus Cache oder vom Upstream-Server), sodass ein Name,
 der die Block-Prüfung passiert, über seine aufgelöste Adresse trotzdem verworfen
 werden kann.
 
 **Speicher.** Alle Block-Feeds teilen sich eine kompakte Tabelle: eine Domain, die
 auf mehreren Feeds steht, liegt nur einmal im Speicher, mit einem Vermerk, welche
-Feeds sie führen. Eine Sperre nennt weiterhin den genauen Feed, und ein Scope (Gruppe,
-Gerät, Zeitplan) kann einzelne Feeds weiterhin an- oder abschalten. Jede Abfrage
+Feeds sie führen. Ein Block nennt weiterhin den genauen Feed, und ein Scope (Gruppe,
+Gerät, Zeitplan) kann einzelne Feeds weiterhin an- oder abschalten. Jede Anfrage
 prüft alle Feeds in einem Durchgang. Ändert sich die Auswahl der aktiven Feeds oder
 wird ein Feed aktualisiert, baut JustDNS die Tabelle im Hintergrund neu, die alte
 antwortet bis dahin weiter.
@@ -208,6 +208,6 @@ endgültige URL ein.
 weg, jeder folgende Name bleibt, `localhost`, `localhost.localdomain` und
 `broadcasthost` werden übersprungen) und `||domain^`-Regeln. Zeilen mit Pfad, Port,
 Option oder Teil-Wildcard werden übersprungen, damit eine kaputte Zeile nie zu einer
-zu breiten Regel wird. IP-Sperrlisten akzeptieren einzelne IPv4-Adressen und
+zu breiten Regel wird. IP-Blocklisten akzeptieren einzelne IPv4-Adressen und
 IPv4-CIDR-Bereiche (`/0` bis `/32`); Zeilen, die mit `#`, `;` oder `!` beginnen, sind
 Kommentare.

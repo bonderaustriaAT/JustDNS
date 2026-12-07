@@ -2,7 +2,7 @@
 
 *Eine englische Fassung dieser Anleitung liegt in [query-log.md](query-log.md).*
 
-Das **DNS-Protokoll** (die Seite **Protokoll** im Menü) ist die detaillierte Aufzeichnung jeder DNS-Abfrage: was gefragt
+Das **DNS-Protokoll** (die Seite **Protokoll** im Menü) ist die detaillierte Aufzeichnung jeder DNS-Anfrage: was gefragt
 wurde, von welchem Gerät, wann, wie es beantwortet wurde und worauf es auflöste. So
 beantwortest du „Warum lädt diese Seite nicht?“ oder „Mit wem redet dieser Smart-TV
 eigentlich?“.
@@ -11,7 +11,7 @@ eigentlich?“.
 
 Jeder Eintrag zeigt:
 
-- **Zeit** der Abfrage.
+- **Zeit** der Anfrage.
 - **Gerät / Client** — der Gerätename, wenn du es [benannt hast](devices.de.md), sonst
   die IP-Adresse.
 - **Name**, der abgefragt wurde, in Kleinbuchstaben und ASCII-Form. Ein
@@ -20,7 +20,7 @@ Jeder Eintrag zeigt:
 - **Wie es beantwortet wurde** — am Zeilenanfang als **farbiger Punkt** markiert, eines
   von:
   - **Cache** — aus dem lokalen Cache geliefert.
-  - **Upstream** — bei deinen Resolvern nachgefragt.
+  - **Upstream** — bei deinen Upstream-Servern nachgefragt.
   - **Lokal** — von JustDNS selbst beantwortet.
   - **Rewrite** — von einem deiner [Rewrites](rewrites.de.md) beantwortet.
   - **Geblockt** — von einem Filter gestoppt. Ein farbiges **Grund-Tag** sagt auf einen
@@ -28,14 +28,14 @@ Jeder Eintrag zeigt:
     [Entscheidungs-Trace](decision-trace.de.md).
 - **Phishing** — hat die [Phishing-Erkennung](phishing.de.md) angeschlagen, trägt die
   Zeile direkt neben dem Namen eine Markierung: **gelb** für eine Warnung, **rot** für
-  eine Sperre.
-- **Adressen**, auf die es auflöste (leer bei einer Sperre oder einem
+  einen Block.
+- **Adressen**, auf die es auflöste (leer bei einem Block oder einem
   Nicht-Adress-Record).
 - **Server** — in einem [Hochverfügbarkeits](high-availability.de.md)-Verbund zeigt ein
   kleines Abzeichen, welcher Knoten die Anfrage beantwortet hat, und zwar per
   **Hostname** (dem Host-Teil der Knoten-Adresse) statt einer kryptischen ID. Die Zeilen
   des eigenen Knotens sind gedämpft und als dieser Knoten markiert. Auf einer
-  Einzelinstanz gibt es nur einen Server, daher bleibt das Abzeichen verborgen.
+  einzelnen Node gibt es nur einen Server, daher bleibt das Abzeichen verborgen.
 
 ## Suche
 
@@ -55,19 +55,19 @@ im Live-Feed, und dort trifft sie auch den sprechenden Gerätenamen.
   oder mehrere an; mehrere zeigen alle davon.
 - **Phishing** — zeigt nur Einträge, bei denen die
   [Phishing-Erkennung](phishing.de.md) angeschlagen hat: **Nur Treffer**, **Nur
-  gewarnt** oder **Nur blockiert**. So findest du gezielt verdächtige Namen wie eine
+  gewarnt** oder **Nur geblockt**. So findest du gezielt verdächtige Namen wie eine
   frisch registrierte Nachahmer-Domain — auch quer durch die ganze Historie.
 
 Hinter **Mehr Filter** liegen die selteneren:
 
 - **Record-Typ** — A, AAAA, HTTPS und so weiter.
 - **Antwortcode** — NOERROR, NXDOMAIN, SERVFAIL, …
-- **Resolver** — welcher Upstream geantwortet hat (es erscheinen nur die, die zuletzt
+- **Upstream-Server** — welcher Upstream-Server geantwortet hat (es erscheinen nur die, die zuletzt
   geantwortet haben).
 - **Gerät / Gruppe** — ein einzelnes [benanntes Gerät](devices.de.md) oder eine ganze
   [Gruppe](policies.de.md). Es werden nur benannte Geräte angeboten; eine Gruppe trifft
   alle Geräte darin. Ein als Adressbereich (CIDR) definiertes Gerät trifft dabei jede
-  beobachtete Adresse in seinem Bereich — nach derselben „spezifischstes Gerät gewinnt“-
+  beobachtete Adresse in seinem Bereich — nach derselben „spezifischstes Gerät hat Vorrang“-
   Zuordnung wie in der Gerätespalte.
 - **Land / Netz (ASN)** — grenzt nach dem Ziel der Antwort ein. Das wirkt nur auf den
   **Live-Feed**: Die gespeicherte Historie hat keinen Geo-Index, daher ruht dieser
@@ -84,7 +84,7 @@ blätterst du weiter zurück, mit **Filter zurücksetzen** löschst du die Filte
 Suchbegriff bleibt im Suchfeld, bis du ihn löschst) und kehrst zum Live-Verlauf zurück.
 
 Das Suchfeld wirkt zusammen mit den Filtern — so zeigst du etwa jede **geblockte**
-Abfrage nach *„doubleclick“* über einen bestimmten Nachmittag.
+Anfrage nach *„doubleclick“* über einen bestimmten Nachmittag.
 
 ## Eine Zeile öffnen
 
@@ -177,9 +177,9 @@ Protokolldatei beschädigt und lässt sich beim Start nicht öffnen, wird sie al
 `.wal` daneben) und ein frisches Protokoll gestartet, sodass die Node weiter DNS
 beantwortet; gelöscht wird nichts. Ein „Geblockt“-Eintrag hält die Kategorie und die konkrete Liste oder
 Regel fest, die traf (dieselbe Reihenfolge, die die
-[Richtlinien-Engine](policies.de.md) anwendet: zuerst Erlauben, dann Schadsoftware,
-deine eigene Sperrliste, Ad-hoc-Sperren von Gruppe und Gerät, deine Feeds, dann
-Werbung — der erste Treffer gewinnt). Weil Sperren und Rewriting vor dem Cache
+[Richtlinien-Engine](policies.de.md) anwendet: zuerst Freigaben, dann Malware,
+deine eigene Blockliste, Ad-hoc-Blocks von Gruppe und Gerät, deine Feeds, dann
+Werbung — der erste Treffer hat Vorrang). Weil Blocken und Rewriting vor dem Cache
 passieren, werden diese Quellen getrennt von Cache- und Upstream-Antworten
 protokolliert, sodass das Protokoll genau widerspiegelt, welche Stufe jede Antwort
 erzeugt hat. Das gezeigte Gerät wird aus der Quell-IP des Clients bei der Anzeige über
@@ -191,7 +191,7 @@ der jüngsten Ereignisse; das macht ihn sofort verfügbar und erlaubt das Pollin
 paar Sekunden, ohne die Platte anzufassen. Die gefilterte Ansicht führt stattdessen
 eine echte Abfrage gegen den DuckDB-Store aus, der die gesamte aufbewahrte Historie
 hält, nicht nur den Ring. Das sind zwei wirklich verschiedene Quellen — deshalb schaltet
-ein gesetzter Filter den Live-Verlauf ab: Der Ring kann „jede geblockte AAAA-Abfrage am
+ein gesetzter Filter den Live-Verlauf ab: Der Ring kann „jede geblockte AAAA-Anfrage am
 letzten Dienstag“ nicht beantworten, und der Store hängt den allerneuesten Ereignissen
 um bis zu ein paar Sekunden hinterher (der Writer sammelt Zeilen und schreibt sie in
 kurzem Intervall gebündelt weg), ist also die falsche Quelle für einen sofortigen Tail. Auch eine reine Textsuche nutzt
@@ -209,8 +209,8 @@ gespeichert, und eine bereits vorhandene Zeile wird nicht doppelt geschrieben. D
 vollständige Entscheidungs-Trace bleibt auf der Node, die geantwortet hat (siehe
 [Entscheidungs-Trace](decision-trace.de.md#im-cluster)).
 
-**Das Server-Abzeichen** löst den Ursprung einer Zeile — die Knoten-ID, mit der der
-Cluster-Abgleich jeden übernommenen Eintrag markiert — zur Anzeigezeit zu einem Hostnamen
+**Das Server-Abzeichen** löst den Ursprung einer Zeile — die Knoten-ID, mit der die
+Cluster-Synchronisierung jeden übernommenen Eintrag markiert — zur Anzeigezeit zu einem Hostnamen
 auf, anhand des HA-Rosters (Knoten-ID → beworbene Adresse je Knoten). Angezeigt wird der
 Host-Teil dieser Adresse, also `dns-02` statt einer 16-stelligen ID. Das Roster kommt über
 einen kleinen Endpunkt `/api/nodes`, den jeder angemeldete Nutzer aufrufen darf (er trägt

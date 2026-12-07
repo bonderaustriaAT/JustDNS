@@ -60,7 +60,7 @@ du Listen bearbeiten darfst (Editor oder Admin), trägt jede Ansicht einen **Blo
 Das Blocken ist idempotent: Noch einmal gedrückt wird nichts doppelt hinzugefügt, und das
 Ergebnis sagt dir, wie viele Einträge neu waren. Die Einträge landen in deiner eigenen
 Blockliste (mit dem Firmennamen markiert), du kannst sie also jederzeit auf der Seite
-[Sperr- & Erlauben-Listen](lists.de.md) prüfen oder rückgängig machen. Das ist die einzige
+[Block- & Freigabelisten](lists.de.md) prüfen oder rückgängig machen. Das ist die einzige
 Aktion, die das Dashboard ausführt; alles andere ist nur Ansicht.
 
 ## Kategorien
@@ -86,8 +86,8 @@ Jede Firma im Katalog gehört zu einer von vier Familien, jede mit eigener Farbe
 - **Zwei Block-Reichweiten.** Der Knopf **Firma blocken** in der Firmenansicht fügt zur
   netzwerkweiten Blockliste hinzu; der **Für dieses Gerät**-Knopf in einer Geräteansicht
   blockt eine Firma nur für dieses eine Gerät, über seine
-  [Geräte-Richtlinie](policies.de.md). Um einen ganzen Dienst mit einem Schalter zu sperren,
-  die [Blockierten Dienste](blocked-services.de.md).
+  [Geräte-Richtlinie](policies.de.md). Um einen ganzen Dienst mit einem Schalter zu blocken,
+  die Seite [Dienste blocken](blocked-services.de.md).
 
 ## Weitere Bereiche der Seite
 
@@ -96,7 +96,7 @@ Jede Firma im Katalog gehört zu einer von vier Familien, jede mit eigener Farbe
 - **Privatsphäre-Modul.** Ist das optionale Privatsphäre-Modul eingeschaltet
   (Module, Übersicht), bekommt die Seite Reiter: *Tracker* (dieses Dashboard),
   *Überwachungs-Graph* (eine Heatmap Gerät × Firma und eine Firmen-Rangliste, mit einem
-  Knopf *Trennen* je Gerät), *DNS-Chaff* (Köder-Anfragen an die Upstreams, mit einem
+  Knopf *Trennen* je Gerät), *DNS-Chaff* (Köder-Anfragen an die Upstream-Server, mit einem
   Regler *Intensität* in Anfragen pro Minute, 0 pausiert) und *Chaff-Protokoll* (die
   zuletzt gesendeten Köder-Anfragen). Köder-Anfragen erscheinen nie im DNS-Protokoll.
 
@@ -105,7 +105,7 @@ Jede Firma im Katalog gehört zu einer von vier Familien, jede mit eigener Farbe
 ## Für die technisch Neugierigen
 
 **Woher die Zuordnung kommt.** Der Firmenkatalog ist in JustDNS einkompiliert, wie die
-Liste der blockierbaren Dienste – eine kuratierte Auswahl der großen Werbe-, Analyse-,
+Liste unter *Dienste blocken* – eine kuratierte Auswahl der großen Werbe-, Analyse-,
 Social- und Fingerprinting-Netzwerke und der registrierbaren Domains, die sie nutzen. Er
 ist bewusst nicht vollständig, steckt im Binary, holt also keinen Feed und funkt nichts
 nach Hause. Es ist nicht DuckDuckGos Tracker Radar: dieser Datensatz steht unter
@@ -113,7 +113,7 @@ CC BY-NC-SA (nicht-kommerziell), was nicht zu einem AGPL-Produkt passt – der K
 ist eigenständig und von Hand gepflegt.
 
 **Wie ein Name zugeordnet wird.** Die Zuordnung läuft über die Elternlabels des Namens,
-genau wie die Blockier-Engine: `px.ads.doubleclick.net` probiert den ganzen Namen, dann
+genau wie die Block-Engine: `px.ads.doubleclick.net` probiert den ganzen Namen, dann
 `ads.doubleclick.net`, dann `doubleclick.net` – was im Katalog steht – und hört auf,
 zugeschrieben an Google. Ein Name, der ohne Treffer oben ankommt, bleibt unzugeordnet.
 Jede registrierbare Domain gehört genau einer Firma, eine Anfrage wird also nie doppelt

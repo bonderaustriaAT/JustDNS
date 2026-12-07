@@ -25,7 +25,7 @@ JustDNS muss seinen Schlüssel unbeaufsichtigt lesen, um ohne Passworteingabe zu
 — wer also bereits Root auf dem laufenden Host hat, liest ihn ebenfalls. Dagegen zu
 schützen hieße, bei jedem Start ein Geheimnis einzutippen; das vermeiden wir bewusst,
 weil es aus einem Routine-Neustart oder einem Ein-Klick-Update einen drohenden Lockout
-machen würde. Das realistische Angriffsszenario für eine selbstgehostete Box ist ein
+machen würde. Das realistische Angriffsszenario für eine selbstgehostete Node ist ein
 geklautes Volume oder Backup — und genau das schließt dies.
 
 ## Der Schlüssel und das eine, was du dir merken musst
@@ -39,7 +39,7 @@ ist der ganze Sinn, damit ein kopiertes Daten-Volume nicht auch den Schlüssel p
 > weg, und du begännest mit einem frischen Admin-Konto neu. Die offizielle
 > `docker compose`-Installation hält den Schlüssel in einem benannten Volume
 > (`justdns-keys`), das Updates übersteht, sodass du ihn im Normalbetrieb nie anfässt.
-> Nimm dieses Volume einfach in das auf, womit du die Box sicherst — und bewahre dieses
+> Nimm dieses Volume einfach in das auf, womit du die Node sicherst — und bewahre dieses
 > Backup getrennt vom Daten-Backup auf, sonst hebst du die Trennung wieder auf.
 
 ## Beim Update
@@ -96,4 +96,4 @@ erzeugt es **keinen** neuen Schlüssel (ein neuer Schlüssel könnte diese Datei
 öffnen, und das nächste Speichern würde sie überschreiben). Stattdessen stoppt es mit
 einer klaren Meldung („master.key missing at …, but … is sealed with it; restore it from
 backup or the old /keys volume"). Das Mounten des ursprünglichen Schlüssel-Volumes oder
-das Zurückspielen von `master.key` aus seiner Sicherung stellt ihn wieder her.
+das Zurückspielen von `master.key` aus seinem Backup stellt ihn wieder her.

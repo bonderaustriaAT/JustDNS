@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- German UI: about 560 texts reworked, clumsy translations and grammar fixed, consistent terms throughout.
+- German names: Block/Allow is now **Block- & Freigabelisten**, blocked services **Dienste blocken**, access requests **Zugangsanfragen**.
+- Overview: removed doubled full stop at the end of the summary.
+- Docs: German guides follow the new terms.
+
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 
 - JustACME: Remove first revokes the certificate at the CA (Let's Encrypt, ZeroSSL), then deletes it from the certificate store. Revoked via the ACME account (reason cessationOfOperation), certificate key as fallback. CA unreachable: stops with an error, **Delete without revoking** as a way out. Expired ones without revoking.

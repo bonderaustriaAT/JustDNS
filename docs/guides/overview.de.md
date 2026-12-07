@@ -12,7 +12,7 @@ nichts ein; sie ist der Puls des Systems.
   (Anfragen, davon geblockt, Antwortzeit im Median). Darunter **Schutz pausieren**
   (nur Admins), **Protokoll öffnen** und im Cluster, wie viele Nodes synchron sind.
 - **Schutz pausieren** (nur Admins): Blocklisten, Phishing-Schutz und NRD für
-  **1 Min**, **5 Min** oder eine **eigene Dauer** in Stunden mit **Alles pausieren**
+  **1 Min.**, **5 Min.** oder eine **eigene Dauer** in Stunden mit **Alles pausieren**
   abschalten, um einen Fehlalarm einzugrenzen. Danach läuft der Schutz von selbst
   wieder an; **Fortsetzen** beendet die Pause vorzeitig. Lokale Rewrites wirken
   während einer Pause weiter.
@@ -34,14 +34,14 @@ nichts ein; sie ist der Puls des Systems.
   Privatsphäre), je mit Link zur Seite.
 - **Cluster** (nur mit mehreren Nodes): Anteil der Anfragen je Node in den letzten
   24 Stunden, mit Hauptnode und Folgenodes.
-- **Resolver-Antwortzeiten**: wie gut jeder Upstream-Resolver, an den du
+- **Antwortzeiten der Upstream-Server**: wie gut jeder Upstream-Server, an den du
   weiterleitest, gerade abschneidet (siehe unten).
 
 ## Die Tagesuhr
 
 Die Uhr zeigt immer die **letzten 24 Stunden**, nicht den Kalendertag. Oben ist
 00 Uhr, der **Zeiger** steht auf jetzt. Jeder Strahl ist eine Stunde (oder eine
-Viertelstunde): innen rot der geblockte Teil, außen grün der durchgelassene.
+Viertelstunde): innen rot der geblockte Teil, außen grün der erlaubte.
 
 - **Heute** reicht von 00 Uhr bis zum Zeiger, in voller Farbe.
 - **Gestern** beginnt direkt nach dem Zeiger und läuft bis 00 Uhr. Diese Strahlen
@@ -58,49 +58,49 @@ Viertelstunde): innen rot der geblockte Teil, außen grün der durchgelassene.
 ## Antwortzeit
 
 Die Kopfzeile und die Tagesuhr zeigen die **Median**-Antwortzeit: die typische
-Abfrage. Bei einem Cache-lastigen Setup liegt sie nahe null, weil die meisten
+Anfrage. Bei einem Cache-lastigen Setup liegt sie nahe null, weil die meisten
 Antworten direkt aus dem Cache kommen. Der Median steht statt des Durchschnitts da,
-damit eine langsame Abfrage dich nicht täuscht. Der langsame Rand (95. Perzentil,
-p95) steht je Resolver, siehe unten.
+damit eine langsame Anfrage dich nicht täuscht. Der langsame Rand (95. Perzentil,
+p95) steht je Upstream-Server, siehe unten.
 
-## Resolver-Antwortzeiten
+## Antwortzeiten der Upstream-Server
 
-JustDNS leitet meist an mehr als einen Upstream-Resolver weiter (standardmäßig DNS4EU
+JustDNS leitet meist an mehr als einen Upstream-Server weiter (standardmäßig DNS4EU
 und Quad9, gegeneinander gerennt). Dieser Abschnitt schlüsselt die Antwortzeit **je
-Resolver** auf, sodass du siehst, welcher tatsächlich antwortet und wie schnell jeder
+Upstream-Server** auf, sodass du siehst, welcher tatsächlich antwortet und wie schnell jeder
 ist:
 
-- Jeder Resolver steht mit Namen da — sein verschlüsselter (DoT/DoH)
+- Jeder Upstream-Server steht mit Namen da — sein verschlüsselter (DoT/DoH)
   Zertifikatsname wie *dns.quad9.net* oder seine schlichte IP-Adresse — **der
   aktivste zuerst**.
-- Die Hauptzahl ist die **Median**-Antwortzeit dieses Resolvers; fahre über eine
+- Die Hauptzahl ist die **Median**-Antwortzeit dieses Upstream-Servers; fahre über eine
   Zeile, um auch sein **95. Perzentil** zu sehen.
-- Darunter steht, wie viele Antworten dieser Resolver in den letzten 24 Stunden
+- Darunter steht, wie viele Antworten dieser Upstream-Server in den letzten 24 Stunden
   gegeben hat.
 
-Nur Abfragen, die wirklich an einen Upstream **weitergeleitet** wurden, zählen hier —
-Antworten aus dem Cache, Sperren und lokale Rewrites erreichen nie einen Resolver, auf
-einer Cache-lastigen oder frisch gestarteten Instanz steht hier also womöglich wenig
-oder nichts. So erkennst du schnell, ob einer deiner Resolver dauerhaft langsamer ist
-als die anderen, oder bestätigst, dass ein selbst eingetragener Resolver wirklich
+Nur Anfragen, die wirklich an einen Upstream-Server **weitergeleitet** wurden, zählen hier —
+Antworten aus dem Cache, Blocks und lokale Rewrites erreichen nie einen Upstream-Server, auf
+einer Cache-lastigen oder frisch gestarteten Node steht hier also womöglich wenig
+oder nichts. So erkennst du schnell, ob einer deiner Upstream-Server dauerhaft langsamer ist
+als die anderen, oder bestätigst, dass ein selbst eingetragener Upstream-Server wirklich
 genutzt wird.
 
 ---
 
 ## Für die technisch Neugierigen
 
-Die Live-Rate wird auf dem Client aus aufeinanderfolgenden Abfragen des
+Die Live-Rate wird auf dem Client aus aufeinanderfolgenden Anfragen des
 Statistik-Endpunkts abgeleitet, nicht serverseitig gespeichert. Die 24-Stunden-Werte
-und die Antwortzeit-Perzentile werden über aufgezeichnete Abfragen im Protokoll-Store
+und die Antwortzeit-Perzentile werden über aufgezeichnete Anfragen im Protokoll-Store
 berechnet, hängen also davon ab, dass das [Protokoll](query-log.de.md) aktiv ist. Die
-24-Stunden-Antwortzeit wird über **alle** Abfragen genommen, Cache-Treffer
-eingeschlossen, deshalb liest sich eine Cache-lastige Instanz schnell; der Median
-steht gerade deshalb da, damit eine einzelne langsame Upstream-Abfrage die Schlagzahl
+24-Stunden-Antwortzeit wird über **alle** Anfragen genommen, Cache-Treffer
+eingeschlossen, deshalb liest sich eine Cache-lastige Node schnell; der Median
+steht gerade deshalb da, damit eine einzelne langsame Upstream-Anfrage die Schlagzahl
 nicht aus dem Verhältnis ziehen kann.
 
-Die Werte je Resolver werden getrennt geführt: Jede Upstream-Antwort wird beim
-Aufzeichnen mit dem Resolver versehen, der sie gegeben hat, und nur Abfragen der
-Quelle *Upstream* tragen einen — die Perzentile je Resolver werden also nur über die
-weitergeleiteten Abfragen berechnet, nicht über die Cache-Treffer, die die
+Die Werte je Upstream-Server werden getrennt geführt: Jede Upstream-Antwort wird beim
+Aufzeichnen mit dem Upstream-Server versehen, der sie gegeben hat, und nur Anfragen der
+Quelle *Upstream* tragen einen — die Perzentile je Upstream-Server werden also nur über die
+weitergeleiteten Anfragen berechnet, nicht über die Cache-Treffer, die die
 Schlagzahlen dominieren. Sie überstehen einen Neustart genauso wie die übrigen Werte,
 beim Start aus dem Protokoll wiederaufgebaut.

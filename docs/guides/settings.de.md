@@ -13,30 +13,30 @@ Links liegt die Kategorienliste, gruppiert in **Allgemein** und **DNS**,
 darüber ein Suchfeld. Unten in der Liste sitzt der Schalter **Expertenmodus** (eine
 Einstellung pro Browser): Er blendet die technischen Kategorien **Verschlüsselung**,
 **Netzwerk**, **Cache** und **Protokollierung** ein, dazu den **Auswahlmodus** der
-Upstream-Resolver.
+Upstream-Server.
 
 ## Schutz
 
 *Was für alle Geräte im Netzwerk gefiltert wird.*
 
-- **Name dieser Instanz**: eine Beschriftung oben in der Leiste, praktisch, wenn du
+- **Name dieser Node**: eine Beschriftung oben in der Leiste, praktisch, wenn du
   mehr als ein JustDNS betreibst. Nur Anzeige; wirkt sich nicht auf die Filterung aus.
   Standard: JustDNS.
 - **Zeitzone für Zeitpläne**: die Zeitzone, in der die Fenster der
   [Zeitpläne](schedules.de.md) ausgewertet werden. Standard: UTC.
-- **Werbung & Tracker blockieren**: die eingebaute Werbe-/Tracker-Sperrmenge für die
+- **Werbung & Tracker blocken**: die eingebaute Werbe-/Tracker-Blockmenge für die
   globale Vorgabe an- oder ausschalten.
-- **Schadsoftware blockieren**: die eingebaute Sperrmenge für Schadsoftware und
+- **Malware blocken**: die eingebaute Blockmenge für Malware und
   Phishing an- oder ausschalten.
 - **Sichere Suche erzwingen**: Google, YouTube, Bing und DuckDuckGo netzweit auf ihre
   gefilterten Endpunkte zwingen. Standardmäßig aus.
 - **CNAME-Cloaking entlarven**: eine Anfrage blocken, wenn der Name selbst erlaubt
   ist, sein CNAME-Ziel aber ein bekannter Tracker. Manche Tracker verstecken sich auf
   einer scheinbar erstpartei-eigenen Subdomain (zum Beispiel `metrics.shop.com`),
-  deren CNAME auf den Tracker zeigt – der abgefragte Name steht auf keiner Sperrliste
+  deren CNAME auf den Tracker zeigt – der angefragte Name steht auf keiner Blockliste
   und rutscht durch; das schließt diese Lücke. Standardmäßig an. Es prüft nur die
   Records, die eine Antwort ohnehin mitbringt, und verursacht so keine zusätzliche
-  Abfrage.
+  Anfrage.
 - **Antwort auf geblockte Domains**: womit ein geblockter Name beantwortet wird:
   - **Null-IP (0.0.0.0)** (`0.0.0.0` / `::`): der Standard; das Gerät bekommt eine
     tote Adresse.
@@ -45,29 +45,29 @@ Upstream-Resolver.
   Für die meisten Setups ist Null-IP passend; wann NXDOMAIN hilft, steht im
   technischen Hinweis.
 
-> Für deine eigenen Sperrlisten und Feed-Abos siehe [Listen](lists.de.md). Die
-> Schalter für Werbung und Schadsoftware hier sind die An/Aus-Schalter der beiden
+> Für deine eigenen Blocklisten und Feed-Abos siehe [Listen](lists.de.md). Die
+> Schalter für Werbung und Malware hier sind die An/Aus-Schalter der beiden
 > eingebauten Kategorien.
 
-## Block-Seite
+## Blockseite
 
-**Block-Seite anzeigen** zeigt einem geblockten Gerät eine erklärende Seite statt
+**Blockseite anzeigen** zeigt einem geblockten Gerät eine erklärende Seite statt
 eines leeren Fehlers, mit **Modus**, **Überschrift** und **Text**. Siehe
-[Block-Seite](block-page.de.md).
+[Blockseite](block-page.de.md).
 
-## Sichern & Wiederherstellen
+## Backup & Wiederherstellung
 
-**Sicherung herunterladen** speichert die ganze Konfiguration in eine verschlüsselte
-Datei, **Aus Sicherung wiederherstellen** holt eine zurück, und **Automatisches
-Backup** kopiert Sicherungen nach Zeitplan auf eine Freigabe. Siehe
-[Sicherung & Wiederherstellung](backup.de.md).
+**Backup herunterladen** speichert die ganze Konfiguration in eine verschlüsselte
+Datei, **Aus Backup wiederherstellen** holt eine zurück, und **Automatisches
+Backup** kopiert Backups nach Zeitplan auf eine Freigabe. Siehe
+[Backup & Wiederherstellung](backup.de.md).
 
 ## Benachrichtigungen
 
-**Benachrichtigungen senden** schickt Webhook-Alerts (generisches JSON, ntfy, Slack,
+**Benachrichtigungen senden** schickt Webhook-Benachrichtigungen (generisches JSON, ntfy, Slack,
 Discord oder Telegram) bei **Node ausgefallen / wieder da**, **Update verfügbar**,
 **Zertifikat läuft bald ab**, **Geräte-Traffic-Spike** und **Beobachtetes Land/Netz
-kontaktiert**. Siehe [Benachrichtigungen & Alerts](notifications.de.md).
+kontaktiert**. Siehe [Benachrichtigungen](notifications.de.md).
 
 ## Module
 
@@ -78,13 +78,13 @@ Zuschaltbare Funktionspakete, die ruhen, bis du sie einschaltest. Das Modul
 DNS-Rauschen gegen Profiling erzeugen; eingeschaltet verlinkt es auf seine Seite.
 Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwarding** leitet Zonen und Netze an eigene DNS-Server weiter; eingeschaltet erscheint seine Seite im Menü. Siehe [Conditional Forwarding](conditional-forwarding.de.md). Das Modul **JustHome** baut Startseiten fürs Heimnetz unter eigener Adresse. Siehe [JustHome](justhome.de.md). Das Modul **JustPort** gibt Diensten im Heimnetz kurze Namen wie `kino.justdns` statt IP und Port. Siehe [JustPort](justport.de.md). Das Modul **JustZone** beantwortet eigene Zonen mit Wildcards, TTL je Eintrag und CNAME. Siehe [JustZone](justzone.de.md). Das Modul **JustACME** holt Zertifikate von Let's Encrypt oder ZeroSSL per DNS-01 und erneuert sie, Auto-Erneuern pro Zertifikat schaltbar. Siehe [JustACME](justacme.de.md).
 
-## Upstream-Resolver
+## Upstream-Server
 
 - **Selbst auflösen**: **Rekursiv auflösen** fragt die Root-Server und die zuständigen
-  Nameserver selbst, statt an Upstream-Resolver weiterzuleiten. **Bei Fehlern auf
-  Upstreams ausweichen** (standardmäßig aus) lässt die Resolver unten einspringen, wenn
+  Nameserver selbst, statt an Upstream-Server weiterzuleiten. **Bei Fehlern auf
+  Upstream-Server ausweichen** (standardmäßig aus) lässt die Upstream-Server unten einspringen, wenn
   die eigene Auflösung scheitert. Siehe [Rekursive Auflösung](recursive-dns.de.md).
-- **Eigene Resolver verwenden**: schalte dies an, um eigene Resolver statt der
+- **Eigene Upstream-Server verwenden**: schalte dies an, um eigene Upstream-Server statt der
   Profil-Server zu nutzen. Jeder Eintrag hat eine Übertragungsart (Klartext-DNS,
   DNS-over-TLS (DoT) oder DNS-over-HTTPS (DoH)):
   - **Klartext**: IP-Adresse, z. B. `9.9.9.9`.
@@ -100,12 +100,12 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
   Hostname noch nicht aufgelöst ist, wird der Eintrag übersprungen; ist gar kein
   Eintrag nutzbar, bleiben die Profil-Server aktiv. **Testen** funktioniert auch
   ohne IP.
-- **Geschwindigkeitsprofil** (sichtbar, solange eigene Resolver aus sind): ein
+- **Geschwindigkeitsprofil** (sichtbar, solange eigene Upstream-Server aus sind): ein
   Schalter, der Datenschutz gegen Tempo abwägt: **Privatsphäre**, **Ausgewogen**
-  (empfohlen) oder **Tempo**. Es wählt die Resolver und wie eifrig Antworten gecacht
-  werden. Darunter listet **Resolver in diesem Profil** die genutzten Server, markiert
+  (empfohlen) oder **Tempo**. Es wählt die Upstream-Server und wie eifrig Antworten gecacht
+  werden. Darunter listet **Upstream-Server in diesem Profil** die genutzten Server, markiert
   als DoT oder Klartext.
-- **Auswahlmodus** (Expertenmodus): wie zwischen den konfigurierten Resolvern gewählt
+- **Auswahlmodus** (Expertenmodus): wie zwischen den konfigurierten Upstream-Servern gewählt
   wird: **Schnellste Antwort (Racing)** (Standard), **Der Reihe nach (Fallback)**,
   **Lastverteilt** oder **Regelbasiert**. Lass ihn auf dem Standard, außer du weißt,
   dass du etwas anderes willst.
@@ -117,8 +117,8 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
 - **Deine Geräte → JustDNS**: deine Geräte erreichen JustDNS über
   **DNS-over-TLS (DoT)** und **DNS-over-HTTPS (DoH)**, mit **Hostname** und je einem
   Zertifikat. Siehe [Verschlüsseltes Client-DNS](encrypted-dns.de.md).
-- **JustDNS → Upstream-Resolver**: **Upstream verschlüsseln** spricht mit deinen
-  Resolvern über DNS-over-TLS statt Klartext-DNS, sodass deine Abfragen unterwegs
+- **JustDNS → Upstream-Server**: **Upstream verschlüsseln** spricht mit deinen
+  Upstream-Servern über DNS-over-TLS statt Klartext-DNS, sodass deine Anfragen unterwegs
   privat sind. Standardmäßig an.
 
 ## Netzwerk
@@ -141,17 +141,17 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
   gecacht werden. Kurz heißt: Eine Freigabe oder Pause greift auf den Geräten fast
   sofort.
 - **DNS-Cache leeren**: jetzt jede gecachte Antwort verwerfen, sodass die nächste
-  Abfrage pro Name frisch ist. Praktisch nach Änderungen an Listen oder Resolvern.
+  Anfrage pro Name frisch ist. Praktisch nach Änderungen an Listen oder Upstream-Servern.
 
 ## Protokollierung
 
 *Expertenmodus.*
 
-- **Anfrageprotokoll**: ob JustDNS jede Abfrage aufzeichnet (nötig für die Seite
+- **Anfrageprotokoll**: ob JustDNS jede Anfrage aufzeichnet (nötig für die Seite
   [Protokoll](query-log.de.md) und die Statistik). Standardmäßig an.
 - **Aufbewahrung**: wie viele Tage Verlauf behalten werden (1 bis 365, Standard 7),
   bevor alte Einträge entfernt werden.
-- **Aktiv-Fenster**: wie lange ein Gerät nach seiner letzten Abfrage auf der Seite
+- **Aktiv-Fenster**: wie lange ein Gerät nach seiner letzten Anfrage auf der Seite
   [Geräte](devices.de.md) noch als „aktiv“ gilt (in Minuten, Standard 5).
 
 ---
@@ -159,15 +159,15 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
 ## Für die technisch Neugierigen
 
 **Block-Antwort.** Null-IP (`0.0.0.0` / `::`) gibt eine gültige-aber-tote A/AAAA-Antwort
-zurück, sodass Clients schnell scheitern, ohne Auflösungsfehler. NXDOMAIN signalisiert
-„kein solcher Name“, was manche Clients und Browser eleganter behandeln (gar kein
+zurück, sodass Geräte schnell scheitern, ohne Auflösungsfehler. NXDOMAIN signalisiert
+„kein solcher Name“, was manche Geräte und Browser eleganter behandeln (gar kein
 Verbindungsversuch), aber einige Apps zu Wiederholungen oder seltsamem Verhalten
 bringen kann. Beides ist gültig; Null-IP ist der sichere Standard.
 
 **Geschwindigkeitsprofil vs. Auswahlmodus.** Das Geschwindigkeitsprofil ist der eine
-Regler, den die meisten nutzen: Es wählt einen Resolver-Pool und die
+Regler, den die meisten nutzen: Es wählt einen Pool von Upstream-Servern und die
 Cache-Aggressivität (Vorab-Erneuerung, Serve-Stale). Der Auswahlmodus
-(`upstreamMode`) ist die feinere Steuerung, *wie* mehrere Resolver genutzt werden, um
+(`upstreamMode`) ist die feinere Steuerung, *wie* mehrere Upstream-Server genutzt werden, um
 die Wette abfragen und die erste Antwort nehmen (geringste Latenz),
 Failover-Reihenfolge, Ausbalancieren oder regelbasierte Auswahl. `encryptUpstream`
 hebt den eingebauten Pool auf DoT; `customUpstreams` ersetzt den Pool ganz durch deine
@@ -176,10 +176,10 @@ optionalem TLS-Servernamen. Eine Umgebungsvariable `JUSTDNS_UPSTREAMS` legt den 
 stattdessen fest; das Profil stimmt dann nur noch den Cache ab.
 
 **Der Cache.** Nur echte Upstream-Antworten werden gecacht, und sie sind
-client-unabhängig — das erlaubt den Richtlinien pro Client, sich einen Cache zu
+geräteunabhängig — das erlaubt den Richtlinien pro Gerät, sich einen Cache zu
 teilen. Filterung, Rewriting und Safe Search laufen alle vor dem Cache, sodass ein
 geblockter oder umgeschriebener Name ihn nie verunreinigt. „DNS-Cache leeren“ leert
-ihn sofort; eine Profil- oder Resolver-Änderung schreibt gecachte Einträge nicht
+ihn sofort; eine Änderung am Profil oder an den Upstream-Servern schreibt gecachte Einträge nicht
 rückwirkend um — leere also den Cache, wenn du sofort einen sauberen Stand willst.
 
 **Speichern.** Die Seite sammelt Änderungen einen Moment lang und sendet nur die
