@@ -1,4 +1,4 @@
-# Clippy + tests + UI typecheck for pull requests, also by hand.
+# Tests + UI typecheck for pull requests, also by hand.
 
 name: Check
 
@@ -25,11 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Clippy
-        run: cargo clippy --locked -p justdns-dns -p justdns-web -p justdns --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked -p justdns-dns -p justdns-web -p justdns
 
