@@ -11,6 +11,9 @@ Format Jahr-Monat-Tag.
 - API: `DELETE /api/acme/orders/{id}` und `DELETE /api/certs/{id}` mit optional `?force=true`, `502` bei fehlgeschlagenem Widerruf. Audit-Detail `revoked`, `not revoked`, `expired`.
 - Doku: JustACME, Zertifikate.
 - Protokoll: Detail-Feld rechts beginnt bündig mit der Tabelle.
+- Cluster: bricht das Übernehmen eines Syncs mittendrin ab (z. B. Schreibfehler im Store), werden durchgereichte
+  Einträge nicht mehr clusterweit gelöscht. Betrifft Einträge, die nach einem Update lesbar werden, und Einträge
+  eines neueren Nodes, die dieser Stand nicht lesen kann. Nächster Sync übernimmt sie.
 
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 

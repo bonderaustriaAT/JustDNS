@@ -6559,6 +6559,11 @@ fn merge_node_side_writes(
     carry_consumed_recovery(merged, local, remote);
 }
 
+#[cfg(test)]
+thread_local! {
+    static HA_APPLY_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Apply a merged set of collections to the live stores, reusing the same
 /// `replace`/`set` paths as a backup restore. Rewrites go first because they are
 /// validated as they are stored, so an invalid merge is rejected before anything
@@ -6631,6 +6636,10 @@ fn ha_apply(
         }
     }
     state.zones.replace(zones).map_err(|(_, message)| message)?;
+    #[cfg(test)]
+    if HA_APPLY_FAIL.with(std::cell::Cell::get) {
+        return Err("test: store write failed".into());
+    }
 
     let mut port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
     let tls_of = |name: &str| -> BTreeMap<String, justport::PortTls> {
@@ -6997,17 +7006,27 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
             .get(name)
             .is_some_and(|now| entities.keys().any(|id| now.contains_key(id)))
     });
-    state.ha.set_foreign(foreign);
 
     // Only touch the stores when the merge actually changed local state, so a
     // steady state does not reload lists or rewrite the config every cycle.
     if merged.collections != local_collections || adopted {
+        // Apply is not atomic: during it, pass through old and new foreign, so a
+        // failure mid-way loses neither adopted nor newly unreadable entities.
+        let mut interim = state.ha.foreign();
+        for (name, entities) in &foreign {
+            interim
+                .entry(name.clone())
+                .or_default()
+                .extend(entities.clone());
+        }
+        state.ha.set_foreign(interim);
         state.ha.set_pending_ledger(Some(merged.ledger.clone()));
         if let Err(error) = ha_apply(state, &readable) {
             state.ha.set_pending_ledger(None);
             return Err(error);
         }
     }
+    state.ha.set_foreign(foreign);
     let mut ledger = merged.ledger;
     ha::prune_tombstones(&mut ledger, now_ms(), ha::TOMBSTONE_RETAIN_MS);
     state.ha.set_ledger(ledger);
@@ -14566,6 +14585,87 @@ mod tests {
         let (after, _) = ha_refresh(&node);
         assert!(
             after["certLink"].contains_key("rewrite/nas.example.com"),
+            "not tombstoned"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_apply_after_upgrade_keeps_adopted_entities_foreign() {
+        let peer = linked_node();
+        let (cols, ledger) = ha_refresh(&peer);
+        let remote = ha::SyncSnapshot {
+            node_id: peer.ha.node_id(),
+            collections: cols.clone(),
+            ledger: ledger.clone(),
+            version: String::new(),
+            roster: BTreeMap::new(),
+            meta: None,
+        };
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let node = test_state(store);
+        let mut stores = cols.clone();
+        let links = stores.remove("certLink").unwrap();
+        ha_apply(&node, &stores).unwrap();
+        node.ha
+            .set_foreign(BTreeMap::from([("certLink".to_owned(), links)]));
+        node.ha.set_ledger(ledger);
+
+        // Upgraded, but the apply fails (store write error).
+        HA_APPLY_FAIL.with(|fail| fail.set(true));
+        let result = sync_peer_config(&node, &remote);
+        HA_APPLY_FAIL.with(|fail| fail.set(false));
+        assert!(result.is_err());
+        assert!(
+            node.ha.foreign()["certLink"].contains_key("rewrite/nas.example.com"),
+            "still passed through"
+        );
+        let (after, ledger) = ha_refresh(&node);
+        assert!(after["certLink"].contains_key("rewrite/nas.example.com"));
+        assert!(
+            !ledger["certLink/rewrite/nas.example.com"].deleted,
+            "not tombstoned"
+        );
+
+        // Next cycle adopts.
+        sync_peer_config(&node, &remote).unwrap();
+        assert_eq!(
+            node.rewrites.snapshot()[0].cert.cert_id.as_deref(),
+            Some("wild")
+        );
+        assert!(!node.ha.foreign().contains_key("certLink"));
+    }
+
+    #[tokio::test]
+    async fn failed_apply_keeps_entities_that_became_unreadable() {
+        let node = linked_node();
+        let (cols, ledger) = ha_refresh(&node);
+        node.ha.set_ledger(ledger.clone());
+
+        // A newer peer edits the zone with a record this build cannot read.
+        let mut theirs = cols.clone();
+        theirs.get_mut("zone").unwrap().insert(
+            "home.example.com".into(),
+            serde_json::json!({"name": "home.example.com", "records": [{"label": "nas", "kind": "future"}]}),
+        );
+        let remote = ha::SyncSnapshot {
+            node_id: "peer".into(),
+            ledger: ha::restamp(&theirs, &ledger, "peer", now_ms() + 60_000),
+            collections: theirs,
+            version: String::new(),
+            roster: BTreeMap::new(),
+            meta: None,
+        };
+
+        // Zones are replaced, then a later store write fails.
+        HA_APPLY_FAIL.with(|fail| fail.set(true));
+        let result = sync_peer_config(&node, &remote);
+        HA_APPLY_FAIL.with(|fail| fail.set(false));
+        assert!(result.is_err());
+        assert!(node.zones.snapshot().is_empty(), "store already replaced");
+        let (after, ledger) = ha_refresh(&node);
+        assert!(after["zone"].contains_key("home.example.com"), "passed through");
+        assert!(
+            !ledger["zone/home.example.com"].deleted,
             "not tombstoned"
         );
     }
