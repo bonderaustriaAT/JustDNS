@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc28] - 2026-12-07 (Beta)
 
 - System, current problems: **Done** button per row (admin, per node), audit entry `support.ack`. If the error happens again, it shows up again.
 - Input mistakes (wrong password, wrong MFA code, invalid input) no longer listed as problems, only in the audit log. Sign-in throttling stays listed as its own problem.
