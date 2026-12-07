@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc31] - 2026-12-07 (Beta)
 
 - JustACME: Entfernen widerruft das Zertifikat zuerst bei der CA (Let's Encrypt, ZeroSSL) und löscht es dann aus dem Zertifikatsspeicher. Widerruf über das ACME-Konto (Grund cessationOfOperation), Ausweichweg Zertifikatsschlüssel. CA nicht erreichbar: Abbruch mit Fehler, **Ohne Widerruf löschen** als Ausweg. Abgelaufene ohne Widerruf.
 - Zertifikate: Löschen eines JustACME-Zertifikats ohne Auftrag widerruft es ebenfalls, CA aus dem Aussteller.
