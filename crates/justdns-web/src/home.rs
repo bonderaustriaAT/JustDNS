@@ -1553,7 +1553,7 @@ fn security_headers(nonce: &str) -> Vec<(&'static str, String)> {
             ),
         ),
         ("x-content-type-options", "nosniff".to_owned()),
-        ("referrer-policy", "no-referrer".to_owned()),
+        ("referrer-policy", "same-origin".to_owned()),
         ("cache-control", "no-store".to_owned()),
     ]
 }
@@ -2266,6 +2266,13 @@ pub(crate) async fn get_font(Path(name): Path<String>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_pages_keep_origin_on_post() {
+        let headers = security_headers("n");
+        let policy = headers.iter().find(|(name, _)| *name == "referrer-policy");
+        assert_eq!(policy.map(|(_, v)| v.as_str()), Some("same-origin"));
+    }
 
     fn entry(title: &str, url: &str) -> HomeEntry {
         HomeEntry {

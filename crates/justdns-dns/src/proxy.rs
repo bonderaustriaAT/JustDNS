@@ -26,7 +26,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, Semaphore};
 use tokio_rustls::TlsConnector;
-use tracing::debug;
+use tracing::{debug, warn};
 
 /// Connect deadline to the target.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -193,7 +193,7 @@ pub async fn forward(
     let mut sender = match connect(target).await {
         Ok(sender) => sender,
         Err(error) => {
-            debug!(target = %target.host, %error, "JustPort proxy connect failed");
+            warn!(target = %target.host, %error, "JustPort proxy connect failed");
             return bad_gateway();
         }
     };
@@ -211,7 +211,7 @@ pub async fn forward(
                 if body_sent.over.load(std::sync::atomic::Ordering::Relaxed) {
                     return simple(StatusCode::PAYLOAD_TOO_LARGE, None, "request too large");
                 }
-                debug!(target = %target.host, %error, "JustPort proxy request failed");
+                warn!(target = %target.host, %error, "JustPort proxy request failed");
                 return bad_gateway();
             }
         },

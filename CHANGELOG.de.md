@@ -9,6 +9,8 @@ Format Jahr-Monat-Tag.
 - Rekursives DNS: keine `exceeded max validation depth` Fehler mehr im Protokoll, z. B. bei `mtalk.google.com` (DNSSEC-Prüfung lief bei unsignierten Unterzonen wie `l.google.com` im Kreis).
 - Rekursives DNS: `www.apple.com` löst wieder auf (scheiterte vorher am Rekursionslimit).
 - hickory 0.26.4.
+- JustPort: Anmeldung mit JustDNS-Login auf `name.justdns` und eigener Domain klappt wieder (Meldung „Von hier aus ist kein Zugriff auf diese Seite erlaubt.“). Anmeldeseiten senden `Referrer-Policy: same-origin` statt `no-referrer`.
+- JustPort: „target not reachable“ schreibt den Grund jetzt als Warnung ins Protokoll.
 
 ## [0.57.0-rc32] - 2026-12-07 (Beta)
 
