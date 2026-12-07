@@ -46,7 +46,10 @@ ENV RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
 # token changes every workflow run and invalidated every layer from here on,
 # the dependency cook included.
 ARG SCCACHE_GHA_ENABLED=false
+# CC/CXX über sccache: C/C++ der Build-Skripte (DuckDB, ~20 min kalt) mitgecacht.
 ENV RUSTC_WRAPPER=sccache \
+    CC="sccache gcc" \
+    CXX="sccache g++" \
     SCCACHE_DIR=/sccache \
     SCCACHE_GHA_ENABLED=${SCCACHE_GHA_ENABLED} \
     ACTIONS_CACHE_SERVICE_V2=true
