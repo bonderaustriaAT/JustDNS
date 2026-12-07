@@ -32,9 +32,18 @@ pub fn is_security_action(action: &str) -> bool {
     ) || action.starts_with("home.login")
 }
 
-/// Drops the oldest config entry; the oldest entry when only security
-/// entries are left.
+/// Reine Lesevorgaenge (Protokoll-Download), zuerst verdraengt.
+pub fn is_read_action(action: &str) -> bool {
+    action == "queries.export"
+}
+
+/// Drops the oldest read entry, then the oldest config entry; the oldest
+/// entry when only security entries are left.
 fn evict_one(entries: &mut VecDeque<AuditEntry>) {
+    if let Some(index) = entries.iter().position(|e| is_read_action(&e.action)) {
+        entries.remove(index);
+        return;
+    }
     match entries.iter().position(|e| !is_security_action(&e.action)) {
         Some(index) => {
             entries.remove(index);

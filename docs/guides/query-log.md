@@ -89,6 +89,51 @@ there: **Add to allow list** for a blocked name, **Add to block list** for one t
 through. It acts on exactly the name of that row. On a cluster follower the button is
 hidden, because changes are made on the main node.
 
+## Downloading
+
+**Download** next to **Filters** saves the query log as a file. In the dialog you pick the
+**period** (the last 1, 2 or 4 hours, or under **Custom** any number of minutes back from now,
+say the last 5 minutes) and the **format**:
+
+- **TXT**: readable, one line per query, with a header (period, filters) and the count at the end.
+- **CSV**: for Excel or LibreOffice. Semicolon delimiter (fits a German Excel) or comma,
+  (default per language: German semicolon, English comma), UTF-8 with BOM, fields holding the
+  delimiter or quotes are quoted properly. Values starting with `=`, `+`, `-` or `@` get a
+  leading `'` so Excel never runs them as a formula.
+- **JSON Lines** (`.jsonl`): one JSON object per line, for scripts, `jq` or a SIEM. Decision,
+  reason and type are fixed keys here (`blocked`, `upstream`, `blocklist`), plus the numeric
+  values of type and response code.
+
+Every line holds the time (ISO 8601 in the server's time zone), device (name and IP), domain,
+type, decision, reason and list (when there is one), response code, answer IPs, upstream,
+node and duration. The order matches the table: newest first. In a
+[cluster](high-availability.md) the file holds the rows of every node this node's log knows,
+with the node column.
+
+By default you get the full, unfiltered log of the period. If you searched or filtered, you
+can turn on **Apply active filters**; then search, decision, device or group, type, response
+code, upstream and phishing apply to the file too. The period from the dialog still applies,
+the from/to of the filter panel does not.
+
+**Compress (gzip)** gives a `.gz` file, much smaller and worth it from 2 hours. Each file
+holds at most 24 hours and 1,000,000 rows; when the limit is hit, the oldest queries are
+missing and the TXT file says so at the end. The file name carries the period, for example
+`justdns-log_20261207-1047_20261207-1147.csv`.
+
+Every signed-in role that can see the query log may download it. Each download is written
+to the audit log with period, format and filters (action `queries.export`, with the token name
+when an API token was used). Only one download runs at a time, a second one is turned away
+until it ends. Each user gets at most 20 downloads per 10 minutes. A download ends after 30
+minutes at the latest, and if the browser reads nothing for 60 seconds (say it is paused), the
+server stops and frees the slot.
+
+Technically: `GET /api/queries/export` with `minutes` (1 to 1440, default 60), `format` (`txt`,
+`csv`, `jsonl`, default `txt`), optionally `gzip=true`, `lang` (`de`, `en`), `delimiter` (`semicolon`, `comma`) and
+the same filters as the history (`q`, `source`, `device`, `group`, `origin`, `recordType`,
+`responseCode`, `resolver`, `phishing`). The server reads the database page by page and
+streams the file, it never holds the whole period in memory. With an API token the call
+works from a script too.
+
 ## Turning it on or off
 
 The log depends on **Query log** being enabled under [Settings](settings.md). It is a

@@ -28,7 +28,7 @@ pub enum QuerySource {
 
 impl QuerySource {
     /// The lowercase label stored in the query log.
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             QuerySource::Cache => "cache",
             QuerySource::Upstream => "upstream",
@@ -71,7 +71,7 @@ pub enum DnssecStatus {
 
 impl DnssecStatus {
     /// The lowercase label stored in the query log.
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             DnssecStatus::Secure => "secure",
             DnssecStatus::Insecure => "insecure",
@@ -149,7 +149,7 @@ impl PhishingFlag {
     /// The compact label stored in the query log, `mode:kind[:brand]` — for
     /// example `block:lookalike:PayPal` or `warn:nrd`. The brand is the last
     /// field so a display name containing a colon round-trips intact.
-    pub(crate) fn label(&self) -> String {
+    pub fn label(&self) -> String {
         let mode = if self.blocked { "block" } else { "warn" };
         match &self.brand {
             Some(brand) => format!("{mode}:{}:{brand}", self.kind.as_str()),
@@ -196,7 +196,7 @@ pub enum ReasonCategory {
 
 impl ReasonCategory {
     /// The lowercase label stored in the query log.
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             ReasonCategory::Blocklist => "blocklist",
             ReasonCategory::Phishing => "phishing",
