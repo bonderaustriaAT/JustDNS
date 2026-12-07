@@ -1028,11 +1028,27 @@ impl PortService {
             };
         };
         // Only while the certificate is served, else the old redirect.
-        let public = table
-            .to_public
-            .get(&request.host)
+        let proxied = table.to_public.get(&request.host);
+        let public = proxied
             .filter(|public| !request.https || **public != request.host)
             .filter(|public| self.tls_for(public).is_some());
+        // Gated: never a direct way to the target.
+        if public.is_none()
+            && let Some(proxied) = proxied
+            && table.guard.contains_key(proxied)
+        {
+            let (status, text): (u16, &'static [u8]) = if request.https && *proxied == request.host {
+                (421, b"misdirected request")
+            } else {
+                (503, b"HTTPS not ready")
+            };
+            return PortalResponse {
+                status,
+                content_type: "text/plain; charset=utf-8",
+                headers: vec![("cache-control", "no-store".to_owned())],
+                body: Bytes::from_static(text),
+            };
+        }
         let to = if let Some(public) = public {
             // Own domain: HTTPS through the reverse proxy.
             let path = if request.path.is_empty() {
@@ -1317,8 +1333,8 @@ async fn prepare_secret(
     Ok(())
 }
 
-/// Mint the local CA when an entry needs it, only on the writable node: a
-/// follower's own root would win the sync and replace the installed one.
+/// Mint the local CA when an entry needs it, only on one node of a cluster: a
+/// second fresh root would win the sync and replace the installed one.
 /// Then issue or renew the leaves ahead of the first visit.
 pub(crate) fn tend_local_ca(state: &AppState) {
     let Some(ca) = state.port.local_ca() else {
@@ -1327,7 +1343,7 @@ pub(crate) fn tend_local_ca(state: &AppState) {
     if !state.port.uses_local_tls() {
         return;
     }
-    if ca.info().is_none() && super::cluster_role(state).is_primary {
+    if ca.info().is_none() && super::mints_local_ca(state) {
         match ca.ensure() {
             Ok(true) => {
                 state.port.reload_certs();
@@ -1361,6 +1377,8 @@ pub(crate) fn spawn_local_ca(state: AppState) {
 pub(crate) struct LocalCaView {
     /// `false` without a store (no data directory).
     available: bool,
+    /// Root files unreadable: only a new CA by hand replaces them.
+    broken: bool,
     ca: Option<CaInfo>,
     leaves: Vec<LeafInfo>,
     /// Leaf lifetime today (CA/B SC-081).
@@ -1369,13 +1387,22 @@ pub(crate) struct LocalCaView {
 
 /// `GET /api/justport/local-ca`
 pub(crate) async fn get_local_ca(State(state): State<AppState>) -> Json<LocalCaView> {
-    let ca = state.port.local_ca();
-    Json(LocalCaView {
+    let ca = state.port.local_ca().cloned();
+    let view = tokio::task::spawn_blocking(move || LocalCaView {
         available: ca.is_some(),
-        ca: ca.and_then(|ca| ca.info()),
-        leaves: ca.map(|ca| ca.leaves()).unwrap_or_default(),
+        broken: ca.as_ref().is_some_and(|ca| ca.broken()),
+        ca: ca.as_ref().and_then(|ca| ca.info()),
+        leaves: ca.as_ref().map(|ca| ca.leaves()).unwrap_or_default(),
         max_leaf_days: local_ca::max_leaf_days(super::now_ms() / 1000),
     })
+    .await;
+    Json(view.unwrap_or(LocalCaView {
+        available: false,
+        broken: false,
+        ca: None,
+        leaves: Vec::new(),
+        max_leaf_days: local_ca::max_leaf_days(super::now_ms() / 1000),
+    }))
 }
 
 /// `GET /api/justport/local-ca/justdns-ca.pem|.crt`: the root to install.
@@ -1415,7 +1442,7 @@ pub(crate) async fn rotate_local_ca(State(state): State<AppState>, identity: Ide
     let Some(ca) = state.port.local_ca().cloned() else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "no local CA store");
     };
-    let first = ca.info().is_none();
+    let first = ca.info().is_none() && !ca.broken();
     let done = tokio::task::spawn_blocking(move || {
         if first { ca.ensure().map(|_| ()) } else { ca.rotate() }
     })
@@ -1524,7 +1551,8 @@ pub(crate) async fn update_entry(
     if raw.get("localTls").is_none()
         && let Some(stored) = &stored
     {
-        body.local_tls = stored.local_tls;
+        // An own domain replaces local HTTPS.
+        body.local_tls = stored.local_tls && body.public_name.as_deref().is_none_or(str::is_empty);
     }
     // No proxy key sent (older client): keep the stored settings.
     if raw.get("proxy").is_none()

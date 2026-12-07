@@ -141,7 +141,9 @@ export function JustPort() {
         // Groups only for the access list.
       });
     const timer = window.setInterval(() => {
-      if (!document.hidden) loadStatus(controller.signal);
+      if (document.hidden) return;
+      loadStatus(controller.signal);
+      loadCa(controller.signal);
     }, STATUS_EVERY_MS);
     return () => {
       controller.abort();
@@ -338,7 +340,7 @@ function Detail({
 }) {
   const { t, locale } = useI18n();
   const ids = useId();
-  const [draft, setDraft] = useState<PortEntry>(entry ?? EMPTY);
+  const [draft, setDraft] = useState<PortEntry>(entry ? { ...entry, localTls: entry.localTls === true } : EMPTY);
   const [proxy, setProxy] = useState<ProxySettings>(() => withDefaults(entry?.proxy));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -359,7 +361,7 @@ function Detail({
   const initialProxy = useMemo(() => JSON.stringify(withDefaults(entry?.proxy)), [entry]);
   const dirty = isNew
     ? draft.name.trim() !== "" || draft.target.trim() !== ""
-    : JSON.stringify(draft) !== JSON.stringify(entry) ||
+    : JSON.stringify(draft) !== JSON.stringify({ ...entry, localTls: entry.localTls === true }) ||
       certChoice !== initialChoice ||
       JSON.stringify(proxy) !== initialProxy;
   const name =
@@ -528,12 +530,12 @@ function Detail({
               : { state: "warn", title: t("port.check.target"), body: t("port.check.targetDown") };
 
   const checks: Check[] = [];
-  if (entry?.localTls && entry.kind === "web") {
+  if (entry?.localTls && entry.kind === "web" && localCa !== null) {
     const leaf = localCa?.leaves.find((l) => l.host === `${entry.name}.${view.domain}`);
     const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
     checks.push(
-      !localCa?.ca
-        ? { state: "warn", title: t("port.check.local"), body: t("port.check.localNoCa") }
+      localCa.ca === null
+        ? { state: "warn", title: t("port.check.local"), body: t(localCa.broken ? "port.check.localBroken" : "port.check.localNoCa") }
         : leaf
           ? {
               state: "up",
@@ -732,18 +734,23 @@ function Detail({
               {editable && !certOptions && !entry?.publicName ? (
                 <span className={styles.kindHint}>{t("port.open.noCerts")}</span>
               ) : null}
-              {openAs === "lan" && (editable ? localCa?.available : entry?.localTls) ? (
+              {openAs === "lan" && (editable ? localCa?.available || draft.localTls === true : entry?.localTls) ? (
                 <div className={styles.localRow}>
                   <label className={styles.activeToggle}>
+                    <span aria-hidden="true">{t("port.local.toggle")}</span>
                     <Toggle
                       checked={draft.localTls === true}
                       onChange={(next) => setDraft({ ...draft, localTls: next })}
                       label={t("port.local.toggle")}
                       disabled={!editable}
+                      describedBy={localOn ? `${ids}-local-hint` : undefined}
                     />
-                    <span aria-hidden="true">{t("port.local.toggle")}</span>
                   </label>
-                  {localOn ? <p className={styles.kindHint}>{t("port.local.trust")}</p> : null}
+                  {localOn ? (
+                    <p id={`${ids}-local-hint`} className={styles.kindHint}>
+                      {t("port.local.trust")}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
               {asDomain ? (
@@ -921,10 +928,12 @@ function LocalCaPanel({
       <p className={styles.kindHint}>{t("port.ca.lead")}</p>
       {root === null ? (
         <div className={styles.foot}>
-          <p className={styles.kindHint}>{t("port.ca.none")}</p>
+          <p className={styles.kindHint} data-tone={ca.broken ? "warn" : undefined}>
+            {ca.broken ? t("port.ca.broken") : t("port.ca.none")}
+          </p>
           {canWrite ? (
             <button type="button" className={styles.primaryButton} onClick={() => void rotate()} disabled={busy}>
-              {t("port.ca.create")}
+              {ca.broken ? t("port.ca.rotate") : t("port.ca.create")}
             </button>
           ) : null}
         </div>
@@ -965,6 +974,7 @@ function LocalCaPanel({
               <li>{t("port.ca.install.mac")}</li>
               <li>{t("port.ca.install.ios")}</li>
               <li>{t("port.ca.install.android")}</li>
+              <li>{t("port.ca.install.linux")}</li>
               <li>{t("port.ca.install.firefox")}</li>
             </ul>
           </details>

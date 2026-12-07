@@ -9,9 +9,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - JustDNS CA for `.justdns`: install once on every device (download `.crt`/`.pem` on the JustPort page, install steps per system). P-256, 10 years, name constraint only `.justdns`, no IP addresses. Warning from one year before expiry, **Create new CA** replaces it.
 - Certificate per short name from that CA, lifetime at the public maximum (CA/B SC-081: 200 days, from 2027-03-15 100, from 2029-03-15 47), renewed automatically with a third left.
 - Cluster: one CA for all nodes, created by the main node, synced with its key encrypted (collection `localCa`). Switch per entry in collection `justportLocalTls`, older nodes pass both on and keep the `302` redirect.
+- HTTP on a gated entry without its certificate yet: `503` instead of a redirect, `421` for a mismatched HTTPS request. Unreadable CA files are kept as `.broken-<time>` once **Create new CA** replaces them.
 - Data: new folder `local-ca` in the data directory (`JUSTDNS_LOCAL_CA_DIR`), entry field `localTls`.
 - API: `GET /api/justport/local-ca`, `GET /api/justport/local-ca/justdns-ca.crt|.pem`, `POST /api/justport/local-ca/rotate`. Audit `justport.ca`.
-- Docs: JustPort, Docker.
+- Docs: JustPort, Docker, Backup.
 
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 

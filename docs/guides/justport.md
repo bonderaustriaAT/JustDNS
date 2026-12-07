@@ -147,7 +147,9 @@ Browsers then open every short address without a warning, after every renewal to
 
 1. Under **How do you want to open it?** choose **Home network only** and turn on **HTTPS with
    a local certificate**.
-2. Save. Without a CA yet, JustDNS creates one now.
+2. Save. Without a CA yet, the main node creates one: at once when you save there, otherwise
+   within an hour. Without a designated main node, the node that also writes the cluster backup
+   does it in a cluster, and only after the first sync.
 3. At the bottom of the **JustPort** page, under **JustDNS CA for .justdns**, get the CA with
    **Download CA (.crt)** and install it on every device. **How to install the CA** lists the
    steps for Windows, macOS, iPhone and iPad, Android and Firefox.
@@ -160,23 +162,32 @@ What happens then:
   `X-Forwarded-Proto: https` and `X-Forwarded-Host`.
 - `http://kino.justdns` redirects to `https://kino.justdns` while the certificate is served.
   Without a CA the `302` redirect to the target applies again.
-- Services that need HTTPS run at home this way, Vaultwarden for example: the web vault and
-  the browser extension need a secure connection. Set `DOMAIN` there to
-  `https://kino.justdns` and, if attachments may be larger, the upload limit to match.
+- Services that need HTTPS run at home this way, Vaultwarden for example: the web vault needs
+  a secure connection. Set `DOMAIN` there to `https://kino.justdns`. If you set an upload
+  limit, make it large enough for attachments. Notifications use WebSocket on the same port,
+  keep WebSocket on.
+- With an access list or sign-in the short address never leads straight to the target: while
+  no certificate is served it answers `503`. The protection only works if the target itself is
+  not reachable directly, so bind it to the JustDNS node's address or block other devices with
+  a firewall.
 
 The CA:
 
 - A P-256 key, valid for 10 years. It may only issue names under `.justdns` (name
   constraint), no other domains and no IP addresses. Even someone who steals its key cannot
-  forge another site with it.
-- Its name carries the creation date, like `JustDNS Local CA 2026-12-07`, so old and new CA
-  can be told apart on a device.
+  forge another site with it in current browsers and systems. Some older Android and Java
+  programs ignore the name constraint.
+- If the stored CA cannot be read, JustDNS does not replace it on its own because your devices
+  trust it. The page shows this, **Create new CA** moves the old files aside.
+- Its name carries the creation date and time (UTC), like `JustDNS Local CA 2026-12-07 14:05`,
+  so old and new CA can be told apart on a device.
 - From one year before it expires the page warns. **Create new CA** replaces it at once: every
   certificate is issued again and every device has to install the new CA.
 
 The certificates of the short addresses:
 
-- One per short address, issued on the first visit or within an hour at the latest.
+- One per short address, issued on saving, on the other nodes on the first visit or within an
+  hour at the latest.
 - The lifetime follows the public maximum browsers allow for TLS certificates (CA/B Forum
   SC-081): 200 days, from 2027-03-15 100 days, from 2029-03-15 47 days.
 - They are issued again automatically once only a third of the lifetime is left or the maximum
@@ -281,4 +292,5 @@ creates it, the cluster syncs it with its key encrypted, so one CA on your devic
 node. Each node issues the certificates of the short addresses itself. CA and certificates are
 stored in the `local-ca` folder in the data directory (change with `JUSTDNS_LOCAL_CA_DIR`).
 Like the other certificates they are not part of the backup: after a fresh install without a
-cluster a new CA is created, which you install again.
+cluster a new CA is created, which you install again. If the main node still runs an older
+version it does not know the switch: update the main node first.

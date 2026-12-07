@@ -938,7 +938,7 @@
   border: 1px solid var(--line);
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .caFacts {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;

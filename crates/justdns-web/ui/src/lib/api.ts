@@ -646,6 +646,8 @@ export interface PortEntry {
 export interface LocalCaView {
   /** False without a store on this node. */
   available: boolean;
+  /** Root files unreadable: only a new CA by hand replaces them. */
+  broken: boolean;
   ca: { subject: string; fingerprint: string; notBeforeMs: number; notAfterMs: number } | null;
   leaves: { host: string; notBeforeMs: number; notAfterMs: number }[];
   /** Leaf lifetime today. */

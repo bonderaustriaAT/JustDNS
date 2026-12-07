@@ -6128,7 +6128,9 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
                     && justport_proxy::normalise(&proxy).is_ok_and(|p| p.as_ref() == Some(&proxy))
             }),
         "justportLocalTls" => *value == serde_json::json!({ "localTls": true }),
-        "localCa" => ok::<justdns_dns::local_ca::LocalCaRecord>(value),
+        // Unusable root = foreign: passed on, never answered with our own.
+        "localCa" => serde_json::from_value::<justdns_dns::local_ca::LocalCaRecord>(value.clone())
+            .is_ok_and(|record| justdns_dns::local_ca::validate(&record).is_ok()),
         "device" => ok::<Device>(value),
         "group" => ok::<Group>(value),
         "schedule" => ok::<Schedule>(value),
@@ -6995,6 +6997,32 @@ pub(crate) fn runs_cluster_backup(state: &AppState) -> bool {
     lowest_other.is_none_or(|other| me < other)
 }
 
+/// Whether this node may create the cluster's local CA: the one that runs the
+/// cluster backup, and in a paired cluster only after a first sync (the
+/// peers' root comes first, a fresh one would win the sync).
+pub(crate) fn mints_local_ca(state: &AppState) -> bool {
+    if state.ha.enabled()
+        && !state.ha.peers().is_empty()
+        && state.ha.peers().iter().all(|peer| peer.last_sync_ms.is_none())
+    {
+        return false;
+    }
+    runs_cluster_backup(state)
+}
+
+/// No local CA store here: its root passes through untouched.
+fn ha_route_local_ca(
+    state: &AppState,
+    readable: &mut BTreeMap<String, ha::Collection>,
+    foreign: &mut BTreeMap<String, ha::Collection>,
+) {
+    if state.port.local_ca().is_none()
+        && let Some(ca) = readable.remove("localCa")
+    {
+        foreign.entry("localCa".to_owned()).or_default().extend(ca);
+    }
+}
+
 /// The locked part of a peer sync: roster, refresh, merge, apply. `Ok(false)` when
 /// the peer's roster showed we were removed and we left.
 fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool, String> {
@@ -7039,11 +7067,7 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
             foreign.entry("cert".to_owned()).or_default().extend(certs);
         }
     }
-    if state.port.local_ca().is_none()
-        && let Some(ca) = readable.remove("localCa")
-    {
-        foreign.entry("localCa".to_owned()).or_default().extend(ca);
-    }
+    ha_route_local_ca(state, &mut readable, &mut foreign);
     // Readable now, foreign before (after an upgrade): the stores lack it yet.
     let adopted = state.ha.foreign().iter().any(|(name, entities)| {
         readable
@@ -19087,11 +19111,7 @@ mod tests {
                 let mut merged = cols.clone();
                 let (mut readable, mut foreign) = ha_split_foreign(&merged);
                 ha_route_port_tls(&mut merged, &mut readable, &mut foreign);
-                if node3.port.local_ca().is_none()
-                    && let Some(ca) = readable.remove("localCa")
-                {
-                    foreign.entry("localCa".to_owned()).or_default().extend(ca);
-                }
+                ha_route_local_ca(&node3, &mut readable, &mut foreign);
                 (readable, foreign)
             };
             assert!(!readable.contains_key("localCa"));

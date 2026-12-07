@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -55,10 +56,15 @@ pub fn max_leaf_days(unix: u64) -> u64 {
 
 /// Root as synced between the cluster's nodes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalCaRecord {
     pub cert_pem: String,
     pub key_pem: String,
+}
+
+/// Whether a synced root has the own profile and a matching key.
+pub fn validate(record: &LocalCaRecord) -> io::Result<()> {
+    Root::parse(record.clone()).map(|_| ())
 }
 
 /// Root facts for the UI.
@@ -102,6 +108,8 @@ pub struct LocalCa {
     leaves: Mutex<HashMap<String, Leaf>>,
     /// One writer for root and leaf files.
     write: Mutex<()>,
+    /// Root files present but unusable: never replaced on its own.
+    broken: AtomicBool,
 }
 
 fn now() -> u64 {
@@ -127,18 +135,11 @@ impl LocalCa {
     pub fn open(dir: impl Into<PathBuf>) -> io::Result<Arc<Self>> {
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
-        let root = match read_record(&dir) {
-            Ok(Some(record)) => match Root::parse(record) {
-                Ok(root) => Some(Arc::new(root)),
-                Err(error) => {
-                    warn!(%error, "local CA unreadable, ignored");
-                    None
-                }
-            },
-            Ok(None) => None,
+        let (root, broken) = match read_record(&dir).and_then(|r| r.map(Root::parse).transpose()) {
+            Ok(root) => (root.map(Arc::new), false),
             Err(error) => {
-                warn!(%error, "local CA unreadable, ignored");
-                None
+                warn!(%error, "local CA unreadable, kept on disk, not replaced");
+                (None, true)
             }
         };
         Ok(Arc::new(Self {
@@ -146,6 +147,7 @@ impl LocalCa {
             root: RwLock::new(root),
             leaves: Mutex::new(HashMap::new()),
             write: Mutex::new(()),
+            broken: AtomicBool::new(broken),
         }))
     }
 
@@ -154,6 +156,12 @@ impl LocalCa {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Root files present but unreadable; only [`Self::rotate`] or the
+    /// cluster's root replace them.
+    pub fn broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
     }
 
     /// Root facts, `None` before the first root.
@@ -182,6 +190,9 @@ impl LocalCa {
         if self.root().is_some() {
             return Ok(false);
         }
+        if self.broken() {
+            return Err(bad("local CA unreadable, create a new one by hand"));
+        }
         self.install(mint_root(now())?)?;
         info!("minted the local CA for .justdns");
         Ok(true)
@@ -206,6 +217,9 @@ impl LocalCa {
             return Ok(false);
         }
         let root = Root::parse(record.clone())?;
+        if root.info.not_after_ms <= now() as i64 * 1000 {
+            return Err(bad("cluster CA expired"));
+        }
         self.install(root)?;
         info!("took the local CA from the cluster");
         Ok(true)
@@ -213,8 +227,23 @@ impl LocalCa {
 
     /// Write `root`, drop all leaves. Caller holds `write`.
     fn install(&self, root: Root) -> io::Result<()> {
-        write_secret(&self.dir.join(CA_KEY), root.record.key_pem.as_bytes())?;
-        std::fs::write(self.dir.join(CA_CERT), &root.record.cert_pem)?;
+        // Old files aside, new ones by rename: no half root after a crash.
+        if self.broken() {
+            let stamp = now();
+            for name in [CA_CERT, CA_KEY] {
+                let _ = std::fs::rename(
+                    self.dir.join(name),
+                    self.dir.join(format!("{name}.broken-{stamp}")),
+                );
+            }
+        }
+        let key_tmp = self.dir.join(format!("{CA_KEY}.tmp"));
+        let cert_tmp = self.dir.join(format!("{CA_CERT}.tmp"));
+        write_secret(&key_tmp, root.record.key_pem.as_bytes())?;
+        std::fs::write(&cert_tmp, &root.record.cert_pem)?;
+        std::fs::rename(&key_tmp, self.dir.join(CA_KEY))?;
+        std::fs::rename(&cert_tmp, self.dir.join(CA_CERT))?;
+        self.broken.store(false, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(self.dir.join(LEAVES));
         *self.root.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(root));
         self.leaves
@@ -233,25 +262,27 @@ impl LocalCa {
             return None;
         }
         let unix = now();
-        if unix >= root.info.not_after_ms.max(0) as u64 / 1000 {
+        let root_end = root.info.not_after_ms.max(0) as u64 / 1000;
+        if unix >= root_end {
             return None;
         }
         if let Some(leaf) = self.cached(&host)
-            && fresh(&leaf, unix)
+            && fresh(&leaf, unix, root_end)
         {
             return Some(leaf.config);
         }
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         // Root changed while waiting.
         let root = self.root()?;
+        let root_end = root.info.not_after_ms.max(0) as u64 / 1000;
         if let Some(leaf) = self.cached(&host)
-            && fresh(&leaf, unix)
+            && fresh(&leaf, unix, root_end)
         {
             return Some(leaf.config);
         }
         let dir = self.dir.join(LEAVES).join(&root.tag);
         let leaf = match load_leaf(&dir, &host, alpn) {
-            Some(leaf) if fresh(&leaf, unix) => leaf,
+            Some(leaf) if fresh(&leaf, unix, root_end) => leaf,
             _ => match mint_leaf(&root, &dir, &host, unix, alpn) {
                 Ok(leaf) => {
                     info!(%host, "issued a local certificate");
@@ -311,6 +342,10 @@ impl LocalCa {
         let Some(root) = self.root() else {
             return;
         };
+        let hosts: Vec<String> = hosts
+            .iter()
+            .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+            .collect();
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         self.leaves
             .lock()
@@ -350,10 +385,13 @@ fn crate_valid_label(label: &str) -> bool {
 }
 
 /// Valid now with more than a third left, and not longer than allowed today.
-fn fresh(leaf: &Leaf, unix: u64) -> bool {
+/// A leaf cut at the root's end stays until then: a new one would be no longer.
+fn fresh(leaf: &Leaf, unix: u64, root_end: u64) -> bool {
     let span = leaf.not_after.saturating_sub(leaf.not_before);
+    let capped = leaf.not_after >= root_end;
     unix >= leaf.not_before
-        && unix + span / 3 < leaf.not_after
+        && unix < leaf.not_after
+        && (capped || unix + span / 3 < leaf.not_after)
         && span <= max_leaf_days(unix) * DAY
 }
 
@@ -366,6 +404,39 @@ impl Root {
             X509Certificate::from_der(der.as_ref()).map_err(|e| bad(format!("CA: {e}")))?;
         if !cert.is_ca() {
             return Err(bad("not a CA certificate"));
+        }
+        // Only the own profile: self-issued, path length 0, critical
+        // constraint to .justdns without IP names.
+        if cert.subject().as_raw() != cert.issuer().as_raw() {
+            return Err(bad("CA is not self-issued"));
+        }
+        let path_len = cert
+            .basic_constraints()
+            .ok()
+            .flatten()
+            .and_then(|bc| bc.value.path_len_constraint);
+        if path_len != Some(0) {
+            return Err(bad("CA path length is not 0"));
+        }
+        let constrained = cert.name_constraints().ok().flatten().is_some_and(|nc| {
+            let permitted: Vec<_> = nc
+                .value
+                .permitted_subtrees
+                .iter()
+                .flatten()
+                .map(|t| &t.base)
+                .collect();
+            let excluded = nc.value.excluded_subtrees.as_ref().map_or(0, |e| {
+                e.iter()
+                    .filter(|t| matches!(t.base, GeneralName::IPAddress(b) if b.iter().all(|x| *x == 0)))
+                    .count()
+            });
+            nc.critical
+                && matches!(permitted.as_slice(), [GeneralName::DNSName(name)] if *name == CA_DOMAIN)
+                && excluded == 2
+        });
+        if !constrained {
+            return Err(bad("CA is not limited to .justdns"));
         }
         if cert.public_key().raw != key.subject_public_key_info().as_slice() {
             return Err(bad("CA key does not match the certificate"));
@@ -408,9 +479,10 @@ fn mint_root(unix: u64) -> io::Result<Root> {
     // Date in the name tells old and new roots apart on a device.
     let day = unix / DAY;
     let (y, m, d) = civil(day as i64);
+    let (hh, mm) = ((unix % DAY) / 3600, (unix % 3600) / 60);
     dn.push(
         DnType::CommonName,
-        format!("JustDNS Local CA {y:04}-{m:02}-{d:02}"),
+        format!("JustDNS Local CA {y:04}-{m:02}-{d:02} {hh:02}:{mm:02}"),
     );
     dn.push(DnType::OrganizationName, "JustDNS");
     params.distinguished_name = dn;
@@ -691,14 +763,70 @@ mod tests {
             not_after: start + 200 * DAY,
             config,
         };
-        assert!(fresh(&leaf, start + 100 * DAY));
-        assert!(!fresh(&leaf, start + 134 * DAY));
+        assert!(fresh(&leaf, start + 100 * DAY, u64::MAX));
+        assert!(!fresh(&leaf, start + 134 * DAY, u64::MAX));
+        // Cut at the root's end: kept until then, no new one each visit.
+        assert!(fresh(&leaf, start + 190 * DAY, start + 200 * DAY));
+        assert!(!fresh(&leaf, start + 200 * DAY, start + 200 * DAY));
         // 200 days no longer allowed after 2027-03-15.
         let late = Leaf {
             not_before: SC081_100 - DAY,
             not_after: SC081_100 + 199 * DAY,
             ..leaf
         };
-        assert!(!fresh(&late, SC081_100 + DAY));
+        assert!(!fresh(&late, SC081_100 + DAY, u64::MAX));
+    }
+
+    #[test]
+    fn broken_root_is_kept_until_replaced_by_hand() {
+        let dir = temp_dir();
+        let ca = LocalCa::open(&dir).unwrap();
+        ca.ensure().unwrap();
+        // Key of another root: unreadable on the next start.
+        std::fs::write(dir.join(CA_KEY), KeyPair::generate().unwrap().serialize_pem()).unwrap();
+        let reopened = LocalCa::open(&dir).unwrap();
+        assert!(reopened.broken() && reopened.info().is_none());
+        assert!(reopened.ensure().is_err(), "never replaced on its own");
+        assert!(dir.join(CA_CERT).is_file());
+        reopened.rotate().unwrap();
+        assert!(!reopened.broken() && reopened.info().is_some());
+        let aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().contains(".broken-"))
+            .count();
+        assert_eq!(aside, 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn foreign_roots_are_refused() {
+        let dir = temp_dir();
+        let ca = LocalCa::open(&dir).unwrap();
+        // Plain CA without the .justdns constraint.
+        let key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        let open_root = params.self_signed(&key).unwrap();
+        let record = LocalCaRecord {
+            cert_pem: open_root.pem(),
+            key_pem: key.serialize_pem(),
+        };
+        assert!(ca.replace_from(Some(&record)).is_err());
+        // Constrained but deeper path.
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.name_constraints = Some(NameConstraints {
+            permitted_subtrees: vec![GeneralSubtree::DnsName(CA_DOMAIN.to_owned())],
+            excluded_subtrees: Vec::new(),
+        });
+        let deep = params.self_signed(&key).unwrap();
+        let record = LocalCaRecord {
+            cert_pem: deep.pem(),
+            key_pem: key.serialize_pem(),
+        };
+        assert!(ca.replace_from(Some(&record)).is_err());
+        assert!(ca.info().is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -149,7 +149,9 @@ Erneuerung.
 
 1. Bei **Wie willst du es öffnen?** **Nur im Heimnetz** wählen und **HTTPS mit lokalem
    Zertifikat** einschalten.
-2. Speichern. Gibt es noch keine CA, legt JustDNS sie jetzt an.
+2. Speichern. Gibt es noch keine CA, legt die Hauptnode sie an: sofort, wenn du dort speicherst,
+   sonst spätestens nach einer Stunde. Ohne festgelegte Hauptnode übernimmt das im Cluster die
+   Node, die auch das Cluster-Backup schreibt, und erst nach dem ersten Abgleich.
 3. Unten auf der Seite **JustPort** unter **JustDNS-CA für .justdns** die CA mit **CA
    herunterladen (.crt)** laden und auf jedem Gerät installieren. **So installierst du die CA**
    zeigt die Schritte für Windows, macOS, iPhone und iPad, Android und Firefox.
@@ -162,23 +164,32 @@ Was dann passiert:
   `X-Real-IP`, `X-Forwarded-Proto: https` und `X-Forwarded-Host`.
 - `http://kino.justdns` leitet auf `https://kino.justdns` um, solange das Zertifikat
   ausgeliefert wird. Ohne CA gilt wieder die `302`-Weiterleitung zum Ziel.
-- Dienste, die HTTPS voraussetzen, laufen so im Heimnetz, etwa Vaultwarden: Web-Tresor und
-  Browser-Erweiterung brauchen eine sichere Verbindung. Setze dort `DOMAIN` auf
-  `https://kino.justdns` und, falls Anhänge größer sein dürfen, die Upload-Grenze passend.
+- Dienste, die HTTPS voraussetzen, laufen so im Heimnetz, etwa Vaultwarden: der Web-Tresor
+  braucht eine sichere Verbindung. Setze dort `DOMAIN` auf `https://kino.justdns`. Hast du eine
+  Upload-Grenze gesetzt, wähle sie groß genug für Anhänge. Die Benachrichtigungen laufen per
+  WebSocket über denselben Port, lass WebSocket an.
+- Mit Zugriffsliste oder Anmeldung leitet die Kurzadresse nie direkt zum Ziel: solange kein
+  Zertifikat ausgeliefert wird, antwortet sie mit `503`. Der Schutz wirkt nur, wenn das Ziel
+  selbst nicht direkt erreichbar ist, binde es also an die Adresse der JustDNS-Node oder sperre
+  andere Geräte per Firewall aus.
 
 Die CA:
 
 - Ein Schlüssel P-256, 10 Jahre gültig. Sie darf nur Namen unter `.justdns` ausstellen (Name
   Constraint), keine anderen Domains und keine IP-Adressen. Auch wer ihren Schlüssel stiehlt,
-  kann damit keine fremde Webseite fälschen.
-- Im Namen steht das Erstellungsdatum, etwa `JustDNS Local CA 2026-12-07`. So lassen sich alte
+  kann damit bei aktuellen Browsern und Systemen keine fremde Webseite fälschen. Manche ältere
+  Android- und Java-Programme werten den Name Constraint nicht aus.
+- Ist die gespeicherte CA nicht lesbar, ersetzt JustDNS sie nicht von selbst, weil die Geräte ihr
+  vertrauen. Die Seite zeigt das, **Neue CA erstellen** legt die alten Dateien beiseite.
+- Im Namen stehen Datum und Uhrzeit der Erstellung (UTC), etwa `JustDNS Local CA 2026-12-07 14:05`. So lassen sich alte
   und neue CA auf einem Gerät auseinanderhalten.
 - Ab einem Jahr vor dem Ablauf warnt die Seite. **Neue CA erstellen** ersetzt sie sofort: alle
   Zertifikate werden neu ausgestellt und jedes Gerät muss die neue CA erneut installieren.
 
 Die Zertifikate der Kurzadressen:
 
-- Je Kurzadresse ein eigenes, ausgestellt beim ersten Aufruf oder spätestens nach einer Stunde.
+- Je Kurzadresse ein eigenes, ausgestellt beim Speichern, auf den übrigen Nodes beim ersten Aufruf
+  oder spätestens nach einer Stunde.
 - Die Laufzeit folgt dem öffentlichen Maximum, das Browser für TLS-Zertifikate zulassen
   (CA/B Forum SC-081): 200 Tage, ab 15.03.2027 100 Tage, ab 15.03.2029 47 Tage.
 - Neu ausgestellt wird automatisch, sobald nur noch ein Drittel der Laufzeit übrig ist oder
@@ -190,8 +201,8 @@ Nur für die Art **Webseite** und nicht zusammen mit einer eigenen Domain.
 
 ## Proxy-Einstellungen
 
-Mit eigener Domain oder HTTPS mit lokalem Zertifikat zeigt Schritt 3 fünf eingeklappte Zeilen,
-jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderung verhält sich der Proxy wie bisher.
+Mit eigener Domain oder HTTPS mit lokalem Zertifikat zeigt Schritt 3 fünf eingeklappte
+Zeilen, jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderung verhält sich der Proxy wie bisher.
 
 **Wer darf rein**
 
@@ -287,4 +298,6 @@ sie an, der Cluster gleicht sie samt Schlüssel verschlüsselt ab, so reicht ein
 Geräten für alle Nodes. Die Zertifikate der Kurzadressen stellt jede Node selbst aus. CA und
 Zertifikate liegen im Ordner `local-ca` im Datenverzeichnis (änderbar mit
 `JUSTDNS_LOCAL_CA_DIR`). Wie die übrigen Zertifikate sind sie nicht Teil des Backups: nach
-einer Neuinstallation ohne Cluster entsteht eine neue CA, die du erneut installierst.
+einer Neuinstallation ohne Cluster entsteht eine neue CA, die du erneut installierst. Ist die
+Hauptnode noch auf einer älteren Version, kennt sie den Schalter nicht: aktualisiere zuerst die
+Hauptnode.
