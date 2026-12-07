@@ -44,6 +44,11 @@ allows on devices, groups and schedules and for allow subscriptions in AdGuard f
 Rules with narrowing options (`$client=`, `$dnstype=`) are skipped, and
 `||example.com^$important` without `@@` is a block, not an allow.
 
+Allows that only apply to one device or group show up in the same card under
+**Only for single devices or groups**, with the device or group name. Remove them right
+there with the ✕. They come from the page analysis via **Only {device}**, from the log, or
+from access requests.
+
 ### 2. Always block
 
 Your own manual block list — domains you want gone regardless of any subscription.

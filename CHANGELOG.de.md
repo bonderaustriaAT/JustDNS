@@ -11,6 +11,10 @@ Format Jahr-Monat-Tag.
 - Umbenannt: **Block/Allow** heißt **Block- & Freigabelisten**, **Blockierte Dienste** heißt **Dienste blocken**, **Freigaben** heißt **Zugangsanfragen**.
 - Übersicht: doppelter Punkt am Satzende entfernt.
 - Doku: deutsche Anleitungen an die neuen Begriffe angepasst.
+- Seitenanalyse: **Freigeben** fragt jetzt, ob nur für das Gerät oder für alle.
+- Listen: Freigaben einzelner Geräte und Gruppen stehen in der Karte **Freigegeben** und lassen sich per ✕ entfernen.
+- API: `DELETE /api/clients/allow` mit `target` oder `group` und `domain`, Audit `clients.allow.remove`.
+- Doku: Listen.
 
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 

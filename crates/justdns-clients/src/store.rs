@@ -321,6 +321,31 @@ impl ClientStore {
         Ok(true)
     }
 
+    /// Freigabe aus dem Delta eines Geräts entfernen. `false` = war nicht drin.
+    pub fn remove_device_allow(&self, target: &str, domain: &str) -> Result<bool, ClientError> {
+        let target = normalise_target(target)?;
+        self.mutate(|state| {
+            let Some(device) = state.devices.iter_mut().find(|d| d.target == target) else {
+                return Err(ClientError::Unknown(target.clone()));
+            };
+            let before = device.policy.allow.len();
+            device.policy.allow.retain(|d| d != domain);
+            Ok(device.policy.allow.len() != before)
+        })
+    }
+
+    /// Freigabe aus dem Delta einer Gruppe entfernen. `false` = war nicht drin.
+    pub fn remove_group_allow(&self, id: &str, domain: &str) -> Result<bool, ClientError> {
+        self.mutate(|state| {
+            let Some(group) = state.groups.iter_mut().find(|g| g.id == id) else {
+                return Err(ClientError::UnknownGroup(id.to_owned()));
+            };
+            let before = group.policy.allow.len();
+            group.policy.allow.retain(|d| d != domain);
+            Ok(group.policy.allow.len() != before)
+        })
+    }
+
     /// Remove the device matching `target`; an unknown target is reported.
     pub fn remove(&self, target: &str) -> Result<(), ClientError> {
         let target = normalise_target(target)?;
@@ -613,6 +638,54 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = ClientStore::load(dir.path().join("clients.json")).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn device_and_group_allow_can_be_removed() {
+        let (_dir, store) = store();
+        assert!(
+            store
+                .add_device_allow("192.168.20.10", "a.example")
+                .unwrap()
+        );
+        assert!(
+            store
+                .add_device_allow("192.168.20.10", "b.example")
+                .unwrap()
+        );
+        assert!(
+            store
+                .remove_device_allow("192.168.20.10", "a.example")
+                .unwrap()
+        );
+        assert!(
+            !store
+                .remove_device_allow("192.168.20.10", "a.example")
+                .unwrap()
+        );
+        assert_eq!(store.view()[0].policy.allow, vec!["b.example".to_owned()]);
+        assert!(
+            store
+                .remove_device_allow("192.168.20.99", "b.example")
+                .is_err()
+        );
+
+        let group = store
+            .add_group(
+                "Kinder",
+                PolicyDelta {
+                    allow: vec!["c.example".to_owned()],
+                    ..PolicyDelta::default()
+                },
+            )
+            .unwrap();
+        assert!(store.remove_group_allow(&group.id, "c.example").unwrap());
+        assert!(store.groups()[0].policy.allow.is_empty());
+        assert!(
+            store
+                .remove_group_allow("gibts-nicht", "c.example")
+                .is_err()
+        );
     }
 
     #[test]

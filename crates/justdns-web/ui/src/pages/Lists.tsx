@@ -16,6 +16,7 @@ import { useAuth } from "../state/auth";
 import {
   ApiError,
   api,
+  type ClientsView,
   type ListEntry,
   type ListKind,
   type ListsView,
@@ -253,6 +254,9 @@ function RuleCard({
   onAdd,
   onRemove,
   onSetNote,
+  scoped = [],
+  scopedBusy,
+  onRemoveScoped,
 }: {
   id?: string;
   title: string;
@@ -266,6 +270,10 @@ function RuleCard({
   onAdd: (domain: string, note: string | undefined) => Promise<boolean>;
   onRemove: (domain: string) => void;
   onSetNote: (domain: string, note: string) => void;
+  /** Freigaben einzelner Geräte/Gruppen, nur Anzeige + Entfernen. */
+  scoped?: ScopedAllow[];
+  scopedBusy?: (row: ScopedAllow) => boolean;
+  onRemoveScoped?: (row: ScopedAllow) => void;
 }) {
   const { t, locale } = useI18n();
   const [draft, setDraft] = useState("");
@@ -368,7 +376,7 @@ function RuleCard({
           ) : null}
         </form>
 
-        {entries.length === 0 ? (
+        {entries.length === 0 && scoped.length === 0 ? (
           <div className={styles.empty} data-compact>
             <EmptyArt />
             <h4 className={styles.emptyTitle}>
@@ -433,9 +441,67 @@ function RuleCard({
             )}
           </ul>
         )}
+        {scoped.length > 0 ? (
+          <div className={styles.scoped}>
+            <h4 className={styles.scopedTitle}>{t("lists.scopedTitle")}</h4>
+            <ul className={styles.rules}>
+              {scoped.map((row) => (
+                <li
+                  key={`${row.scope}:${row.key}:${row.domain}`}
+                  className={styles.rule}
+                  data-busy={scopedBusy?.(row) || undefined}
+                >
+                  <div className={styles.ruleMain}>
+                    <span className={styles.ruleDomain}>{row.domain}</span>
+                    <span className={styles.ruleNote}>
+                      {t(row.scope === "device" ? "lists.scopedDevice" : "lists.scopedGroup", {
+                        name: row.label,
+                      })}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.iconButton}
+                    aria-label={t("lists.removeAria", { name: row.domain })}
+                    title={t("common.remove")}
+                    onClick={() => onRemoveScoped?.(row)}
+                  >
+                    <Glyph name="x" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </WriteGuard>
     </section>
   );
+}
+
+/** Freigabe, die nur für ein Gerät oder eine Gruppe gilt. */
+interface ScopedAllow {
+  domain: string;
+  scope: "device" | "group";
+  /** Ziel des Geräts bzw. Gruppen-Id. */
+  key: string;
+  label: string;
+}
+
+/** Geräte- und Gruppenfreigaben aus der Geräteansicht flachziehen. */
+function scopedAllows(view: ClientsView): ScopedAllow[] {
+  const rows: ScopedAllow[] = [];
+  for (const client of view.clients) {
+    if (!client.known) continue;
+    for (const domain of client.policy?.allow ?? []) {
+      rows.push({ domain, scope: "device", key: client.target, label: client.name ?? client.target });
+    }
+  }
+  for (const group of view.groups) {
+    for (const domain of group.policy?.allow ?? []) {
+      rows.push({ domain, scope: "group", key: group.id, label: group.name });
+    }
+  }
+  return rows.sort((a, b) => a.domain.localeCompare(b.domain) || a.label.localeCompare(b.label));
 }
 
 /** How often the per-list hit counts are re-read (server caches 60 s). */
@@ -706,6 +772,38 @@ export function Lists({ section }: { section: ListsSection }) {
   const urlRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const hits = useListHits();
+  const [scoped, setScoped] = useState<ScopedAllow[]>([]);
+
+  // Geräte- und Gruppenfreigaben, damit sie hier sichtbar und entfernbar sind.
+  function loadScoped(signal?: AbortSignal) {
+    api
+      .clients(signal)
+      .then((clients) => setScoped(scopedAllows(clients)))
+      .catch(() => {
+        // Ohne Geräteansicht bleibt nur die globale Liste sichtbar.
+      });
+  }
+  useEffect(() => {
+    if (section !== "mine") return;
+    const controller = new AbortController();
+    loadScoped(controller.signal);
+    return () => controller.abort();
+  }, [section]);
+
+  async function removeScoped(row: ScopedAllow) {
+    const key = `scoped:${row.scope}:${row.key}:${row.domain}`;
+    mark(key, true);
+    setError(null);
+    try {
+      await api.removeScopedAllow(row.scope, row.key, row.domain);
+      setScoped((prev) => prev.filter((r) => r !== row));
+    } catch (err) {
+      setError(t(errorKey(err)));
+      loadScoped();
+    } finally {
+      mark(key, false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1188,6 +1286,9 @@ export function Lists({ section }: { section: ListsSection }) {
               onSetNote={(domain, note) =>
                 run(`allow:${domain}`, () => api.setAllowNote(domain, note))
               }
+              scoped={scoped}
+              scopedBusy={(row) => pending.has(`scoped:${row.scope}:${row.key}:${row.domain}`)}
+              onRemoveScoped={(row) => void removeScoped(row)}
             />
             <RuleCard
               title={t("lists.blockShort")}

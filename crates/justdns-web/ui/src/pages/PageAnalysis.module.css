@@ -465,6 +465,7 @@
 }
 
 .act {
+  position: relative;
   display: flex;
   justify-content: flex-end;
   padding-inline-end: 6px;
@@ -600,4 +601,21 @@
   .title {
     font-size: 2rem;
   }
+}
+
+/* Auswahl ragt über die schmale Spalte nach links. */
+.allowChoice {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  white-space: nowrap;
 }
