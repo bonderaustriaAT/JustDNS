@@ -1,0 +1,101 @@
+.intro {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.minutes {
+  max-width: 180px;
+}
+
+.error {
+  font-size: 0.8rem;
+  color: var(--danger);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.switchText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switchLabel {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.started {
+  margin: 0;
+  font-size: 0.867rem;
+  color: var(--signal);
+}
+
+.limits {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-block-start: 6px;
+}
+
+.primaryButton,
+.ghostButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  block-size: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  font: 600 1rem var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 0.18s var(--ease),
+    background 0.2s,
+    border-color 0.2s;
+}
+
+.ghostButton {
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+}
+
+.ghostButton:hover {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+}
+
+.primaryButton {
+  color: var(--signal-ink);
+  background: var(--signal);
+  border: 1px solid transparent;
+}
+
+.primaryButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.primaryButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.primaryButton:active:not(:disabled),
+.ghostButton:active {
+  transform: scale(0.96);
+}

@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- Protokoll: Knopf **Herunterladen**. Zeitraum 1, 2 oder 4 Stunden oder frei in Minuten, Formate TXT, CSV (Semikolon
+  oder Komma, UTF-8 mit BOM) und JSON Lines, optional gzip. Aktive Filter optional, Standard komplettes Protokoll.
+  Höchstens 24 Stunden und 1.000.000 Zeilen, gestreamt, ein Download zur Zeit, höchstens 20 je Benutzer in 10 Minuten, Audit-Eintrag `queries.export`.
+- Neue API-Route `GET /api/queries/export` (jede angemeldete Rolle, wie das Protokoll).
+- Doku: Abschnitt Herunterladen im Protokoll-Guide.
+
 ## [0.57.0-rc26] - 2026-12-07 (Beta)
 
 - JustPort: HTTPS ohne Zertifikatswarnung. Webseiten-Eintrag optional mit Zertifikat (vorhandenes, JustACME oder neu

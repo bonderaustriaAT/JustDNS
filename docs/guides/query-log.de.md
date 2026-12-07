@@ -97,6 +97,51 @@ für einen geblockten Namen, **Zur Blockliste hinzufügen** für einen, der durc
 wirkt auf genau den Namen dieser Zeile. Auf einem Follower im Cluster fehlt der Knopf,
 weil Änderungen auf der Hauptnode gemacht werden.
 
+## Herunterladen
+
+Mit **Herunterladen** neben **Filter** speicherst du das Protokoll als Datei. Im Dialog
+wählst du den **Zeitraum** (letzte 1, 2 oder 4 Stunden, oder unter **Eigene** eine freie
+Anzahl Minuten ab jetzt, etwa die letzten 5 Minuten) und das **Format**:
+
+- **TXT**: lesbar, eine Zeile je Anfrage, mit Kopf (Zeitraum, Filter) und am Ende der Anzahl.
+- **CSV**: für Excel oder LibreOffice. Trennzeichen Semikolon (passt zu deutschem Excel)
+  oder Komma (Standard je Sprache: Deutsch Semikolon, Englisch Komma), UTF-8 mit BOM, Felder
+  mit Trennzeichen oder Anführungszeichen werden sauber gequotet. Werte, die mit `=`, `+`, `-`
+  oder `@` beginnen, bekommen ein `'` davor, damit Excel sie nicht als Formel ausführt.
+- **JSON Lines** (`.jsonl`): ein JSON-Objekt je Zeile, für Skripte, `jq` oder ein SIEM.
+  Entscheidung, Grund und Typ stehen hier als feste Kürzel (`blocked`, `upstream`,
+  `blocklist`), dazu die Zahlenwerte von Typ und Antwortcode.
+
+Jede Zeile enthält Zeit (ISO 8601 mit Zeitzone des Servers), Gerät (Name und IP), Domain,
+Typ, Entscheidung, Grund und Liste (wenn vorhanden), Antwortcode, Antwort-IPs, Upstream,
+Node und Dauer. Die Reihenfolge ist wie in der Tabelle: neueste zuerst. Im
+[Cluster](high-availability.de.md) enthält die Datei die Zeilen aller Nodes, die das Protokoll
+dieser Node kennt, mit der Node-Spalte.
+
+Standard ist das ungefilterte, komplette Protokoll des Zeitraums. Hast du gesucht oder
+gefiltert, kannst du **Aktive Filter übernehmen** einschalten; dann gelten Suche,
+Entscheidung, Gerät oder Gruppe, Typ, Antwortcode, Upstream und Phishing auch für die
+Datei. Der Zeitraum aus dem Dialog gilt trotzdem, das Von/Bis aus dem Filterfeld nicht.
+
+**Komprimieren (gzip)** liefert eine `.gz`-Datei, deutlich kleiner und sinnvoll ab 2 Stunden.
+Je Datei gelten höchstens 24 Stunden und 1.000.000 Zeilen; wird die Grenze erreicht, fehlen
+die ältesten Anfragen, und die TXT-Datei sagt das am Ende. Der Dateiname nennt den
+Zeitraum, etwa `justdns-log_20261207-1047_20261207-1147.csv`.
+
+Herunterladen darf jede angemeldete Rolle, die das Protokoll sieht. Jeder Download landet
+mit Zeitraum, Format und Filtern im Audit-Log (Aktion `queries.export`, per API-Token mit
+dessen Namen). Es läuft immer nur ein Download zur Zeit, ein zweiter bekommt so lange eine
+Absage. Je Benutzer sind höchstens 20 Downloads in 10 Minuten möglich. Ein Download endet nach
+spätestens 30 Minuten, und liest der Browser 60 Sekunden lang nichts ab (etwa weil er
+pausiert ist), bricht der Server ab und gibt den Platz frei.
+
+Technisch: `GET /api/queries/export` mit `minutes` (1 bis 1440, Standard 60), `format` (`txt`,
+`csv`, `jsonl`, Standard `txt`), optional `gzip=true`, `lang` (`de`, `en`), `delimiter` (`semicolon`, `comma`) und
+denselben Filtern wie die Historie (`q`, `source`, `device`, `group`, `origin`, `recordType`,
+`responseCode`, `resolver`, `phishing`). Der Server liest die Datenbank seitenweise und
+streamt die Datei, er hält nie den ganzen Zeitraum im Speicher. Mit einem API-Token
+funktioniert der Aufruf auch per Skript.
+
 ## An- oder ausschalten
 
 Das Protokoll hängt davon ab, dass **Anfrageprotokoll** unter

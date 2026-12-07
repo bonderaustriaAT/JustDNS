@@ -26,6 +26,7 @@ import type { MessageKey } from "../lib/messages";
 import { REASON_KEY } from "../lib/trace";
 import { LOG_LIMIT, useHistory, useLogs, type LogRow } from "../lib/useLogs";
 import { LogDetail } from "./LogDetail";
+import { LogExport } from "./LogExport";
 import styles from "./Logs.module.css";
 
 /** Wait this long after the last keystroke before filtering, so typing a word
@@ -79,6 +80,7 @@ const ICON_PATHS = {
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   sliders: "M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5",
   home: "M4 11l8-6 8 6v8H4z",
+  download: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
@@ -311,6 +313,7 @@ export function Logs() {
   const [live, setLive] = useState(true);
   const [selected, setSelected] = useState<{ key: string; row: LogRow } | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const lastRowRef = useRef<HTMLElement | null>(null);
 
@@ -437,6 +440,16 @@ export function Logs() {
   const searching = query.trim().length > 0;
   const geoActive = geoCountryVal !== undefined || geoAsnVal !== undefined;
   const explore = facetsActive || (searching && !geoActive);
+  // Filter, die der Download mitnehmen kann (ohne Von/Bis und Geo).
+  const exportFiltersActive =
+    searching ||
+    sources.length > 0 ||
+    phishing !== null ||
+    recordType !== null ||
+    responseCode !== null ||
+    resolver !== null ||
+    device !== null ||
+    group !== null;
 
   // Switching live/history swaps the list, so a selection from the other list goes.
   useEffect(() => {
@@ -640,6 +653,16 @@ export function Logs() {
           {panelActiveCount > 0 ? <span className={styles.filterCount}>{panelActiveCount}</span> : null}
         </button>
 
+        <button
+          type="button"
+          className={styles.filterButton}
+          aria-haspopup="dialog"
+          onClick={() => setExportOpen(true)}
+        >
+          <Icon name="download" />
+          {t("logs.export.button")}
+        </button>
+
         {(facetsActive || geoActive) && (
           <button type="button" className={styles.textButton} onClick={resetFilters}>
             {t("logs.filterReset")}
@@ -659,6 +682,12 @@ export function Logs() {
           />
         </label>
       </div>
+
+      <LogExport
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        filter={exportFiltersActive ? historyFilter : null}
+      />
 
       {panelOpen && (
         <section id="log-filter-panel" className={styles.panel} aria-label={t("logs.filters")}>

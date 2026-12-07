@@ -5,15 +5,18 @@ interface ToggleProps {
   onChange: (next: boolean) => void;
   label: string;
   disabled?: boolean;
+  /** id eines Hinweistexts. */
+  describedBy?: string;
 }
 
-export function Toggle({ checked, onChange, label, disabled = false }: ToggleProps) {
+export function Toggle({ checked, onChange, label, disabled = false, describedBy }: ToggleProps) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-describedby={describedBy}
       className={styles.toggle}
       data-on={checked}
       disabled={disabled}

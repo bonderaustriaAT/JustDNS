@@ -832,18 +832,27 @@ impl DuckReader {
         let limit = i64::try_from(filter.limit).unwrap_or(i64::MAX);
         binds.push(Box::new(limit));
 
+        // Listen-Schluessel fuer Download und Detail, Index 16.
+        let block_list = if self.has_block_list {
+            "block_list"
+        } else {
+            "''"
+        };
         let sql = format!(
-            "SELECT {SELECT_COLUMNS}, origin, rowid FROM queries{where_sql} \
+            "SELECT {SELECT_COLUMNS}, origin, rowid, {block_list} FROM queries{where_sql} \
              ORDER BY at_ms DESC, rowid DESC LIMIT ?"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt
             .query_map(params_from_iter(binds.iter()), |row| {
-                let event = row_to_event(row)?;
+                let mut event = row_to_event(row)?;
                 // `origin` and `rowid` follow the SELECT_COLUMNS set (14 columns,
                 // indices 0..=13), so they sit at 14 and 15.
                 let origin: String = row.get::<_, Option<String>>(14)?.unwrap_or_default();
                 let rowid: i64 = row.get(15)?;
+                event.block_list = row
+                    .get::<_, Option<String>>(16)?
+                    .filter(|key| !key.is_empty());
                 Ok(HistoryRow {
                     event,
                     origin,

@@ -67,6 +67,7 @@ mod ha_diag;
 mod ha_tools;
 pub mod home;
 mod integration;
+mod log_export;
 pub mod justacme;
 pub mod justport;
 pub mod justzone;
@@ -397,6 +398,10 @@ struct AppState {
     /// reads it. Idle until an admin starts one; node-local and not persisted (a
     /// restart — including the primary's own update at the end — resets it).
     cluster_update: Arc<Mutex<ClusterUpdate>>,
+    /// Ein Protokoll-Export zur Zeit.
+    export_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// Startzeiten der Exporte je Benutzer, fuer die Drosselung.
+    export_starts: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
     /// Letzter Kontakt je Peer (Version, Absender), für das Cluster-Update.
     peer_seen: Arc<Mutex<HashMap<String, PeerSeen>>>,
     /// Offline GeoIP databases for enriching answer addresses with their country
@@ -654,6 +659,8 @@ pub async fn serve(
         sealer,
         reports,
         cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
+        export_busy: Arc::default(),
+        export_starts: Arc::default(),
         peer_seen: Arc::default(),
         geo,
         privacy: privacy_module::PrivacyRuntime::new(),
@@ -943,6 +950,7 @@ fn router(state: AppState) -> Router {
         .route("/api/activity", get(activity))
         .route("/api/queries", get(queries))
         .route("/api/queries/history", get(queries_history))
+        .route("/api/queries/export", get(log_export::export))
         .route("/api/queries/trace", get(query_trace))
         .route("/api/privacy/trackers", get(privacy_trackers))
         .route("/api/privacy/networks", get(privacy_networks))
@@ -1278,6 +1286,10 @@ struct Identity {
     role: Role,
 }
 
+/// Name des API-Tokens bei Lese-Anfragen per Token, fuer eigene Audit-Eintraege.
+#[derive(Clone)]
+struct ViaToken(String);
+
 impl<S: Send + Sync> FromRequestParts<S> for Identity {
     type Rejection = StatusCode;
 
@@ -1484,6 +1496,9 @@ async fn require_auth(
         None
     };
     let Some((action, path_target)) = audited else {
+        if let Some(name) = via_token {
+            request.extensions_mut().insert(ViaToken(name));
+        }
         request.extensions_mut().insert(Identity { username, role });
         return next.run(request).await;
     };
@@ -11026,6 +11041,75 @@ struct HistoryResponse {
     next_before: Option<HistoryCursor>,
 }
 
+/// Comma-separated source labels (OR); unknown parts are dropped.
+fn parse_sources(raw: Option<&str>) -> Vec<QuerySource> {
+    raw.map(|raw| {
+        raw.split(',')
+            .filter_map(|part| QuerySource::from_label(part.trim()))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default()
+}
+
+/// `any`, `warn` or `block`; anything else applies no phishing constraint.
+fn parse_phishing(raw: Option<&str>) -> Option<PhishingFilter> {
+    match raw?.trim() {
+        "any" => Some(PhishingFilter::Any),
+        "warn" => Some(PhishingFilter::Warn),
+        "block" => Some(PhishingFilter::Block),
+        _ => None,
+    }
+}
+
+/// A device- or group-filter names clients the catalogue knows, but a device
+/// may be a CIDR range, so every observed client address is resolved through the
+/// same most-specific-wins matcher the log's name column uses and those that
+/// belong to the requested device or group are kept. `device` wins over `group`.
+/// The resulting `client IN (…)` set keeps keyset pagination exact; an empty set
+/// (no observed client belongs) makes the result honestly empty. `None` when
+/// neither filter is set.
+async fn resolve_client_filter(
+    store: &Store,
+    clients: &ClientStore,
+    device_target: Option<String>,
+    group_id: Option<String>,
+) -> Option<Vec<String>> {
+    if device_target.is_none() && group_id.is_none() {
+        return None;
+    }
+    let resolver = ClientResolver::new(clients.view());
+    let store_for_clients = store.clone();
+    // Uncapped scan (cached ~60s in the store), matched while streaming.
+    let matched = match tokio::task::spawn_blocking(move || {
+        store_for_clients.clients_matching(|client| {
+            let Ok(ip) = client.parse::<std::net::IpAddr>() else {
+                return false;
+            };
+            match resolver.resolve(ip) {
+                Some(device) => match (&device_target, &group_id) {
+                    (Some(target), _) => &device.target == target,
+                    (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
+                    (None, None) => false,
+                },
+                None => false,
+            }
+        })
+    })
+    .await
+    {
+        Ok(Ok(list)) => list,
+        Ok(Err(error)) => {
+            warn!(%error, "distinct-clients scan for device filter failed");
+            Vec::new()
+        }
+        Err(error) => {
+            warn!(%error, "distinct-clients scan task panicked");
+            Vec::new()
+        }
+    };
+    Some(matched)
+}
+
 /// Filtered, paginated read over the **full durable history** in DuckDB — the
 /// explorer behind `/protokoll`. Unlike `/api/queries` (the hot ring), this can
 /// page back past the in-memory window. The DuckDB read runs on a blocking
@@ -11049,15 +11133,7 @@ async fn queries_history(
         (Some(at_ms), Some(row)) => Some((at_ms, row)),
         _ => None,
     };
-    let sources = params
-        .source
-        .as_deref()
-        .map(|raw| {
-            raw.split(',')
-                .filter_map(|part| QuerySource::from_label(part.trim()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let sources = parse_sources(params.source.as_deref());
     let trimmed = |value: Option<String>| {
         value
             .as_deref()
@@ -11065,57 +11141,10 @@ async fn queries_history(
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
-
-    // A device- or group-filter names clients the catalogue knows, but a device
-    // may be a CIDR range, so we resolve every observed client address through the
-    // same most-specific-wins matcher the log's name column uses and keep those
-    // that belong to the requested device or group. `device` wins over `group`.
-    // The resulting `client IN (…)` set keeps keyset pagination exact; an empty
-    // set (no observed client belongs) makes the result honestly empty.
-    let device_target = trimmed(params.device);
-    let group_id = trimmed(params.group);
-    let client_filter: Option<Vec<String>> = if device_target.is_some() || group_id.is_some() {
-        let resolver = ClientResolver::new(clients.view());
-        let store_for_clients = store.clone();
-        // Uncapped scan (cached ~60s in the store), matched while streaming.
-        let matched = match tokio::task::spawn_blocking(move || {
-            store_for_clients.clients_matching(|client| {
-                let Ok(ip) = client.parse::<std::net::IpAddr>() else {
-                    return false;
-                };
-                match resolver.resolve(ip) {
-                    Some(device) => match (&device_target, &group_id) {
-                        (Some(target), _) => &device.target == target,
-                        (None, Some(group)) => device.group.as_deref() == Some(group.as_str()),
-                        (None, None) => false,
-                    },
-                    None => false,
-                }
-            })
-        })
-        .await
-        {
-            Ok(Ok(list)) => list,
-            Ok(Err(error)) => {
-                warn!(%error, "distinct-clients scan for device filter failed");
-                Vec::new()
-            }
-            Err(error) => {
-                warn!(%error, "distinct-clients scan task panicked");
-                Vec::new()
-            }
-        };
-        Some(matched)
-    } else {
-        None
-    };
-
-    let phishing = params.phishing.as_deref().and_then(|raw| match raw.trim() {
-        "any" => Some(PhishingFilter::Any),
-        "warn" => Some(PhishingFilter::Warn),
-        "block" => Some(PhishingFilter::Block),
-        _ => None,
-    });
+    let client_filter =
+        resolve_client_filter(&store, &clients, trimmed(params.device), trimmed(params.group))
+            .await;
+    let phishing = parse_phishing(params.phishing.as_deref());
 
     let filter = QueryFilter {
         before,
@@ -12038,6 +12067,8 @@ mod tests {
             sealer: justdns_secret::Sealer::ephemeral(),
             reports: test_reports(),
             cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
+            export_busy: Arc::default(),
+            export_starts: Arc::default(),
             peer_seen: Arc::default(),
             geo: None,
             privacy: privacy_module::PrivacyRuntime::new(),
@@ -16661,6 +16692,172 @@ mod tests {
 
     async fn send(app: &Router, req: Request<Body>) -> Response {
         app.clone().oneshot(req).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn query_log_export_streams_every_format_for_viewers() {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "justdns-web-export-{}-{}-{nanos}.duckdb",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("duckdb.wal"));
+        let now = chrono::Utc::now().timestamp_millis();
+        {
+            let (store, writer) = Store::open(&path, 100).unwrap();
+            let mut a = sample(Ipv4Addr::new(10, 0, 0, 1), "a.example.", QuerySource::Blocked);
+            a.at_ms = now - 60_000;
+            a.block_list = Some("ads".to_owned());
+            a.reason = Some(justdns_store::ReasonCategory::Blocklist);
+            let mut b = sample(
+                Ipv4Addr::new(10, 0, 0, 2),
+                "b;\"x\".example.",
+                QuerySource::Upstream,
+            );
+            b.at_ms = now - 120_000;
+            let mut old = sample(Ipv4Addr::new(10, 0, 0, 3), "old.example.", QuerySource::Cache);
+            old.at_ms = now - 3 * 3_600_000;
+            store.record(a);
+            store.record(b);
+            store.record(old);
+            drop(store);
+            writer.await.unwrap();
+        }
+        let (store, _writer) = Store::open(&path, 100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let cookie = cookie_for(&state, "bob");
+        let app = router(state.clone());
+        assert!(matches!(
+            required_role(&Method::GET, "/api/queries/export"),
+            Role::Viewer
+        ));
+        let fetch = |path: &str| {
+            Request::get(path)
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        // TXT: newest first, last hour only, count at the end.
+        let res = send(&app, fetch("/api/queries/export?minutes=60")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        let disposition = res.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(disposition.starts_with("attachment; filename=\"justdns-log_"));
+        assert!(disposition.ends_with(".txt\""));
+        let body = body_of(res).await;
+        let a_at = body.find("a.example").unwrap();
+        let b_at = body.find("b;\"x\".example").unwrap();
+        assert!(a_at < b_at, "{body}");
+        assert!(!body.contains("old.example"));
+        assert!(body.contains("Geblockt"));
+        assert!(body.contains("Liste: ads"));
+        assert!(body.contains("# 2 Anfragen"));
+
+        // CSV with comma: BOM, header, quoted name.
+        let res = send(
+            &app,
+            fetch("/api/queries/export?minutes=60&format=csv&lang=en"),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(body.starts_with("\u{FEFF}Time,Device,IP,Domain,"));
+        assert_eq!(body.matches("\r\n").count(), 3);
+        assert!(body.contains(",\"b;\"\"x\"\".example\","), "{body}");
+
+        // JSON Lines, gzip, five hours: all three rows, each valid JSON.
+        let res = send(
+            &app,
+            fetch("/api/queries/export?minutes=300&format=jsonl&gzip=true"),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "application/gzip");
+        let raw = bytes_of(res).await;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&raw[..]), &mut text)
+            .unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["domain"], "a.example");
+        assert_eq!(rows[0]["decision"], "blocked");
+        assert_eq!(rows[2]["domain"], "old.example");
+
+        // Page filters apply when sent.
+        let res = send(
+            &app,
+            fetch("/api/queries/export?minutes=300&format=jsonl&source=cache"),
+        )
+        .await;
+        let body = body_of(res).await;
+        assert_eq!(body.lines().count(), 1);
+        assert!(body.contains("old.example"));
+
+        // Out of range or unknown values are refused.
+        for bad in [
+            "/api/queries/export?minutes=0",
+            "/api/queries/export?minutes=1441",
+            "/api/queries/export?format=xlsx",
+            "/api/queries/export?format=csv&delimiter=tab",
+        ] {
+            let res = send(&app, fetch(bad)).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+
+        // One export at a time.
+        state
+            .export_busy
+            .store(true, std::sync::atomic::Ordering::Release);
+        let res = send(&app, fetch("/api/queries/export")).await;
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        state
+            .export_busy
+            .store(false, std::sync::atomic::Ordering::Release);
+
+        // Signed out: no access.
+        let res = send(
+            &app,
+            Request::get("/api/queries/export")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        // Audited per download.
+        let exports = state
+            .audit
+            .recent(50)
+            .into_iter()
+            .filter(|entry| entry.action == "queries.export")
+            .count();
+        assert_eq!(exports, 4);
+
+        drop(app);
+        drop(state);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("duckdb.wal"));
     }
 
     #[tokio::test]

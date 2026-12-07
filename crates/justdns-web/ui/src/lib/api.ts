@@ -1435,6 +1435,19 @@ export interface HistoryCursor {
 /** The phishing filter options: any hit, or narrowed to one mode. */
 export type PhishingQuery = "any" | "warn" | "block";
 
+/** Options of a query-log download. */
+export interface QueryExportOptions {
+  minutes: number;
+  format: "txt" | "csv" | "jsonl";
+  delimiter: "semicolon" | "comma";
+  gzip: boolean;
+  lang: "de" | "en";
+}
+
+/** Server limits of a query-log download. */
+export const EXPORT_MAX_MINUTES = 1440;
+export const EXPORT_MAX_ROWS = 1_000_000;
+
 export interface HistoryFilter {
   sources: QuerySource[];
   recordType: number | null;
@@ -2680,6 +2693,28 @@ export const api = {
     if (filter.q.trim()) params.set("q", filter.q.trim());
     if (filter.phishing) params.set("phishing", filter.phishing);
     return getJson<HistoryResponse>(`/api/queries/history?${params}`, signal);
+  },
+  /** URL of the query-log download for the last `minutes`. A plain GET the
+   *  browser saves itself, streamed by the server. */
+  queriesExportUrl: (options: QueryExportOptions, filter: HistoryFilter | null) => {
+    const params = new URLSearchParams({
+      minutes: String(options.minutes),
+      format: options.format,
+      lang: options.lang,
+    });
+    if (options.format === "csv") params.set("delimiter", options.delimiter);
+    if (options.gzip) params.set("gzip", "true");
+    if (filter) {
+      if (filter.sources.length > 0) params.set("source", filter.sources.join(","));
+      if (filter.recordType != null) params.set("recordType", String(filter.recordType));
+      if (filter.responseCode != null) params.set("responseCode", String(filter.responseCode));
+      if (filter.resolver) params.set("resolver", filter.resolver);
+      if (filter.device) params.set("device", filter.device);
+      if (filter.group) params.set("group", filter.group);
+      if (filter.q.trim()) params.set("q", filter.q.trim());
+      if (filter.phishing) params.set("phishing", filter.phishing);
+    }
+    return `/api/queries/export?${params}`;
   },
   /** The cluster roster resolved to display labels, so the explorer can show
    *  which server answered a query by its hostname instead of a node-id prefix.
