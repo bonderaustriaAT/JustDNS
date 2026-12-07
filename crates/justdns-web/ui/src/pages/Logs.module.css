@@ -556,8 +556,10 @@ select.input optgroup {
   flex-wrap: wrap;
   gap: 4px 12px;
   align-items: center;
+  min-height: 20px;
   margin: 0 0 10px 4px;
   font-size: 0.867rem;
+  line-height: 20px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -1049,6 +1051,13 @@ select.input optgroup {
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
+}
+
+/* Hoehe .caption: buendig mit Tabelle */
+@media (min-width: 1180px) {
+  .logwrap:has(.results > .caption) .detail {
+    margin-top: 30px;
+  }
 }
 
 .detailBody > * {

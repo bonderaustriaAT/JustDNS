@@ -9,6 +9,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Certificates: deleting a JustACME certificate without an order revokes it too, CA from the issuer.
 - API: `DELETE /api/acme/orders/{id}` and `DELETE /api/certs/{id}` take an optional `?force=true`, `502` when revoking fails. Audit detail `revoked`, `not revoked`, `expired`.
 - Docs: JustACME, certificates.
+- Log: detail panel on the right now starts level with the table.
 
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 
