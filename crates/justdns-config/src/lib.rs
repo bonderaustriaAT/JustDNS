@@ -702,6 +702,19 @@ pub struct HomeSection {
     pub id: String,
     pub title: String,
     pub entries: Vec<HomeEntry>,
+    /// Place on the portal grid. Absent: placed automatically.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<HomeLayout>,
+}
+
+/// Grid place of a section: column `x`, row `y` (8 px units), width `w` in
+/// columns of a 12 column grid. Height follows the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeLayout {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
 }
 
 /// One link tile.

@@ -293,6 +293,26 @@ input[type=range]{width:100%;accent-color:var(--accent-fill);height:24px}
 .pal-foto .foot{color:#fff;text-shadow:0 1px 10px rgba(0,0,0,.4)}
 .foot form{display:inline}
 .foot button{font-size:12.5px;text-decoration:underline;text-underline-offset:3px;color:inherit}
+/* Raster */
+.panels.grid{display:block;position:relative;transition:height .3s cubic-bezier(.22,1,.36,1)}
+.panels.grid>.panel{position:absolute;transition:left .32s cubic-bezier(.22,1,.36,1),top .32s cubic-bezier(.22,1,.36,1),width .32s cubic-bezier(.22,1,.36,1)}
+.panels.grid>.panel.ph{z-index:2}
+.panel[data-cols="2"] .list{grid-template-columns:repeat(4,1fr)}
+.panel[data-cols="3"] .list{grid-template-columns:repeat(6,1fr)}
+.panel[data-cols="2"] .item:not(.sz-s),.panel[data-cols="3"] .item:not(.sz-s){grid-column:span 2}
+.dragging .panels.grid::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:18px;
+  background:
+    repeating-linear-gradient(90deg,color-mix(in srgb,var(--ink) 7%,transparent) 0 var(--cw),transparent var(--cw) calc(var(--cw) + var(--gap))),
+    repeating-linear-gradient(180deg,transparent 0 calc(var(--u) * 4 - 1px),color-mix(in srgb,var(--ink) 9%,transparent) calc(var(--u) * 4 - 1px) calc(var(--u) * 4));
+  animation:gridin .25s ease}
+@keyframes gridin{from{opacity:0}}
+.rsz{display:none}
+.editing .panels.grid .rsz{display:block;position:absolute;right:-6px;bottom:-6px;width:26px;height:26px;cursor:ew-resize;touch-action:none;z-index:3;border-radius:50%;background:var(--glass-hi);box-shadow:inset 0 0 0 1px var(--glass-line),0 2px 6px rgba(0,0,0,.18)}
+.editing .panels.grid .rsz::after{content:"";position:absolute;inset:8px;border-right:2px solid var(--ink-2);border-bottom:2px solid var(--ink-2);border-radius:0 0 3px 0}
+.resizing,.resizing *{cursor:ew-resize!important;user-select:none}
+.addwrap:empty,body:not(.editing) .addwrap{display:none}
+.addwrap{margin-top:18px}
+.addwrap .addgrp{min-height:64px;width:100%}
 @media (prefers-reduced-motion:reduce){
   .editing .item>.jig,.editing .pglass,.editing .ditem>.jig{animation:none}
   .editing .item>.jig{box-shadow:inset 0 0 0 1px var(--line-2)}

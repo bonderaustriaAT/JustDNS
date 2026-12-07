@@ -27,6 +27,16 @@ The tiles wiggle while you design.
 
 - **Hold and drag** arranges tiles, groups and the dock. Dragging a tile onto the dock
   puts it there, dragging it out of the dock takes it out again.
+- **Place groups freely**: the page sits on an invisible grid of 12 columns. Grab a group
+  by its handle (⠿) and drop it anywhere, empty areas included. While dragging the grid
+  shows and the group snaps into place. A group already there moves down. Gaps stay where
+  you leave them.
+- **Width**: the bottom right corner of a group drags it 3 to 12 columns wide. Wide groups
+  show several tiles side by side. The height follows the content.
+- On narrow screens (phones, small tablets) and while searching the groups stand one below the other, in grid order from
+  top left to bottom right. Existing portals without a saved arrangement are spread over
+  three columns automatically the first time they open. In a cluster update every node first:
+  older nodes do not know the arrangement and may otherwise drop it.
 - **Tap** a tile to open its menu: size (small, medium, large), check reachability, name,
   address, line, symbol, color, in the dock and remove.
 - Rename groups right in the title. **Group** adds a new one.
