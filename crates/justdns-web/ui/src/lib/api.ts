@@ -636,6 +636,46 @@ export interface PortEntry {
   publicName?: string;
   certId?: string;
   acmeOrderId?: string;
+  /** Reverse-proxy settings for the own domain. Absent = defaults. */
+  proxy?: ProxySettings | null;
+}
+
+/** Set (value) or remove one header. */
+export interface HeaderSetting {
+  name: string;
+  value?: string;
+  remove?: boolean;
+}
+
+/** Preset response headers. */
+export type SecurityHeader = "hsts" | "frame" | "referrer" | "nosniff" | "csp";
+
+export type ProxyAuthMode = "off" | "justdns" | "basic";
+
+/** Matches the Rust `ProxySettings`. */
+export interface ProxySettings {
+  hostTarget: boolean;
+  verifyTls: boolean;
+  websocket: boolean;
+  requestHeaders: HeaderSetting[];
+  responseHeaders: HeaderSetting[];
+  securityHeaders: SecurityHeader[];
+  responseTimeoutSecs: number;
+  idleTimeoutSecs: number;
+  /** 0 = no limit. */
+  maxBodyMb: number;
+  /** Both empty = everyone. */
+  access: { networks: string[]; groups: string[] };
+  auth: {
+    mode: ProxyAuthMode;
+    /** Allowed JustDNS accounts, empty = all. */
+    users?: string[];
+    basicUser?: string;
+    /** Write-only; empty keeps the stored password. */
+    basicPassword?: string;
+    /** Read-only: a Basic-Auth password is stored. */
+    basicPasswordSet?: boolean;
+  };
 }
 
 /** `GET /api/justport`. */

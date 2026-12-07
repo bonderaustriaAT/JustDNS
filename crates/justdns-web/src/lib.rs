@@ -70,6 +70,7 @@ mod integration;
 mod log_export;
 pub mod justacme;
 pub mod justport;
+pub mod justport_proxy;
 pub mod justzone;
 pub mod liveness;
 mod web_https;
@@ -2738,6 +2739,7 @@ async fn reset_user_password(
     })
     .await??;
     state.sessions.remove_user(&username);
+    state.port.end_sessions(&username);
     record(
         &state,
         AuditEntry::success(&identity.username, "user.password").target(&username),
@@ -2781,6 +2783,7 @@ async fn reset_user_mfa(
 ) -> Result<StatusCode, (StatusCode, String)> {
     state.users.clear_mfa(&username).map_err(auth_error)?;
     state.sessions.remove_user(&username);
+    state.port.end_sessions(&username);
     record(
         &state,
         AuditEntry::success(&identity.username, "user.mfaReset").target(&username),
@@ -2803,6 +2806,7 @@ async fn delete_user(
     }
     state.users.remove_user(&username).map_err(auth_error)?;
     state.sessions.remove_user(&username);
+    state.port.end_sessions(&username);
     state.connect.remove_user(&username);
     record(
         &state,
@@ -5182,6 +5186,7 @@ async fn restore_backup_inner(
             now.is_none_or(|u| serde_json::to_value(&u).ok() != serde_json::to_value(old).ok());
         if changed && old.username != identity.username {
             state.sessions.remove_user(&old.username);
+            state.port.end_sessions(&old.username);
         }
     }
     forget_vanished_users(&state, &users_before);
@@ -5840,10 +5845,17 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
         }
         put("zone", &zone.name.clone(), serde_json::to_value(zone));
     }
-    // HTTPS part in own collection "justportCert".
+    // HTTPS part in "justportCert", proxy settings in "justportProxy"
+    // (older nodes pass both through instead of dropping them). HTTPS of a
+    // gated entry in "justportGatedCert": older nodes never serve it ungated.
     for mut entry in state.port.snapshot() {
+        let gated = justport_proxy::is_gated(entry.proxy.as_ref());
         if let Some(tls) = entry.take_tls() {
-            put("justportCert", &entry.name, serde_json::to_value(&tls));
+            let collection = if gated { "justportGatedCert" } else { "justportCert" };
+            put(collection, &entry.name, serde_json::to_value(&tls));
+        }
+        if let Some(proxy) = entry.proxy.take() {
+            put("justportProxy", &entry.name, serde_json::to_value(&proxy));
         }
         put("justport", &entry.name.clone(), serde_json::to_value(entry));
     }
@@ -5960,6 +5972,7 @@ fn forget_vanished_users(state: &AppState, before: &[User]) {
     for old in before {
         if state.users.role_of(&old.username).is_none() {
             state.sessions.remove_user(&old.username);
+            state.port.end_sessions(&old.username);
             state.connect.remove_user(&old.username);
         }
     }
@@ -5974,7 +5987,7 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
     }
 }
 
-const HA_KNOWN_COLLECTIONS: [&str; 26] = [
+const HA_KNOWN_COLLECTIONS: [&str; 28] = [
     "settings",
     "blockPage",
     "cluster",
@@ -5989,6 +6002,8 @@ const HA_KNOWN_COLLECTIONS: [&str; 26] = [
     "zone",
     "certLink",
     "justportCert",
+    "justportGatedCert",
+    "justportProxy",
     "device",
     "group",
     "schedule",
@@ -6044,7 +6059,7 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "justport" => serde_json::from_value::<justport::PortEntry>(value.clone())
             .is_ok_and(|entry| justport::normalise_entry(&entry).is_ok()),
         // Only the known complete shape, anything else stays foreign.
-        "justportCert" => {
+        "justportCert" | "justportGatedCert" => {
             value.as_object().is_some_and(|map| {
                 map.keys()
                     .all(|k| matches!(k.as_str(), "publicName" | "certId" | "acmeOrderId"))
@@ -6054,6 +6069,12 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
                         .is_ok_and(|p| p.is_some())
             })
         }
+        // Exact round trip only: unknown fields of a newer node stay foreign.
+        "justportProxy" => serde_json::from_value::<justport_proxy::ProxySettings>(value.clone())
+            .is_ok_and(|proxy| {
+                serde_json::to_value(&proxy).is_ok_and(|back| back == *value)
+                    && justport_proxy::normalise(&proxy).is_ok_and(|p| p.as_ref() == Some(&proxy))
+            }),
         "device" => ok::<Device>(value),
         "group" => ok::<Group>(value),
         "schedule" => ok::<Schedule>(value),
@@ -6151,14 +6172,41 @@ fn ha_route_cert_links(
     }
 }
 
-/// JustPort HTTPS parts follow their entry: foreign entry = foreign part,
-/// missing entry = dropped from the merge.
+/// JustPort parts (HTTPS, proxy) follow their entry: foreign entry = foreign
+/// part, missing entry = dropped from the merge. An entry whose proxy part is
+/// foreign goes foreign too, so it is never served without its access rules.
 fn ha_route_port_tls(
     merged: &mut BTreeMap<String, ha::Collection>,
     readable: &mut BTreeMap<String, ha::Collection>,
     foreign: &mut BTreeMap<String, ha::Collection>,
 ) {
-    let Some(parts) = readable.remove("justportCert") else {
+    let unreadable: Vec<String> = foreign
+        .get("justportProxy")
+        .map(|c| c.keys().cloned().collect())
+        .unwrap_or_default();
+    for name in unreadable {
+        if let Some(entry) = readable.get_mut("justport").and_then(|c| c.remove(&name)) {
+            foreign
+                .entry("justport".to_owned())
+                .or_default()
+                .insert(name, entry);
+        }
+    }
+    if readable.get("justport").is_some_and(|c| c.is_empty()) {
+        readable.remove("justport");
+    }
+    ha_route_port_part(merged, readable, foreign, "justportCert");
+    ha_route_port_part(merged, readable, foreign, "justportGatedCert");
+    ha_route_port_part(merged, readable, foreign, "justportProxy");
+}
+
+fn ha_route_port_part(
+    merged: &mut BTreeMap<String, ha::Collection>,
+    readable: &mut BTreeMap<String, ha::Collection>,
+    foreign: &mut BTreeMap<String, ha::Collection>,
+    collection: &str,
+) {
+    let Some(parts) = readable.remove(collection) else {
         return;
     };
     let has = |map: &BTreeMap<String, ha::Collection>, name: &str| {
@@ -6168,20 +6216,20 @@ fn ha_route_port_tls(
     for (name, value) in parts {
         if has(foreign, &name) {
             foreign
-                .entry("justportCert".to_owned())
+                .entry(collection.to_owned())
                 .or_default()
                 .insert(name, value);
         } else if has(readable, &name) {
             kept.insert(name, value);
-        } else if let Some(merged_parts) = merged.get_mut("justportCert") {
+        } else if let Some(merged_parts) = merged.get_mut(collection) {
             merged_parts.remove(&name);
         }
     }
-    if merged.get("justportCert").is_some_and(|c| c.is_empty()) {
-        merged.remove("justportCert");
+    if merged.get(collection).is_some_and(|c| c.is_empty()) {
+        merged.remove(collection);
     }
     if !kept.is_empty() {
-        readable.insert("justportCert".to_owned(), kept);
+        readable.insert(collection.to_owned(), kept);
     }
 }
 
@@ -6553,21 +6601,46 @@ fn ha_apply(
     state.zones.replace(zones).map_err(|(_, message)| message)?;
 
     let mut port_entries: Vec<justport::PortEntry> = ha_collect(collections, "justport")?;
-    let port_tls: BTreeMap<String, justport::PortTls> = collections
-        .get("justportCert")
+    let tls_of = |name: &str| -> BTreeMap<String, justport::PortTls> {
+        collections
+            .get(name)
+            .map(|entities| {
+                entities
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        serde_json::from_value(value.clone())
+                            .ok()
+                            .map(|tls| (key.clone(), tls))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let port_tls = tls_of("justportCert");
+    let gated_tls = tls_of("justportGatedCert");
+    let port_proxy: BTreeMap<String, justport_proxy::ProxySettings> = collections
+        .get("justportProxy")
         .map(|entities| {
             entities
                 .iter()
                 .filter_map(|(key, value)| {
                     serde_json::from_value(value.clone())
                         .ok()
-                        .map(|tls| (key.clone(), tls))
+                        .map(|proxy| (key.clone(), proxy))
                 })
                 .collect()
         })
         .unwrap_or_default();
     for entry in &mut port_entries {
-        let tls = port_tls.get(&entry.name).cloned().unwrap_or_default();
+        entry.proxy = port_proxy.get(&entry.name).cloned();
+        // Gated HTTPS only together with its gate (fail closed).
+        let gated = gated_tls
+            .get(&entry.name)
+            .filter(|_| justport_proxy::is_gated(entry.proxy.as_ref()));
+        let tls = gated
+            .or_else(|| port_tls.get(&entry.name))
+            .cloned()
+            .unwrap_or_default();
         entry.public_name = tls.public_name;
         entry.cert = tls.cert;
     }
@@ -18215,6 +18288,7 @@ mod tests {
                 enabled: true,
                 public_name: None,
                 cert: CertLink::default(),
+                proxy: None,
             }
         }
 
@@ -18272,6 +18346,7 @@ mod tests {
                     port: 8096,
                     path: String::new(),
                     addrs: Vec::new(),
+                    options: justdns_dns::proxy::ProxyOptions::default(),
                 })
             );
             assert_eq!(state.port.proxy_target("kino.justdns"), None);
@@ -18289,6 +18364,8 @@ mod tests {
                         body: axum::body::Bytes::new(),
                         client: "192.168.1.20".parse().unwrap(),
                         https: false,
+                        origin: None,
+                        proxied: false,
                     })
                     .await;
                 assert_eq!(answer.status, 302);
@@ -18314,6 +18391,8 @@ mod tests {
                     body: axum::body::Bytes::new(),
                     client: "192.168.1.20".parse().unwrap(),
                     https: false,
+                    origin: None,
+                    proxied: false,
                 })
                 .await;
             assert!(
@@ -18322,6 +18401,119 @@ mod tests {
                     .iter()
                     .any(|(k, v)| *k == "location" && v == "http://1.2.3.4:8096/a")
             );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[tokio::test]
+        async fn proxy_gate_checks_access_and_login() {
+            use justdns_dns::blockpage::{Gate, GateRequest};
+            use justport_proxy::{AuthMode, ProxySettings};
+            let (state, _) = admin_state();
+            let (state, store, dir) = with_certs(state);
+            let id = store.generate("kino", "kino.example.com", &[]).unwrap();
+            let mut settings = ProxySettings::default();
+            settings.access.networks = vec!["192.168.1.0/24".into()];
+            settings.auth.mode = AuthMode::Basic;
+            settings.auth.basic_user = "gast".into();
+            settings.auth.basic_hash = justdns_auth::hash_secret("pw").unwrap();
+            let mut entry = tls_entry("kino", "kino.example.com", &id);
+            entry.proxy = Some(settings.clone());
+            state.port.save(None, &entry).unwrap();
+            let request = |client: &str, authorization: Option<&str>, cookie: Option<&str>| GateRequest {
+                client: client.parse().unwrap(),
+                method: "GET".into(),
+                path: "/a?x=1".into(),
+                cookie: cookie.map(str::to_owned),
+                authorization: authorization.map(str::to_owned),
+                accept_language: None,
+            };
+            let status = |gate: &Gate| match gate {
+                Gate::Answer(answer) => answer.status,
+                Gate::Pass(_) => 200,
+            };
+            let host = "kino.example.com";
+            let gate = state.port.proxy_gate(host, request("10.0.0.1", None, None)).await;
+            assert_eq!(status(&gate), 403);
+            let gate = state.port.proxy_gate(host, request("192.168.1.20", None, None)).await;
+            assert_eq!(status(&gate), 401);
+            let gate = state
+                .port
+                .proxy_gate(host, request("192.168.1.20", Some("Basic Z2FzdDp4"), None))
+                .await;
+            assert_eq!(status(&gate), 401);
+            let gate = state
+                .port
+                .proxy_gate(host, request("192.168.1.20", Some("Basic Z2FzdDpwdw=="), None))
+                .await;
+            assert!(matches!(gate, Gate::Pass(ref admit) if admit.strip_authorization));
+            // Hash never shown.
+            let shown = serde_json::to_value(justport::view(&state)).unwrap();
+            assert!(!shown.to_string().contains("argon2"), "{shown}");
+
+            // JustDNS login: redirect, login page, session.
+            settings.auth = Default::default();
+            settings.auth.mode = AuthMode::Justdns;
+            entry.proxy = Some(settings);
+            state.port.save(Some("kino"), &entry).unwrap();
+            let gate = state.port.proxy_gate(host, request("192.168.1.20", None, None)).await;
+            let Gate::Answer(answer) = gate else {
+                panic!("not redirected")
+            };
+            assert_eq!(answer.status, 303);
+            assert!(answer.headers.iter().any(|(k, v)| *k == "location"
+                && v == "/.justport/login?next=/a%3Fx%3D1"));
+            let login = |body: &'static str| PortalRequest {
+                method: "POST".into(),
+                path: "/.justport/login".into(),
+                query: String::new(),
+                host: host.into(),
+                cookie: None,
+                accept_language: None,
+                body: axum::body::Bytes::from_static(body.as_bytes()),
+                client: "192.168.1.20".parse().unwrap(),
+                https: true,
+                origin: None,
+                proxied: true,
+            };
+            let answer = state
+                .port
+                .serve(login("username=admin&password=wrong&next=%2Fa"))
+                .await;
+            assert_eq!(answer.status, 401);
+            assert!(answer.headers.iter().any(
+                |(k, v)| *k == "cross-origin-opener-policy" && v == "same-origin"
+            ));
+            // Foreign origin (login CSRF) and a request off the proxy path.
+            let mut foreign = login("username=admin&password=hunter2hunter2&next=%2Fa");
+            foreign.origin = Some("https://evil.example".into());
+            assert_eq!(state.port.serve(foreign).await.status, 403);
+            let mut direct = login("username=admin&password=hunter2hunter2&next=%2Fa");
+            direct.proxied = false;
+            assert_ne!(state.port.serve(direct).await.status, 303);
+            let answer = state
+                .port
+                .serve(login("username=admin&password=hunter2hunter2&next=%2Fa"))
+                .await;
+            assert_eq!(answer.status, 303);
+            let cookie = answer
+                .headers
+                .iter()
+                .find(|(k, _)| *k == "set-cookie")
+                .map(|(_, v)| v.split(';').next().unwrap().to_owned())
+                .unwrap();
+            assert!(cookie.starts_with("__Host-justport="));
+            let gate = state
+                .port
+                .proxy_gate(host, request("192.168.1.20", None, Some(&format!("a=1; {cookie}"))))
+                .await;
+            assert!(matches!(gate, Gate::Pass(ref admit) if admit.strip_cookie.is_some()));
+            // Password reset ends the proxy login.
+            state.port.end_sessions("admin");
+            let gate = state
+                .port
+                .proxy_gate(host, request("192.168.1.20", None, Some(&cookie)))
+                .await;
+            assert!(matches!(gate, Gate::Answer(_)));
             let _ = std::fs::remove_dir_all(&dir);
         }
 
@@ -18517,6 +18709,43 @@ mod tests {
             assert!(node2.port.snapshot()[0].public_name.is_none());
         }
 
+        #[tokio::test]
+        async fn gated_https_never_syncs_without_its_gate() {
+            use justport_proxy::ProxySettings;
+            let (node1, _) = admin_state();
+            let mut gated = tls_entry("kino", "kino.example.com", "wild");
+            let mut proxy = ProxySettings::default();
+            proxy.access.networks = vec!["192.168.1.0/24".into()];
+            gated.proxy = Some(proxy);
+            let open = tls_entry("bad", "bad.example.com", "wild");
+            node1.port.replace(vec![gated, open]).unwrap();
+            let cols = ha_collections(&node1);
+            // Older nodes know only "justportCert": no HTTPS there, no bypass.
+            assert!(!cols["justportCert"].contains_key("kino"));
+            assert_eq!(cols["justportGatedCert"]["kino"]["certId"], "wild");
+            assert!(cols["justportCert"].contains_key("bad"));
+
+            let (node2, _) = admin_state();
+            ha_apply(&node2, &cols).unwrap();
+            let kino = |node: &AppState| {
+                node.port
+                    .snapshot()
+                    .into_iter()
+                    .find(|e| e.name == "kino")
+                    .unwrap()
+            };
+            let entry = kino(&node2);
+            assert_eq!(entry.public_name.as_deref(), Some("kino.example.com"));
+            assert!(justport_proxy::is_gated(entry.proxy.as_ref()));
+
+            // Gate part missing: HTTPS dropped too (fail closed).
+            let mut cols = cols;
+            cols.remove("justportProxy");
+            ha_apply(&node2, &cols).unwrap();
+            let entry = kino(&node2);
+            assert!(entry.public_name.is_none() && entry.proxy.is_none());
+        }
+
         #[test]
         fn https_parts_follow_their_entry() {
             let mut merged: BTreeMap<String, ha::Collection> = BTreeMap::new();
@@ -18616,6 +18845,8 @@ mod tests {
                     body: axum::body::Bytes::new(),
                     client: "192.168.1.20".parse().unwrap(),
                     https: false,
+                    origin: None,
+                    proxied: false,
                 })
                 .await;
             assert_eq!(answer.status, 302);
@@ -18775,6 +19006,8 @@ mod tests {
                 body: axum::body::Bytes::from(body.to_owned()),
                 client: "192.168.1.20".parse().unwrap(),
                 https: false,
+                origin: None,
+                proxied: false,
             }
         }
 

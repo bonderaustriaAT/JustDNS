@@ -9,7 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -85,8 +85,8 @@ pub async fn accept(
 pub struct IdleTimeout<S> {
     inner: S,
     timeout: Duration,
-    /// Longer limit once the flag is set (reverse-proxy connections).
-    long: Option<(Duration, Arc<AtomicBool>)>,
+    /// Limit in seconds set later (reverse-proxy connections), 0 = `timeout`.
+    long: Option<Arc<AtomicU64>>,
     last: Instant,
     deadline: Pin<Box<Sleep>>,
 }
@@ -102,15 +102,15 @@ impl<S> IdleTimeout<S> {
         }
     }
 
-    /// Use `long` instead while `flag` is set.
-    pub fn with_long(mut self, long: Duration, flag: Arc<AtomicBool>) -> Self {
-        self.long = Some((long, flag));
+    /// Use the seconds in `limit` instead once they are set.
+    pub fn with_long(mut self, limit: Arc<AtomicU64>) -> Self {
+        self.long = Some(limit);
         self
     }
 
     fn limit(&self) -> Duration {
-        match &self.long {
-            Some((long, flag)) if flag.load(Ordering::Relaxed) => *long,
+        match self.long.as_ref().map(|secs| secs.load(Ordering::Relaxed)) {
+            Some(secs) if secs > 0 => Duration::from_secs(secs),
             _ => self.timeout,
         }
     }

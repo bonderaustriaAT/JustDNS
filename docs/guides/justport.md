@@ -32,12 +32,19 @@ On the **JustPort** page, **+ New short name** opens the form on the right.
     kept, `?` and `#` are not allowed in the target, nor a `.justdns` name.
   - Minecraft: `IP` or `IP:port`. Without a port `25565` is used.
   - Other: `IP` or `IP:port`. The port is only used for display and the check.
-- **Kind**: web page, Minecraft or other. Below it the page says how to use the address.
+- **Kind**: web page, Minecraft or other.
 
-On the right, **How you get there** shows the way in three steps, **Check** shows:
+The form then asks in up to three steps:
+
+1. **Where should it go?** The target. Next to it the page shows whether this node reaches
+   the target over TCP, with response time.
+2. **How do you want to open it?** Web pages only: **Home network only** (redirect to the
+   target) or **Own domain with HTTPS** (reverse proxy, see below).
+3. **Proxy settings**: only with an own domain, see [Proxy settings](#proxy-settings).
+
+Below, the check shows:
 
 - **Name active**: whether JustDNS answers the name and where it points.
-- **Target reachable**: whether this node reaches the target over TCP, with response time.
 - **Cluster**: on how many nodes the short names are the same.
 
 **Test** opens a web page address in a new tab. The **Active** switch takes an entry out for a
@@ -72,7 +79,8 @@ The default is always the short address `.justdns` without a certificate. No pub
 a certificate for `.justdns`. To reach a web page over HTTPS without a certificate warning,
 give the entry a domain of your own plus a certificate:
 
-1. Under **HTTPS** pick a **Certificate**: one from [Certificates](certificates.md), a
+1. Under **How do you want to open it?** choose **Own domain with HTTPS**, then pick a
+   **Certificate**: one from [Certificates](certificates.md), a
    [JustACME](justacme.md) certificate or **Request a new certificate (JustACME)**. Requesting
    works once JustACME is on and a DNS provider with an API token is set up (admins only). A
    JustACME certificate that already covers the domain is reused instead of ordered twice.
@@ -93,9 +101,10 @@ What happens then:
   passes it on instead of redirecting the browser. The address bar stays
   `https://kino.example.com`, the browser never sees the target's IP and port. WebSockets pass
   through.
-- The target may speak HTTP or HTTPS. A certificate of the target is not checked, so
-  self-signed certificates in the home network work. The target gets `Host` with your domain
-  plus `X-Forwarded-For`, `X-Forwarded-Proto: https` and `X-Forwarded-Host`. Redirects of the
+- The target may speak HTTP or HTTPS. By default a certificate of the target is not checked,
+  so self-signed certificates in the home network work. The target gets `Host` with your
+  domain plus `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto: https` and
+  `X-Forwarded-Host`. Redirects of the
   target to its own address are rewritten to your domain.
 - If the target has a path (such as `/web/index.html`), a page load of `/` leads there, all
   other requests go to the target unchanged.
@@ -103,10 +112,10 @@ What happens then:
   `https://kino.example.com` while the certificate is served. If it is missing or not issued
   yet, the `302` redirect to the target applies again. Entries without an own domain keep the
   `302` redirect.
-- Important for access: through the proxy every device that reaches port 443 of this node
-  reaches the target, also from a guest VLAN or, with port forwarding, from the internet. The
-  target itself does not need to be reachable for that. Protect the target with its own login
-  or limit access to port 443.
+- Important for access: without an access list every device that reaches port 443 of this
+  node reaches the target through the proxy, also from a guest VLAN or, with port forwarding,
+  from the internet. The target itself does not need to be reachable for that. Limit access
+  under **Who may enter** or put a **Sign-in** in front.
 - The redirect to HTTPS names no port. The block page HTTPS port must therefore be 443, also
   with Docker port mappings.
 - If another reverse proxy in front of JustDNS ends TLS, it must send `X-Forwarded-Proto:
@@ -116,12 +125,74 @@ What happens then:
   failed, missing or does not cover the domain.
 - A certificate or JustACME entry a JustPort entry links cannot be deleted. **Certificates**
   then lists **JustPort** under "used by".
-- Setting the certificate to **No certificate** removes the domain as well.
+- Choosing **Home network only** or setting the certificate to **No certificate** removes the
+  domain as well. The proxy settings stay saved.
 
 Web pages only. The domain must not already be a rewrite of your own, a JustHome portal or
 used by another JustPort entry. A domain under `.justdns` is refused, so is a certificate that does not cover the domain
 (a JustACME request still running excepted). If the same domain reaches two entries at once
 in a cluster, the first keeps it, the other loses HTTPS with an entry in the journal.
+
+## Proxy settings
+
+With an own domain, step 3 shows five collapsed rows, each with a short summary. Everything is
+optional, without changes the proxy behaves as before.
+
+**Who may enter**
+
+- **Everyone** (default) or **Only some**. With **Only some** you enter IP addresses and
+  ranges (`192.168.20.0/24`, `fd00::/64`) and pick device groups from [Devices](devices.md).
+  **Add private networks** adds `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and
+  `fc00::/7`.
+- A device counts for a group when it is listed under Devices with its IP.
+- Everyone else gets `403`. This applies to every request to the domain, the sign-in page
+  included.
+- What counts is the address the connection comes from. `X-Forwarded-For` never counts here,
+  not even behind a reverse proxy of your own (the list then sees that proxy's address).
+
+**Sign-in**
+
+- **Off** (default), **JustDNS login** or **Basic-Auth**.
+- **JustDNS login**: anyone not signed in lands on `https://<your domain>/.justport/login` and
+  signs in with their JustDNS account, with two-factor like the dashboard. **Allowed accounts**
+  limits it to certain accounts, empty means every account. The sign-in lasts 12 hours for this
+  domain, sign out with `/.justport/logout`. The target never sees the sign-in cookie and
+  cannot overwrite it. A new password, a reset two-factor or a deleted account ends the
+  sign-in at once.
+- The sign-in page runs on the same domain as the target. A target with a security hole or
+  uploaded foreign files could read along there. For such targets prefer Basic-Auth or list
+  only accounts without admin rights under **Allowed accounts**.
+- **Basic-Auth**: an own user with password for this entry only. The browser asks for it
+  itself. The password is stored only as an Argon2id hash and never shown, leaving it empty
+  keeps the stored one. The target does not get the `Authorization` header.
+- Failed attempts are slowed down like the dashboard login, each one is in the audit log
+  (`port.login`).
+- Paths under `/.justport/` belong to JustDNS and never reach the target.
+
+**Headers to the target**
+
+- **Host header**: **Your domain** (default) or **Target address**, for devices that only
+  answer to their own name.
+- Set or remove own headers, up to 20. `Host`, `Connection`, `Content-Length`,
+  `Transfer-Encoding`, `Upgrade` and similar headers cannot be changed.
+
+**Response headers**
+
+- Presets: `Strict-Transport-Security` (`max-age=31536000`), `X-Frame-Options`
+  (`SAMEORIGIN`), `Referrer-Policy` (`strict-origin-when-cross-origin`),
+  `X-Content-Type-Options` (`nosniff`) and `Content-Security-Policy`
+  (`upgrade-insecure-requests; frame-ancestors 'self'`). They replace headers of the same name
+  from the target.
+- Set or remove own headers too, up to 20. Own headers override the presets.
+
+**Connection**
+
+- **WebSocket** (default on). Off refuses upgrade requests with `403`.
+- **Check the target's certificate** (default off). On checks the certificate of an HTTPS
+  target against the public root certificates.
+- **Response timeout** (5 to 3600 s, default 120), **Idle** of an open connection or WebSocket
+  (15 to 86400 s, default 300) and **Max upload** in MB (0 = no limit, larger uploads get
+  `413`).
 
 ## Minecraft
 
@@ -143,5 +214,9 @@ its own. Each node points web page names at its own IP. The entries are stored i
 `justport.json` in the data directory (change with `JUSTDNS_JUSTPORT_PATH`) and are part of
 the [backup](backup.md). Own domain and certificate are the optional fields `publicName` and
 `certId` or `acmeOrderId` of an entry, older files load unchanged. In a cluster they travel
-in a collection of their own, older nodes pass them on unchanged. The certificate itself syncs
-like every certificate, JustACME orders only on the main node.
+in a collection of their own, older nodes pass them on unchanged. The proxy settings are the
+optional field `proxy`, the Basic-Auth password only as a hash, and travel in a collection of
+their own too. When an entry has an access list or sign-in, its HTTPS part travels apart as
+well: older nodes then do not serve that domain at all instead of serving it unchecked. Still
+update every node in a cluster so the domain is reachable everywhere. The certificate itself
+syncs like every certificate, JustACME orders only on the main node.

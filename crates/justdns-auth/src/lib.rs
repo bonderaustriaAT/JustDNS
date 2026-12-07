@@ -16,6 +16,16 @@ mod session;
 mod store;
 mod token;
 
+/// Argon2id hash (PHC string) of a secret kept outside the user store.
+pub fn hash_secret(secret: &str) -> Result<String, String> {
+    password::hash(secret)
+}
+
+/// Whether `secret` matches a hash from [`hash_secret`].
+pub fn verify_secret(secret: &str, hash: &str) -> bool {
+    password::verify(secret, hash)
+}
+
 pub use role::Role;
 pub use session::{DEFAULT_SESSION_TTL, SessionState, SessionStore};
 pub use store::{AuthError, Mfa, PendingMfa, TokenAuth, User, UserInfo, UserStore};

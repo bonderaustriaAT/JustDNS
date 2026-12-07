@@ -31,15 +31,18 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::AuditEntry;
 use justdns_config::ConfigStore;
-use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
+use justdns_dns::blockpage::{
+    Gate, GateRequest, PROXY_OWN_PATH, PortalHandler, PortalRequest, PortalResponse,
+};
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
-use justdns_dns::proxy::ProxyTarget;
+use justdns_dns::proxy::{Admit, ProxyTarget};
 use justdns_rewrite::{CertLink, Rewriter, SrvRecord};
 use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use super::home::{HomeService, PORTAL_DOMAIN};
+use super::justport_proxy::{self, AuthMode, Gatekeeper, Guard, ProxySettings};
 use super::{AppState, Identity, record};
 
 /// Owner key in the rewriter's managed names.
@@ -87,6 +90,9 @@ pub struct PortEntry {
     /// Certificate for HTTPS, only with `public_name`.
     #[serde(flatten)]
     pub cert: CertLink,
+    /// Reverse-proxy settings for the own domain, web only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySettings>,
 }
 
 /// HTTPS part of an entry, own HA collection.
@@ -315,6 +321,16 @@ pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String>
         (None, false) => return Err("a certificate needs an own domain".into()),
         _ => {}
     }
+    let proxy = match (&entry.proxy, entry.kind) {
+        (Some(settings), PortKind::Web) => justport_proxy::normalise(settings)?,
+        _ => None,
+    };
+    if let (Some(settings), Target::Web { host, .. }) = (&proxy, &parsed)
+        && settings.verify_tls
+        && host.parse::<IpAddr>().is_ok()
+    {
+        return Err("checking the target's certificate needs a host name as target, not an IP".into());
+    }
     Ok((
         PortEntry {
             name,
@@ -323,6 +339,7 @@ pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String>
             enabled: entry.enabled,
             public_name,
             cert,
+            proxy,
         },
         parsed,
     ))
@@ -356,6 +373,8 @@ struct Table {
     tls: HashMap<String, (CertLink, bool)>,
     /// Own domain → reverse-proxy target.
     proxy: HashMap<String, ProxyTarget>,
+    /// Own domain → access list and login, only where set.
+    guard: HashMap<String, Arc<Guard>>,
     /// Short name and own domain → own domain (HTTP goes there over HTTPS).
     to_public: HashMap<String, String>,
 }
@@ -416,6 +435,8 @@ pub struct PortService {
     tls_cache: Mutex<TlsCache>,
     /// Bumped by `reload_certs`; a build from an older round is not cached.
     tls_round: std::sync::atomic::AtomicU64,
+    /// Access list, login sessions and Basic-Auth of proxied domains.
+    gate: Gatekeeper,
 }
 
 /// Store error: HTTP status and message.
@@ -473,6 +494,7 @@ impl PortService {
             tls_source: OnceLock::new(),
             tls_cache: Mutex::new(HashMap::new()),
             tls_round: std::sync::atomic::AtomicU64::new(0),
+            gate: Gatekeeper::default(),
         });
         this.refresh();
         this
@@ -481,6 +503,16 @@ impl PortService {
     /// Hook run after an entry change, e.g. to reconcile the listeners.
     pub fn set_on_change(&self, hook: Box<dyn Fn() + Send + Sync>) {
         let _ = self.on_change.set(hook);
+    }
+
+    /// End the proxy logins of `user`.
+    pub fn end_sessions(&self, user: &str) {
+        self.gate.end_sessions(user);
+    }
+
+    /// Device list for the group part of access lists.
+    pub fn set_clients(&self, clients: justdns_clients::ClientStore) {
+        self.gate.set_clients(clients);
     }
 
     /// Certificate source for HTTPS of entries with an own domain.
@@ -635,6 +667,7 @@ impl PortService {
         let mut web = HashMap::new();
         let mut tls = HashMap::new();
         let mut proxy = HashMap::new();
+        let mut guard = HashMap::new();
         let mut to_public = HashMap::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
@@ -671,8 +704,12 @@ impl PortService {
                                     port,
                                     path: path.clone(),
                                     addrs: Vec::new(),
+                                    options: justport_proxy::options(entry.proxy.as_ref()),
                                 },
                             );
+                            if let Some(rules) = Guard::new(&entry.name, entry.proxy.as_ref()) {
+                                guard.insert(public.clone(), Arc::new(rules));
+                            }
                         }
                         web.insert(host, (base, path));
                     }
@@ -703,6 +740,7 @@ impl PortService {
             web,
             tls,
             proxy,
+            guard,
             to_public,
         });
         self.reload_certs();
@@ -983,6 +1021,18 @@ impl PortalHandler for PortService {
         &self,
         request: PortalRequest,
     ) -> Pin<Box<dyn Future<Output = PortalResponse> + Send + '_>> {
+        let table = self.table();
+        if request.proxied
+            && request.path.starts_with(PROXY_OWN_PATH)
+            && table.proxy.contains_key(&request.host)
+        {
+            let guard = table.guard.get(&request.host).cloned();
+            return Box::pin(async move {
+                self.gate
+                    .serve(&self.home, guard.as_deref(), request)
+                    .await
+            });
+        }
         let answer = self.redirect(&request);
         Box::pin(async move { answer })
     }
@@ -1007,6 +1057,21 @@ impl PortalHandler for PortService {
         }
         Some(target)
     }
+
+    fn proxy_gate(
+        &self,
+        host: &str,
+        request: GateRequest,
+    ) -> Pin<Box<dyn Future<Output = Gate> + Send + '_>> {
+        let guard = self.table().guard.get(host).cloned();
+        let host = host.to_owned();
+        Box::pin(async move {
+            match guard {
+                Some(guard) => self.gate.gate(&self.home, &host, &guard, request).await,
+                None => Gate::Pass(Admit::default()),
+            }
+        })
+    }
 }
 
 /// Valid entries only, first of each name wins, capped. A bad HTTPS part is
@@ -1015,7 +1080,10 @@ fn clean(entries: Vec<PortEntry>) -> Vec<PortEntry> {
     let mut out: Vec<PortEntry> = Vec::new();
     for entry in entries {
         let normalised = normalise_entry(&entry).or_else(|error| {
-            let plain = normalise_entry(&entry.clone().without_tls());
+            // Without own domain and proxy: never served without its rules.
+            let mut plain = entry.clone().without_tls();
+            plain.proxy = None;
+            let plain = normalise_entry(&plain);
             if plain.is_ok() {
                 warn!(name = %entry.name, %error, "JustPort HTTPS settings dropped");
             }
@@ -1087,12 +1155,13 @@ pub(crate) struct PortView {
     server_ipv6: String,
     listening: bool,
     max_entries: usize,
-    entries: Vec<PortEntry>,
+    /// Entries as JSON, Basic-Auth hash removed.
+    entries: Vec<serde_json::Value>,
     /// Names a manual rewrite or JustHome portal now shadows.
     conflicts: Vec<String>,
 }
 
-fn view(state: &AppState) -> PortView {
+pub(crate) fn view(state: &AppState) -> PortView {
     let settings = state.config.get();
     let port = &state.port;
     let node = port.home.node_ips(&settings);
@@ -1129,7 +1198,7 @@ fn view(state: &AppState) -> PortView {
             .unwrap_or_default(),
         listening: port.web_up.load(std::sync::atomic::Ordering::Relaxed),
         max_entries: MAX_ENTRIES,
-        entries,
+        entries: entries.iter().map(shown).collect(),
         conflicts,
     }
 }
@@ -1145,6 +1214,51 @@ pub(crate) struct CheckQuery {
     check: Option<String>,
 }
 
+/// An entry as the dashboard sees it (no Basic-Auth hash).
+fn shown(entry: &PortEntry) -> serde_json::Value {
+    let mut value = serde_json::to_value(entry).unwrap_or_default();
+    justport_proxy::redact(&mut value);
+    value
+}
+
+/// Hash a new Basic-Auth password, or keep the stored hash. `dry` skips the
+/// hashing (placeholder only).
+async fn prepare_secret(
+    body: &mut PortEntry,
+    stored: Option<&PortEntry>,
+    dry: bool,
+) -> Result<(), PortError> {
+    let Some(auth) = body.proxy.as_mut().map(|p| &mut p.auth) else {
+        return Ok(());
+    };
+    if auth.mode != AuthMode::Basic {
+        auth.basic_password.clear();
+        auth.basic_hash.clear();
+        return Ok(());
+    }
+    let password = std::mem::take(&mut auth.basic_password);
+    if password.is_empty() {
+        // Hash never comes from the dashboard, only from the stored entry.
+        auth.basic_hash = stored
+            .and_then(|e| e.proxy.as_ref())
+            .filter(|p| p.auth.mode == AuthMode::Basic)
+            .map(|p| p.auth.basic_hash.clone())
+            .unwrap_or_default();
+        return Ok(());
+    }
+    if password.len() > super::MAX_PASSWORD_BYTES {
+        return Err(bad("Basic-Auth: the password is too long"));
+    }
+    auth.basic_hash = if dry {
+        "$argon2id$check".to_owned()
+    } else {
+        super::blocking(move || justdns_auth::hash_secret(&password))
+            .await?
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    };
+    Ok(())
+}
+
 /// Dry run with a placeholder link, so the own domain can be checked first.
 fn dry_run(state: &AppState, old: Option<&str>, body: &PortEntry) -> Response {
     let mut body = body.clone();
@@ -1152,7 +1266,7 @@ fn dry_run(state: &AppState, old: Option<&str>, body: &PortEntry) -> Response {
         body.cert.acme_order_id = Some("check".to_owned());
     }
     match state.port.check(old, &body) {
-        Ok(entry) => Json(entry.without_tls()).into_response(),
+        Ok(entry) => Json(shown(&entry.without_tls())).into_response(),
         Err((status, message)) => error(status, message),
     }
 }
@@ -1162,8 +1276,11 @@ pub(crate) async fn create_entry(
     State(state): State<AppState>,
     identity: Identity,
     axum::extract::Query(query): axum::extract::Query<CheckQuery>,
-    Json(body): Json<PortEntry>,
+    Json(mut body): Json<PortEntry>,
 ) -> Response {
+    if let Err((status, message)) = prepare_secret(&mut body, None, query.check.is_some()).await {
+        return error(status, message);
+    }
     if query.check.is_some() {
         return dry_run(&state, None, &body);
     }
@@ -1177,7 +1294,7 @@ pub(crate) async fn create_entry(
                     .detail(format!("{} -> {}", host_of(&entry.name), entry.target)),
             );
             info!(name = %entry.name, "JustPort name created");
-            (StatusCode::CREATED, Json(entry)).into_response()
+            (StatusCode::CREATED, Json(shown(&entry))).into_response()
         }
         Err((status, message)) => {
             record(
@@ -1215,6 +1332,16 @@ pub(crate) async fn update_entry(
         body.public_name.clone_from(&stored.public_name);
         body.cert = stored.cert.clone();
     }
+    // No proxy key sent (older client): keep the stored settings.
+    if raw.get("proxy").is_none()
+        && let Some(stored) = &stored
+    {
+        body.proxy.clone_from(&stored.proxy);
+    } else if let Err((status, message)) =
+        prepare_secret(&mut body, stored.as_ref(), query.check.is_some()).await
+    {
+        return error(status, message);
+    }
     if query.check.is_some() {
         return dry_run(&state, Some(&name), &body);
     }
@@ -1229,7 +1356,7 @@ pub(crate) async fn update_entry(
                     .target(&entry.name)
                     .detail(format!("{} -> {}", host_of(&entry.name), entry.target)),
             );
-            Json(entry).into_response()
+            Json(shown(&entry)).into_response()
         }
         Err((status, message)) => {
             record(
@@ -1412,6 +1539,7 @@ mod tests {
             enabled: true,
             public_name: None,
             cert: CertLink::default(),
+            proxy: None,
         };
         assert!(normalise_entry(&entry).is_err(), "dots refused");
     }
@@ -1449,6 +1577,7 @@ mod tests {
                 enabled: true,
                 public_name: None,
                 cert: CertLink::default(),
+                proxy: None,
             },
             PortEntry {
                 name: "Kino".into(),
@@ -1457,6 +1586,7 @@ mod tests {
                 enabled: true,
                 public_name: None,
                 cert: CertLink::default(),
+                proxy: None,
             },
             PortEntry {
                 name: "bad".into(),
@@ -1465,6 +1595,7 @@ mod tests {
                 enabled: true,
                 public_name: None,
                 cert: CertLink::default(),
+                proxy: None,
             },
         ];
         let cleaned = clean(entries);

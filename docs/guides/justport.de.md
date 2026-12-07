@@ -31,12 +31,20 @@ Auf der Seite **JustPort** öffnet **+ Neue Kurzadresse** das Formular rechts.
     erhalten, `?` und `#` sind im Ziel nicht erlaubt, ebenso ein `.justdns`-Name als Ziel.
   - Minecraft: `IP` oder `IP:Port`. Ohne Port gilt `25565`.
   - Sonstiges: `IP` oder `IP:Port`. Der Port dient nur der Anzeige und Prüfung.
-- **Art**: Webseite, Minecraft oder Sonstiges. Darunter steht, wie du die Adresse benutzt.
+- **Art**: Webseite, Minecraft oder Sonstiges.
 
-Rechts zeigt **So kommt man hin** den Weg in drei Schritten, **Prüfung** zeigt:
+Das Formular fragt danach in bis zu drei Schritten:
+
+1. **Wohin soll es gehen?** Das Ziel. Daneben steht, ob diese Node das Ziel per TCP erreicht,
+   mit Antwortzeit.
+2. **Wie willst du es öffnen?** Nur bei Webseiten: **Nur im Heimnetz** (Weiterleitung auf das
+   Ziel) oder **Eigene Domain mit HTTPS** (Reverse-Proxy, siehe unten).
+3. **Proxy-Einstellungen**: nur mit eigener Domain, siehe
+   [Proxy-Einstellungen](#proxy-einstellungen).
+
+Darunter zeigt die Prüfung:
 
 - **Name aktiv**: ob JustDNS den Namen beantwortet und wohin er zeigt.
-- **Ziel erreichbar**: ob diese Node das Ziel per TCP erreicht, mit Antwortzeit.
 - **Cluster**: auf wie vielen Nodes die Kurzadressen gleich sind.
 
 **Testen** öffnet eine Webseiten-Adresse in einem neuen Tab. Der Schalter **Aktiv** nimmt
@@ -72,7 +80,8 @@ Standard ist immer die Kurzadresse `.justdns` ohne Zertifikat. Für `.justdns` s
 öffentliche CA ein Zertifikat aus. Wer eine Webseite per HTTPS ohne Zertifikatswarnung
 erreichen will, hängt an den Eintrag eine eigene Domain samt Zertifikat:
 
-1. Im Bereich **HTTPS** ein **Zertifikat** wählen: ein vorhandenes aus
+1. Bei **Wie willst du es öffnen?** **Eigene Domain mit HTTPS** wählen, dann ein
+   **Zertifikat**: ein vorhandenes aus
    [Zertifikate](certificates.de.md), ein [JustACME](justacme.de.md)-Zertifikat oder
    **Neues Zertifikat anfordern (JustACME)**. Anfordern geht, sobald JustACME an ist und ein
    DNS-Anbieter mit API-Token hinterlegt ist (nur Admins). Ein JustACME-Zertifikat, das die
@@ -93,9 +102,10 @@ Was dann passiert:
 - JustDNS arbeitet für die Domain als Reverse-Proxy: Es holt die Seite vom Ziel und gibt sie
   weiter, statt den Browser umzuleiten. Die Adresszeile bleibt `https://kino.example.com`, IP
   und Port des Ziels sieht der Browser nicht. WebSockets laufen mit durch.
-- Das Ziel darf selbst HTTP oder HTTPS sprechen. Ein Zertifikat des Ziels wird nicht geprüft,
-  selbst signierte Zertifikate im Heimnetz gehen also. Das Ziel bekommt `Host` mit deiner
-  Domain sowie `X-Forwarded-For`, `X-Forwarded-Proto: https` und `X-Forwarded-Host`.
+- Das Ziel darf selbst HTTP oder HTTPS sprechen. Ein Zertifikat des Ziels wird standardmäßig
+  nicht geprüft, selbst signierte Zertifikate im Heimnetz gehen also. Das Ziel bekommt `Host`
+  mit deiner Domain sowie `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto: https` und
+  `X-Forwarded-Host`.
   Weiterleitungen des Ziels auf seine eigene Adresse schreibt JustDNS auf deine Domain um.
 - Enthält das Ziel einen Pfad (etwa `/web/index.html`), führt ein Seitenaufruf von `/` dorthin,
   alle anderen Anfragen gehen unverändert ans Ziel.
@@ -103,10 +113,10 @@ Was dann passiert:
   `https://kino.example.com` um, solange das Zertifikat ausgeliefert wird. Fehlt es oder ist es
   noch nicht ausgestellt, gilt wieder die `302`-Weiterleitung zum Ziel. Einträge ohne eigene
   Domain bleiben bei der `302`-Weiterleitung.
-- Wichtig für den Zugriff: Über den Proxy erreicht jedes Gerät das Ziel, das Port 443 dieser Node
-  erreicht, auch aus einem Gast-VLAN oder, bei Portweiterleitung, aus dem Internet. Das Ziel
-  selbst muss dafür nicht erreichbar sein. Schütze das Ziel also mit eigener Anmeldung oder
-  begrenze den Zugriff auf Port 443.
+- Wichtig für den Zugriff: Ohne Zugriffsliste erreicht über den Proxy jedes Gerät das Ziel, das
+  Port 443 dieser Node erreicht, auch aus einem Gast-VLAN oder, bei Portweiterleitung, aus dem
+  Internet. Das Ziel selbst muss dafür nicht erreichbar sein. Begrenze den Zugriff unter
+  **Wer darf rein** oder schalte eine **Anmeldung** davor.
 - Die Weiterleitung auf HTTPS nennt keinen Port. Der HTTPS-Port der Block-Seite muss daher 443
   sein, auch bei Docker-Portzuordnungen.
 - Steht vor JustDNS ein anderer Reverse-Proxy, der TLS beendet, muss er `X-Forwarded-Proto:
@@ -116,7 +126,8 @@ Was dann passiert:
   wird angefordert, fehlgeschlagen, fehlt oder deckt die Domain nicht ab.
 - Ein Zertifikat oder JustACME-Eintrag, an dem ein JustPort-Eintrag hängt, lässt sich nicht
   löschen. Unter **Zertifikate** steht dann **JustPort** bei „verwendet von“.
-- Zertifikat auf **Kein Zertifikat** stellen entfernt auch die Domain.
+- **Nur im Heimnetz** wählen oder das Zertifikat auf **Kein Zertifikat** stellen entfernt auch
+  die Domain. Die Proxy-Einstellungen bleiben gespeichert.
 
 Nur für die Art **Webseite**. Die Domain darf nicht schon als eigener Rewrite, als
 JustHome-Portal oder bei einem anderen JustPort-Eintrag vergeben sein. Eine Domain unter
@@ -124,6 +135,69 @@ JustHome-Portal oder bei einem anderen JustPort-Eintrag vergeben sein. Eine Doma
 laufende JustACME-Anforderung ausgenommen). Kommt im Cluster dieselbe Domain gleichzeitig an
 zwei Einträgen an, behält sie der erste, der andere verliert HTTPS mit einem Eintrag im
 Journal.
+
+## Proxy-Einstellungen
+
+Mit eigener Domain zeigt Schritt 3 fünf eingeklappte Zeilen, jede mit einer kurzen
+Zusammenfassung. Alles ist optional, ohne Änderung verhält sich der Proxy wie bisher.
+
+**Wer darf rein**
+
+- **Alle** (Standard) oder **Nur bestimmte**. Bei **Nur bestimmte** trägst du IP-Adressen
+  und Bereiche ein (`192.168.20.0/24`, `fd00::/64`) und wählst Gerätegruppen aus
+  [Geräte](devices.de.md). **Private Netze eintragen** fügt `10.0.0.0/8`, `172.16.0.0/12`,
+  `192.168.0.0/16` und `fc00::/7` hinzu.
+- Ein Gerät zählt zu einer Gruppe, wenn es unter Geräte mit seiner IP eingetragen ist.
+- Alle anderen bekommen `403`. Das gilt für jede Anfrage an die Domain, auch für die
+  Anmeldeseite.
+- Maßgeblich ist die Adresse, von der die Verbindung kommt. `X-Forwarded-For` zählt hier nie,
+  auch nicht hinter einem eigenen Reverse-Proxy (dann sieht die Liste dessen Adresse).
+
+**Anmeldung**
+
+- **Aus** (Standard), **JustDNS-Login** oder **Basic-Auth**.
+- **JustDNS-Login**: Wer nicht angemeldet ist, landet auf
+  `https://<deine Domain>/.justport/login` und meldet sich mit seinem JustDNS-Konto an, mit
+  Zwei-Faktor wie im Dashboard. Unter **Erlaubte Konten** schränkst du auf bestimmte Konten ein,
+  leer heißt jedes Konto. Die Anmeldung gilt 12 Stunden für diese Domain, abmelden über
+  `/.justport/logout`. Das Ziel bekommt das Anmelde-Cookie nicht zu sehen und kann es nicht
+  überschreiben. Neues Passwort, zurückgesetzte Zwei-Faktor oder ein gelöschtes Konto beenden
+  die Anmeldung sofort.
+- Die Anmeldeseite läuft auf derselben Domain wie das Ziel. Ein Ziel mit Sicherheitslücke oder
+  hochgeladenen Fremddateien könnte dort mitlesen. Für solche Ziele besser Basic-Auth nehmen
+  oder unter **Erlaubte Konten** nur Konten ohne Admin-Rechte eintragen.
+- **Basic-Auth**: ein eigener Benutzer mit Passwort nur für diesen Eintrag. Der Browser fragt
+  selbst danach. Das Passwort wird nur als Argon2id-Hash gespeichert und nie angezeigt, leer
+  lassen behält das gespeicherte. Das Ziel bekommt den `Authorization`-Header nicht.
+- Fehlversuche bremst JustDNS wie beim Dashboard-Login, jeder Fehlversuch steht im Audit-Log
+  (`port.login`).
+- Pfade unter `/.justport/` gehören JustDNS und gehen nie ans Ziel.
+
+**Header ans Ziel**
+
+- **Host-Header**: **Deine Domain** (Standard) oder **Adresse des Ziels**, falls das Gerät nur
+  auf seinen eigenen Namen antwortet.
+- Eigene Header setzen oder entfernen, bis zu 20. `Host`, `Connection`, `Content-Length`,
+  `Transfer-Encoding`, `Upgrade` und ähnliche Header lassen sich nicht ändern.
+
+**Antwort-Header**
+
+- Vorlagen: `Strict-Transport-Security` (`max-age=31536000`), `X-Frame-Options`
+  (`SAMEORIGIN`), `Referrer-Policy` (`strict-origin-when-cross-origin`),
+  `X-Content-Type-Options` (`nosniff`) und `Content-Security-Policy`
+  (`upgrade-insecure-requests; frame-ancestors 'self'`). Sie ersetzen gleichnamige Header des
+  Ziels.
+- Dazu eigene Header setzen oder entfernen, bis zu 20. Eigene Header überschreiben die
+  Vorlagen.
+
+**Verbindung**
+
+- **WebSocket** (Standard an). Aus lehnt Upgrade-Anfragen mit `403` ab.
+- **Zertifikat des Ziels prüfen** (Standard aus). An prüft das Zertifikat eines HTTPS-Ziels
+  gegen die öffentlichen Stammzertifikate.
+- **Antwortfrist** (5 bis 3600 s, Standard 120), **Leerlauf** einer offenen Verbindung oder
+  eines WebSockets (15 bis 86400 s, Standard 300) und **Max. Upload** in MB (0 = ohne Grenze,
+  zu große Uploads bekommen `413`).
 
 ## Minecraft
 
@@ -146,5 +220,10 @@ Einträge liegen in `justport.json` im Datenverzeichnis (änderbar mit
 `JUSTDNS_JUSTPORT_PATH`) und sind Teil des [Backups](backup.de.md). Eigene Domain und
 Zertifikat stehen als optionale Felder `publicName` und `certId` bzw. `acmeOrderId` im
 Eintrag, ältere Dateien laden unverändert. Im Cluster wandern sie in einer eigenen Sammlung,
-ältere Nodes reichen sie unverändert weiter. Das Zertifikat selbst gleicht der Cluster wie
-alle Zertifikate ab, JustACME bestellt nur auf der Hauptnode.
+ältere Nodes reichen sie unverändert weiter. Die Proxy-Einstellungen stehen im optionalen Feld
+`proxy`, das Basic-Auth-Passwort nur als Hash, und wandern ebenfalls in einer eigenen
+Sammlung. Hat ein Eintrag eine Zugriffsliste oder Anmeldung, reist auch seine HTTPS-Angabe
+getrennt: ältere Nodes liefern diese Domain dann gar nicht aus statt ohne Prüfung.
+Aktualisiere im Cluster trotzdem alle Nodes, damit die Domain überall erreichbar ist. Das
+Zertifikat selbst gleicht der Cluster wie alle Zertifikate ab, JustACME bestellt nur auf der
+Hauptnode.
