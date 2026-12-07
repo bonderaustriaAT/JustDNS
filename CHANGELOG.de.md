@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc32] - 2026-12-07 (Beta)
 
 - Deutsche Oberfläche: rund 560 Texte überarbeitet, holprige Übersetzungen und Grammatik korrigiert.
 - Einheitliche Begriffe: geblockt, Blockliste, Blockseite, Freigabe, Freigabeliste, synchronisieren, aktualisieren, Zwei-Faktor-Anmeldung, Upstream-Server, Backup, Malware.
