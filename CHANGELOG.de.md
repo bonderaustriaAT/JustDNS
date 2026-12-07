@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [0.57.0-rc33] - 2026-12-07 (Beta)
 
 - Rekursives DNS: keine `exceeded max validation depth` Fehler mehr im Protokoll, z. B. bei `mtalk.google.com` (DNSSEC-Prüfung lief bei unsignierten Unterzonen wie `l.google.com` im Kreis).
 - Rekursives DNS: `www.apple.com` löst wieder auf (scheiterte vorher am Rekursionslimit).

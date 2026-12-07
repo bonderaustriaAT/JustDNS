@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc33] - 2026-12-07 (Beta)
 
 - Recursive DNS: no more `exceeded max validation depth` errors in the log, e.g. for `mtalk.google.com` (DNSSEC check looped on unsigned subzones such as `l.google.com`).
 - Recursive DNS: `www.apple.com` resolves again (stopped at the recursion limit before).
