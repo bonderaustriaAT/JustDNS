@@ -10,6 +10,7 @@ Format Jahr-Monat-Tag.
 - Zertifikate: Löschen eines JustACME-Zertifikats ohne Auftrag widerruft es ebenfalls, CA aus dem Aussteller.
 - API: `DELETE /api/acme/orders/{id}` und `DELETE /api/certs/{id}` mit optional `?force=true`, `502` bei fehlgeschlagenem Widerruf. Audit-Detail `revoked`, `not revoked`, `expired`.
 - Doku: JustACME, Zertifikate.
+- Protokoll: Detail-Feld rechts beginnt bündig mit der Tabelle.
 
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 
