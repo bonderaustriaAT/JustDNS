@@ -53,6 +53,8 @@ pub enum RecordKind {
     #[default]
     Address,
     Cname,
+    /// Not answered here: normal path to the upstreams, also below a wildcard.
+    Forward,
 }
 
 /// One zone as stored and shown.
@@ -297,6 +299,17 @@ pub fn clean_zone(zone: Zone, aliases: &HashSet<String>) -> Result<Zone, ZoneErr
                     cert: record.cert.cleaned().unwrap_or_default(),
                 }
             }
+            RecordKind::Forward => ZoneRecord {
+                label,
+                kind: RecordKind::Forward,
+                ips: Vec::new(),
+                aliases: Vec::new(),
+                target: String::new(),
+                ttl: None,
+                enabled: record.enabled,
+                note,
+                cert: Default::default(),
+            },
         };
         records.push(cleaned);
     }
@@ -381,6 +394,8 @@ pub enum Answer {
         aliases: Vec<String>,
     },
     Cname(String),
+    /// Pass on: the normal path answers, the zone stays out.
+    Forward,
 }
 
 /// A matched entry.
@@ -439,6 +454,7 @@ impl Table {
                         aliases: record.aliases.clone(),
                     },
                     RecordKind::Cname => Answer::Cname(record.target.clone()),
+                    RecordKind::Forward => Answer::Forward,
                 };
                 let hit = Arc::new(Hit {
                     zone: name.clone(),
@@ -523,7 +539,7 @@ impl Zones {
     }
 
     /// The entry or NXDOMAIN for `name`; `None` when no zone owns it or the
-    /// zone passes it on.
+    /// zone passes unknown names on. A pass-on entry comes back as `Answer::Forward`.
     pub fn lookup(&self, name: &str) -> Option<Lookup> {
         let table = self.table.load();
         if table.zones.is_empty() {
@@ -616,6 +632,38 @@ mod tests {
             cleaned.records[1].cert.acme_order_id.as_deref(),
             Some("abc123")
         );
+    }
+
+    fn forward(label: &str) -> ZoneRecord {
+        ZoneRecord {
+            kind: RecordKind::Forward,
+            ips: Vec::new(),
+            ..addr(label, 0)
+        }
+    }
+
+    #[test]
+    fn forward_entry_beats_the_wildcard() {
+        let zones = Zones::new();
+        let mut nx = zone("example.at", vec![addr("*", 5), forward("mail"), forward("*.cdn")]);
+        nx.unknown = Unknown::Nxdomain;
+        let set = clean_zones(vec![nx], &HashSet::new()).unwrap();
+        assert!(set[0].records.iter().all(|r| r.kind != RecordKind::Forward || r.ips.is_empty()));
+        zones.set(&set);
+        let is_forward = |name: &str| {
+            matches!(zones.lookup(name), Some(Lookup::Entry(hit)) if hit.answer == Answer::Forward)
+        };
+        assert!(is_forward("mail.example.at"));
+        assert!(is_forward("a.cdn.example.at"));
+        // Wildcard still answers everything else, also below the forward name.
+        assert_eq!(owner(&zones, "web.example.at").as_deref(), Some("*.example.at"));
+        assert_eq!(owner(&zones, "x.mail.example.at").as_deref(), Some("*.example.at"));
+        // A CNAME onto a forward name is no loop and no chain.
+        let set = clean_zones(
+            vec![zone("lan", vec![forward("up"), cname("a", "up.lan")])],
+            &HashSet::new(),
+        );
+        assert!(set.is_ok());
     }
 
     #[test]

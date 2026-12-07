@@ -395,6 +395,9 @@ function TestResult({ test }: { test: ZoneTestView }) {
               answer: answer || t("zone.noAddress"),
             });
       break;
+    case "pass":
+      text = t("zone.testPass", { entry: test.entry ?? "", zone: test.zone ?? "" });
+      break;
     case "nodata":
       text = t("zone.testNoData", { zone: test.zone ?? "" });
       break;
@@ -688,9 +691,15 @@ function RecordRow({
           </span>
           <span className={rw.targets}>
             <span className={styles.tag} data-k={record.kind}>
-              {record.kind === "cname" ? "CNAME" : addressTag(record)}
+              {record.kind === "cname"
+                ? "CNAME"
+                : record.kind === "forward"
+                  ? t("zone.passTag")
+                  : addressTag(record)}
             </span>
-            {record.kind === "cname" ? (
+            {record.kind === "forward" ? (
+              <span className={rw.hint}>{t("zone.passRow")}</span>
+            ) : record.kind === "cname" ? (
               <>
                 <span className={rw.ip}>{record.target}</span>
                 {unfiltered ? (
@@ -714,10 +723,12 @@ function RecordRow({
                 ))}
               </>
             )}
-            <CertBadge link={record} options={certOptions} names={[name]} />
+            {record.kind === "forward" ? null : (
+              <CertBadge link={record} options={certOptions} names={[name]} />
+            )}
           </span>
           <span className={styles.ttl} data-default={record.ttl === null || undefined}>
-            {record.ttl ?? zone.defaultTtl} s
+            {record.kind === "forward" ? "" : `${record.ttl ?? zone.defaultTtl} s`}
           </span>
           <span className={rw.rowActions}>
             <button
@@ -775,6 +786,7 @@ function RecordComposer({
   const [value, setValue] = useState(
     initial ? (initial.kind === "cname" ? initial.target : initial.ips.join(", ")) : "",
   );
+  const [pass, setPass] = useState(initial?.kind === "forward");
   const [ttl, setTtl] = useState(initial?.ttl == null ? "" : String(initial.ttl));
   const [picked, setPicked] = useState<Set<string>>(new Set(initial?.aliases ?? []));
   const [certChoice, setCertChoice] = useState<CertChoice>(linkToChoice(initial));
@@ -808,7 +820,9 @@ function RecordComposer({
       enabled: initial?.enabled ?? true,
       note: initial?.note ?? "",
     };
-    if (tokens.length > 0 && tokens.every(isIp)) {
+    if (pass) {
+      record = { ...base, ttl: null, kind: "forward", ips: [], aliases: [], target: "" };
+    } else if (tokens.length > 0 && tokens.every(isIp)) {
       record = { ...base, kind: "address", ips: tokens, aliases: objects, target: "" };
     } else if (tokens.length === 0 && objects.length > 0) {
       record = { ...base, kind: "address", ips: [], aliases: objects, target: "" };
@@ -828,7 +842,7 @@ function RecordComposer({
         // Page locked meanwhile, no other zone edit can slip in.
         resolved = await hold(() =>
           resolveCertChoice(
-            certChoice,
+            pass ? "" : certChoice,
             [fullName(zone.name, record.label)],
             certProvider || (certOptions?.providers[0]?.id ?? ""),
           ),
@@ -843,7 +857,7 @@ function RecordComposer({
         acmeOrderId: resolved.link.acmeOrderId,
       });
       if (!saved) await dropCreatedOrder(resolved.createdOrder);
-      if (certChoice === "new") onCertsChanged();
+      if (certChoice === "new" && !pass) onCertsChanged();
     } finally {
       submitting.current = false;
     }
@@ -853,11 +867,13 @@ function RecordComposer({
       setTtl("");
       setPicked(new Set());
       setCertChoice("");
+      setPass(false);
     }
   }
 
   const preview = fullName(zone.name, label);
-  const cnameLike = splitTokens(value).length === 1 && !isIp(splitTokens(value)[0]) && picked.size === 0;
+  const cnameLike =
+    !pass && splitTokens(value).length === 1 && !isIp(splitTokens(value)[0]) && picked.size === 0;
 
   return (
     <form
@@ -881,16 +897,18 @@ function RecordComposer({
         </span>
         <input
           className={`${rw.inp} ${rw.mono}`}
-          value={value}
+          value={pass ? "" : value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder={t("zone.valuePlaceholder")}
+          placeholder={pass ? t("zone.passPlaceholder") : t("zone.valuePlaceholder")}
           aria-label={t("zone.valueAria")}
           autoComplete="off"
           spellCheck={false}
+          disabled={pass}
         />
         <input
           className={`${rw.inp} ${rw.mono}`}
-          value={ttl}
+          disabled={pass}
+          value={pass ? "" : ttl}
           inputMode="numeric"
           onChange={(event) => setTtl(event.target.value.replace(/[^\d]/g, ""))}
           placeholder={t("zone.ttlPlaceholder", { n: zone.defaultTtl })}
@@ -906,38 +924,56 @@ function RecordComposer({
         </button>
       </div>
       <div className={rw.aliasPick}>
-        <span className={rw.aliasPickLabel}>{t("zone.objects")}</span>
-        {aliases.length === 0 ? (
-          <span className={rw.aliasPickEmpty}>{t("zone.objectsNone")}</span>
-        ) : (
-          aliases.map((name) => (
-            <button
-              key={name}
-              type="button"
-              className={rw.chip}
-              aria-pressed={picked.has(name)}
-              disabled={busy}
-              onClick={() => toggle(name)}
-            >
-              {ICON.object}
-              {name}
-            </button>
-          ))
-        )}
+        <span className={rw.aliasPickLabel}>{t("zone.mode")}</span>
+        <button
+          type="button"
+          className={rw.chip}
+          aria-pressed={pass}
+          disabled={busy}
+          onClick={() => setPass((on) => !on)}
+          title={t("zone.passTitle")}
+        >
+          {t("zone.passChip")}
+        </button>
       </div>
-      <CertPicker
-        options={certOptions}
-        names={[preview]}
-        value={certChoice}
-        onChange={setCertChoice}
-        providerId={certProvider || (certOptions?.providers[0]?.id ?? "")}
-        onProvider={setCertProvider}
-        busy={busy}
-        showUnavailable={!initial}
-      />
+      {pass ? null : (
+        <>
+          <div className={rw.aliasPick}>
+            <span className={rw.aliasPickLabel}>{t("zone.objects")}</span>
+            {aliases.length === 0 ? (
+              <span className={rw.aliasPickEmpty}>{t("zone.objectsNone")}</span>
+            ) : (
+              aliases.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={rw.chip}
+                  aria-pressed={picked.has(name)}
+                  disabled={busy}
+                  onClick={() => toggle(name)}
+                >
+                  {ICON.object}
+                  {name}
+                </button>
+              ))
+            )}
+          </div>
+          <CertPicker
+            options={certOptions}
+            names={[preview]}
+            value={certChoice}
+            onChange={setCertChoice}
+            providerId={certProvider || (certOptions?.providers[0]?.id ?? "")}
+            onProvider={setCertProvider}
+            busy={busy}
+            showUnavailable={!initial}
+          />
+        </>
+      )}
       <p className={rw.hint}>
         {rich(t("zone.composerHint", { name: "§0§" }), [preview])}
         {cnameLike ? ` ${t("zone.cnameHint")}` : ""}
+        {pass ? ` ${t("zone.passHint")}` : ""}
       </p>
       {problem ? (
         <p className={styles.problem} role="alert">

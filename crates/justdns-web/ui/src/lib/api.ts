@@ -436,7 +436,7 @@ export interface JustZoneModuleSettings {
 }
 
 /** Entry type. Matches the Rust `RecordKind`. */
-export type ZoneRecordKind = "address" | "cname";
+export type ZoneRecordKind = "address" | "cname" | "forward";
 
 /** One JustZone entry. Matches the Rust `ZoneRecord`. */
 export interface ZoneRecord {
@@ -512,7 +512,7 @@ export interface ZoneView {
 /** `GET /api/justzone/test`. */
 export interface ZoneTestView {
   name: string;
-  verdict: "rewrite" | "zone" | "nodata" | "nxdomain" | "forward" | "off";
+  verdict: "rewrite" | "zone" | "pass" | "nodata" | "nxdomain" | "forward" | "off";
   zone?: string;
   entry?: string;
   kind?: ZoneRecordKind;

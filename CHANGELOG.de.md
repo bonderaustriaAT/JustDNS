@@ -14,6 +14,11 @@ Format Jahr-Monat-Tag.
 - Cluster: bricht das Übernehmen eines Syncs mittendrin ab (z. B. Schreibfehler im Store), werden durchgereichte
   Einträge nicht mehr clusterweit gelöscht. Betrifft Einträge, die nach einem Update lesbar werden, und Einträge
   eines neueren Nodes, die dieser Stand nicht lesen kann. Nächster Sync übernimmt sie.
+- JustZone: neuer Eintragstyp **Weiterreichen**. Die Zone beantwortet den Namen nicht, er geht den normalen Weg mit Conditional Forwarding, Sperrlisten und Upstream. Ein exakter Eintrag schlägt die Wildcard (`mail` reicht trotz `*` weiter), `*.cdn` reicht alle Namen unter `cdn` weiter.
+- Ein CNAME auf einen Namen mit Weiterreichen löst sein Ziel beim Upstream auf und trägt die Marke **ungefiltert**.
+- Name testen zeigt, welcher Eintrag weiterreicht.
+- Cluster: ältere Nodes können eine Zone mit Weiterreichen nicht lesen, zuerst alle Nodes aktualisieren.
+- Doku: JustZone-Anleitung.
 
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 

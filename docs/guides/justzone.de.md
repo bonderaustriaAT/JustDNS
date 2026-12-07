@@ -45,6 +45,10 @@ Unten in jeder Zone steht das Feld für einen neuen Eintrag:
   oder stattdessen [Adressobjekte](rewrites.de.md) als Chips. Ein einzelner Name statt einer
   IP wird ein CNAME.
 - **TTL**: leer lassen für den Standard der Zone.
+- **Weiterreichen**: der Chip bei **Antwort** macht aus dem Eintrag eine Ausnahme. Die Zone
+  beantwortet diesen Namen nicht, er geht den normalen Weg mit Conditional Forwarding,
+  Sperrlisten und den Upstream-Resolvern. Ziel und TTL entfallen. Typisch: `*` zeigt auf den
+  eigenen Server, `mail` soll aber die öffentliche Adresse vom Upstream bekommen.
 
 Jeden Namen gibt es in einer Zone nur einmal. Ein CNAME steht immer allein und nie auf `@`.
 Kreise wie `a` zeigt auf `b`, `b` zeigt auf `a` lehnt JustDNS beim Speichern ab, ebenso Ketten
@@ -59,7 +63,8 @@ mit mehr als 8 Schritten.
    `home.example`). Steht die innere Zone auf *weiterreichen*, geht ein Name ohne Eintrag dort
    den normalen Weg und fällt nicht auf eine Wildcard der äußeren Zone zurück.
 3. In der Zone gewinnt der exakte Eintrag vor jeder Wildcard, eine längere Wildcard vor einer
-   kürzeren.
+   kürzeren. Das gilt auch für **Weiterreichen**: `mail` als Weiterreichen schlägt `*`, ein
+   Weiterreichen auf `*.cdn` nimmt alle Namen unter `cdn` aus.
 4. `*.home.example` trifft nur Subdomains, nicht `home.example` selbst. Dafür gibt es `@`.
    Eine Wildcard trifft auch Namen unter einem bestehenden Eintrag, also `x.nas.home.example`
    trotz `nas`.
@@ -70,7 +75,8 @@ mit mehr als 8 Schritten.
    `web.apps`) antworten ebenfalls mit NODATA, nie mit NXDOMAIN.
 
 Das Feld **Name testen** oben zeigt für einen beliebigen Namen, wer antwortet: ein Rewrite,
-welcher Eintrag welcher Zone, NODATA, NXDOMAIN oder der normale Weg.
+welcher Eintrag welcher Zone, welcher Eintrag weiterreicht, NODATA, NXDOMAIN oder der normale
+Weg.
 
 ## CNAME und Filter
 
@@ -78,6 +84,7 @@ Zeigt ein CNAME auf einen Namen in einer anderen Zone oder einen Rewrite, beantw
 die ganze Kette selbst. Liegt das Ziel draußen, fragt JustDNS den Upstream, beachtet dabei
 Conditional Forwarding und den Cache, aber **keine Sperrlisten und keinen Response-IP-Filter**.
 Deine eigenen Einträge gelten als vertraut. Die Zeile trägt dafür die Marke **ungefiltert**.
+Das gilt auch, wenn das Ziel ein Eintrag mit Weiterreichen ist.
 
 Im [Abfrage-Protokoll](query-log.de.md) zeigt der Entscheidungsweg bei solchen Antworten den
 Eintrag, etwa `JustZone: *.home.example` oder `JustZone: cloud.home.example → mein.dyndns.org`.
@@ -105,3 +112,5 @@ ohne Datei gibt es keine Zonen.
 
 Im Cluster zuerst alle Nodes aktualisieren, dann das Modul einschalten. Ältere Nodes reichen
 die Zonen nur durch und beantworten sie nicht.
+Einträge mit Weiterreichen kennen erst Nodes ab dieser Version. Eine Zone mit so einem Eintrag
+kann ein älterer Node nicht lesen, daher vor dem ersten Weiterreichen alle Nodes aktualisieren.

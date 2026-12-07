@@ -13,6 +13,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Cluster: if applying a sync fails halfway (e.g. a store write error), passed through entries are no longer
   deleted cluster wide. Covers entries that become readable after an update and entries from a newer node this
   version cannot read. The next sync takes them over.
+- JustZone: new entry type **Pass on**. The zone does not answer the name, it takes the normal path with Conditional Forwarding, block lists and upstream. An exact entry beats the wildcard (`mail` passes on despite `*`), `*.cdn` passes on every name below `cdn`.
+- A CNAME onto a pass on name resolves its target upstream and carries the **unfiltered** tag.
+- Test a name shows which entry passes on.
+- Cluster: older nodes cannot read a zone with a pass on entry, update all nodes first.
+- Docs: JustZone guide.
 
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 

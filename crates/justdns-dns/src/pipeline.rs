@@ -537,7 +537,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         }
 
         // JustZone: trusted like a rewrite, so no filter below applies.
-        if let Some(found) = self.zones.as_ref().and_then(|zones| zones.lookup(name)) {
+        if let Some(found) = self.zone_lookup(name) {
             return self.answer_zone(query, response, client, found).await;
         }
 
@@ -970,6 +970,16 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         }
     }
 
+    /// JustZone match for `name`. A pass-on entry counts as no match: the name
+    /// takes the normal path, even below a wildcard of its zone.
+    fn zone_lookup(&self, name: &str) -> Option<ZoneLookup> {
+        let found = self.zones.as_ref()?.lookup(name)?;
+        match &found {
+            ZoneLookup::Entry(hit) if hit.answer == ZoneAnswer::Forward => None,
+            _ => Some(found),
+        }
+    }
+
     /// Answer from a JustZone entry. Addresses: A/AAAA, other types NODATA.
     /// CNAME: the CNAME, then the target from rewrite, zone or upstream
     /// (unfiltered, cached, Conditional Forwarding applies).
@@ -1019,6 +1029,8 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                     }
                     self.add_addresses(response, &owner, qtype, &all, hit.ttl);
                 }
+                // Filtered out by `zone_lookup`.
+                ZoneAnswer::Forward => break,
                 ZoneAnswer::Cname(target) => {
                     detail.get_or_insert_with(|| format!("JustZone: {} → {target}", hit.owner));
                     let Ok(target_name) = Name::from_ascii(format!("{target}.")) else {
@@ -1036,7 +1048,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                         self.add_addresses(response, &target_name, qtype, &ips, REWRITE_TTL);
                         break;
                     }
-                    if let Some(found) = self.zones.as_ref().and_then(|z| z.lookup(target)) {
+                    if let Some(found) = self.zone_lookup(target) {
                         owner = target_name;
                         next = Some(found);
                         continue;
@@ -3047,8 +3059,63 @@ mod tests {
                 note: String::new(),
                 records: vec![],
             },
+            Zone {
+                name: "work.example".to_owned(),
+                enabled: true,
+                default_ttl: 30,
+                unknown: Unknown::Nxdomain,
+                note: String::new(),
+                records: vec![
+                    rec(
+                        "*",
+                        RecordKind::Address,
+                        Some(Ipv4Addr::new(192, 168, 20, 9)),
+                        "",
+                    ),
+                    rec("mail", RecordKind::Forward, None, ""),
+                    rec("relay", RecordKind::Cname, None, "mail.work.example"),
+                ],
+            },
         ]);
         zones
+    }
+
+    #[tokio::test]
+    async fn zone_forward_entry_goes_upstream_despite_wildcard() {
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let pipe = pipe.with_zones(zones_for_test());
+
+        let web = pipe
+            .handle(&request("web.work.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(
+            web.answers[0].data,
+            RData::A(A(Ipv4Addr::new(192, 168, 20, 9)))
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        let mail = pipe
+            .handle(&request("mail.work.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(mail.response_code, ResponseCode::NoError);
+        assert_eq!(
+            mail.answers[0].data,
+            RData::A(A(Ipv4Addr::new(93, 184, 216, 34)))
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        // CNAME onto a pass-on name: the target comes from upstream.
+        let relay = pipe
+            .handle(&request("relay.work.example.", RecordType::A), CLIENT)
+            .await;
+        assert!(matches!(relay.answers[0].data, RData::CNAME(_)));
+        assert_eq!(
+            relay.answers.last().unwrap().data,
+            RData::A(A(Ipv4Addr::new(93, 184, 216, 34)))
+        );
     }
 
     #[tokio::test]
