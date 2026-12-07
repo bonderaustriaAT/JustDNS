@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc31] - 2026-12-07 (Beta)
 
 - JustACME: Remove first revokes the certificate at the CA (Let's Encrypt, ZeroSSL), then deletes it from the certificate store. Revoked via the ACME account (reason cessationOfOperation), certificate key as fallback. CA unreachable: stops with an error, **Delete without revoking** as a way out. Expired ones without revoking.
 - Certificates: deleting a JustACME certificate without an order revokes it too, CA from the issuer.
