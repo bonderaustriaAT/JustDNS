@@ -4,6 +4,20 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustPort: HTTPS ohne Zertifikatswarnung. Webseiten-Eintrag optional mit Zertifikat (vorhandenes, JustACME oder neu
+  anfordern) und eigener Domain, die das Zertifikat abdeckt. Standard bleibt `.justdns` ohne Zertifikat.
+- Eigene Domain wird intern auf die Node aufgelöst, nie an Upstreams, kein Rewrite nötig.
+- HTTPS auf Port 443 der Block-Seite, Zertifikat je Name per SNI, erneuerte Zertifikate ohne Neustart.
+- Schloss-Badge mit Zustand in der JustPort-Liste, passender JustACME-Eintrag wird wiederverwendet.
+- Zertifikat/JustACME-Eintrag mit JustPort-Verknüpfung nicht löschbar, „verwendet von“ JustPort.
+- `justport.json`: optional `publicName`, `certId` bzw. `acmeOrderId` je Eintrag, alte Dateien unverändert ladbar.
+- HA: HTTPS-Teil in eigener Sammlung `justportCert`, ältere Nodes reichen sie durch.
+- Fix: Namen unter `.justdns` gelten als lokal, der Zertifikatsdialog bietet dafür keine JustACME-Anforderung mehr an.
+- Zertifikat muss die Domain abdecken, sonst wird Speichern abgelehnt. Doppelte Domain aus dem Cluster: Journal-Eintrag.
+- Doku: JustPort-Guide de+en.
+
 ## [0.57.0-rc25] - 2026-12-07 (Beta)
 
 - JustHome: Gruppen frei auf einem Raster mit 12 Spalten anordnen. Beim Ziehen erscheint das Raster, Gruppe rastet ein,

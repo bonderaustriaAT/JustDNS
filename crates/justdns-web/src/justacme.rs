@@ -422,6 +422,8 @@ fn run_order(state: &AppState, id: &str) {
                 );
                 Ok(())
             });
+            // Order now points at its certificate.
+            state.port.reload_certs();
             info!(order = %order.name, "JustACME: certificate stored");
             justdns_journal::ok(justdns_journal::Area::Tls, "acme-issued")
                 .detail(format!("{} ({})", order.name, order.domains.join(", ")))
@@ -1215,6 +1217,7 @@ const LOCAL_SUFFIXES: &[&str] = &[
     "invalid",
     "example",
     "arpa",
+    "justdns",
 ];
 
 /// Whether a public CA can issue for `name`.
@@ -1494,6 +1497,23 @@ pub(crate) async fn request_cert(
     api(result)
 }
 
+/// Stored certificate a link points at: the id itself or the order's certificate.
+pub fn cert_id_of(service: &AcmeService, link: &justdns_rewrite::CertLink) -> Option<String> {
+    if let Some(id) = &link.cert_id {
+        return Some(id.clone());
+    }
+    let order = link.acme_order_id.as_deref()?;
+    service
+        .state
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .data
+        .orders
+        .iter()
+        .find(|o| o.id == order)
+        .and_then(|o| o.cert_id.clone())
+}
+
 /// Certificate ids an order keeps renewing.
 pub(crate) fn managed_cert_ids(service: &AcmeService) -> Vec<(String, String)> {
     service
@@ -1662,6 +1682,7 @@ mod tests {
         assert!(!public_name("router.home.arpa"));
         assert!(!public_name("nas.fritz.box"));
         assert!(!public_name("nas"));
+        assert!(!public_name("kino.justdns"));
     }
 
     #[test]

@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { NavLink } from "react-router-dom";
 
+import {
+  CertBadge,
+  CertPicker,
+  dropCreatedOrder,
+  linkToChoice,
+  publicName as isPublicName,
+  requestError,
+  resolveCertChoice,
+  useCertOptions,
+  type CertChoice,
+} from "../components/CertPicker";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Seg } from "../components/Seg";
@@ -11,6 +22,7 @@ import {
   type PortEntry,
   type PortKind,
   type PortStatusView,
+  type CertOptions,
   type PortView,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -39,6 +51,30 @@ function portOf(target: string): string | null {
   return parts.length === 2 && /^\d+$/.test(parts[1]) ? parts[1] : null;
 }
 
+/** Entry without the HTTPS fields. */
+function plain(entry: PortEntry): PortEntry {
+  const { publicName: _p, certId: _c, acmeOrderId: _o, ...rest } = entry;
+  return rest;
+}
+
+/** Domain to prefill from the chosen certificate: wildcard + short name, else its first name. */
+function suggestDomain(choice: CertChoice, options: CertOptions | null, name: string): string {
+  if (!options || choice === "" || choice === "new") return "";
+  const id = choice.slice(2);
+  const sans = choice.startsWith("o:")
+    ? (options.orders.find((o) => o.id === id)?.domains ?? [])
+    : (options.certs.find((c) => c.id === id)?.sans ??
+      options.orders.map((o) => o.cert).find((c) => c?.id === id)?.sans ??
+      []);
+  const wild = sans.find((san) => san.startsWith("*."));
+  if (wild && name) return `${name}.${wild.slice(2)}`;
+  return sans.find((san) => !san.startsWith("*.") && san.includes(".")) ?? "";
+}
+
+function defaultProvider(options: CertOptions | null): string {
+  return options?.providers[0]?.id ?? "";
+}
+
 /** IP of an `ip[:port]` target. */
 function ipOf(target: string): string {
   const v6 = /^\[([^\]]+)\]/.exec(target);
@@ -58,6 +94,7 @@ export function JustPort() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const { options: certOptions, reload: reloadCerts } = useCertOptions();
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -182,8 +219,14 @@ export function JustPort() {
                         <span className={styles.itemName}>
                           {entry.name}.{view.domain}
                         </span>
-                        <span className={styles.itemTarget}>{shortTarget(entry.target)}</span>
+                        <span className={styles.itemTarget}>
+                          {entry.publicName ? `${entry.publicName} · ` : ""}
+                          {shortTarget(entry.target)}
+                        </span>
                       </span>
+                      {entry.publicName ? (
+                        <CertBadge link={entry} options={certOptions} names={[entry.publicName]} />
+                      ) : null}
                       <ItemState entry={entry} status={status} conflict={view.conflicts.includes(entry.name)} />
                     </button>
                   </li>
@@ -216,6 +259,8 @@ export function JustPort() {
             canWrite={canWrite}
             canCreate={canCreate}
             moduleOn={moduleOn}
+            certOptions={certOptions}
+            onCertsChanged={reloadCerts}
             onSaved={afterSave}
           />
         </div>
@@ -249,6 +294,8 @@ function Detail({
   canWrite,
   canCreate,
   moduleOn,
+  certOptions,
+  onCertsChanged,
   onSaved,
 }: {
   view: PortView;
@@ -257,6 +304,8 @@ function Detail({
   canWrite: boolean;
   canCreate: boolean;
   moduleOn: boolean;
+  certOptions: CertOptions | null;
+  onCertsChanged: () => void;
   onSaved: (name: string | null) => void;
 }) {
   const { t, locale } = useI18n();
@@ -265,11 +314,18 @@ function Detail({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const initialChoice = entry ? linkToChoice(entry) : "";
+  const [certChoice, setCertChoice] = useState<CertChoice>(initialChoice);
+  const [certProvider, setCertProvider] = useState("");
+  const [suggested, setSuggested] = useState("");
+  const shortName = draft.name.trim().toLowerCase().replace(/\.$/, "").replace(`.${view.domain}`, "");
   const isNew = entry === null;
   const editable = canWrite && (isNew ? canCreate : true);
+  const tlsOn = draft.kind === "web" && certChoice !== "";
+  const domain = (draft.publicName ?? "").trim().toLowerCase().replace(/\.$/, "");
   const dirty = isNew
     ? draft.name.trim() !== "" || draft.target.trim() !== ""
-    : JSON.stringify(draft) !== JSON.stringify(entry);
+    : JSON.stringify(draft) !== JSON.stringify(entry) || certChoice !== initialChoice;
   const name =
     draft.name
       .trim()
@@ -282,17 +338,64 @@ function Detail({
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!editable || busy) return;
+    if (tlsOn && !domain) {
+      setProblem(t("port.publicNameMissing"));
+      return;
+    }
+    if (tlsOn && certChoice === "new" && !isPublicName(domain)) {
+      setProblem(t("certLink.requestLocal", { name: domain }));
+      return;
+    }
     setBusy(true);
     setProblem(null);
+    // Empty = remove; absent keys would keep the stored HTTPS part.
+    let body: PortEntry = { ...plain(draft), publicName: "" };
+    let createdOrder: string | null = null;
+    if (tlsOn) {
+      try {
+        // Check the entry before an order is placed.
+        if (certChoice === "new") await api.checkPortEntry(isNew ? null : entry.name, { ...body, publicName: domain });
+      } catch (error) {
+        setProblem(apiErrorText(error) ?? t("port.saveFailed"));
+        setBusy(false);
+        return;
+      }
+      try {
+        const resolved = await resolveCertChoice(certChoice, [domain], certProvider || defaultProvider(certOptions));
+        createdOrder = resolved.createdOrder;
+        body = { ...body, publicName: domain, ...resolved.link };
+      } catch (err) {
+        setProblem(t("certLink.requestFailed", { error: requestError(err) }));
+        setBusy(false);
+        return;
+      }
+    }
     try {
       const saved = isNew
-        ? await api.createPortEntry(draft)
-        : await api.updatePortEntry(entry.name, draft);
+        ? await api.createPortEntry(body)
+        : await api.updatePortEntry(entry.name, body);
+      if (certChoice === "new") onCertsChanged();
       onSaved(saved.name);
     } catch (error) {
+      await dropCreatedOrder(createdOrder);
       setProblem(apiErrorText(error) ?? t("port.saveFailed"));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const chooseCert = (choice: CertChoice) => {
+    setCertChoice(choice);
+    if (choice === "") {
+      setDraft((d) => plain(d));
+      return;
+    }
+    // Prefill while the field is empty or still holds the last suggestion.
+    const current = (draft.publicName ?? "").trim();
+    if (!current || current === suggested) {
+      const next = suggestDomain(choice, certOptions, shortName);
+      setSuggested(next);
+      setDraft((d) => ({ ...d, publicName: next }));
     }
   };
 
@@ -321,7 +424,11 @@ function Detail({
   const flow: Array<{ k: MessageKey; v: string; d: string; hl?: boolean }> =
     draft.kind === "web"
       ? [
-          { k: "port.flow.input", v: `${host}/`, d: t("port.flow.web.input") },
+          {
+            k: "port.flow.input",
+            v: tlsOn && domain ? `${host}/ · https://${domain}/` : `${host}/`,
+            d: tlsOn ? t("port.flow.web.inputTls") : t("port.flow.web.input"),
+          },
           { k: "port.flow.dns", v: t("port.flow.web.dns"), d: t("port.flow.web.dnsBody"), hl: true },
           { k: "port.flow.target", v: targetText, d: t("port.flow.web.target") },
         ]
@@ -478,7 +585,12 @@ function Detail({
             <Seg
               options={kinds}
               value={draft.kind}
-              onChange={(kind) => setDraft({ ...draft, kind })}
+              onChange={(kind) => {
+                if (kind !== "web") {
+                  setCertChoice("");
+                  setDraft({ ...plain(draft), kind });
+                } else setDraft({ ...draft, kind });
+              }}
               ariaLabel={t("port.kind")}
             />
           ) : null}
@@ -486,6 +598,55 @@ function Detail({
             {t(`port.kindHint.${draft.kind}` as MessageKey)}
           </p>
         </div>
+
+        {draft.kind === "web" && (certOptions || !editable) ? (
+          <div className={styles.block}>
+            <h3 className={styles.sect}>{t("port.https.title")}</h3>
+            <p className={styles.kindHint}>{t("port.https.hint", { host })}</p>
+            {editable ? (
+              <CertPicker
+                options={certOptions}
+                names={domain.includes(".") ? [domain] : []}
+                value={certChoice}
+                onChange={chooseCert}
+                providerId={certProvider || defaultProvider(certOptions)}
+                onProvider={setCertProvider}
+                busy={busy}
+                showUnavailable
+                requestAlways
+                infoText={t("port.https.info")}
+              />
+            ) : entry?.publicName ? (
+              <p className={styles.kindHint}>
+                <CertBadge link={entry} options={certOptions} names={[entry.publicName]} /> https://{entry.publicName}/
+              </p>
+            ) : (
+              <p className={styles.kindHint}>{t("port.https.none")}</p>
+            )}
+            {editable && tlsOn ? (
+              <div className={styles.field}>
+                <label htmlFor={`${ids}-public`} className={styles.label}>
+                  {t("port.publicName")}
+                </label>
+                <input
+                  id={`${ids}-public`}
+                  className={`${styles.input} ${styles.mono}`}
+                  value={draft.publicName ?? ""}
+                  onChange={(e) => setDraft({ ...draft, publicName: e.target.value })}
+                  placeholder={t("port.publicNamePlaceholder")}
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={253}
+                  aria-invalid={problem !== null && !domain ? true : undefined}
+                  aria-describedby={`${ids}-public-hint`}
+                />
+                <p id={`${ids}-public-hint`} className={styles.kindHint}>
+                  {t("port.publicNameHint")}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className={styles.block}>
           <h3 className={styles.sect}>{t("port.flow.title")}</h3>
@@ -542,7 +703,11 @@ function Detail({
             {testable ? (
               <a
                 className={styles.ghostButton}
-                href={`http://${entry.name}.${view.domain}/`}
+                href={
+                  entry.publicName && (entry.certId || entry.acmeOrderId)
+                    ? `https://${entry.publicName}/`
+                    : `http://${entry.name}.${view.domain}/`
+                }
                 target="_blank"
                 rel="noreferrer noopener"
               >

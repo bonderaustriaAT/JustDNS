@@ -26,6 +26,7 @@ const USED_BY_LABEL: Record<string, MessageKey> = {
   acme: "certs.usedAcme",
   rewrite: "certs.usedRewrite",
   zone: "certs.usedZone",
+  port: "certs.usedPort",
 };
 
 const KIND_LABEL: Record<CertListItem["kind"], MessageKey> = {

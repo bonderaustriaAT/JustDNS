@@ -3,6 +3,20 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- JustPort: HTTPS without a certificate warning. Web entry optionally with a certificate (existing, JustACME or request
+  a new one) and a domain of your own the certificate covers. Default stays `.justdns` without a certificate.
+- Own domain is answered internally with the node, never sent upstream, no rewrite needed.
+- HTTPS on the block page port 443, certificate per name via SNI, renewed certificates without a restart.
+- Lock badge with state in the JustPort list, a matching JustACME entry is reused.
+- Certificate/JustACME entry linked by JustPort cannot be deleted, "used by" JustPort.
+- `justport.json`: optional `publicName`, `certId` or `acmeOrderId` per entry, old files load unchanged.
+- HA: HTTPS part in a collection of its own `justportCert`, older nodes pass it through.
+- Fix: names under `.justdns` count as local, the certificate dialog no longer offers a JustACME request for them.
+- Certificate must cover the domain, otherwise saving is refused. Duplicate domain from the cluster: journal entry.
+- Docs: JustPort guide de+en.
+
 ## [0.57.0-rc25] - 2026-12-07 (Beta)
 
 - JustHome: place groups freely on a 12 column grid. The grid shows while dragging, the group snaps in, others move
