@@ -365,10 +365,26 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             .as_ref()
             .and_then(|forwarder| forwarder.lookup(&name, client));
         let unfiltered = rule.as_ref().is_some_and(|rule| !rule.filter);
+        // Eigene Freigabe im Geltungsbereich des Clients: schlaegt auch
+        // Phishing/NRD, CNAME-Uncloaking und Antwort-IP. Nur nachsehen, wenn
+        // eine dieser Schichten aktiv ist.
+        let layers_on = self.phishing.is_some()
+            || self.options.uncloak_cname.load(Ordering::Relaxed)
+            || self
+                .options
+                .ip_block
+                .as_ref()
+                .is_some_and(|block| !block.is_empty());
+        let allowed = !unfiltered
+            && layers_on
+            && self
+                .policy_engine
+                .as_ref()
+                .is_some_and(|engine| engine.allows(client, &name));
         // Compute the phishing verdict once, up front: it decides whether to block
         // and is recorded on the query whatever the answer source. A warn-mode hit
         // leaves the answer untouched; a block-mode hit refuses it in `answer`.
-        let phishing = if unfiltered {
+        let phishing = if unfiltered || allowed {
             None
         } else {
             self.phishing
@@ -384,6 +400,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 client,
                 phishing.as_ref(),
                 rule,
+                allowed,
             )
             .await;
         let unfiltered = answered
@@ -410,6 +427,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             answered.source,
             AnswerSource::Upstream | AnswerSource::Cache
         ) && !unfiltered
+            && !allowed
             && !self.blocking_paused()
         {
             if let Some(ip_block) = &self.options.ip_block {
@@ -435,6 +453,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // remains the complete protection, since the threat intel is IPv4-only.
         if block_reason.is_none()
             && !unfiltered
+            && !allowed
             && matches!(
                 answered.source,
                 AnswerSource::Upstream | AnswerSource::Cache
@@ -491,6 +510,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 
     /// Fill `response` with the answer to `query` for `client` and report where
     /// it came from. The client decides which filtering policy applies.
+    #[allow(clippy::too_many_arguments)]
     async fn answer(
         &self,
         query: &Query,
@@ -499,6 +519,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         client: IpAddr,
         phishing: Option<&PhishingHit>,
         rule: Option<Arc<CompiledRule>>,
+        allowed: bool,
     ) -> Answered {
         // A local rewrite is answered first — before the block check and any
         // lookup — and owns the name for every record type. A user's own rewrite
@@ -595,7 +616,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             apply_cached(response, cached);
             // A cached answer can still be CNAME-cloaked: check its chain, so a
             // tracker is blocked whether the answer is fresh or served from cache.
-            if filtered {
+            if filtered && !allowed {
                 if let Some(blocked) = self.uncloak(query, response, client) {
                     return blocked;
                 }
@@ -652,7 +673,8 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // Uncloak a CNAME-cloaked tracker: the real upstream answer is already
         // cached above, so a later cache hit still runs this check, and lifting
         // the block restores the real answer.
-        if filtered {
+        // Freigegebener Anfragename bleibt frei, auch bei geblocktem CNAME-Ziel.
+        if filtered && !allowed {
             if let Some(blocked) = self.uncloak(query, response, client) {
                 return blocked;
             }
@@ -3154,5 +3176,296 @@ mod tests {
             .handle(&request("nas.home.example.", RecordType::A), CLIENT)
             .await;
         assert_eq!(nas.answers[0].data, RData::A(A(Ipv4Addr::new(10, 0, 0, 9))));
+    }
+
+    /// Freigabe schlaegt jede Blockquelle, in jedem Geltungsbereich, bei
+    /// Cache-Miss und Cache-Treffer; ausserhalb des Bereichs blockt es weiter.
+    mod allow_always_wins {
+        use super::*;
+        use justdns_filter::{BlockCategory, BlockSource, DomainSet, PhishingConfig, Policy};
+
+        const NAME: &str = "allowed.example.";
+        const THREAT_V4: Ipv4Addr = Ipv4Addr::new(45, 83, 1, 7);
+        const OUTSIDER: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+
+        #[derive(Clone, Copy, Debug)]
+        enum Source {
+            NameList,
+            Pause,
+            PhishingNrd,
+            CnameUncloak,
+            ResponseIp,
+            ResponseIpSiblingAaaa,
+        }
+
+        #[derive(Clone, Copy, Debug)]
+        enum Scope {
+            Global,
+            Device,
+            DeviceViaMappedV6,
+            Range,
+            V6Device,
+        }
+
+        const SOURCES: [Source; 6] = [
+            Source::NameList,
+            Source::Pause,
+            Source::PhishingNrd,
+            Source::CnameUncloak,
+            Source::ResponseIp,
+            Source::ResponseIpSiblingAaaa,
+        ];
+        const SCOPES: [Scope; 5] = [
+            Scope::Global,
+            Scope::Device,
+            Scope::DeviceViaMappedV6,
+            Scope::Range,
+            Scope::V6Device,
+        ];
+
+        fn client(scope: Scope) -> IpAddr {
+            match scope {
+                Scope::Global | Scope::Device => "192.168.20.10".parse().unwrap(),
+                Scope::DeviceViaMappedV6 => "::ffff:192.168.20.10".parse().unwrap(),
+                Scope::Range => "192.168.30.77".parse().unwrap(),
+                Scope::V6Device => "2001:db8::10".parse().unwrap(),
+            }
+        }
+
+        fn engine(scope: Scope, source: Source) -> Arc<PolicyEngine> {
+            let rules = match source {
+                Source::NameList => "allowed.example\n",
+                Source::CnameUncloak => "tracker.example\n",
+                _ => "other.example\n",
+            };
+            let sources = || {
+                vec![BlockSource {
+                    category: BlockCategory::Custom,
+                    label: "Liste".into(),
+                    key: "list".into(),
+                    set: std::sync::Arc::new(DomainSet::from_rules(rules)),
+                }]
+            };
+            let pause = |policy: Policy| match source {
+                Source::Pause => policy.into_paused("Pause".to_owned()),
+                _ => policy,
+            };
+            let base = match scope {
+                Scope::Global => DomainSet::from_rules("allowed.example\n"),
+                _ => DomainSet::new(),
+            };
+            let base = std::sync::Arc::new(base);
+            let global = pause(Policy::new(base.clone(), DomainSet::new(), sources()));
+            let device = |target: &str| {
+                (
+                    justdns_clients::parse_target(target).unwrap(),
+                    pause(Policy::new(
+                        base.clone(),
+                        DomainSet::from_rules("allowed.example\n"),
+                        sources(),
+                    )),
+                )
+            };
+            let devices = match scope {
+                Scope::Global => vec![],
+                Scope::Device | Scope::DeviceViaMappedV6 => vec![device("192.168.20.10")],
+                Scope::Range => vec![device("192.168.30.0/24")],
+                Scope::V6Device => vec![device("2001:db8::/64")],
+            };
+            let engine = PolicyEngine::new();
+            engine.publish(global, devices);
+            Arc::new(engine)
+        }
+
+        fn reply(source: Source) -> Reply {
+            match source {
+                Source::CnameUncloak => Reply::Cname {
+                    target: "cdn.tracker.example.",
+                    ip: Ipv4Addr::new(93, 184, 216, 34),
+                },
+                Source::ResponseIp => Reply::A(THREAT_V4),
+                Source::ResponseIpSiblingAaaa => {
+                    Reply::Aaaa(Ipv6Addr::new(0x2606, 0x2800, 0, 0, 0, 0, 0, 1))
+                }
+                _ => Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            }
+        }
+
+        fn qtype(source: Source) -> RecordType {
+            match source {
+                Source::ResponseIpSiblingAaaa => RecordType::AAAA,
+                _ => RecordType::A,
+            }
+        }
+
+        async fn build(scope: Scope, source: Source) -> (Pipeline<Router<Mock>>, Arc<Recording>) {
+            let options = options_with_ip_block("45.83.0.0/16\n");
+            options.uncloak_cname.store(true, Ordering::Relaxed);
+            options.ipv6_enabled.store(true, Ordering::Relaxed);
+            let detector = Arc::new(PhishingDetector::new());
+            detector.configure(PhishingConfig {
+                enabled: true,
+                nrd_enabled: true,
+                nrd_mode: PhishingMode::Block,
+                nrd: std::sync::Arc::new(DomainSet::from_rules(match source {
+                    Source::PhishingNrd => "allowed.example\n",
+                    _ => "",
+                })),
+                ..PhishingConfig::default()
+            });
+            let observer = Arc::new(Recording::default());
+            let (pipe, _calls) = pipeline(reply(source), options);
+            let pipe = pipe
+                .with_policy_engine(engine(scope, source))
+                .with_phishing_detector(detector)
+                .with_observer(observer.clone());
+            if let Source::ResponseIpSiblingAaaa = source {
+                let name = Name::from_ascii(NAME).unwrap();
+                pipe.cache
+                    .insert(
+                        CacheKey::new(&name, RecordType::A),
+                        CachedEntry::positive(
+                            vec![Record::from_rdata(name, 120, RData::A(A(THREAT_V4)))],
+                            Duration::from_secs(120),
+                        ),
+                    )
+                    .await;
+            }
+            (pipe, observer)
+        }
+
+        #[tokio::test]
+        async fn allow_beats_every_block_source_in_every_scope() {
+            for scope in SCOPES {
+                for source in SOURCES {
+                    let (pipe, observer) = build(scope, source).await;
+                    let req = request(NAME, qtype(source));
+                    // Zweimal: Cache-Miss, dann Cache-Treffer.
+                    for round in 0..2 {
+                        let answer = pipe.handle(&req, client(scope)).await;
+                        let ctx = format!("{scope:?} x {source:?}, Runde {round}");
+                        assert_eq!(answer.response_code, ResponseCode::NoError, "{ctx}");
+                        assert!(!answer.answers.is_empty(), "{ctx}: Antwort fehlt");
+                        let seen = observer.seen.lock().unwrap();
+                        let last = seen.last().unwrap();
+                        assert_ne!(last.source, AnswerSource::Blocked, "{ctx}");
+                        assert!(last.phishing.is_none(), "{ctx}: Phishing-Marker");
+                        assert!(last.block_reason.is_none(), "{ctx}");
+                    }
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn outside_the_scope_the_block_still_applies() {
+            for scope in SCOPES {
+                if let Scope::Global = scope {
+                    continue;
+                }
+                for source in SOURCES {
+                    let (pipe, observer) = build(scope, source).await;
+                    let req = request(NAME, qtype(source));
+                    for round in 0..2 {
+                        let answer = pipe.handle(&req, OUTSIDER).await;
+                        let ctx = format!("{scope:?} x {source:?}, Runde {round}");
+                        assert_eq!(answer.response_code, ResponseCode::NXDomain, "{ctx}");
+                        assert!(answer.answers.is_empty(), "{ctx}");
+                        let seen = observer.seen.lock().unwrap();
+                        assert_eq!(seen.last().unwrap().source, AnswerSource::Blocked, "{ctx}");
+                    }
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn allow_written_in_any_form_matches() {
+            for (rule, query) in [
+                ("@@||allowed.example^", "allowed.example."),
+                ("@@||allowed.example^$important", "www.allowed.example."),
+                ("https://allowed.example/pfad", "allowed.example."),
+                ("*.allowed.example", "a.b.allowed.example."),
+                ("ALLOWED.Example.", "allowed.example."),
+                ("allowed.example", "ALLOWED.EXAMPLE."),
+                ("bücher.example", "xn--bcher-kva.example."),
+            ] {
+                let mut allow = DomainSet::new();
+                allow.add_allow_rule(rule);
+                let engine = PolicyEngine::new();
+                engine.publish(
+                    Policy::new(
+                        std::sync::Arc::new(allow),
+                        DomainSet::new(),
+                        vec![BlockSource {
+                            category: BlockCategory::Custom,
+                            label: "Liste".into(),
+                            key: "list".into(),
+                            set: std::sync::Arc::new(DomainSet::from_rules(
+                                "allowed.example\nxn--bcher-kva.example\n",
+                            )),
+                        }],
+                    ),
+                    vec![],
+                );
+                let (pipe, _calls) = pipeline(
+                    Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+                    PipelineOptions::default(),
+                );
+                let pipe = pipe.with_policy_engine(Arc::new(engine));
+                let answer = pipe.handle(&request(query, RecordType::A), CLIENT).await;
+                assert_eq!(
+                    answer.response_code,
+                    ResponseCode::NoError,
+                    "{rule} / {query}"
+                );
+                assert_eq!(answer.answers.len(), 1, "{rule} / {query}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_cache_filled_by_an_allowed_client_does_not_open_it_for_others() {
+            for source in [Source::CnameUncloak, Source::ResponseIp] {
+                let (pipe, _observer) = build(Scope::Device, source).await;
+                let req = request(NAME, RecordType::A);
+                let inside = pipe.handle(&req, client(Scope::Device)).await;
+                assert!(!inside.answers.is_empty(), "{source:?}");
+                let outside = pipe.handle(&req, OUTSIDER).await;
+                assert_eq!(outside.response_code, ResponseCode::NXDomain, "{source:?}");
+                assert!(outside.answers.is_empty(), "{source:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_feed_allow_does_not_lift_the_security_layers() {
+            for source in [
+                Source::PhishingNrd,
+                Source::CnameUncloak,
+                Source::ResponseIp,
+            ] {
+                let (pipe, _observer) = build(Scope::Global, source).await;
+                // Basis enthaelt die Freigabe nur ueber ein Abo.
+                let feed_only = PolicyEngine::new();
+                let rules = match source {
+                    Source::CnameUncloak => "tracker.example\n",
+                    _ => "other.example\n",
+                };
+                feed_only.publish(
+                    Policy::new(
+                        std::sync::Arc::new(DomainSet::from_rules("allowed.example\n")),
+                        DomainSet::new(),
+                        vec![BlockSource {
+                            category: BlockCategory::Custom,
+                            label: "Liste".into(),
+                            key: "list".into(),
+                            set: std::sync::Arc::new(DomainSet::from_rules(rules)),
+                        }],
+                    )
+                    .with_own_allow(std::sync::Arc::new(DomainSet::new())),
+                    vec![],
+                );
+                let pipe = pipe.with_policy_engine(Arc::new(feed_only));
+                let answer = pipe.handle(&request(NAME, RecordType::A), CLIENT).await;
+                assert_eq!(answer.response_code, ResponseCode::NXDomain, "{source:?}");
+            }
+        }
     }
 }

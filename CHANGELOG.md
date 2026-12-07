@@ -16,6 +16,19 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Portal data: optional field `layout` per group (column, row, width). Nothing to do on update, in a cluster update every
   node first, then arrange.
 - Docs: grid and width in the JustHome guide.
+- Allows of your own (global, group, device, schedule) now hold against every block source: the phishing and NRD
+  block, CNAME uncloaking (a blocked CNAME target of an allowed domain, e.g. with rotating CDNs) and the response-IP
+  filter including AAAA still blocked allowed domains, depending on the answer only now and then. Covers subdomains
+  too. Entries from allow subscriptions still only lift block lists and services.
+- Allows written as `@@||example.com^`, `@@||example.com^$important` or a URL (`https://www.example.com/page`) are
+  understood: global list, devices, groups, schedules and allow subscriptions in AdGuard format. Before, such entries
+  were silently ignored on devices and groups, rejected globally, and allow subscriptions in `@@` syntax failed to
+  download. Such subscriptions become active after the update. New entries on devices, groups and schedules are
+  stored as the host.
+- A device with rules of its own but no group of its own inside a named range keeps the allows of the range, its
+  group and their active schedules (they were lost before). Devices with a group of their own inherit nothing.
+- Releasing an access request only for a real host name.
+- Docs: lists and policies guides extended (allow against every block source, spellings, IPv6 note).
 
 ## [0.57.0-rc24] - 2026-12-06 (Beta)
 

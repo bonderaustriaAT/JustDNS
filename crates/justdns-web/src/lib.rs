@@ -3856,7 +3856,8 @@ async fn set_client(
     clients
         .set(&body.target, &body.name, body.note.as_deref(), body.kind)
         .map_err(client_error)?;
-    if let Some(policy) = body.policy {
+    if let Some(mut policy) = body.policy {
+        normalise_allows(&mut policy.delta.allow);
         clients
             .set_device_policy(&body.target, policy.group.as_deref(), policy.delta)
             .map_err(client_error)?;
@@ -3897,7 +3898,8 @@ async fn edit_client(
             body.kind,
         )
         .map_err(client_error)?;
-    if let Some(policy) = body.policy {
+    if let Some(mut policy) = body.policy {
+        normalise_allows(&mut policy.delta.allow);
         clients
             .set_device_policy(&body.target, policy.group.as_deref(), policy.delta)
             .map_err(client_error)?;
@@ -3946,12 +3948,27 @@ async fn add_group(
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(lists): State<ListStore>,
-    Json(body): Json<GroupBody>,
+    Json(mut body): Json<GroupBody>,
 ) -> Result<Json<ClientsView>, (StatusCode, String)> {
+    normalise_allows(&mut body.policy.allow);
     clients
         .add_group(&body.name, body.policy)
         .map_err(client_error)?;
     Ok(Json(clients_view(&store, &clients, &config, &lists)))
+}
+
+/// Freigaben (URL, `@@||x^` ...) auf den Host bringen und entdoppeln, damit
+/// jeder Node, auch ein aelterer im Cluster, sie gleich liest. Nicht lesbare
+/// Eintraege bleiben wie eingegeben.
+fn normalise_allows(allow: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    let entries = std::mem::take(allow);
+    for entry in entries {
+        let entry = justdns_filter::parse_allow_rule(&entry).unwrap_or(entry);
+        if seen.insert(entry.clone()) {
+            allow.push(entry);
+        }
+    }
 }
 
 /// Rename a group and replace its delta, keyed by its id.
@@ -3968,8 +3985,9 @@ async fn edit_group(
     State(clients): State<ClientStore>,
     State(config): State<ConfigStore>,
     State(lists): State<ListStore>,
-    Json(body): Json<GroupEditBody>,
+    Json(mut body): Json<GroupEditBody>,
 ) -> Result<Json<ClientsView>, (StatusCode, String)> {
+    normalise_allows(&mut body.policy.allow);
     clients
         .edit_group(&body.id, &body.name, body.policy)
         .map_err(client_error)?;
@@ -4011,9 +4029,10 @@ async fn get_schedules(State(schedules): State<ScheduleStore>) -> Json<Schedules
 async fn add_schedule(
     State(schedules): State<ScheduleStore>,
     State(clients): State<ClientStore>,
-    Json(draft): Json<ScheduleDraft>,
+    Json(mut draft): Json<ScheduleDraft>,
 ) -> Result<Json<SchedulesView>, (StatusCode, String)> {
     validate_schedule_target(&draft.target, &clients)?;
+    normalise_allows(&mut draft.effect.delta.allow);
     schedules.add(draft).map_err(schedule_error)?;
     Ok(Json(SchedulesView {
         schedules: schedules.view(),
@@ -4024,9 +4043,10 @@ async fn add_schedule(
 async fn edit_schedule(
     State(schedules): State<ScheduleStore>,
     State(clients): State<ClientStore>,
-    Json(body): Json<Schedule>,
+    Json(mut body): Json<Schedule>,
 ) -> Result<Json<SchedulesView>, (StatusCode, String)> {
     validate_schedule_target(&body.target, &clients)?;
+    normalise_allows(&mut body.effect.delta.allow);
     let id = body.id.clone();
     schedules
         .edit(&id, ScheduleDraft::from(body))
@@ -9367,7 +9387,13 @@ async fn release_access_request(
     let Some(req) = state.access.get(&id) else {
         return Err((StatusCode::NOT_FOUND, "no such access request".to_owned()));
     };
-    let domain = req.domain.clone();
+    // Nur ein echter Hostname, keine URL oder Adblock-Syntax aus der Anfrage.
+    let domain = justdns_filter::parse_rule(&req.domain).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            format!("invalid domain in request: {}", req.domain),
+        )
+    })?;
     match body.scope {
         ReleaseScope::All => {
             state
@@ -9515,7 +9541,7 @@ async fn allow_for_client(
             format!("invalid client address: {}", body.client),
         )
     })?;
-    let domain = justdns_filter::parse_rule(body.domain.trim()).ok_or_else(|| {
+    let domain = justdns_filter::parse_allow_rule(body.domain.trim()).ok_or_else(|| {
         (
             StatusCode::BAD_REQUEST,
             format!("invalid domain: {}", body.domain),

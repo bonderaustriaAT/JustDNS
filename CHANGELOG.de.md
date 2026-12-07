@@ -17,6 +17,19 @@ Format Jahr-Monat-Tag.
 - Portal-Daten: optionales Feld `layout` je Gruppe (Spalte, Zeile, Breite). Nichts zu tun beim Update, im Cluster erst alle
   Nodes aktualisieren, dann anordnen.
 - Doku: Raster und Breite im JustHome-Guide.
+- Eigene Freigaben (global, Gruppe, Gerät, Zeitplan) greifen jetzt gegen jede Sperrquelle: Phishing- und NRD-Sperre,
+  CNAME-Uncloaking (geblocktes CNAME-Ziel einer freigegebenen Domain, etwa bei wechselnden CDNs) und Response-IP-Filter
+  samt AAAA blockten freigegebene Domains bisher trotzdem, je nach Antwort nur ab und an. Gilt auch für Subdomains.
+  Einträge aus Freigabe-Abos heben weiter nur Sperrlisten und Dienste auf.
+- Freigaben als `@@||example.com^`, `@@||example.com^$important` oder URL (`https://www.example.com/seite`) werden
+  verstanden: globale Liste, Geräte, Gruppen, Zeitpläne und Freigabe-Abos im AdGuard-Format. Bisher wurden solche
+  Einträge an Geräten und Gruppen still ignoriert, global abgelehnt, Freigabe-Abos in `@@`-Syntax schlugen beim Abruf
+  fehl. Solche Abos werden nach dem Update aktiv. Neue Einträge an Geräten, Gruppen und Zeitplänen werden als Host
+  gespeichert.
+- Gerät mit eigenen Regeln, aber ohne eigene Gruppe, in einem benannten Bereich behält die Freigaben des Bereichs,
+  seiner Gruppe und deren aktiver Zeitpläne (bisher gingen sie verloren). Geräte mit eigener Gruppe erben nichts.
+- Freigabe einer Zugriffsanfrage nur noch für einen echten Hostnamen.
+- Docs: Listen und Richtlinien ergänzt (Freigabe gegen alle Sperrquellen, Schreibweisen, IPv6-Hinweis).
 
 ## [0.57.0-rc24] - 2026-12-06 (Beta)
 

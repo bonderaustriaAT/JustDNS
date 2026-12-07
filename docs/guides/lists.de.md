@@ -30,6 +30,21 @@ Seite, die du willst, die eine Liste aber fälschlich erwischt.
   deshalb.
 
 **Eine Freigabe gewinnt immer über eine Sperre.** Sie ist die stärkste Regel im System.
+Eine eigene Freigabe (global, Gruppe, Gerät, Zeitplan) gilt gegen jede Sperrquelle:
+Sperrlisten und Abos, eigene Regeln, gesperrte Dienste, Zeitpläne und Internet-Pausen,
+die Phishing- und NRD-Sperre, CNAME-Uncloaking (eine freigegebene Domain bleibt frei,
+auch wenn ihr CNAME-Ziel auf einer Liste steht) und den Response-IP-Filter
+(Threat-IPs). Sie gilt genau in ihrem Geltungsbereich und auch für alle Subdomains,
+gib deshalb keine ganzen Hoster wie `github.io` frei. Einträge aus abonnierten
+Freigabe-Listen heben nur Sperrlisten und Dienste auf, nie Phishing, NRD,
+CNAME-Uncloaking oder Threat-IPs.
+
+Eine Freigabe darf so eingetragen werden, wie sie gerade vorliegt: als Domain, als
+Adblock-Ausnahme (`@@||example.com^`, auch mit `$important`), als `||example.com^` oder
+als URL (`https://www.example.com/seite` gibt `www.example.com` frei). Das gilt auch für
+Freigaben an Geräten, Gruppen und Zeitplänen und für Freigabe-Abos im AdGuard-Format.
+Regeln mit einschränkenden Optionen (`$client=`, `$dnstype=`) werden nicht übernommen,
+und `||example.com^$important` ohne `@@` ist eine Sperre, keine Freigabe.
 
 ### 2. Immer blockieren
 
