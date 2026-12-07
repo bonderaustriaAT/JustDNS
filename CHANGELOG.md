@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc27] - 2026-12-07 (Beta)
 
 - Query log: **Download** button. Period 1, 2 or 4 hours or any number of minutes, formats TXT, CSV (semicolon or
   comma, UTF-8 with BOM) and JSON Lines, optionally gzip. Active filters optional, default the full log. At most 24
