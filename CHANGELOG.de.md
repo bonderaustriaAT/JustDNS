@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc29] - 2026-12-07 (Beta)
 
 - JustACME, Konto: Kachel je CA mit Zustand (Bereit, Nicht geprüft, Fehler, Zugangsdaten fehlen), Häkchen für Zugangsdaten, Kontoschlüssel, Registrierung und Zertifikate.
 - **Jetzt prüfen** legt das Konto sofort bei der CA an, Antwort der CA in der Kachel, Audit `acme.account.check`. ZeroSSL: **Speichern und prüfen**.
