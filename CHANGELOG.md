@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Recursive DNS: no more `exceeded max validation depth` errors in the log, e.g. for `mtalk.google.com` (DNSSEC check looped on unsigned subzones such as `l.google.com`).
+- Recursive DNS: `www.apple.com` resolves again (stopped at the recursion limit before).
+- hickory 0.26.4.
+
 ## [0.57.0-rc32] - 2026-12-07 (Beta)
 
 - German UI: about 560 texts reworked, clumsy translations and grammar fixed, consistent terms throughout.

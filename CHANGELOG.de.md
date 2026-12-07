@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Rekursives DNS: keine `exceeded max validation depth` Fehler mehr im Protokoll, z. B. bei `mtalk.google.com` (DNSSEC-Prüfung lief bei unsignierten Unterzonen wie `l.google.com` im Kreis).
+- Rekursives DNS: `www.apple.com` löst wieder auf (scheiterte vorher am Rekursionslimit).
+- hickory 0.26.4.
+
 ## [0.57.0-rc32] - 2026-12-07 (Beta)
 
 - Deutsche Oberfläche: rund 560 Texte überarbeitet, holprige Übersetzungen und Grammatik korrigiert.
