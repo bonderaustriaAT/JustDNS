@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { Seg } from "../components/Seg";
 import { Toggle } from "../components/Toggle";
-import type { Group, HeaderSetting, ProxyAuthMode, ProxySettings, SecurityHeader } from "../lib/api";
+import { api, type Group, type HeaderSetting, type ProxyAuthMode, type ProxySettings, type SecurityHeader } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import styles from "./JustPort.module.css";
 
@@ -75,7 +75,7 @@ export function ProxyEditor({
       title: t("port.px.login"),
       summary:
         value.auth.mode === "justdns"
-          ? join(t("port.px.login.justdns"), (value.auth.users ?? []).join(", "))
+          ? join(t("port.px.login.justdns"), (value.auth.users ?? []).join(", ") || t("port.px.login.sumAll"))
           : value.auth.mode === "basic"
             ? join(t("port.px.login.basic"), value.auth.basicUser ?? "")
             : t("port.px.login.off"),
@@ -346,12 +346,30 @@ function LoginEditor({ value, set, editable }: { value: ProxySettings; set: Set;
   const ids = useId();
   const auth = value.auth;
   const setAuth = (next: Partial<ProxySettings["auth"]>) => set({ auth: { ...auth, ...next } });
-  const [usersText, setUsersText] = useState((auth.users ?? []).join(", "));
-  const parseUsers = (text: string) =>
-    text
-      .split(",")
-      .map((u) => u.trim())
-      .filter((u, i, all) => u !== "" && all.indexOf(u) === i);
+  const chosen = auth.users ?? [];
+  const [accounts, setAccounts] = useState<string[] | null>(null);
+  const [accountsFailed, setAccountsFailed] = useState(false);
+  const wantAccounts = auth.mode === "justdns";
+  useEffect(() => {
+    if (!wantAccounts) return;
+    const ctl = new AbortController();
+    api
+      .users(ctl.signal)
+      .then((list) => {
+        setAccounts(list.map((u) => u.username));
+        setAccountsFailed(false);
+      })
+      .catch(() => {
+        if (!ctl.signal.aborted) setAccountsFailed(true);
+      });
+    return () => ctl.abort();
+  }, [wantAccounts]);
+  // Stored names no longer on the node stay visible, to untick them.
+  const shown = [...(accounts ?? []), ...chosen.filter((u) => !(accounts ?? []).includes(u))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const toggleUser = (name: string) =>
+    setAuth({ users: chosen.includes(name) ? chosen.filter((u) => u !== name) : [...chosen, name] });
   const modeLabel = {
     off: t("port.px.login.off"),
     justdns: t("port.px.login.justdns"),
@@ -375,23 +393,35 @@ function LoginEditor({ value, set, editable }: { value: ProxySettings; set: Set;
       )}
       {auth.mode === "justdns" ? (
         <div className={styles.field}>
-          <label htmlFor={`${ids}-users`} className={styles.label}>
+          <span id={`${ids}-users`} className={styles.label}>
             {t("port.px.login.users")}
-          </label>
-          <input
-            id={`${ids}-users`}
-            className={styles.input}
-            value={usersText}
-            onChange={(e) => {
-              setUsersText(e.target.value);
-              setAuth({ users: parseUsers(e.target.value) });
-            }}
-            onBlur={() => setUsersText(parseUsers(usersText).join(", "))}
-            placeholder={t("port.px.login.usersPlaceholder")}
-            autoComplete="off"
-            spellCheck={false}
-            readOnly={!editable}
-          />
+          </span>
+          {shown.length > 0 ? (
+            <div className={styles.chips} role="group" aria-labelledby={`${ids}-users`}>
+              {shown.map((name) => {
+                const on = chosen.includes(name);
+                const gone = accounts !== null && !accounts.includes(name);
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    className={styles.chipToggle}
+                    aria-pressed={on}
+                    disabled={!editable}
+                    title={gone ? t("port.px.login.userGone") : undefined}
+                    onClick={() => toggleUser(name)}
+                  >
+                    {gone ? `${name} (${t("port.px.login.userGoneShort")})` : name}
+                  </button>
+                );
+              })}
+            </div>
+          ) : accountsFailed ? (
+            <span className={styles.kindHint}>{t("port.px.login.usersFailed")}</span>
+          ) : null}
+          <span className={styles.kindHint}>
+            {chosen.length === 0 ? t("port.px.login.usersAll") : t("port.px.login.usersSome", { n: chosen.length })}
+          </span>
           <span className={styles.kindHint}>{t("port.px.login.justdnsHint")}</span>
         </div>
       ) : auth.mode === "basic" ? (

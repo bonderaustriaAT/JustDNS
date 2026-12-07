@@ -219,7 +219,8 @@ optional, without changes the proxy behaves as before.
 - **Off** (default), **JustDNS login** or **Basic-Auth**.
 - **JustDNS login**: anyone not signed in lands on `https://<your domain>/.justport/login` and
   signs in with their JustDNS account, with two-factor like the dashboard. **Allowed accounts**
-  limits it to certain accounts, empty means every account. The sign-in lasts 12 hours for this
+  lists every account on this instance to click. Selected accounts can sign in, with nothing
+  selected every account can. The sign-in lasts 12 hours for this
   domain, sign out with `/.justport/logout`. The target never sees the sign-in cookie and
   cannot overwrite it. A new password, a reset two-factor or a deleted account ends the
   sign-in at once.
