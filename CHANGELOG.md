@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc32] - 2026-12-07 (Beta)
 
 - German UI: about 560 texts reworked, clumsy translations and grammar fixed, consistent terms throughout.
 - German names: Block/Allow is now **Block- & Freigabelisten**, blocked services **Dienste blocken**, access requests **Zugangsanfragen**.
