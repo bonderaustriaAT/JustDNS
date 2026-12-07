@@ -33,6 +33,7 @@ use justdns_audit::AuditEntry;
 use justdns_config::ConfigStore;
 use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
+use justdns_dns::proxy::ProxyTarget;
 use justdns_rewrite::{CertLink, Rewriter, SrvRecord};
 use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
@@ -353,6 +354,10 @@ struct Table {
     /// Host → certificate link; `true` = served only if the certificate covers
     /// the host (the `.justdns` name).
     tls: HashMap<String, (CertLink, bool)>,
+    /// Own domain → reverse-proxy target.
+    proxy: HashMap<String, ProxyTarget>,
+    /// Short name and own domain → own domain (HTTP goes there over HTTPS).
+    to_public: HashMap<String, String>,
 }
 
 /// Link to stored certificate id.
@@ -629,6 +634,8 @@ impl PortService {
         let mut srv: Vec<(String, SrvRecord)> = Vec::new();
         let mut web = HashMap::new();
         let mut tls = HashMap::new();
+        let mut proxy = HashMap::new();
+        let mut to_public = HashMap::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
                 let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
@@ -636,7 +643,15 @@ impl PortService {
                 };
                 let host = host_of(&entry.name);
                 match (entry.kind, target) {
-                    (PortKind::Web, Target::Web { base, path, .. }) => {
+                    (
+                        PortKind::Web,
+                        Target::Web {
+                            base,
+                            path,
+                            host: target_host,
+                            port,
+                        },
+                    ) => {
                         names.push((host.clone(), node.clone()));
                         if let Some(public) = &entry.public_name
                             && !entry.cert.is_empty()
@@ -646,6 +661,18 @@ impl PortService {
                             web.insert(public.clone(), (base.clone(), path.clone()));
                             tls.insert(public.clone(), (entry.cert.clone(), false));
                             tls.insert(host.clone(), (entry.cert.clone(), true));
+                            to_public.insert(host.clone(), public.clone());
+                            to_public.insert(public.clone(), public.clone());
+                            proxy.insert(
+                                public.clone(),
+                                ProxyTarget {
+                                    https: base.starts_with("https://"),
+                                    host: target_host,
+                                    port,
+                                    path: path.clone(),
+                                    addrs: Vec::new(),
+                                },
+                            );
                         }
                         web.insert(host, (base, path));
                     }
@@ -671,8 +698,13 @@ impl PortService {
         self.rewriter.set_managed_srv(OWNER, srv);
         let active = enabled && !web.is_empty() && !node.is_empty();
         let was = self.table();
-        *self.table.write().unwrap_or_else(PoisonError::into_inner) =
-            Arc::new(Table { active, web, tls });
+        *self.table.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(Table {
+            active,
+            web,
+            tls,
+            proxy,
+            to_public,
+        });
         self.reload_certs();
         if !enabled && !was.active && was.web.is_empty() {
             return active;
@@ -899,7 +931,28 @@ impl PortService {
                 body: Bytes::from_static(b"not found"),
             };
         };
-        let to = location(base, path, &request.path, &request.query);
+        // Only while the certificate is served, else the old redirect.
+        let public = table
+            .to_public
+            .get(&request.host)
+            .filter(|public| !request.https || **public != request.host)
+            .filter(|public| self.tls_for(public).is_some());
+        let to = if let Some(public) = public {
+            // Own domain: HTTPS through the reverse proxy.
+            let path = if request.path.is_empty() {
+                "/"
+            } else {
+                &request.path
+            };
+            let mut to = format!("https://{public}{path}");
+            if !request.query.is_empty() {
+                to.push('?');
+                to.push_str(&request.query);
+            }
+            to
+        } else {
+            location(base, path, &request.path, &request.query)
+        };
         let shown = html_escape(&to);
         PortalResponse {
             status: 302,
@@ -940,6 +993,19 @@ impl PortalHandler for PortService {
 
     fn refuse_tls(&self, sni: &str) -> bool {
         self.claims(sni)
+    }
+
+    fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
+        let table = self.table();
+        if !table.active {
+            return None;
+        }
+        let mut target = table.proxy.get(host).cloned()?;
+        // Target names resolve through JustDNS, like for the browser.
+        if target.host.parse::<IpAddr>().is_err() {
+            target.addrs = self.rewriter.lookup(&target.host).unwrap_or_default();
+        }
+        Some(target)
     }
 }
 

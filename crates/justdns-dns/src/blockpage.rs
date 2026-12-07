@@ -42,6 +42,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use arc_swap::ArcSwap;
 use bytes::Bytes;
@@ -57,6 +58,7 @@ use tokio_rustls::LazyConfigAcceptor;
 use tracing::debug;
 
 use crate::net::{self, IdleTimeout};
+use crate::proxy::{self, ProxyBody, ProxyTarget};
 
 /// The most a `POST /request-access` body may be, in bytes. The form carries only
 /// a domain and a short reason, so anything larger is refused unread.
@@ -130,6 +132,10 @@ pub trait PortalHandler: Send + Sync {
     fn tls_config(&self, _sni: &str) -> Option<Arc<ServerConfig>> {
         None
     }
+    /// Reverse-proxy target for an HTTPS request to `host` (JustPort own domain).
+    fn proxy_target(&self, _host: &str) -> Option<ProxyTarget> {
+        None
+    }
 }
 
 /// The portal handler shared with the serving tasks, if one is wired.
@@ -185,6 +191,11 @@ impl PortalHandler for PortalChain {
     fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
         self.claimant(sni)
             .and_then(|handler| handler.tls_config(sni))
+    }
+
+    fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
+        self.claimant(host)
+            .and_then(|handler| handler.proxy_target(host))
     }
 }
 
@@ -320,7 +331,9 @@ pub async fn serve_https(
         let builder = builder.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
+            let long = Arc::new(AtomicBool::new(false));
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT)
+                .with_long(proxy::PROXY_IDLE_TIMEOUT, long.clone());
             let refuse = portal.clone();
             let handshake = async move {
                 let start = LazyConfigAcceptor::new(Acceptor::default(), stream).await?;
@@ -330,7 +343,7 @@ pub async fn serve_https(
                     .map(bare_host)
                     .unwrap_or_default();
                 if let Some(own) = refuse.as_ref().and_then(|portal| portal.tls_config(&sni)) {
-                    return start.into_stream(own).await.map(Some);
+                    return start.into_stream(own).await.map(|s| Some((s, true)));
                 }
                 if refuse
                     .as_ref()
@@ -338,10 +351,11 @@ pub async fn serve_https(
                 {
                     return Ok(None);
                 }
-                start.into_stream(config).await.map(Some)
+                start.into_stream(config).await.map(|s| Some((s, false)))
             };
-            let stream = match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, handshake).await {
-                Ok(Ok(Some(stream))) => stream,
+            let (stream, own) = match tokio::time::timeout(net::HANDSHAKE_TIMEOUT, handshake).await
+            {
+                Ok(Ok(Some(accepted))) => accepted,
                 // JustPort name: close before any certificate, the browser retries on HTTP.
                 Ok(Ok(None)) => {
                     debug!(%peer, "block-page TLS refused for a JustPort name");
@@ -361,18 +375,67 @@ pub async fn serve_https(
                 let content = content.clone();
                 let sink = sink.clone();
                 let portal = portal.clone();
+                let long = own.then(|| long.clone());
                 async move {
-                    Ok::<_, Infallible>(handle(req, &content, &sink, &portal, peer, true).await)
+                    Ok::<_, Infallible>(
+                        handle_https(req, &content, &sink, &portal, peer, long).await,
+                    )
                 }
             });
             if let Err(error) = builder
-                .serve_connection(TokioIo::new(stream), service)
+                .serve_connection_with_upgrades(TokioIo::new(stream), service)
                 .await
             {
                 debug!(%peer, %error, "block-page HTTPS connection ended");
             }
         });
     }
+}
+
+/// An HTTPS request: an own JustPort domain goes to the reverse proxy, the
+/// rest to [`handle`]. Proxied only on a connection with a JustPort
+/// certificate (`long` set), which then gets the longer idle limit.
+async fn handle_https(
+    req: Request<hyper::body::Incoming>,
+    content: &SharedContent,
+    sink: &SharedSink,
+    portal: &SharedPortal,
+    peer: SocketAddr,
+    long: Option<Arc<AtomicBool>>,
+) -> Response<ProxyBody> {
+    if let (Some(portal), Some(long)) = (portal, long) {
+        let current = content.load();
+        let host = bare_host(&effective_host(
+            req.headers(),
+            req.uri(),
+            current.trust_forwarded,
+        ));
+        if let Some(target) = portal.proxy_target(&host) {
+            long.store(true, Ordering::Relaxed);
+            let client = proxy_client_ip(req.headers(), peer, current.trust_forwarded);
+            return proxy::forward(req, &host, &target, client).await;
+        }
+    }
+    handle(req, content, sink, portal, peer, true)
+        .await
+        .map(|body| body.map_err(|never| match never {}).boxed())
+}
+
+/// Client address passed to a proxied target: the peer, or behind a trusted
+/// proxy the entry it appended (last of `X-Forwarded-For`).
+fn proxy_client_ip(headers: &HeaderMap, peer: SocketAddr, trust_forwarded: bool) -> IpAddr {
+    if trust_forwarded
+        && let Some(ip) = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .last()
+            .and_then(|last| last.trim().parse().ok())
+    {
+        return ip;
+    }
+    peer.ip()
 }
 
 /// Handle any request. A `POST /request-access` is the visitor asking to have a

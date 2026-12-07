@@ -429,8 +429,14 @@ function Detail({
             v: tlsOn && domain ? `${host}/ · https://${domain}/` : `${host}/`,
             d: tlsOn ? t("port.flow.web.inputTls") : t("port.flow.web.input"),
           },
-          { k: "port.flow.dns", v: t("port.flow.web.dns"), d: t("port.flow.web.dnsBody"), hl: true },
-          { k: "port.flow.target", v: targetText, d: t("port.flow.web.target") },
+          tlsOn && domain
+            ? { k: "port.flow.dns", v: t("port.flow.web.dnsTls"), d: t("port.flow.web.dnsBodyTls"), hl: true }
+            : { k: "port.flow.dns", v: t("port.flow.web.dns"), d: t("port.flow.web.dnsBody"), hl: true },
+          {
+            k: "port.flow.target",
+            v: targetText,
+            d: tlsOn && domain ? t("port.flow.web.targetTls") : t("port.flow.web.target"),
+          },
         ]
       : draft.kind === "minecraft"
         ? [

@@ -18259,12 +18259,65 @@ mod tests {
             );
             assert!(state.port.claims("kino.example.com"));
             assert!(state.port.tls_config("kino.example.com").is_some());
+            // HTTPS to the own domain goes through the reverse proxy.
+            assert_eq!(
+                state.port.proxy_target("kino.example.com"),
+                Some(justdns_dns::proxy::ProxyTarget {
+                    https: false,
+                    host: "1.2.3.4".into(),
+                    port: 8096,
+                    path: String::new(),
+                    addrs: Vec::new(),
+                })
+            );
+            assert_eq!(state.port.proxy_target("kino.justdns"), None);
+            // HTTP of both names leads to the own domain over HTTPS.
+            for host in ["kino.example.com", "kino.justdns"] {
+                let answer = state
+                    .port
+                    .serve(PortalRequest {
+                        method: "GET".into(),
+                        path: "/a".into(),
+                        query: "x=1".into(),
+                        host: host.into(),
+                        cookie: None,
+                        accept_language: None,
+                        body: axum::body::Bytes::new(),
+                        client: "192.168.1.20".parse().unwrap(),
+                        https: false,
+                    })
+                    .await;
+                assert_eq!(answer.status, 302);
+                assert!(answer.headers.iter().any(
+                    |(k, v)| *k == "location" && v == "https://kino.example.com/a?x=1"
+                ));
+            }
             // Short name: the certificate does not cover it, so refused as before.
             assert!(state.port.tls_config("kino.justdns").is_none());
             assert!(state.port.refuse_tls("kino.justdns"));
             // Certificate gone: nothing served, HTTP still redirects.
             std::fs::remove_dir_all(dir.join(&id)).unwrap();
             state.port.reload_certs();
+            let answer = state
+                .port
+                .serve(PortalRequest {
+                    method: "GET".into(),
+                    path: "/a".into(),
+                    query: String::new(),
+                    host: "kino.justdns".into(),
+                    cookie: None,
+                    accept_language: None,
+                    body: axum::body::Bytes::new(),
+                    client: "192.168.1.20".parse().unwrap(),
+                    https: false,
+                })
+                .await;
+            assert!(
+                answer
+                    .headers
+                    .iter()
+                    .any(|(k, v)| *k == "location" && v == "http://1.2.3.4:8096/a")
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
 

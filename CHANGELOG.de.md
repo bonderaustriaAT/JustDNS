@@ -11,6 +11,18 @@ Format Jahr-Monat-Tag.
 - Fix: fehlgeschlagenes `token.create` blieb stehen, späteres erfolgreiches Anlegen räumt es jetzt ab.
 - Fehler aus der Oberfläche: Steuerzeichen und Zeilenumbrüche entfernt, meldendes Konto steht dabei.
 - Neue API-Route `POST /api/support/problems/ack` (nur Admin).
+- JustPort: eigene Domain mit Zertifikat läuft jetzt über einen kleinen Reverse-Proxy statt `302`-Weiterleitung.
+  Adresszeile bleibt die eigene Domain, IP und Port des Ziels bleiben verborgen, WebSockets laufen mit.
+- Ziel per HTTP oder HTTPS, Zertifikat des Ziels wird nicht geprüft (selbst signiert im Heimnetz geht).
+- `Host` = eigene Domain, dazu `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`; Weiterleitungen des Ziels
+  auf seine eigene Adresse werden auf die Domain umgeschrieben.
+- `http://` der eigenen Domain und die Kurzadresse `.justdns` leiten auf `https://` der Domain um, nur solange das
+  Zertifikat ausgeliefert wird.
+- Zielnamen über JustDNS aufgelöst, Startpfad nur für Seitenaufrufe von `/`, Grenzen für Ziel-Verbindungen und
+  WebSocket-Tunnel.
+- Hinweis: über den Proxy erreicht jedes Gerät mit Zugang zu Port 443 das Ziel.
+- Einträge ohne eigene Domain unverändert (`302`).
+- Doku: JustPort-Guide.
 
 ## [0.57.0-rc27] - 2026-12-07 (Beta)
 

@@ -88,9 +88,29 @@ What happens then:
   sets the name up internally.
 - The browser connects on port 443, the same port as the block page. JustDNS picks the
   certificate by the name in the TLS handshake (SNI), the block page keeps its own
-  certificate. The same `302` redirect to the target follows.
-- `https://kino.example.com` works without a warning. The short address `kino.justdns` stays
-  HTTP as before, unless the certificate covers it too (own CA with `*.justdns`).
+  certificate.
+- JustDNS works as a reverse proxy for the domain: it fetches the page from the target and
+  passes it on instead of redirecting the browser. The address bar stays
+  `https://kino.example.com`, the browser never sees the target's IP and port. WebSockets pass
+  through.
+- The target may speak HTTP or HTTPS. A certificate of the target is not checked, so
+  self-signed certificates in the home network work. The target gets `Host` with your domain
+  plus `X-Forwarded-For`, `X-Forwarded-Proto: https` and `X-Forwarded-Host`. Redirects of the
+  target to its own address are rewritten to your domain.
+- If the target has a path (such as `/web/index.html`), a page load of `/` leads there, all
+  other requests go to the target unchanged.
+- `http://kino.example.com` and the short address `kino.justdns` redirect to
+  `https://kino.example.com` while the certificate is served. If it is missing or not issued
+  yet, the `302` redirect to the target applies again. Entries without an own domain keep the
+  `302` redirect.
+- Important for access: through the proxy every device that reaches port 443 of this node
+  reaches the target, also from a guest VLAN or, with port forwarding, from the internet. The
+  target itself does not need to be reachable for that. Protect the target with its own login
+  or limit access to port 443.
+- The redirect to HTTPS names no port. The block page HTTPS port must therefore be 443, also
+  with Docker port mappings.
+- If another reverse proxy in front of JustDNS ends TLS, it must send `X-Forwarded-Proto:
+  https`, otherwise the domain keeps redirecting to HTTPS.
 - A renewed certificate is served without a restart.
 - In the list a lock shows the state: valid, expires within 30 days, expired, being requested,
   failed, missing or does not cover the domain.

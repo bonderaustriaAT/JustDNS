@@ -10,6 +10,18 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Fix: a failed `token.create` stayed listed, a later successful creation now clears it.
 - Errors reported by the web interface: control characters and line breaks removed, reporting account shown.
 - New API route `POST /api/support/problems/ack` (admin only).
+- JustPort: own domain with certificate now goes through a small reverse proxy instead of a `302` redirect. The
+  address bar keeps the own domain, the target's IP and port stay hidden, WebSockets pass through.
+- Target over HTTP or HTTPS, the target's certificate is not checked (self-signed in the home network works).
+- `Host` = own domain, plus `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`; redirects of the target to its
+  own address are rewritten to the domain.
+- `http://` of the own domain and the short `.justdns` address redirect to `https://` of the domain, only while the
+  certificate is served.
+- Target names resolved through JustDNS, start path only for page loads of `/`, limits for target connections and
+  WebSocket tunnels.
+- Note: through the proxy every device with access to port 443 reaches the target.
+- Entries without an own domain unchanged (`302`).
+- Docs: JustPort guide.
 
 ## [0.57.0-rc27] - 2026-12-07 (Beta)
 
