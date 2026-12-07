@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc25] - 2026-12-07 (Beta)
 
 - JustHome: place groups freely on a 12 column grid. The grid shows while dragging, the group snaps in, others move
   down, gaps stay.
