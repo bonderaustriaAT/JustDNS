@@ -695,6 +695,23 @@ function Detail({
             <span id={`${ids}-target-hint`} className={styles.kindHint}>
               {draft.kind === "web" ? t("port.targetWeb") : t("port.targetAddr")}
             </span>
+            {draft.kind === "web" && /^https:\/\//i.test(draft.target.trim()) ? (
+              <div className={styles.localRow}>
+                <label className={styles.activeToggle}>
+                  <span aria-hidden="true">{t("port.px.verify")}</span>
+                  <Toggle
+                    checked={proxy.verifyTls}
+                    onChange={(verifyTls) => setProxy({ ...proxy, verifyTls })}
+                    label={t("port.px.verify")}
+                    disabled={!editable}
+                    describedBy={`${ids}-verify-hint`}
+                  />
+                </label>
+                <p id={`${ids}-verify-hint`} className={styles.kindHint}>
+                  {t("port.px.verifyBody")}
+                </p>
+              </div>
+            ) : null}
           </div>
         </div>
 

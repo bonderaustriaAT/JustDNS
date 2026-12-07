@@ -1217,6 +1217,200 @@ mod tests {
         );
     }
 
+    struct ProxyPort {
+        tls: Arc<ServerConfig>,
+        port: u16,
+        admit: Admit,
+    }
+
+    impl PortalHandler for ProxyPort {
+        fn claims(&self, _host: &str) -> bool {
+            false
+        }
+        fn serve(
+            &self,
+            _request: PortalRequest,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = PortalResponse> + Send + '_>>
+        {
+            Box::pin(async {
+                PortalResponse {
+                    status: 404,
+                    content_type: "text/plain",
+                    headers: Vec::new(),
+                    body: Bytes::new(),
+                }
+            })
+        }
+        fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
+            (sni == "kino.justdns").then(|| self.tls.clone())
+        }
+        fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
+            (host == "kino.justdns").then(|| ProxyTarget {
+                https: false,
+                host: "127.0.0.1".into(),
+                port: self.port,
+                path: String::new(),
+                addrs: Vec::new(),
+                options: crate::proxy::ProxyOptions::default(),
+            })
+        }
+        fn proxy_gate(
+            &self,
+            _host: &str,
+            _request: GateRequest,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Gate> + Send + '_>> {
+            let admit = self.admit.clone();
+            Box::pin(std::future::ready(Gate::Pass(admit)))
+        }
+    }
+
+    /// HTTPS → Proxy → HTTP-Ziel, mit und ohne Anmeldung, HTTP/1.1 und HTTP/2.
+    #[tokio::test]
+    async fn https_proxy_reaches_target_with_and_without_login() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = target.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = target.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let service = service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let log = log.clone();
+                        async move {
+                            let auth = req.headers().get("authorization").is_some();
+                            let cookie = req
+                                .headers()
+                                .get("cookie")
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("")
+                                .to_owned();
+                            log.lock()
+                                .unwrap()
+                                .push(format!("{} auth={auth} cookie={cookie}", req.uri()));
+                            Ok::<_, Infallible>(Response::new(Full::new(Bytes::from("ziel ok"))))
+                        }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+
+        let cert = rcgen::generate_simple_self_signed(vec!["kino.justdns".to_owned()]).unwrap();
+        let der = CertificateDer::from(cert.cert.der().to_vec());
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+        let own = crate::cert_store::build_config(
+            vec![der.clone()],
+            key.clone_key(),
+            &[b"h2", b"http/1.1"],
+        )
+        .unwrap();
+        let fallback =
+            crate::cert_store::build_config(vec![der.clone()], key, &[b"http/1.1"]).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(der).unwrap();
+
+        for (label, admit) in [
+            ("ohne Anmeldung", Admit::default()),
+            (
+                "Basic",
+                Admit {
+                    strip_cookie: None,
+                    strip_authorization: true,
+                },
+            ),
+            (
+                "JustDNS-Login",
+                Admit {
+                    strip_cookie: Some("jdport".to_owned()),
+                    strip_authorization: false,
+                },
+            ),
+        ] {
+            let tls: SharedTls = Arc::new(ArcSwap::from_pointee(fallback.clone()));
+            let content: SharedContent = Arc::new(ArcSwap::from_pointee(content(None)));
+            let portal: SharedPortal = Some(Arc::new(ProxyPort {
+                tls: Arc::new(own.clone()),
+                port,
+                admit,
+            }));
+            let addr = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap();
+            tokio::spawn(serve_https(addr, content, tls, None, portal));
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+            for alpn in [b"http/1.1".to_vec(), b"h2".to_vec()] {
+                #[allow(deprecated)]
+                let provider = Arc::new(rustls::crypto::ring::default_provider());
+                let mut client = rustls::ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_root_certificates(roots.clone())
+                    .with_no_client_auth();
+                client.alpn_protocols = vec![alpn.clone()];
+                let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let stream = tokio_rustls::TlsConnector::from(Arc::new(client))
+                    .connect(ServerName::try_from("kino.justdns").unwrap(), tcp)
+                    .await
+                    .unwrap();
+                let request = || {
+                    Request::builder()
+                        .uri("https://kino.justdns/seite")
+                        .header("host", "kino.justdns")
+                        .header("authorization", "Basic dXNlcjpwdw==")
+                        .header("cookie", "jdport=abc; app=1")
+                        .body(Full::new(Bytes::new()))
+                        .unwrap()
+                };
+                let response = if alpn == b"h2" {
+                    let (mut sender, conn) = hyper::client::conn::http2::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .handshake(TokioIo::new(stream))
+                    .await
+                    .unwrap();
+                    tokio::spawn(conn);
+                    sender.send_request(request()).await.unwrap()
+                } else {
+                    let (mut sender, conn) =
+                        hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                            .await
+                            .unwrap();
+                    tokio::spawn(conn);
+                    sender.send_request(request()).await.unwrap()
+                };
+                let status = response.status();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{label} {}: {}",
+                    String::from_utf8_lossy(&alpn),
+                    String::from_utf8_lossy(&body)
+                );
+                assert_eq!(body, Bytes::from("ziel ok"));
+            }
+        }
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.iter()
+                .any(|l| l.contains("auth=false cookie=jdport=abc; app=1")),
+            "{seen:?}"
+        );
+        assert!(seen.iter().any(|l| l.contains("auth=true")), "{seen:?}");
+        assert!(
+            seen.iter().any(|l| l.ends_with("auth=true cookie=app=1")),
+            "{seen:?}"
+        );
+    }
+
     #[test]
     fn bare_host_drops_port_case_and_dot() {
         use super::bare_host;

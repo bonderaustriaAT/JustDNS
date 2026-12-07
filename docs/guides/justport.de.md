@@ -257,7 +257,8 @@ Zeilen, jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderun
 
 - **WebSocket** (Standard an). Aus lehnt Upgrade-Anfragen mit `403` ab.
 - **Zertifikat des Ziels prüfen** (Standard aus). An prüft das Zertifikat eines HTTPS-Ziels
-  gegen die öffentlichen Stammzertifikate.
+  gegen die öffentlichen Stammzertifikate. Der Schalter steht auch direkt unter dem Ziel,
+  sobald es mit `https://` beginnt.
 - **Antwortfrist** (5 bis 3600 s, Standard 120), **Leerlauf** einer offenen Verbindung oder
   eines WebSockets (15 bis 86400 s, Standard 300) und **Max. Upload** in MB (0 = ohne Grenze,
   zu große Uploads bekommen `413`).
