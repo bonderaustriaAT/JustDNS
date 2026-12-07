@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc25] - 2026-12-07 (Beta)
 
 - JustHome: Gruppen frei auf einem Raster mit 12 Spalten anordnen. Beim Ziehen erscheint das Raster, Gruppe rastet ein,
   andere rutschen nach unten, Lücken bleiben.
