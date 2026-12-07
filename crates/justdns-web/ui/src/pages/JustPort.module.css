@@ -870,3 +870,81 @@
 .input:read-only {
   background: var(--surface-sunken);
 }
+
+.localRow {
+  display: grid;
+  gap: 6px;
+}
+
+.caPanel {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.caFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 20px;
+  margin: 0;
+  font-size: 0.933rem;
+}
+
+.caFacts dt {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.caFacts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.caInstall {
+  color: var(--text-muted);
+  font-size: 0.933rem;
+}
+
+.caInstall summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.caInstall ul {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding-left: 1.2em;
+}
+
+.caLeaves {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.933rem;
+}
+
+.caLeaves li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+
+@media (max-width: 560px) {
+  .caFacts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .caFacts dd {
+    margin-bottom: 8px;
+  }
+}

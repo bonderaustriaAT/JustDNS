@@ -3,6 +3,16 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- JustPort: **HTTPS with a local certificate** for **Home network only**. `https://name.justdns` runs as a reverse proxy with all proxy settings (headers, host, access list, sign-in, limits, WebSocket), `http://` redirects to HTTPS. Suits services that need HTTPS at home, e.g. Vaultwarden.
+- JustDNS CA for `.justdns`: install once on every device (download `.crt`/`.pem` on the JustPort page, install steps per system). P-256, 10 years, name constraint only `.justdns`, no IP addresses. Warning from one year before expiry, **Create new CA** replaces it.
+- Certificate per short name from that CA, lifetime at the public maximum (CA/B SC-081: 200 days, from 2027-03-15 100, from 2029-03-15 47), renewed automatically with a third left.
+- Cluster: one CA for all nodes, created by the main node, synced with its key encrypted (collection `localCa`). Switch per entry in collection `justportLocalTls`, older nodes pass both on and keep the `302` redirect.
+- Data: new folder `local-ca` in the data directory (`JUSTDNS_LOCAL_CA_DIR`), entry field `localTls`.
+- API: `GET /api/justport/local-ca`, `GET /api/justport/local-ca/justdns-ca.crt|.pem`, `POST /api/justport/local-ca/rotate`. Audit `justport.ca`.
+- Docs: JustPort, Docker.
+
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 
 - JustACME: Remove first revokes the certificate at the CA (Let's Encrypt, ZeroSSL), then deletes it from the certificate store. Revoked via the ACME account (reason cessationOfOperation), certificate key as fallback. CA unreachable: stops with an error, **Delete without revoking** as a way out. Expired ones without revoking.

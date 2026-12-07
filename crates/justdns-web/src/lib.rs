@@ -677,6 +677,7 @@ pub async fn serve(
     };
     app_state.home.spawn_checks();
     justacme::spawn_renewer(app_state.clone());
+    justport::spawn_local_ca(app_state.clone());
 
     // Privacy module: the chaff generator runs for the life of the process but
     // parks on a cheap sleep while the module is off, so a node that never opts
@@ -1004,6 +1005,12 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/justport", get(justport::get_port))
         .route("/api/justport/status", get(justport::get_status))
+        .route("/api/justport/local-ca", get(justport::get_local_ca))
+        .route("/api/justport/local-ca/rotate", post(justport::rotate_local_ca))
+        .route(
+            "/api/justport/local-ca/{file}",
+            get(justport::download_local_ca),
+        )
         .route("/api/justport/entries", post(justport::create_entry))
         .route(
             "/api/justport/entries/{name}",
@@ -5889,7 +5896,18 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
         if let Some(proxy) = entry.proxy.take() {
             put("justportProxy", &entry.name, serde_json::to_value(&proxy));
         }
+        if std::mem::take(&mut entry.local_tls) {
+            put(
+                "justportLocalTls",
+                &entry.name,
+                Ok(serde_json::json!({ "localTls": true })),
+            );
+        }
         put("justport", &entry.name.clone(), serde_json::to_value(entry));
+    }
+    // One local CA per cluster, key included (sealed transport).
+    if let Some(record) = state.port.local_ca().and_then(|ca| ca.record()) {
+        put("localCa", "ca", serde_json::to_value(&record));
     }
     for device in state.clients.snapshot() {
         put(
@@ -6019,7 +6037,7 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
     }
 }
 
-const HA_KNOWN_COLLECTIONS: [&str; 28] = [
+const HA_KNOWN_COLLECTIONS: [&str; 30] = [
     "settings",
     "blockPage",
     "cluster",
@@ -6036,6 +6054,8 @@ const HA_KNOWN_COLLECTIONS: [&str; 28] = [
     "justportCert",
     "justportGatedCert",
     "justportProxy",
+    "justportLocalTls",
+    "localCa",
     "device",
     "group",
     "schedule",
@@ -6107,6 +6127,8 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
                 serde_json::to_value(&proxy).is_ok_and(|back| back == *value)
                     && justport_proxy::normalise(&proxy).is_ok_and(|p| p.as_ref() == Some(&proxy))
             }),
+        "justportLocalTls" => *value == serde_json::json!({ "localTls": true }),
+        "localCa" => ok::<justdns_dns::local_ca::LocalCaRecord>(value),
         "device" => ok::<Device>(value),
         "group" => ok::<Group>(value),
         "schedule" => ok::<Schedule>(value),
@@ -6230,6 +6252,7 @@ fn ha_route_port_tls(
     ha_route_port_part(merged, readable, foreign, "justportCert");
     ha_route_port_part(merged, readable, foreign, "justportGatedCert");
     ha_route_port_part(merged, readable, foreign, "justportProxy");
+    ha_route_port_part(merged, readable, foreign, "justportLocalTls");
 }
 
 fn ha_route_port_part(
@@ -6672,6 +6695,21 @@ fn ha_apply(
                 .collect()
         })
         .unwrap_or_default();
+    let port_local: std::collections::BTreeSet<&String> = collections
+        .get("justportLocalTls")
+        .map(|entities| entities.keys().collect())
+        .unwrap_or_default();
+    if let Some(ca) = state.port.local_ca() {
+        let record = collections
+            .get("localCa")
+            .and_then(|entities| entities.get("ca"))
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        match ca.replace_from(record.as_ref()) {
+            Ok(true) => state.port.reload_certs(),
+            Ok(false) => {}
+            Err(error) => warn!(%error, "ha: local CA from the cluster unusable, kept the local one"),
+        }
+    }
     for entry in &mut port_entries {
         entry.proxy = port_proxy.get(&entry.name).cloned();
         // Gated HTTPS only together with its gate (fail closed).
@@ -6684,6 +6722,7 @@ fn ha_apply(
             .unwrap_or_default();
         entry.public_name = tls.public_name;
         entry.cert = tls.cert;
+        entry.local_tls = entry.public_name.is_none() && port_local.contains(&entry.name);
     }
     state
         .port
@@ -6999,6 +7038,11 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
         if let Some(certs) = readable.remove("cert") {
             foreign.entry("cert".to_owned()).or_default().extend(certs);
         }
+    }
+    if state.port.local_ca().is_none()
+        && let Some(ca) = readable.remove("localCa")
+    {
+        foreign.entry("localCa".to_owned()).or_default().extend(ca);
     }
     // Readable now, foreign before (after an upgrade): the stores lack it yet.
     let adopted = state.ha.foreign().iter().any(|(name, entities)| {
@@ -18421,6 +18465,7 @@ mod tests {
                 public_name: None,
                 cert: CertLink::default(),
                 proxy: None,
+                local_tls: false,
             }
         }
 
@@ -18851,6 +18896,221 @@ mod tests {
                 !json.contains("publicName") && !json.contains("certId"),
                 "{json}"
             );
+        }
+
+        fn with_local_ca(state: &AppState) -> std::path::PathBuf {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "justdns-web-localca-{}-{}-{}",
+                std::process::id(),
+                now_ms(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            state
+                .port
+                .set_local_ca(justdns_dns::local_ca::LocalCa::open(&dir).unwrap());
+            dir
+        }
+
+        fn plain_get(host: &str, https: bool) -> PortalRequest {
+            PortalRequest {
+                method: "GET".into(),
+                path: "/a".into(),
+                query: "x=1".into(),
+                host: host.into(),
+                cookie: None,
+                accept_language: None,
+                body: axum::body::Bytes::new(),
+                client: "192.168.1.20".parse().unwrap(),
+                https,
+                origin: None,
+                proxied: false,
+            }
+        }
+
+        #[tokio::test]
+        async fn local_https_proxies_the_short_name() {
+            let (state, cookie) = admin_state();
+            let dir = with_local_ca(&state);
+            let app = router(state.clone());
+            // Not with an own domain, only for web pages.
+            for body in [
+                r#"{"name":"a","kind":"minecraft","target":"1.2.3.4","localTls":true}"#,
+                r#"{"name":"a","kind":"web","target":"1.2.3.4:80","publicName":"a.example.com","certId":"x","localTls":true}"#,
+            ] {
+                let res = app
+                    .clone()
+                    .oneshot(json_req(Method::POST, "/api/justport/entries", &cookie, body))
+                    .await
+                    .unwrap();
+                assert_ne!(res.status(), StatusCode::CREATED, "{body}");
+            }
+            assert!(state.port.local_ca().unwrap().info().is_none());
+
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::POST,
+                    "/api/justport/entries",
+                    &cookie,
+                    r#"{"name":"kino","kind":"web","target":"1.2.3.4:8096","localTls":true}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+            // Saving minted the CA and the leaf.
+            let ca = state.port.local_ca().unwrap().clone();
+            assert!(ca.info().is_some());
+            assert_eq!(ca.leaves()[0].host, "kino.justdns");
+            assert!(state.port.tls_config("kino.justdns").is_some());
+            assert!(state.port.proxy_target("kino.justdns").is_some());
+            // HTTP goes to HTTPS on the short name.
+            let answer = state.port.serve(plain_get("kino.justdns", false)).await;
+            assert_eq!(answer.status, 302);
+            assert!(answer
+                .headers
+                .iter()
+                .any(|(k, v)| *k == "location" && v == "https://kino.justdns/a?x=1"));
+
+            // Root download, viewers may read.
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::GET,
+                    "/api/justport/local-ca/justdns-ca.crt",
+                    &cookie,
+                    "",
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let der = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(der.to_vec(), ca.ca_der().unwrap());
+            let res = app
+                .clone()
+                .oneshot(json_req(Method::GET, "/api/justport/local-ca/ca.key", &cookie, ""))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            // A sent update without the key keeps local HTTPS.
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::PUT,
+                    "/api/justport/entries/kino",
+                    &cookie,
+                    r#"{"name":"kino","kind":"web","target":"1.2.3.5:8096"}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(state.port.snapshot()[0].local_tls);
+
+            // New root: old leaf gone, a new one on the next visit.
+            let old = ca.ca_der().unwrap();
+            let res = app
+                .clone()
+                .oneshot(json_req(Method::POST, "/api/justport/local-ca/rotate", &cookie, "{}"))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_ne!(ca.ca_der().unwrap(), old);
+            assert!(state.port.tls_config("kino.justdns").is_some());
+
+            // Switched off: plain redirect, TLS refused, leaf dropped.
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::PUT,
+                    "/api/justport/entries/kino",
+                    &cookie,
+                    r#"{"name":"kino","kind":"web","target":"1.2.3.5:8096","localTls":false}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(state.port.tls_config("kino.justdns").is_none());
+            assert!(state.port.refuse_tls("kino.justdns"));
+            assert!(state.port.proxy_target("kino.justdns").is_none());
+            assert!(ca.leaves().is_empty());
+            let answer = state.port.serve(plain_get("kino.justdns", false)).await;
+            assert!(answer
+                .headers
+                .iter()
+                .any(|(k, v)| *k == "location" && v == "http://1.2.3.5:8096/a?x=1"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[tokio::test]
+        async fn local_https_and_its_ca_sync_apart() {
+            let (node1, _) = admin_state();
+            let dir1 = with_local_ca(&node1);
+            node1
+                .port
+                .replace(vec![justport::PortEntry {
+                    local_tls: true,
+                    ..entry("kino", "1.2.3.4:8096")
+                }])
+                .unwrap();
+            justport::tend_local_ca(&node1);
+            let cols = ha_collections(&node1);
+            assert!(cols["justport"]["kino"].get("localTls").is_none());
+            assert_eq!(
+                cols["justportLocalTls"]["kino"],
+                serde_json::json!({ "localTls": true })
+            );
+            assert!(cols["localCa"]["ca"]["keyPem"].is_string());
+
+            // Second node: takes the CA and the switch.
+            let (node2, _) = admin_state();
+            let dir2 = with_local_ca(&node2);
+            ha_apply(&node2, &cols).unwrap();
+            assert!(node2.port.snapshot()[0].local_tls);
+            let ca1 = node1.port.local_ca().unwrap().ca_pem();
+            assert_eq!(node2.port.local_ca().unwrap().ca_pem(), ca1);
+            assert!(node2.port.tls_config("kino.justdns").is_some());
+
+            // Older node rewrote the entry: the switch survives.
+            let mut edited = cols.clone();
+            edited.get_mut("justport").unwrap().insert(
+                "kino".into(),
+                serde_json::json!({"name": "kino", "kind": "web", "target": "http://1.2.3.9:8096"}),
+            );
+            ha_apply(&node2, &edited).unwrap();
+            assert!(node2.port.snapshot()[0].local_tls);
+
+            // A node without the store passes the CA through.
+            let (node3, _) = admin_state();
+            let (readable, foreign) = {
+                let mut merged = cols.clone();
+                let (mut readable, mut foreign) = ha_split_foreign(&merged);
+                ha_route_port_tls(&mut merged, &mut readable, &mut foreign);
+                if node3.port.local_ca().is_none()
+                    && let Some(ca) = readable.remove("localCa")
+                {
+                    foreign.entry("localCa".to_owned()).or_default().extend(ca);
+                }
+                (readable, foreign)
+            };
+            assert!(!readable.contains_key("localCa"));
+            assert!(foreign["localCa"].contains_key("ca"));
+            assert!(ha_entity_readable("localCa", &cols["localCa"]["ca"]));
+            assert!(!ha_entity_readable(
+                "justportLocalTls",
+                &serde_json::json!({ "localTls": true, "x": 1 })
+            ));
+
+            // Switch removed: plain redirect on the peer, CA kept.
+            let mut cols = cols;
+            cols.remove("justportLocalTls");
+            cols.remove("localCa");
+            ha_apply(&node2, &cols).unwrap();
+            assert!(!node2.port.snapshot()[0].local_tls);
+            assert_eq!(node2.port.local_ca().unwrap().ca_pem(), ca1);
+            let _ = std::fs::remove_dir_all(&dir1);
+            let _ = std::fs::remove_dir_all(&dir2);
         }
 
         #[tokio::test]

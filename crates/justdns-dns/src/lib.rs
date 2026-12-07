@@ -6,6 +6,7 @@
 pub mod blockpage;
 pub mod cache;
 pub mod cert_store;
+pub mod local_ca;
 pub mod client;
 pub mod doh;
 pub mod forward;

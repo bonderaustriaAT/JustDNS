@@ -28,7 +28,7 @@ tracing = "0.1"
 # static release build never pulls the aws-lc C toolchain.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "x509-parser"] }
 # PEM parsing via rustls-pki-types' own `PemObject` API; `std` enables the `pem`
 # module (rustls-pemfile is archived — RUSTSEC-2025-0134).
 rustls-pki-types = { version = "1", features = ["std"] }

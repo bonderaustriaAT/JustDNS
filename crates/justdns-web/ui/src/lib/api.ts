@@ -636,8 +636,20 @@ export interface PortEntry {
   publicName?: string;
   certId?: string;
   acmeOrderId?: string;
-  /** Reverse-proxy settings for the own domain. Absent = defaults. */
+  /** Reverse-proxy settings for the own domain or local HTTPS. Absent = defaults. */
   proxy?: ProxySettings | null;
+  /** HTTPS on the short name with the JustDNS CA, web only, not with an own domain. */
+  localTls?: boolean;
+}
+
+/** `GET /api/justport/local-ca`: the CA for `.justdns` names and its leaves. */
+export interface LocalCaView {
+  /** False without a store on this node. */
+  available: boolean;
+  ca: { subject: string; fingerprint: string; notBeforeMs: number; notAfterMs: number } | null;
+  leaves: { host: string; notBeforeMs: number; notAfterMs: number }[];
+  /** Leaf lifetime today. */
+  maxLeafDays: number;
 }
 
 /** Set (value) or remove one header. */
@@ -2572,6 +2584,9 @@ export const api = {
       : sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(oldName)}?check=1`, entry),
   deletePortEntry: (name: string) =>
     sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
+  localCa: (signal?: AbortSignal) => getJson<LocalCaView>("/api/justport/local-ca", signal),
+  /** New root (or the first one); every device has to trust it again. */
+  rotateLocalCa: () => sendJson<LocalCaView>("POST", "/api/justport/local-ca/rotate", {}),
   /** JustConnect: hosts, folders and credentials the caller may see. */
   connect: (signal?: AbortSignal) => getJson<ConnectView>("/api/connect", signal),
   unlockConnect: (code: string) => sendJson<void>("POST", "/api/connect/unlock", { code }),

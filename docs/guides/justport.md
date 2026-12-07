@@ -39,13 +39,16 @@ The form then asks in up to three steps:
 1. **Where should it go?** The target. Next to it the page shows whether this node reaches
    the target over TCP, with response time.
 2. **How do you want to open it?** Web pages only: **Home network only** (redirect to the
-   target) or **Own domain with HTTPS** (reverse proxy, see below).
-3. **Proxy settings**: only with an own domain, see [Proxy settings](#proxy-settings).
+   target, optionally with **HTTPS with a local certificate**) or **Own domain with HTTPS**
+   (reverse proxy, see below).
+3. **Proxy settings**: with an own domain or with HTTPS with a local certificate, see
+   [Proxy settings](#proxy-settings).
 
 Below, the check shows:
 
 - **Name active**: whether JustDNS answers the name and where it points.
 - **Cluster**: on how many nodes the short names are the same.
+- **Local certificate**: only with HTTPS with a local certificate, until when it is valid.
 
 **Test** opens a web page address in a new tab. The **Active** switch takes an entry out for a
 while without deleting it.
@@ -71,13 +74,16 @@ Good to know:
 - If a browser tries HTTPS first, JustDNS closes the connection for JustPort names before any
   certificate. The browser then falls back to HTTP. With "Always use secure connections" on,
   the browser shows a notice first that you confirm once. Typing `https://kino.justdns` on
-  purpose gives a connection error. For HTTPS without a warning see the next section.
+  purpose gives a connection error. For HTTPS without a warning see
+  [HTTPS at home with the JustDNS CA](#https-at-home-with-the-justdns-ca) and
+  [HTTPS with your own domain](#https-with-your-own-domain).
 
 ## HTTPS with your own domain
 
 The default is always the short address `.justdns` without a certificate. No public CA issues
 a certificate for `.justdns`. To reach a web page over HTTPS without a certificate warning,
-give the entry a domain of your own plus a certificate:
+use the [JustDNS CA](#https-at-home-with-the-justdns-ca) or give the entry a domain of your
+own plus a certificate:
 
 1. Under **How do you want to open it?** choose **Own domain with HTTPS**, then pick a
    **Certificate**: one from [Certificates](certificates.md), a
@@ -133,9 +139,56 @@ used by another JustPort entry. A domain under `.justdns` is refused, so is a ce
 (a JustACME request still running excepted). If the same domain reaches two entries at once
 in a cluster, the first keeps it, the other loses HTTPS with an entry in the journal.
 
+## HTTPS at home with the JustDNS CA
+
+Without an own domain, HTTPS works right on the short address: `https://kino.justdns`. JustDNS
+issues the certificate itself, with a CA of its own that you install once on your devices.
+Browsers then open every short address without a warning, after every renewal too.
+
+1. Under **How do you want to open it?** choose **Home network only** and turn on **HTTPS with
+   a local certificate**.
+2. Save. Without a CA yet, JustDNS creates one now.
+3. At the bottom of the **JustPort** page, under **JustDNS CA for .justdns**, get the CA with
+   **Download CA (.crt)** and install it on every device. **How to install the CA** lists the
+   steps for Windows, macOS, iPhone and iPad, Android and Firefox.
+
+What happens then:
+
+- JustDNS acts as a reverse proxy for the short address, just like with an own domain: all
+  [proxy settings](#proxy-settings) apply, so headers, host, access list, sign-in, time limits,
+  upload limit and WebSocket. The target gets `X-Forwarded-For`, `X-Real-IP`,
+  `X-Forwarded-Proto: https` and `X-Forwarded-Host`.
+- `http://kino.justdns` redirects to `https://kino.justdns` while the certificate is served.
+  Without a CA the `302` redirect to the target applies again.
+- Services that need HTTPS run at home this way, Vaultwarden for example: the web vault and
+  the browser extension need a secure connection. Set `DOMAIN` there to
+  `https://kino.justdns` and, if attachments may be larger, the upload limit to match.
+
+The CA:
+
+- A P-256 key, valid for 10 years. It may only issue names under `.justdns` (name
+  constraint), no other domains and no IP addresses. Even someone who steals its key cannot
+  forge another site with it.
+- Its name carries the creation date, like `JustDNS Local CA 2026-12-07`, so old and new CA
+  can be told apart on a device.
+- From one year before it expires the page warns. **Create new CA** replaces it at once: every
+  certificate is issued again and every device has to install the new CA.
+
+The certificates of the short addresses:
+
+- One per short address, issued on the first visit or within an hour at the latest.
+- The lifetime follows the public maximum browsers allow for TLS certificates (CA/B Forum
+  SC-081): 200 days, from 2027-03-15 100 days, from 2029-03-15 47 days.
+- They are issued again automatically once only a third of the lifetime is left or the maximum
+  drops. Devices notice nothing, they trust the CA.
+- Turning HTTPS with a local certificate off or deleting the entry removes its certificate.
+
+Web pages only, and not together with an own domain.
+
 ## Proxy settings
 
-With an own domain, step 3 shows five collapsed rows, each with a short summary. Everything is
+With an own domain or HTTPS with a local certificate, step 3 shows five collapsed rows, each
+with a short summary. Everything is
 optional, without changes the proxy behaves as before.
 
 **Who may enter**
@@ -220,3 +273,12 @@ their own too. When an entry has an access list or sign-in, its HTTPS part trave
 well: older nodes then do not serve that domain at all instead of serving it unchecked. Still
 update every node in a cluster so the domain is reachable everywhere. The certificate itself
 syncs like every certificate, JustACME orders only on the main node.
+
+HTTPS with a local certificate is the optional field `localTls` of an entry and travels in a
+collection of its own in a cluster. Older nodes pass it on and keep redirecting the short
+address to the target with `302`. The JustDNS CA covers the whole cluster: the main node
+creates it, the cluster syncs it with its key encrypted, so one CA on your devices serves every
+node. Each node issues the certificates of the short addresses itself. CA and certificates are
+stored in the `local-ca` folder in the data directory (change with `JUSTDNS_LOCAL_CA_DIR`).
+Like the other certificates they are not part of the backup: after a fresh install without a
+cluster a new CA is created, which you install again.

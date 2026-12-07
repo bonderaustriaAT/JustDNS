@@ -35,6 +35,7 @@ use justdns_dns::blockpage::{
     Gate, GateRequest, PROXY_OWN_PATH, PortalHandler, PortalRequest, PortalResponse,
 };
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
+use justdns_dns::local_ca::{self, CaInfo, LeafInfo, LocalCa};
 use justdns_dns::proxy::{Admit, ProxyTarget};
 use justdns_rewrite::{CertLink, Rewriter, SrvRecord};
 use rustls::ServerConfig;
@@ -93,6 +94,10 @@ pub struct PortEntry {
     /// Reverse-proxy settings for the own domain, web only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxySettings>,
+    /// HTTPS on the `.justdns` name with the local CA, web only, not with an
+    /// own domain. Own HA collection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_tls: bool,
 }
 
 /// HTTPS part of an entry, own HA collection.
@@ -119,6 +124,7 @@ impl PortEntry {
     pub fn without_tls(mut self) -> Self {
         self.public_name = None;
         self.cert = CertLink::default();
+        self.local_tls = false;
         self
     }
 }
@@ -316,6 +322,12 @@ pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String>
     if (public_name.is_some() || !cert.is_empty()) && entry.kind != PortKind::Web {
         return Err("own domain and certificate only for web services".into());
     }
+    if entry.local_tls && entry.kind != PortKind::Web {
+        return Err("local HTTPS only for web services".into());
+    }
+    if entry.local_tls && public_name.is_some() {
+        return Err("local HTTPS and an own domain exclude each other".into());
+    }
     match (&public_name, cert.is_empty()) {
         (Some(_), true) => return Err("an own domain needs a certificate".into()),
         (None, false) => return Err("a certificate needs an own domain".into()),
@@ -340,6 +352,7 @@ pub fn normalise_entry(entry: &PortEntry) -> Result<(PortEntry, Target), String>
             public_name,
             cert,
             proxy,
+            local_tls: entry.local_tls,
         },
         parsed,
     ))
@@ -368,15 +381,25 @@ struct Table {
     active: bool,
     /// Host → (base, path) of enabled web entries.
     web: HashMap<String, (String, String)>,
-    /// Host → certificate link; `true` = served only if the certificate covers
-    /// the host (the `.justdns` name).
-    tls: HashMap<String, (CertLink, bool)>,
-    /// Own domain → reverse-proxy target.
+    /// Host → certificate source.
+    tls: HashMap<String, TlsFrom>,
+    /// Proxied host (own domain or local HTTPS name) → reverse-proxy target.
     proxy: HashMap<String, ProxyTarget>,
-    /// Own domain → access list and login, only where set.
+    /// Proxied host → access list and login, only where set.
     guard: HashMap<String, Arc<Guard>>,
-    /// Short name and own domain → own domain (HTTP goes there over HTTPS).
+    /// Short name and own domain → proxied host (HTTP goes there over HTTPS).
     to_public: HashMap<String, String>,
+    /// `.justdns` names with local HTTPS.
+    local: Vec<String>,
+}
+
+/// Where the certificate of a host comes from.
+#[derive(Clone)]
+enum TlsFrom {
+    /// Stored certificate; `true` = only if it covers the host.
+    Link(CertLink, bool),
+    /// Leaf of the local CA.
+    Local,
 }
 
 /// Link to stored certificate id.
@@ -432,6 +455,8 @@ pub struct PortService {
     /// Re-runs the listener reconcile after an entry change (set by the binary).
     on_change: OnceLock<Box<dyn Fn() + Send + Sync>>,
     tls_source: OnceLock<TlsSource>,
+    /// Local CA for HTTPS on `.justdns` names.
+    local_ca: OnceLock<Arc<LocalCa>>,
     tls_cache: Mutex<TlsCache>,
     /// Bumped by `reload_certs`; a build from an older round is not cached.
     tls_round: std::sync::atomic::AtomicU64,
@@ -492,6 +517,7 @@ impl PortService {
             status: tokio::sync::Mutex::new(None),
             on_change: OnceLock::new(),
             tls_source: OnceLock::new(),
+            local_ca: OnceLock::new(),
             tls_cache: Mutex::new(HashMap::new()),
             tls_round: std::sync::atomic::AtomicU64::new(0),
             gate: Gatekeeper::default(),
@@ -519,6 +545,22 @@ impl PortService {
     pub fn set_tls_source(&self, store: Arc<CertStore>, resolve: CertResolver) {
         let _ = self.tls_source.set(TlsSource { store, resolve });
         self.reload_certs();
+    }
+
+    /// Local CA for HTTPS on `.justdns` names.
+    pub fn set_local_ca(&self, ca: Arc<LocalCa>) {
+        let _ = self.local_ca.set(ca);
+        self.reload_certs();
+    }
+
+    /// The local CA, if set.
+    pub fn local_ca(&self) -> Option<&Arc<LocalCa>> {
+        self.local_ca.get()
+    }
+
+    /// Whether an entry uses local HTTPS.
+    pub fn uses_local_tls(&self) -> bool {
+        self.snapshot().iter().any(|e| e.local_tls)
     }
 
     /// Drop built TLS configs, e.g. after a certificate change.
@@ -560,7 +602,7 @@ impl PortService {
         if !table.active {
             return None;
         }
-        let (link, must_cover) = table.tls.get(sni)?;
+        let from = table.tls.get(sni)?;
         {
             let cache = self
                 .tls_cache
@@ -579,7 +621,10 @@ impl PortService {
         }
         // Build without the lock (file read); stale round not cached.
         let round = self.tls_round.load(std::sync::atomic::Ordering::SeqCst);
-        let built = self.build_tls(sni, link, *must_cover);
+        let built = match from {
+            TlsFrom::Link(link, must_cover) => self.build_tls(sni, link, *must_cover),
+            TlsFrom::Local => self.local_ca.get()?.config_for(sni, ALPN_HTTPS),
+        };
         let mut cache = self
             .tls_cache
             .lock()
@@ -669,6 +714,7 @@ impl PortService {
         let mut proxy = HashMap::new();
         let mut guard = HashMap::new();
         let mut to_public = HashMap::new();
+        let mut local = Vec::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
                 let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
@@ -686,30 +732,38 @@ impl PortService {
                         },
                     ) => {
                         names.push((host.clone(), node.clone()));
+                        let target = ProxyTarget {
+                            https: base.starts_with("https://"),
+                            host: target_host,
+                            port,
+                            path: path.clone(),
+                            addrs: Vec::new(),
+                            options: justport_proxy::options(entry.proxy.as_ref()),
+                        };
+                        let rules = Guard::new(&entry.name, entry.proxy.as_ref()).map(Arc::new);
                         if let Some(public) = &entry.public_name
                             && !entry.cert.is_empty()
                         {
                             // Own domain: answered here, never upstream.
                             names.push((public.clone(), node.clone()));
                             web.insert(public.clone(), (base.clone(), path.clone()));
-                            tls.insert(public.clone(), (entry.cert.clone(), false));
-                            tls.insert(host.clone(), (entry.cert.clone(), true));
+                            tls.insert(public.clone(), TlsFrom::Link(entry.cert.clone(), false));
+                            tls.insert(host.clone(), TlsFrom::Link(entry.cert.clone(), true));
                             to_public.insert(host.clone(), public.clone());
                             to_public.insert(public.clone(), public.clone());
-                            proxy.insert(
-                                public.clone(),
-                                ProxyTarget {
-                                    https: base.starts_with("https://"),
-                                    host: target_host,
-                                    port,
-                                    path: path.clone(),
-                                    addrs: Vec::new(),
-                                    options: justport_proxy::options(entry.proxy.as_ref()),
-                                },
-                            );
-                            if let Some(rules) = Guard::new(&entry.name, entry.proxy.as_ref()) {
-                                guard.insert(public.clone(), Arc::new(rules));
+                            proxy.insert(public.clone(), target);
+                            if let Some(rules) = rules {
+                                guard.insert(public.clone(), rules);
                             }
+                        } else if entry.local_tls {
+                            // Local HTTPS: the short name itself is proxied.
+                            tls.insert(host.clone(), TlsFrom::Local);
+                            to_public.insert(host.clone(), host.clone());
+                            proxy.insert(host.clone(), target);
+                            if let Some(rules) = rules {
+                                guard.insert(host.clone(), rules);
+                            }
+                            local.push(host.clone());
                         }
                         web.insert(host, (base, path));
                     }
@@ -742,8 +796,12 @@ impl PortService {
             proxy,
             guard,
             to_public,
+            local: local.clone(),
         });
         self.reload_certs();
+        if let Some(ca) = self.local_ca.get() {
+            ca.retain(&local);
+        }
         if !enabled && !was.active && was.web.is_empty() {
             return active;
         }
@@ -1259,6 +1317,133 @@ async fn prepare_secret(
     Ok(())
 }
 
+/// Mint the local CA when an entry needs it, only on the writable node: a
+/// follower's own root would win the sync and replace the installed one.
+/// Then issue or renew the leaves ahead of the first visit.
+pub(crate) fn tend_local_ca(state: &AppState) {
+    let Some(ca) = state.port.local_ca() else {
+        return;
+    };
+    if !state.port.uses_local_tls() {
+        return;
+    }
+    if ca.info().is_none() && super::cluster_role(state).is_primary {
+        match ca.ensure() {
+            Ok(true) => {
+                state.port.reload_certs();
+                justdns_journal::info(justdns_journal::Area::Home, "justport-local-ca")
+                    .detail("JustPort: local CA for .justdns created")
+                    .record();
+            }
+            Ok(false) => {}
+            Err(error) => warn!(%error, "local CA not created"),
+        }
+    }
+    for host in state.port.table().local.iter() {
+        let _ = state.port.tls_for(host);
+    }
+}
+
+/// Keep the local CA and its leaves current.
+pub(crate) fn spawn_local_ca(state: AppState) {
+    super::liveness::spawn_supervised("justport-ca", None, move || {
+        std::thread::sleep(Duration::from_secs(30));
+        move || {
+            tend_local_ca(&state);
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
+}
+
+/// Local CA as the dashboard sees it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LocalCaView {
+    /// `false` without a store (no data directory).
+    available: bool,
+    ca: Option<CaInfo>,
+    leaves: Vec<LeafInfo>,
+    /// Leaf lifetime today (CA/B SC-081).
+    max_leaf_days: u64,
+}
+
+/// `GET /api/justport/local-ca`
+pub(crate) async fn get_local_ca(State(state): State<AppState>) -> Json<LocalCaView> {
+    let ca = state.port.local_ca();
+    Json(LocalCaView {
+        available: ca.is_some(),
+        ca: ca.and_then(|ca| ca.info()),
+        leaves: ca.map(|ca| ca.leaves()).unwrap_or_default(),
+        max_leaf_days: local_ca::max_leaf_days(super::now_ms() / 1000),
+    })
+}
+
+/// `GET /api/justport/local-ca/justdns-ca.pem|.crt`: the root to install.
+pub(crate) async fn download_local_ca(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+) -> Response {
+    let ca = state.port.local_ca();
+    let (body, kind) = match file.as_str() {
+        "justdns-ca.pem" => (
+            ca.and_then(|ca| ca.ca_pem()).map(String::into_bytes),
+            "application/x-pem-file",
+        ),
+        "justdns-ca.crt" => (ca.and_then(|ca| ca.ca_der()), "application/x-x509-ca-cert"),
+        _ => return error(StatusCode::NOT_FOUND, "unknown file"),
+    };
+    match body {
+        Some(body) => (
+            [
+                (axum::http::header::CONTENT_TYPE, kind.to_owned()),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{file}\""),
+                ),
+                (axum::http::header::CACHE_CONTROL, "no-store".to_owned()),
+            ],
+            body,
+        )
+            .into_response(),
+        None => error(StatusCode::NOT_FOUND, "no local CA yet"),
+    }
+}
+
+/// `POST /api/justport/local-ca/rotate`: new root, every device has to trust
+/// it again. Also creates the first one.
+pub(crate) async fn rotate_local_ca(State(state): State<AppState>, identity: Identity) -> Response {
+    let Some(ca) = state.port.local_ca().cloned() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "no local CA store");
+    };
+    let first = ca.info().is_none();
+    let done = tokio::task::spawn_blocking(move || {
+        if first { ca.ensure().map(|_| ()) } else { ca.rotate() }
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|result| result);
+    match done {
+        Ok(()) => {
+            state.port.reload_certs();
+            let tended = state.clone();
+            let _ = tokio::task::spawn_blocking(move || tend_local_ca(&tended)).await;
+            record(
+                &state,
+                AuditEntry::success(&identity.username, "justport.ca")
+                    .detail(if first { "created" } else { "renewed" }),
+            );
+            get_local_ca(State(state)).await.into_response()
+        }
+        Err(e) => {
+            record(
+                &state,
+                AuditEntry::failure(&identity.username, "justport.ca").detail(e.to_string()),
+            );
+            error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        }
+    }
+}
+
 /// Dry run with a placeholder link, so the own domain can be checked first.
 fn dry_run(state: &AppState, old: Option<&str>, body: &PortEntry) -> Response {
     let mut body = body.clone();
@@ -1287,6 +1472,10 @@ pub(crate) async fn create_entry(
     let checked = super::check_cert_link(&state, &body.cert, &[]).map(|_| ());
     match checked.and_then(|()| state.port.save(None, &body)) {
         Ok(entry) => {
+            if entry.local_tls {
+                let state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || tend_local_ca(&state)).await;
+            }
             record(
                 &state,
                 AuditEntry::success(&identity.username, "justport.create")
@@ -1332,6 +1521,11 @@ pub(crate) async fn update_entry(
         body.public_name.clone_from(&stored.public_name);
         body.cert = stored.cert.clone();
     }
+    if raw.get("localTls").is_none()
+        && let Some(stored) = &stored
+    {
+        body.local_tls = stored.local_tls;
+    }
     // No proxy key sent (older client): keep the stored settings.
     if raw.get("proxy").is_none()
         && let Some(stored) = &stored
@@ -1350,6 +1544,10 @@ pub(crate) async fn update_entry(
     let checked = super::check_cert_link(&state, &body.cert, &kept).map(|_| ());
     match checked.and_then(|()| state.port.save(Some(&name), &body)) {
         Ok(entry) => {
+            if entry.local_tls {
+                let state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || tend_local_ca(&state)).await;
+            }
             record(
                 &state,
                 AuditEntry::success(&identity.username, "justport.update")
@@ -1540,6 +1738,7 @@ mod tests {
             public_name: None,
             cert: CertLink::default(),
             proxy: None,
+            local_tls: false,
         };
         assert!(normalise_entry(&entry).is_err(), "dots refused");
     }
@@ -1578,6 +1777,7 @@ mod tests {
                 public_name: None,
                 cert: CertLink::default(),
                 proxy: None,
+                local_tls: false,
             },
             PortEntry {
                 name: "Kino".into(),
@@ -1587,6 +1787,7 @@ mod tests {
                 public_name: None,
                 cert: CertLink::default(),
                 proxy: None,
+                local_tls: false,
             },
             PortEntry {
                 name: "bad".into(),
@@ -1596,6 +1797,7 @@ mod tests {
                 public_name: None,
                 cert: CertLink::default(),
                 proxy: None,
+                local_tls: false,
             },
         ];
         let cleaned = clean(entries);

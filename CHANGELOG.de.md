@@ -4,6 +4,16 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustPort: **HTTPS mit lokalem Zertifikat** bei **Nur im Heimnetz**. `https://name.justdns` läuft als Reverse-Proxy mit allen Proxy-Einstellungen (Header, Host, Zugriffsliste, Anmeldung, Limits, WebSocket), `http://` leitet auf HTTPS um. Passt für Dienste, die im Heimnetz HTTPS brauchen, etwa Vaultwarden.
+- JustDNS-CA für `.justdns`: einmal auf jedem Gerät installieren (Download `.crt`/`.pem` auf der JustPort-Seite, Installationsschritte je System). P-256, 10 Jahre, Name Constraint nur `.justdns`, keine IP-Adressen. Warnung ab einem Jahr vor Ablauf, **Neue CA erstellen** ersetzt sie.
+- Zertifikat je Kurzname von dieser CA, Laufzeit am öffentlichen Maximum (CA/B SC-081: 200 Tage, ab 15.03.2027 100, ab 15.03.2029 47), automatische Erneuerung bei einem Drittel Restlaufzeit.
+- Cluster: eine CA für alle Nodes, erstellt von der Hauptnode, samt Schlüssel verschlüsselt abgeglichen (Sammlung `localCa`). Schalter je Eintrag in Sammlung `justportLocalTls`, ältere Nodes reichen beides weiter und leiten weiter per `302`.
+- Daten: neuer Ordner `local-ca` im Datenverzeichnis (`JUSTDNS_LOCAL_CA_DIR`), Feld `localTls` im Eintrag.
+- API: `GET /api/justport/local-ca`, `GET /api/justport/local-ca/justdns-ca.crt|.pem`, `POST /api/justport/local-ca/rotate`. Audit `justport.ca`.
+- Doku: JustPort, Docker.
+
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 
 - JustACME: Entfernen widerruft das Zertifikat zuerst bei der CA (Let's Encrypt, ZeroSSL) und löscht es dann aus dem Zertifikatsspeicher. Widerruf über das ACME-Konto (Grund cessationOfOperation), Ausweichweg Zertifikatsschlüssel. CA nicht erreichbar: Abbruch mit Fehler, **Ohne Widerruf löschen** als Ausweg. Abgelaufene ohne Widerruf.
