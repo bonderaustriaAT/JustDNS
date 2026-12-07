@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc26] - 2026-12-07 (Beta)
 
 - JustPort: HTTPS without a certificate warning. Web entry optionally with a certificate (existing, JustACME or request
   a new one) and a domain of your own the certificate covers. Default stays `.justdns` without a certificate.
