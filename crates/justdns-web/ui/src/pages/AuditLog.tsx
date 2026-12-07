@@ -95,6 +95,7 @@ const KNOWN_ACTIONS = new Set([
   "justport.create",
   "justport.update",
   "justport.delete",
+  "justport.ca",
   "connect.folder.create",
   "connect.folder.update",
   "connect.folder.delete",

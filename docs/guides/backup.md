@@ -29,7 +29,8 @@ password for a download and for the automatic backup, with the admin password or
 node key for the safety backup before an update. Treat the file and its password like a password vault.
 
 **What's left out, on purpose:** the query log (it's history, and it regenerates) and
-the stored certificates. The write-only secrets are left out too: the notification
+the stored certificates, the JustDNS CA of JustPort included (create a new one after a
+restore on a fresh node and install it again on your devices). The write-only secrets are left out too: the notification
 webhook URL, the metrics token and the passwords of the automatic backup.
 
 ## Make a backup

@@ -1,0 +1,56 @@
+# Tests + UI typecheck for pull requests, also by hand.
+
+name: Check
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Test fuer / braucht gebaute UI in ui/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/justdns-web/ui/package-lock.json
+      - name: UI build
+        working-directory: crates/justdns-web/ui
+        run: npm ci && npm run build
+      - name: Tests
+        run: cargo test --locked -p justdns-dns -p justdns-web -p justdns
+
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/justdns-web/ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/justdns-web/ui/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit

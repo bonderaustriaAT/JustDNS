@@ -15,6 +15,14 @@ Format Jahr-Monat-Tag.
 - Listen: Freigaben einzelner Geräte und Gruppen stehen in der Karte **Freigegeben** und lassen sich per ✕ entfernen.
 - API: `DELETE /api/clients/allow` mit `target` oder `group` und `domain`, Audit `clients.allow.remove`.
 - Doku: Listen.
+- JustPort: **HTTPS mit lokalem Zertifikat** bei **Nur im Heimnetz**. `https://name.justdns` läuft als Reverse-Proxy mit allen Proxy-Einstellungen (Header, Host, Zugriffsliste, Anmeldung, Limits, WebSocket), `http://` leitet auf HTTPS um. Passt für Dienste, die im Heimnetz HTTPS brauchen, etwa Vaultwarden.
+- JustDNS-CA für `.justdns`: einmal auf jedem Gerät installieren (Download `.crt`/`.pem` auf der JustPort-Seite, Installationsschritte je System). P-256, 10 Jahre, Name Constraint nur `.justdns`, keine IP-Adressen. Warnung ab einem Jahr vor Ablauf, **Neue CA erstellen** ersetzt sie.
+- Zertifikat je Kurzname von dieser CA, Laufzeit am öffentlichen Maximum (CA/B SC-081: 200 Tage, ab 15.03.2027 100, ab 15.03.2029 47), automatische Erneuerung bei einem Drittel Restlaufzeit.
+- Cluster: eine CA für alle Nodes, erstellt von der Hauptnode, samt Schlüssel verschlüsselt abgeglichen (Sammlung `localCa`). Schalter je Eintrag in Sammlung `justportLocalTls`, ältere Nodes reichen beides weiter und leiten wie bisher per `302` um.
+- HTTP bei einem geschützten Eintrag ohne fertiges Zertifikat: `503` statt Umleitung, `421` bei unpassender HTTPS-Anfrage. Unlesbare CA-Dateien bleiben als `.broken-<Zeit>` erhalten, sobald **Neue CA erstellen** sie ersetzt.
+- Daten: neuer Ordner `local-ca` im Datenverzeichnis (`JUSTDNS_LOCAL_CA_DIR`), Feld `localTls` im Eintrag.
+- API: `GET /api/justport/local-ca`, `GET /api/justport/local-ca/justdns-ca.crt|.pem`, `POST /api/justport/local-ca/rotate`. Audit `justport.ca`.
+- Doku: JustPort, Docker, Backup.
 
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 

@@ -41,6 +41,7 @@ const DEFAULT_DOT_LISTEN: &str = "0.0.0.0:853";
 const DEFAULT_DOH_LISTEN: &str = "0.0.0.0:8443";
 const DEFAULT_TLS_DIR: &str = "tls";
 const DEFAULT_CERTS_DIR: &str = "certs";
+const DEFAULT_LOCAL_CA_DIR: &str = "local-ca";
 const DEFAULT_BLOCKPAGE_HTTP_LISTEN: &str = "0.0.0.0:80";
 const DEFAULT_BLOCKPAGE_HTTPS_LISTEN: &str = "0.0.0.0:443";
 const DEFAULT_WEB_HTTPS_LISTEN: &str = "0.0.0.0:9443";
@@ -111,6 +112,8 @@ pub struct Config {
     /// Directory holding the certificate store (one sub-directory per stored
     /// certificate). Lives on `/data` so it survives image updates.
     pub certs_dir: PathBuf,
+    /// Local CA for HTTPS on `.justdns` names, with its leaves.
+    pub local_ca_dir: PathBuf,
     /// Where the custom block page serves plain HTTP when enabled.
     pub blockpage_http_listen: SocketAddr,
     /// Where the custom block page serves HTTPS when enabled.
@@ -308,6 +311,11 @@ impl Config {
             DEFAULT_CERTS_DIR,
             data_dir.as_deref(),
         );
+        let local_ca_dir = data_path(
+            read_var("JUSTDNS_LOCAL_CA_DIR")?,
+            DEFAULT_LOCAL_CA_DIR,
+            data_dir.as_deref(),
+        );
 
         let blockpage_http_listen = parse_var(
             "JUSTDNS_BLOCKPAGE_HTTP_LISTEN",
@@ -373,6 +381,7 @@ impl Config {
             doh_listen,
             tls_dir,
             certs_dir,
+            local_ca_dir,
             blockpage_http_listen,
             blockpage_https_listen,
         })
