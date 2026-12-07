@@ -342,3 +342,117 @@ li.grid {
   overflow-x: auto;
   white-space: pre;
 }
+
+/* Kontokarte */
+.accPanel {
+  display: grid;
+  gap: 18px;
+  padding: 22px 24px;
+}
+
+.accHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.accPills,
+.accActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.accMeta {
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
+.accTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.accTile {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface-sunken);
+}
+
+.accTileHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.checks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.933rem;
+}
+
+.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--text-muted);
+}
+
+.check[data-done] {
+  color: var(--text);
+}
+
+.checkMark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.check[data-done] .checkMark {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--s-ok) 18%, transparent);
+  color: var(--s-ok);
+}
+
+.accEab {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.accEmail {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) auto;
+  justify-content: start;
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 560px) {
+  .accPanel {
+    padding: 18px 16px;
+  }
+
+  .accEmail {
+    grid-template-columns: 1fr;
+  }
+}

@@ -4,6 +4,15 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustACME, Konto: Kachel je CA mit Zustand (Bereit, Nicht geprüft, Fehler, Zugangsdaten fehlen), Häkchen für Zugangsdaten, Kontoschlüssel, Registrierung und Zertifikate.
+- **Jetzt prüfen** legt das Konto sofort bei der CA an, Antwort der CA in der Kachel, Audit `acme.account.check`. ZeroSSL: **Speichern und prüfen**.
+- Neue EAB-Zugangsdaten legen ein neues ZeroSSL-Konto an.
+- Fix ZeroSSL: längere Wartezeiten (Request 120 s, Prüfung 10 min, Ausstellung 15 min), vor dem Ausstellen auf `ready` warten. Let's Encrypt unverändert.
+- Zertifikat anlegen: Namen ohne Zone beim DNS-Anbieter (z. B. Tippfehler) werden sofort abgelehnt.
+- Neue API-Route `POST /api/acme/accounts/{ca}/check`, `GET /api/acme` liefert `accounts`. Kontostatus node-lokal in `justacme.json` (`accountStatus`), alte Dateien unverändert ladbar.
+
 ## [0.57.0-rc28] - 2026-12-07 (Beta)
 
 - System, Aktuelle Probleme: Knopf **Erledigt** je Zeile (Admin, node-lokal), Audit-Eintrag `support.ack`. Tritt der Fehler wieder auf, erscheint er erneut.
