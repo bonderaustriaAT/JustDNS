@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- Deutsche Oberfläche: rund 560 Texte überarbeitet, holprige Übersetzungen und Grammatik korrigiert.
+- Einheitliche Begriffe: geblockt, Blockliste, Blockseite, Freigabe, Freigabeliste, synchronisieren, aktualisieren, Zwei-Faktor-Anmeldung, Upstream-Server, Backup, Malware.
+- Umbenannt: **Block/Allow** heißt **Block- & Freigabelisten**, **Blockierte Dienste** heißt **Dienste blocken**, **Freigaben** heißt **Zugangsanfragen**.
+- Übersicht: doppelter Punkt am Satzende entfernt.
+- Doku: deutsche Anleitungen an die neuen Begriffe angepasst.
+
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 
 - JustACME: Entfernen widerruft das Zertifikat zuerst bei der CA (Let's Encrypt, ZeroSSL) und löscht es dann aus dem Zertifikatsspeicher. Widerruf über das ACME-Konto (Grund cessationOfOperation), Ausweichweg Zertifikatsschlüssel. CA nicht erreichbar: Abbruch mit Fehler, **Ohne Widerruf löschen** als Ausweg. Abgelaufene ohne Widerruf.

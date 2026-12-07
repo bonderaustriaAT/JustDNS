@@ -3,21 +3,21 @@
 *Eine englische Fassung dieser Anleitung liegt unter [updates.md](updates.md).*
 
 JustDNS prüft selbstständig auf neue Versionen und zeigt eine neue Ausgabe auf der
-Seite **System & Diagnose** mit Änderungsprotokoll und einem **Jetzt updaten**-Knopf
-an. Ein Klick legt eine Sicherung an, lädt die neue Version und startet den
+Seite **System & Diagnose** mit Änderungsprotokoll und einem **Jetzt aktualisieren**-Knopf
+an. Ein Klick legt ein Backup an, lädt die neue Version und startet den
 Container neu, ohne SSH, ohne `docker`-Befehle. Kommt die neue Version nicht gesund
 hoch, rollt der Updater von selbst auf die vorherige zurück.
 
 ## Erkennen, dass ein Update bereitsteht
 
-Jede Instanz prüft alle dreißig Minuten leise auf GitHub nach dem neuesten Release-Tag
+Jede Node prüft alle dreißig Minuten leise auf GitHub nach dem neuesten Release-Tag
 (kein Konto, kein Token nötig, es werden nur öffentliche Tags gelesen), und das Öffnen
 der Seite System & Diagnose löst ebenfalls eine frische Prüfung aus. Gibt es eine neuere
 Version:
 
 - Oben im Dashboard erscheint für Admins ein **grünes Banner** mit Link zum Update.
 - Die Seite **System & Diagnose** zeigt eine **Update**-Karte mit der neuen Version,
-  den Neuerungen (direkt aus dem Änderungsprotokoll) und dem **Jetzt updaten**-Knopf.
+  den Neuerungen (direkt aus dem Änderungsprotokoll) und dem **Jetzt aktualisieren**-Knopf.
 
 Mit **Erneut prüfen** auf der Karte kannst du jederzeit sofort nachsehen. Ohne deinen
 Klick wird nie etwas geladen oder installiert. Für eine abgeschottete Installation
@@ -51,16 +51,16 @@ Vorabversionen ist; die Karte weist darauf hin, wenn das Sidecar zu alt ist.
 
 ## Ein-Klick-Update durchführen
 
-Drücke **Jetzt updaten**. Es öffnet sich ein Dialog, der:
+Drücke **Jetzt aktualisieren**. Es öffnet sich ein Dialog, der:
 
 1. Nach einem **Verschlüsselungspasswort** fragt, zweimal eingegeben, um einen
-   Tippfehler zu fangen. Die Sicherung wird damit verschlüsselt und ist nie im
+   Tippfehler zu fangen. Das Backup wird damit verschlüsselt und ist nie im
    Klartext lesbar. Behalte das Passwort: es gibt keine Wiederherstellung, und
-   ohne es lässt sich die Sicherung nicht zurückspielen.
-2. Einen **Sicherungspfad vorschlägt** auf dem Datenträger (z. B.
+   ohne es lässt sich das Backup nicht zurückspielen.
+2. Einen **Backup-Pfad vorschlägt** auf dem Datenträger (z. B.
    `/data/backups/justdns-backup-…`). Er muss ein neuer Dateiname direkt unter
-   `/data/backups` sein, damit die Sicherung das Neuerstellen des Containers übersteht
-   (genau darum geht es); eine vorhandene Datei wird nie überschrieben. Diese Sicherung
+   `/data/backups` sein, damit das Backup das Neuerstellen des Containers übersteht
+   (genau darum geht es); eine vorhandene Datei wird nie überschrieben. Dieses Backup
    schreibt der Server **von selbst, bevor irgendetwas passiert**, das Update hängt also
    an keinem Download.
 3. Optional **Wiederherstellungsdatei herunterladen** anbietet, damit du
@@ -68,7 +68,7 @@ Drücke **Jetzt updaten**. Es öffnet sich ein Dialog, der:
    freiwillig — überspringe ihn ruhig auf dem Handy, wo eine heruntergeladene
    Datei eh niemandem nützt.
 
-Drücke **Update starten**. JustDNS schreibt die verschlüsselte Sicherung, dann lädt der
+Drücke **Update starten**. JustDNS schreibt das verschlüsselte Backup, dann lädt der
 Updater das neue Image und erstellt den Container neu. Die Karte zeigt den Fortschritt
 (*laden → neu starten → auf Neustart warten*); das Dashboard verbindet sich kurz
 neu, während die neue Version hochkommt, meldet dann Erfolg und lädt sich in der neuen
@@ -105,7 +105,7 @@ Cluster aktualisierst du die Follower vor der Hauptnode.
 
 Ein-Klick-Updates brauchen die offizielle Installation (siehe unten), die einen
 kleinen **Updater**-Container mitbringt. Auf einer Installation ohne ihn zeigt der
-**Jetzt updaten**-Dialog stattdessen den genauen Befehl für deinen Docker-Host —
+**Jetzt aktualisieren**-Dialog stattdessen den genauen Befehl für deinen Docker-Host —
 und lässt dich die Wiederherstellungsdatei trotzdem zuerst herunterladen. Das
 Update ist dann ein Copy-&-Paste.
 
@@ -208,15 +208,15 @@ Auch der Image-Pull selbst ist begrenzt (`JUSTDNS_UPDATE_PULL_TIMEOUT`, standard
 
 **DNS muss antworten, nicht nur die Webseite.** JustDNS fragt alle 10 Sekunden den
 eigenen DNS-Listener per UDP und TCP, mit einem Testnamen, den nur es selbst beantwortet
-(kein Upstream, keine Liste beteiligt). Antwortet der Listener nicht mehr (drei Fehlversuche
+(kein Upstream-Server, keine Liste beteiligt). Antwortet der Listener nicht mehr (drei Fehlversuche
 in Folge, direkt nach dem Start schon zwei), meldet `/api/health` die Komponente `dns` als
 fehlerhaft und der Container wird ungesund. Ein Update, dessen DNS nicht funktioniert, wird
 also zurückgerollt wie jede andere ungesunde Version. Eine gewollte Pause (Ausfallprobe)
 zählt nicht als Fehlversuch.
 
-**Auch die Upstreams werden verglichen.** `/api/health` sagt zusätzlich, ob die
-DNS-Upstreams antworten (`"upstream":"ok"`, `"fail"` oder `"unknown"`). Das ist nur ein
-Hinweis und macht den Container nie ungesund. Hat die vorherige Version ihre Upstreams
+**Auch die Upstream-Server werden verglichen.** `/api/health` sagt zusätzlich, ob die
+Upstream-Server antworten (`"upstream":"ok"`, `"fail"` oder `"unknown"`). Das ist nur ein
+Hinweis und macht den Container nie ungesund. Hat die vorherige Version ihre Upstream-Server
 erreicht, beobachtet das Sidecar die neue nach dem Gesundwerden noch bis zu 90 Sekunden
 (`JUSTDNS_UPDATE_UPSTREAM_TIMEOUT`). Nur wenn die neue dreimal `fail` und nie `ok` meldet,
 wird sie zurückgerollt, mit dem Grund "DNS upstreams answer on the previous version but not

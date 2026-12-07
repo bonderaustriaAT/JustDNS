@@ -1,12 +1,12 @@
-# Benachrichtigungen & Alerts
+# Benachrichtigungen
 
 *Die englische Fassung dieses Leitfadens steht in [notifications.md](notifications.md).*
 
 JustDNS kann sich **von selbst bei dir melden**, wenn im Netz etwas Aufmerksamkeit
 braucht, statt darauf zu warten, dass du es im Dashboard bemerkst. Einschalten, einen
 Webhook hinterlegen — und JustDNS schickt eine kurze Nachricht, wenn eine Cluster-Node
-ausfällt, eine neue Version bereitsteht, ein TLS-Zertifikat bald abläuft, ein
-einzelnes Gerät plötzlich verdächtig viel blockiert, ein Gerät ein beobachtetes Land oder
+ausfällt, eine neue Version bereitsteht, ein TLS-Zertifikat bald abläuft, bei einem
+einzelnen Gerät plötzlich verdächtig viel geblockt wird, ein Gerät ein beobachtetes Land oder
 Netz kontaktiert oder der Phishing-Schutz anschlägt.
 
 Alles wird unter **Einstellungen → Benachrichtigungen** konfiguriert. Es gibt kein
@@ -53,7 +53,7 @@ Sechs Ereignisse, jedes einzeln ein- oder ausschaltbar:
 - **Zertifikat läuft bald ab** — ein gespeichertes TLS-[Zertifikat](certificates.de.md)
   liegt innerhalb seiner **Vorwarnzeit** vor dem Ablauf (**Vorwarnzeit (Tage)**,
   standardmäßig 14) oder ist schon abgelaufen. Der Anstoß, rechtzeitig zu erneuern, bevor
-  DoT, DoH oder die [Block-Seite](block-page.de.md) ein abgelaufenes Zertifikat ausliefern.
+  DoT, DoH oder die [Blockseite](block-page.de.md) ein abgelaufenes Zertifikat ausliefern.
   Standardmäßig an.
 - **Geräte-Traffic-Spike** — ein einzelnes Gerät wird in kurzer Zeit ungewöhnlich oft
   geblockt. Ein Gerät, das plötzlich Hunderte geblockte Anfragen macht, ist ein klassisches
@@ -67,14 +67,14 @@ Sechs Ereignisse, jedes einzeln ein- oder ausschaltbar:
   ein Gerät oder eine Gruppe. Braucht die [GeoIP](geoip.de.md)-Datenbank. Standardmäßig
   aus; es markiert nur und blockt nichts.
 - **Phishing-Treffer**: der [Phishing-Schutz](phishing.de.md) hat bei einem Namen gewarnt
-  oder ihn blockiert. Dieser Alert wird auf der Seite Phishing-Schutz geschaltet
-  (**Webhook-Alarm bei Treffern**), nicht in den Einstellungen, und braucht zuerst einen
+  oder ihn geblockt. Diese Benachrichtigung wird auf der Seite Phishing-Schutz geschaltet
+  (**Webhook-Benachrichtigung bei Treffern**), nicht in den Einstellungen, und braucht zuerst einen
   eingerichteten Webhook. Standardmäßig aus. Der Nachrichtentext ist deutsch.
 
 ## Wer was sendet — im Cluster
 
-Jede Node wertet selbst aus und sendet ihre **eigenen** Alerts, und jede Nachricht trägt
-den **Instanznamen** der sendenden Node als Präfix, damit du sie auseinanderhältst.
+Jede Node wertet selbst aus und sendet ihre **eigenen** Benachrichtigungen, und jede Nachricht trägt
+den **Namen** der sendenden Node als Präfix, damit du sie auseinanderhältst.
 Node-Ausfall, Zert-Ablauf, Geräte-Spike und Phishing sind Dinge, die jede Node über ihre
 eigene Welt weiß, also meldet jede ihr Eigenes. Auch die Prüfung auf beobachtete Netze liest
 nur die eigenen Anfragen der Node, nicht die von den anderen Nodes übernommenen Zeilen;
@@ -85,16 +85,16 @@ du es nicht pro Node bekommst, **sendet es nur eine Node**, die anderen bleiben 
 
 ## Für die technisch Neugierigen
 
-**Zugestellt** wird pro Alert mit einem einzelnen blockierenden HTTP-POST, über denselben
+**Zugestellt** wird jede Benachrichtigung mit einem einzelnen blockierenden HTTP-POST, über denselben
 `ureq`-Client, den der Cluster für den Peer-Sync nutzt. Jedes Format formt die Anfrage
 anders: Generisch, Slack und Discord senden einen kleinen JSON-Body (`{event, title, message}`,
 `{text}` bzw. `{content}`); ntfy sendet den Body als Klartext mit `Title`-Header; Telegram
 postet an `https://api.telegram.org/bot<token>/sendMessage` mit Chat-ID und Text. Es gibt
 keine Warteschlange und keinen Retry: Ein fehlgeschlagener Versand wird protokolliert, und
-dieser Alert wird nicht erneut gesendet. Anfragen laufen nach 10 Sekunden in einen Timeout,
+diese Benachrichtigung wird nicht erneut gesendet. Anfragen laufen nach 10 Sekunden in einen Timeout,
 Weiterleitungen werden nicht verfolgt.
 
-**Das Feld `event`** des generischen Formats nennt den Alert in fester Form, damit eine
+**Das Feld `event`** des generischen Formats nennt die Benachrichtigung in fester Form, damit eine
 Automation reagieren kann, ohne den Text auszuwerten: `node_down`, `node_up`,
 `sync_failing`, `sync_restored`, `update`, `cert_expiry`, `device_spike`, `watched_geo`,
 `phishing` und `test` für **Test senden**. Titel und Nachricht bleiben wie bisher.
@@ -102,32 +102,32 @@ Automation reagieren kann, ohne den Text auszuwerten: `node_down`, `node_up`,
 **Der Evaluator** ist ein Hintergrund-Thread, aus derselben Familie wie Update-Prüfung,
 HA-Sync und Aufbewahrungs-Prune. Er wacht einmal pro Minute auf (ein Phishing-Treffer weckt ihn sofort) und vergleicht, wenn
 Benachrichtigungen an sind, die aktuelle Welt mit einem kleinen In-Memory-Gedächtnis
-dessen, worüber er zuletzt alarmiert hat — er feuert also auf **Übergänge**, nicht bei
+dessen, worüber er zuletzt benachrichtigt hat — er feuert also auf **Übergänge**, nicht bei
 jedem Tick:
 
 - *Node ausgefallen* kommt aus dem HA-Peer-Roster — ein Peer gilt als down, wenn er einen
   verzeichneten Fehler hat **und** sein letzter erfolgreicher Sync älter als rund drei
-  Sync-Intervalle ist. Der Alert feuert, wenn ein Peer in diese Menge eintritt oder sie
+  Sync-Intervalle ist. Die Benachrichtigung feuert, wenn ein Peer in diese Menge eintritt oder sie
   verlässt, nicht während er darin bleibt.
 - *Update* feuert einmal pro neuer Versionszeichenkette, aus demselben Update-Snapshot, den
   die Updates-Seite liest.
 - *Zert-Ablauf* wird aus der Not-After-Zeit jedes gespeicherten Zertifikats gegen die
-  eingestellte Vorwarnzeit berechnet; es alarmiert einmal pro Zertifikat und erst wieder,
+  eingestellte Vorwarnzeit berechnet; es meldet einmal pro Zertifikat und erst wieder,
   nachdem das Zertifikat erneuert wurde (neue Not-After-Zeit) oder die Node neu gestartet
   ist.
 - *Geräte-Spike* zählt per `GROUP BY client` über die geblockten Zeilen im Fenster, nur
   node-lokal (es liest die eigenen Zeilen dieser Node, nicht die clusterweite Vereinigung),
-  betrachtet die 20 aktivsten Geräte und alarmiert ein Gerät über der Schwelle höchstens
+  betrachtet die 20 aktivsten Geräte und meldet ein Gerät über der Schwelle höchstens
   einmal pro Fenster, damit ein lautes Gerät dich nicht zuspammt.
-- *Beobachtetes Netz* durchsucht die letzten fünf Minuten des Protokolls und alarmiert
+- *Beobachtetes Netz* durchsucht die letzten fünf Minuten des Protokolls und meldet
   einmal pro Gerät und Netz pro Stunde.
 - *Phishing* durchsucht die eigenen Zeilen dieser Node der letzten fünf Minuten und
-  alarmiert einmal pro Gerät, Site (registrierbare Domain), Art und Modus pro Stunde,
+  meldet einmal pro Gerät, Site (registrierbare Domain), Art und Modus pro Stunde,
   sodass eine offene Seite, die viele Sub-Hosts auflöst, nur eine Nachricht auslöst.
 
-**Die Regel „nur eine Node sendet den Update-Alert“** ist eine einfache Entdopplung: Die
+**Die Regel „nur eine Node sendet die Update-Benachrichtigung“** ist eine einfache Entdopplung: Die
 Node mit der kleinsten erreichbaren Node-id im HA-Roster sendet die clusterweit identischen
-Alerts. Keine Wahl und kein gemeinsames Lock — nur eine deterministische Entscheidung, die
+Benachrichtigungen. Keine Wahl und kein gemeinsames Lock — nur eine deterministische Entscheidung, die
 jede Node aus dem ohnehin vorhandenen Roster treffen kann, sodass genau eine sendet und der
 Rest es überspringt.
 

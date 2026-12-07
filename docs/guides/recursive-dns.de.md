@@ -3,7 +3,7 @@
 *Eine englische Fassung dieser Anleitung liegt in [recursive-dns.md](recursive-dns.md).*
 
 Normalerweise leitet JustDNS jede Anfrage, die weder geblockt noch im Cache ist, an
-**Upstream-Resolver** weiter (zum Beispiel DNS4EU oder Quad9). Mit der **rekursiven
+**Upstream-Server** weiter (zum Beispiel DNS4EU oder Quad9). Mit der **rekursiven
 Auflösung** fragt JustDNS stattdessen selbst: erst die Root-Server, dann die Server der
 Top-Level-Domain, dann die zuständigen Nameserver der Domain. Kein fremder Resolver
 steht mehr dazwischen.
@@ -13,47 +13,47 @@ steht mehr dazwischen.
 - **Kein Anbieter sieht alles.** Beim Weiterleiten landen alle deine Anfragen gesammelt
   bei einem Resolver. Rekursiv sieht jeder Nameserver nur die Anfragen für seine eigene
   Zone.
-- **Unabhängig von einem Dienst.** Fällt ein Upstream aus oder filtert er anders als du
+- **Unabhängig von einem Dienst.** Fällt ein Upstream-Server aus oder filtert er anders als du
   willst, betrifft dich das nicht.
 
 Der Preis:
 
 - **Klartext über Port 53.** Die zuständigen Nameserver sprechen fast nur unverschlüsseltes
   DNS. Dein Provider kann die Anfragen also wieder mitlesen. Der Schalter
-  **Upstream verschlüsseln** wirkt nicht auf die rekursive Auflösung, nur auf die Upstreams
+  **Upstream verschlüsseln** wirkt nicht auf die rekursive Auflösung, nur auf die Upstream-Server
   beim Ausweichen. Rekursiv heißt unabhängiger, nicht privater als DoT.
-- **Die erste Abfrage dauert länger.** Eine Domain, die noch nicht im Cache ist, braucht
+- **Die erste Anfrage dauert länger.** Eine Domain, die noch nicht im Cache ist, braucht
   mehrere Runden (typisch 100 bis 300 ms). Danach antwortet der Cache wie gewohnt.
 - **Ausgehender Port 53 muss offen sein.** Manche Netze und Provider blocken DNS an
   beliebige Server.
 
 ## Einschalten
 
-**Einstellungen → Upstream-Resolver → Selbst auflösen**:
+**Einstellungen → Upstream-Server → Selbst auflösen**:
 
 - **Rekursiv auflösen** schaltet den Modus ein. Die Änderung greift sofort, ohne Neustart.
-- **Bei Fehlern auf Upstreams ausweichen** ist standardmäßig **aus**. Aus heißt rein
+- **Bei Fehlern auf Upstream-Server ausweichen** ist standardmäßig **aus**. Aus heißt rein
   rekursiv: Scheitert die Auflösung, bekommt das Gerät SERVFAIL. An heißt: Scheitert die
   eigene Auflösung für eine Anfrage, beantworten die Upstream-Server diese Anfrage.
-  Solange die Testabfrage (siehe unten) scheitert, fragt JustDNS die Upstreams zuerst.
+  Solange die Testanfrage (siehe unten) scheitert, fragt JustDNS die Upstream-Server zuerst.
 
 Die Upstream-Liste darunter bleibt erhalten. Mit Ausweichen aus wird sie nicht gefragt,
 mit Ausweichen an dient sie als Reserve.
 
-Alle 30 Sekunden schickt JustDNS eine Testabfrage mit einem zufälligen Namen an die
+Alle 30 Sekunden schickt JustDNS eine Testanfrage mit einem zufälligen Namen an die
 Root-Server, egal ob Ausweichen an oder aus ist. Eine einzelne kaputte Domain zählt dabei
-nicht als Ausfall. Scheitert die Testabfrage zweimal in Folge, erscheint auf der Seite
+nicht als Ausfall. Scheitert die Testanfrage zweimal in Folge, erscheint auf der Seite
 **System & Diagnose** ([Anleitung](system-logs.de.md)) ein Problem „recursive resolution
 failing“, klappt sie wieder, „recursive resolution recovered“. Solange alles läuft, steht
 dort nichts.
 
 Im Query-Log tragen rekursiv beantwortete Anfragen die Markierung **rekursiv**. In den
 Details eines solchen Eintrags steht „Selbst aufgelöst ab den Root-Servern“, und der
-Filter **Resolver** bietet **Rekursiv (Root-Server)** an. Wiederholte Anfragen nach
+Filter **Upstream-Server** bietet **Rekursiv (Root-Server)** an. Wiederholte Anfragen nach
 demselben Namen kommen aus dem Cache und zeigen dann **Cache**.
 
-In der Übersicht steht in der Karte **Resolver-Antwortzeiten** bei eingeschaltetem Modus
-**Rekursiv (Root-Server)** ganz oben. Upstreams, die in den letzten 24 Stunden geantwortet
+In der Übersicht steht in der Karte **Antwortzeiten der Upstream-Server** bei eingeschaltetem Modus
+**Rekursiv (Root-Server)** ganz oben. Upstream-Server, die in den letzten 24 Stunden geantwortet
 haben, stehen darunter mit einem Hinweis: Diese Antworten stammen von vor dem Umschalten
 oder vom Ausweichen. Sie fallen heraus, sobald sie älter als 24 Stunden sind.
 
@@ -61,7 +61,7 @@ oder vom Ausweichen. Sie fallen heraus, sobald sie älter als 24 Stunden sind.
 
 Namen ohne Punkt (etwa `nas`) und Namen in lokalen oder reservierten Zonen schickt JustDNS
 nie an die Root-Server. Mit Ausweichen aus antwortet JustDNS sofort selbst (NXDOMAIN, für
-Namen ohne Punkt eine leere Antwort), mit Ausweichen an beantworten sie die Upstreams
+Namen ohne Punkt eine leere Antwort), mit Ausweichen an beantworten sie die Upstream-Server
 (etwa dein Router). `localhost` antwortet immer mit `127.0.0.1` und `::1`. Dazu gehören unter
 anderem `.local`, `.lan`, `.home`, `.internal`, `home.arpa`, `fritz.box`, `localhost`,
 `.test`, `.invalid` und die Reverse-Zonen privater Netze (etwa `168.192.in-addr.arpa` oder
@@ -79,15 +79,15 @@ Sollen solche Namen ohne Ausweichen aufgelöst werden, etwa die Geräte deines R
   deine Tailscale-Zone.
 - **CNAME-Uncloaking** und **Antwort-IP-Filter** prüfen die fertige Antwort wie bisher.
 - **Hochverfügbarkeit**: Die Einstellung wird wie alle anderen auf die Nodes verteilt.
-  Jeder Node braucht dann ausgehenden Port 53, sonst schalte das Ausweichen ein.
+  Jede Node braucht dann ausgehenden Port 53, sonst schalte das Ausweichen ein.
 
 ## DNSSEC
 
 Ist die [DNSSEC-Validierung](dnssec.de.md) an, prüft JustDNS im rekursiven Modus die
-Signaturen selbst, ab dem eingebauten Root-Trust-Anchor. Ein Upstream-Urteil wird nur
-noch bei Anfragen übernommen, die beim Ausweichen die Upstreams beantworten. Eine Antwort
+Signaturen selbst, ab dem eingebauten Root-Trust-Anchor. Ein Upstream-Ergebnis wird nur
+noch bei Anfragen übernommen, die beim Ausweichen die Upstream-Server beantworten. Eine Antwort
 mit ungültiger Signatur wird wie gewohnt als **Manipuliert** mit SERVFAIL abgewiesen, auch
-eine negative. Ein solches Urteil löst kein Ausweichen aus.
+eine negative. Ein solches Ergebnis löst kein Ausweichen aus.
 
 ---
 
@@ -108,20 +108,20 @@ eine negative. Ein solches Urteil löst kein Ausweichen aus.
   normale JustDNS-Cache sitzt davor, der Speicherbedarf steigt also kaum. Einstellungen
   zu speichern leert diesen Cache nicht.
 - Höchstens 128 rekursive Auflösungen laufen gleichzeitig, weitere warten höchstens
-  1 Sekunde und scheitern dann (SERVFAIL, mit Ausweichen an die Upstreams). Je Domain
+  1 Sekunde und scheitern dann (SERVFAIL, mit Ausweichen an die Upstream-Server). Je Domain
   laufen höchstens 16 gleichzeitig. Das bremst Fluten aus zufälligen Subdomains, ohne dass
   eine einzelne Domain alle anderen blockiert. Namen mit mehr als 40 Labels löst JustDNS
   nicht rekursiv auf.
-- Mit Ausweichen gilt die DNSSEC-Prüfung des jeweiligen Upstreams für die Anfragen, die er
-  beantwortet. Nimm dafür validierende Upstreams.
-- Eine rekursive Abfrage hat ohne Ausweichen höchstens 10 Sekunden, damit ein toter
+- Mit Ausweichen gilt die DNSSEC-Prüfung des jeweiligen Upstream-Servers für die Anfragen, die er
+  beantwortet. Nimm dafür validierende Upstream-Server.
+- Eine rekursive Anfrage hat ohne Ausweichen höchstens 10 Sekunden, damit ein toter
   Nameserver nicht gleich zu SERVFAIL führt. Mit Ausweichen sind es 4 Sekunden, dann
-  übernehmen die Upstreams. Dazu kommt bis zu 1 Sekunde Warten auf einen freien Platz.
+  übernehmen die Upstream-Server. Dazu kommt bis zu 1 Sekunde Warten auf einen freien Platz.
   Die ganze Anfrage hat höchstens 12 Sekunden, mit Ausweichen 9 Sekunden.
 - Die Einstellung **Auswahlmodus** (Expertenmodus) gilt im rekursiven Modus nicht: Die
-  eigene Auflösung kommt zuerst, die Upstreams danach der Reihe nach. Scheitert die
-  Testabfrage, ist die Reihenfolge umgekehrt.
+  eigene Auflösung kommt zuerst, die Upstream-Server danach der Reihe nach. Scheitert die
+  Testanfrage, ist die Reihenfolge umgekehrt.
 - Im Query-Log und in den Berichten zählen rekursive Antworten wie Upstream-Antworten.
-  Der gespeicherte Resolver-Name ist `recursive`, auch in Exporten und der API.
+  Der gespeicherte Name des Upstream-Servers ist `recursive`, auch in Exporten und der API.
 - Bei einem Docker-Netz mit Firewall muss ausgehend **UDP und TCP Port 53** zu
   beliebigen Zielen erlaubt sein.

@@ -73,15 +73,15 @@ Das Zertifikat ändert die DNS-Antwort nicht. JustDNS hält es aktuell, auf das 
 kommt es aber nicht von selbst. Ein verknüpftes Zertifikat lässt sich weder unter
 [Zertifikate](certificates.de.md) noch in JustACME löschen, solange ein Rewrite darauf zeigt.
 
-Im [Cluster](high-availability.de.md) gilt die Verknüpfung auf allen Nodes. Ein Node mit älterer
-Version zeigt sie nicht an, reicht sie aber beim Abgleich unverändert weiter.
+Im [Cluster](high-availability.de.md) gilt die Verknüpfung auf allen Nodes. Eine Node mit älterer
+Version zeigt sie nicht an, reicht sie aber bei der Synchronisierung unverändert weiter.
 
 ## Gut zu wissen
 
-- Rewrites und Adress-Objekte sind Teil deiner [Sicherung](backup.de.md).
+- Rewrites und Adress-Objekte sind Teil deines [Backups](backup.de.md).
 - Ein Rewrite beantwortet den exakten Namen (und ist eine lokale Antwort, also
   schnell und verlässt nie dein Netzwerk).
-- Ein Rewrite gewinnt über jede Sperre: Sperrlisten, Dienste, Zeitpläne,
+- Ein Rewrite hat Vorrang vor jedem Block: Blocklisten, Dienste, Zeitpläne,
   Phishing-Schutz und die Fehlersuch-Pause berühren es nie.
 - Für Wildcards, TTL je Eintrag oder CNAME gibt es das Modul [JustZone](justzone.de.md).
   Ein Rewrite geht jeder Zone vor und eignet sich so als Ausnahme unter einer Wildcard.
@@ -90,13 +90,13 @@ Version zeigt sie nicht an, reicht sie aber beim Abgleich unverändert weiter.
 
 ## Für die technisch Neugierigen
 
-Rewrites laufen **zuerst** in der Abfrage-Kette — vor Safe Search, vor der Filterung,
-vor dem Cache. Ein treffendes Rewrite wird lokal beantwortet und die Abfrage geht nie
+Rewrites laufen **zuerst** in der Anfrage-Kette — vor Safe Search, vor der Filterung,
+vor dem Cache. Ein treffendes Rewrite wird lokal beantwortet und die Anfrage geht nie
 nach draußen. Weil es vor der Filterung läuft, ist ein Rewrite bewusst global: es ist
-für jeden Client gleich (es gibt kein Rewrite pro Client). Ein Rewrite trifft den
-**exakten** Namen; es nutzt keine Subdomain-Wildcards wie Sperr-/Erlauben-Einträge.
-Das Rewrite besitzt den Namen für jeden Record-Typ: eine `A`-Abfrage bekommt die
-IPv4-Adressen, eine `AAAA`-Abfrage die IPv6-Adressen (nur solange IPv6 an ist), und
+für jedes Gerät gleich (es gibt kein Rewrite pro Gerät). Ein Rewrite trifft den
+**exakten** Namen; es nutzt keine Subdomain-Wildcards wie Block- und Freigabe-Einträge.
+Das Rewrite besitzt den Namen für jeden Record-Typ: eine `A`-Anfrage bekommt die
+IPv4-Adressen, eine `AAAA`-Anfrage die IPv6-Adressen (nur solange IPv6 an ist), und
 jeder andere Typ oder eine Adressfamilie ohne Adresse bekommt eine leere Antwort
 (NOERROR ohne Records), statt nach draußen zu gehen.
 
