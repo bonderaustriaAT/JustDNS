@@ -253,7 +253,8 @@ optional, without changes the proxy behaves as before.
 
 - **WebSocket** (default on). Off refuses upgrade requests with `403`.
 - **Check the target's certificate** (default off). On checks the certificate of an HTTPS
-  target against the public root certificates.
+  target against the public root certificates. The switch also sits right under the target
+  once it starts with `https://`.
 - **Response timeout** (5 to 3600 s, default 120), **Idle** of an open connection or WebSocket
   (15 to 86400 s, default 300) and **Max upload** in MB (0 = no limit, larger uploads get
   `413`).

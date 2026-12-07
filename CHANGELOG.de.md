@@ -11,6 +11,7 @@ Format Jahr-Monat-Tag.
 - hickory 0.26.4.
 - JustPort: Anmeldung mit JustDNS-Login auf `name.justdns` und eigener Domain klappt wieder (Meldung „Von hier aus ist kein Zugriff auf diese Seite erlaubt.“). Anmeldeseiten senden `Referrer-Policy: same-origin` statt `no-referrer`.
 - JustPort: „target not reachable“ schreibt den Grund jetzt als Warnung ins Protokoll.
+- JustPort: Schalter **Zertifikat des Ziels prüfen** zusätzlich direkt unter dem Ziel, sobald es mit `https://` beginnt.
 
 ## [0.57.0-rc32] - 2026-12-07 (Beta)
 
