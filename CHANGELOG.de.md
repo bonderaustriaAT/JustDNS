@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc26] - 2026-12-07 (Beta)
 
 - JustPort: HTTPS ohne Zertifikatswarnung. Webseiten-Eintrag optional mit Zertifikat (vorhandenes, JustACME oder neu
   anfordern) und eigener Domain, die das Zertifikat abdeckt. Standard bleibt `.justdns` ohne Zertifikat.
