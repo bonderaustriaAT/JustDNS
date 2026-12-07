@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc28] - 2026-12-07 (Beta)
 
 - System, Aktuelle Probleme: Knopf **Erledigt** je Zeile (Admin, node-lokal), Audit-Eintrag `support.ack`. Tritt der Fehler wieder auf, erscheint er erneut.
 - Fehleingaben (falsches Passwort, falscher MFA-Code, ungültige Eingabe) nicht mehr als Problem, nur im Audit-Log. Anmelde-Drosselung bleibt als eigenes Problem stehen.
