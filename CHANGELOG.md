@@ -3,6 +3,20 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- JustPort: page rebuilt in three steps: target with live check, open in the home network only or with an own domain and HTTPS, proxy settings as collapsed rows with a summary.
+- Proxy settings per entry with an own domain:
+  - Who may enter: everyone or only certain networks (IP, CIDR) and device groups, everyone else `403`.
+  - Sign-in: JustDNS login (page under `/.justport/login`, MFA, allowed accounts) or Basic-Auth (password only as Argon2id hash). Throttled like the dashboard, audit `port.login`. The sign-in cookie or Basic-Auth header never reaches the target, the target cannot set the sign-in cookie. A password/MFA reset ends the sign-in.
+  - Headers to the target: `Host` = domain or target address, set/remove own headers.
+  - Response headers: presets for `Strict-Transport-Security`, `X-Frame-Options`, `Referrer-Policy`, `X-Content-Type-Options`, `Content-Security-Policy`, plus own ones.
+  - Connection: WebSocket switch, check the target's certificate, response timeout, idle, max upload (`413`).
+- Entries without settings behave as before, only paths under `/.justport/` are reserved on every own domain.
+- The access list always checks the address of the connection, `X-Forwarded-For` does not count.
+- Cluster: settings in their own collection `justportProxy`, HTTPS of protected entries in `justportGatedCert`. Older nodes do not serve protected domains, update all nodes.
+- Docs: JustPort guide.
+
 ## [0.57.0-rc29] - 2026-12-07 (Beta)
 
 - JustACME, account: one tile per CA with state (Ready, Not checked, Error, Credentials missing), check marks for credentials, account key, registration and certificates.

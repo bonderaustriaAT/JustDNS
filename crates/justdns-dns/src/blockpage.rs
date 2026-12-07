@@ -42,7 +42,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arc_swap::ArcSwap;
 use bytes::Bytes;
@@ -58,7 +58,7 @@ use tokio_rustls::LazyConfigAcceptor;
 use tracing::debug;
 
 use crate::net::{self, IdleTimeout};
-use crate::proxy::{self, ProxyBody, ProxyTarget};
+use crate::proxy::{self, Admit, ProxyBody, ProxyTarget};
 
 /// The most a `POST /request-access` body may be, in bytes. The form carries only
 /// a domain and a short reason, so anything larger is refused unread.
@@ -97,6 +97,10 @@ pub struct PortalRequest {
     pub client: IpAddr,
     /// Whether the request came in over TLS.
     pub https: bool,
+    /// `Origin` header (CSRF check of own forms).
+    pub origin: Option<String>,
+    /// Came in on a JustPort certificate connection (own domain, proxied).
+    pub proxied: bool,
 }
 
 /// A portal's answer.
@@ -136,6 +140,38 @@ pub trait PortalHandler: Send + Sync {
     fn proxy_target(&self, _host: &str) -> Option<ProxyTarget> {
         None
     }
+    /// Access check before a request is proxied to `host`. Paths under
+    /// [`PROXY_OWN_PATH`] never reach the target, they go to [`Self::serve`].
+    fn proxy_gate(
+        &self,
+        _host: &str,
+        _request: GateRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Gate> + Send + '_>> {
+        Box::pin(std::future::ready(Gate::Pass(Admit::default())))
+    }
+}
+
+/// Paths on a proxied domain that the portal serves itself (login, logout).
+pub const PROXY_OWN_PATH: &str = "/.justport/";
+
+/// The parts of a proxied request the access check sees.
+#[derive(Clone, Debug)]
+pub struct GateRequest {
+    pub client: IpAddr,
+    pub method: String,
+    /// Path with query, as requested.
+    pub path: String,
+    pub cookie: Option<String>,
+    pub authorization: Option<String>,
+    pub accept_language: Option<String>,
+}
+
+/// Result of the access check.
+#[derive(Clone, Debug)]
+pub enum Gate {
+    Pass(Admit),
+    /// Answer here instead (403, login page, 401).
+    Answer(PortalResponse),
 }
 
 /// The portal handler shared with the serving tasks, if one is wired.
@@ -196,6 +232,17 @@ impl PortalHandler for PortalChain {
     fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
         self.claimant(host)
             .and_then(|handler| handler.proxy_target(host))
+    }
+
+    fn proxy_gate(
+        &self,
+        host: &str,
+        request: GateRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Gate> + Send + '_>> {
+        match self.claimant(host) {
+            Some(handler) => handler.proxy_gate(host, request),
+            None => Box::pin(std::future::ready(Gate::Pass(Admit::default()))),
+        }
     }
 }
 
@@ -331,9 +378,8 @@ pub async fn serve_https(
         let builder = builder.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let long = Arc::new(AtomicBool::new(false));
-            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT)
-                .with_long(proxy::PROXY_IDLE_TIMEOUT, long.clone());
+            let long = Arc::new(AtomicU64::new(0));
+            let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT).with_long(long.clone());
             let refuse = portal.clone();
             let handshake = async move {
                 let start = LazyConfigAcceptor::new(Acceptor::default(), stream).await?;
@@ -392,16 +438,17 @@ pub async fn serve_https(
     }
 }
 
-/// An HTTPS request: an own JustPort domain goes to the reverse proxy, the
-/// rest to [`handle`]. Proxied only on a connection with a JustPort
-/// certificate (`long` set), which then gets the longer idle limit.
+/// An HTTPS request: an own JustPort domain goes through the access check to
+/// the reverse proxy, the rest to [`handle`]. Proxied only on a connection
+/// with a JustPort certificate (`long` set), which then gets the entry's idle
+/// limit.
 async fn handle_https(
     req: Request<hyper::body::Incoming>,
     content: &SharedContent,
     sink: &SharedSink,
     portal: &SharedPortal,
     peer: SocketAddr,
-    long: Option<Arc<AtomicBool>>,
+    long: Option<Arc<AtomicU64>>,
 ) -> Response<ProxyBody> {
     if let (Some(portal), Some(long)) = (portal, long) {
         let current = content.load();
@@ -411,9 +458,52 @@ async fn handle_https(
             current.trust_forwarded,
         ));
         if let Some(target) = portal.proxy_target(&host) {
-            long.store(true, Ordering::Relaxed);
             let client = proxy_client_ip(req.headers(), peer, current.trust_forwarded);
-            return proxy::forward(req, &host, &target, client).await;
+            if req.uri().path().starts_with(PROXY_OWN_PATH) {
+                return handle_portal(req, portal.as_ref(), host, &current, peer, true, Some(peer.ip()))
+                    .await
+                    .map(|body| body.map_err(|never| match never {}).boxed());
+            }
+            let header = |name| {
+                req.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            // Lossy: one non-ASCII cookie must not hide the session cookie.
+            let cookie = {
+                let all: Vec<String> = req
+                    .headers()
+                    .get_all(hyper::header::COOKIE)
+                    .iter()
+                    .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+                    .collect();
+                (!all.is_empty()).then(|| all.join("; "))
+            };
+            let request = GateRequest {
+                // Access list and throttle: the real peer, never a header.
+                client: peer.ip(),
+                method: req.method().as_str().to_owned(),
+                path: req
+                    .uri()
+                    .path_and_query()
+                    .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned()),
+                cookie,
+                authorization: header(hyper::header::AUTHORIZATION),
+                accept_language: header(hyper::header::ACCEPT_LANGUAGE),
+            };
+            let gate = portal.proxy_gate(&host, request).await;
+            return match gate {
+                Gate::Pass(admit) => {
+                    long.store(
+                        target.options.idle_timeout.as_secs().max(1),
+                        Ordering::Relaxed,
+                    );
+                    proxy::forward(req, &host, &target, client, &admit).await
+                }
+                Gate::Answer(answer) => portal_response(answer)
+                    .map(|body| body.map_err(|never| match never {}).boxed()),
+            };
         }
     }
     handle(req, content, sink, portal, peer, true)
@@ -460,7 +550,7 @@ async fn handle(
             content.trust_forwarded,
         ));
         if portal.claims(&host) {
-            return handle_portal(req, portal.as_ref(), host, &content, peer, https).await;
+            return handle_portal(req, portal.as_ref(), host, &content, peer, https, None).await;
         }
     }
     if req.method() == Method::POST && req.uri().path() == "/request-access" {
@@ -480,6 +570,7 @@ async fn handle_portal(
     content: &BlockContent,
     peer: SocketAddr,
     https: bool,
+    client: Option<IpAddr>,
 ) -> Response<Full<Bytes>> {
     let header = |name: &str| {
         req.headers()
@@ -489,9 +580,12 @@ async fn handle_portal(
     };
     let cookie = header("cookie");
     let accept_language = header("accept-language");
+    let origin = header("origin");
+    let proxied = client.is_some();
     let forwarded_https = content.trust_forwarded
         && header("x-forwarded-proto").is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
-    let client = forwarded_client_ip(req.headers(), peer, content.trust_forwarded);
+    let client =
+        client.unwrap_or_else(|| forwarded_client_ip(req.headers(), peer, content.trust_forwarded));
     let method = req.method().as_str().to_owned();
     let path = req.uri().path().to_owned();
     let query = req.uri().query().unwrap_or("").to_owned();
@@ -522,8 +616,15 @@ async fn handle_portal(
             body,
             client,
             https: https || forwarded_https,
+            origin,
+            proxied,
         })
         .await;
+    portal_response(answer)
+}
+
+/// A portal's answer as an HTTP response.
+fn portal_response(answer: PortalResponse) -> Response<Full<Bytes>> {
     let mut builder = Response::builder()
         .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK))
         .header(CONTENT_TYPE, answer.content_type);
@@ -1057,6 +1158,8 @@ mod tests {
                 body: Bytes::new(),
                 client: IpAddr::from([127, 0, 0, 1]),
                 https: false,
+                origin: None,
+                proxied: false,
             })
             .await;
         assert_eq!(answer.body, Bytes::from("kino.justdns:/web"));

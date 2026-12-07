@@ -63,6 +63,7 @@ const KNOWN_ACTIONS = new Set([
   "certs.delete",
   "update.start",
   "home.login.throttled",
+  "port.login",
   "lists.allow.add",
   "lists.allow.remove",
   "lists.allow.note",

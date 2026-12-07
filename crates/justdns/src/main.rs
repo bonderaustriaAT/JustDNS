@@ -593,6 +593,8 @@ async fn run() -> ExitCode {
         sealer.clone(),
         config_store.clone(),
     );
+    // JustPort access lists: device groups.
+    port.set_clients(clients.clone());
     // JustPort HTTPS: certificate per own domain, JustACME order to its certificate.
     if let Some(store) = &certs {
         let acme = acme.clone();

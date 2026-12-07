@@ -685,13 +685,13 @@ struct Table {
 
 /// Serves the portals and runs the reachability checks.
 pub struct HomeService {
-    config: ConfigStore,
-    users: UserStore,
-    audit: AuditStore,
+    pub(crate) config: ConfigStore,
+    pub(crate) users: UserStore,
+    pub(crate) audit: AuditStore,
     rewriter: Arc<Rewriter>,
     sessions: SessionStore,
-    throttle: LoginThrottle,
-    ip_throttle: LoginThrottle,
+    pub(crate) throttle: LoginThrottle,
+    pub(crate) ip_throttle: LoginThrottle,
     table: RwLock<Arc<Table>>,
     status: Mutex<HashMap<String, EntryStatus>>,
     /// Runs the checks at once after a change instead of waiting a full round.
@@ -1062,29 +1062,33 @@ pub(crate) async fn probe_with(
 // Portal pages
 // ---------------------------------------------------------------------------
 
-struct Labels {
-    lang: &'static str,
-    login_title: &'static str,
+pub(crate) struct Labels {
+    pub(crate) lang: &'static str,
+    pub(crate) login_title: &'static str,
     login_lead: &'static str,
+    pub(crate) port_lead: &'static str,
     username: &'static str,
     password: &'static str,
     code: &'static str,
     code_hint: &'static str,
     sign_in: &'static str,
-    bad_login: &'static str,
-    need_code: &'static str,
-    bad_code: &'static str,
-    locked: &'static str,
+    pub(crate) bad_login: &'static str,
+    pub(crate) need_code: &'static str,
+    pub(crate) bad_code: &'static str,
+    pub(crate) locked: &'static str,
     no_access: &'static str,
-    enroll_first: &'static str,
-    busy: &'static str,
-    not_found: &'static str,
+    pub(crate) port_no_access: &'static str,
+    pub(crate) port_denied: &'static str,
+    pub(crate) enroll_first: &'static str,
+    pub(crate) busy: &'static str,
+    pub(crate) not_found: &'static str,
 }
 
 const DE: Labels = Labels {
     lang: "de",
     login_title: "Anmelden",
     login_lead: "Melde dich mit deinem JustDNS-Konto an, um das Portal zu öffnen.",
+    port_lead: "Melde dich mit deinem JustDNS-Konto an, um diese Seite zu öffnen.",
     username: "Benutzername",
     password: "Passwort",
     code: "Code",
@@ -1095,6 +1099,8 @@ const DE: Labels = Labels {
     bad_code: "Der Code stimmt nicht.",
     locked: "Zu viele Versuche. Bitte warte ein paar Minuten.",
     no_access: "Dieses Konto hat keinen Zugriff auf dieses Portal.",
+    port_no_access: "Dieses Konto hat keinen Zugriff auf diese Seite.",
+    port_denied: "Von hier aus ist kein Zugriff auf diese Seite erlaubt.",
     enroll_first: "Richte zuerst im JustDNS-Dashboard die Zwei-Faktor-Anmeldung ein.",
     busy: "Gerade ausgelastet, bitte gleich nochmal versuchen.",
     not_found: "Diese Seite gibt es nicht.",
@@ -1104,6 +1110,7 @@ const EN: Labels = Labels {
     lang: "en",
     login_title: "Sign in",
     login_lead: "Sign in with your JustDNS account to open the portal.",
+    port_lead: "Sign in with your JustDNS account to open this site.",
     username: "Username",
     password: "Password",
     code: "Code",
@@ -1114,12 +1121,14 @@ const EN: Labels = Labels {
     bad_code: "The code is wrong.",
     locked: "Too many attempts. Please wait a few minutes.",
     no_access: "This account has no access to this portal.",
+    port_no_access: "This account has no access to this site.",
+    port_denied: "Access to this site is not allowed from here.",
     enroll_first: "Set up two-factor sign-in in the JustDNS dashboard first.",
     busy: "Busy right now, please try again shortly.",
     not_found: "This page does not exist.",
 };
 
-fn labels(accept_language: Option<&str>) -> &'static Labels {
+pub(crate) fn labels(accept_language: Option<&str>) -> &'static Labels {
     let first = accept_language
         .and_then(|value| value.split(',').next())
         .unwrap_or("")
@@ -1128,7 +1137,7 @@ fn labels(accept_language: Option<&str>) -> &'static Labels {
     if first.starts_with("en") { &EN } else { &DE }
 }
 
-fn escape(value: &str) -> String {
+pub(crate) fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
@@ -1143,7 +1152,7 @@ fn escape(value: &str) -> String {
     out
 }
 
-fn nonce() -> String {
+pub(crate) fn nonce() -> String {
     use base64::Engine;
     use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; 16];
@@ -1152,13 +1161,18 @@ fn nonce() -> String {
 }
 
 fn session_token(cookie: Option<&str>) -> Option<String> {
+    cookie_value(cookie, SESSION_COOKIE)
+}
+
+/// Value of the cookie `wanted` in a `Cookie` header.
+pub(crate) fn cookie_value(cookie: Option<&str>, wanted: &str) -> Option<String> {
     cookie?.split(';').find_map(|pair| {
         let (name, value) = pair.trim().split_once('=')?;
-        (name == SESSION_COOKIE && !value.is_empty()).then(|| value.to_owned())
+        (name == wanted && !value.is_empty()).then(|| value.to_owned())
     })
 }
 
-fn form_value(body: &[u8], key: &str) -> String {
+pub(crate) fn form_value(body: &[u8], key: &str) -> String {
     let text = String::from_utf8_lossy(body);
     text.split('&')
         .filter_map(|pair| pair.split_once('='))
@@ -1458,20 +1472,62 @@ fn render_login(
     username: &str,
     error: Option<&str>,
 ) -> String {
+    login_page(
+        &LoginPage {
+            host: &portal.host,
+            name: &portal.name,
+            lead: labels.login_lead,
+            hidden: &[],
+        },
+        labels,
+        nonce,
+        username,
+        error,
+    )
+}
+
+/// What a login page shows besides the form.
+pub(crate) struct LoginPage<'a> {
+    pub(crate) host: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) lead: &'static str,
+    /// Hidden form fields (name, value).
+    pub(crate) hidden: &'a [(&'a str, &'a str)],
+}
+
+/// Login page posting to `login` next to the current path.
+pub(crate) fn login_page(
+    page: &LoginPage<'_>,
+    labels: &Labels,
+    nonce: &str,
+    username: &str,
+    error: Option<&str>,
+) -> String {
     let error = error
         .map(|e| format!("<p class=\"err\" role=\"alert\">{}</p>", escape(e)))
         .unwrap_or_default();
+    let hidden: String = page
+        .hidden
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "<input type=\"hidden\" name=\"{}\" value=\"{}\">",
+                escape(name),
+                escape(value)
+            )
+        })
+        .collect();
     let body = format!(
         "<main class=\"login\"><div class=\"card\"><div class=\"host\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">{ICON_LOCK}</svg>{host}</div>\
 <h1>{name}</h1><p class=\"lead\">{lead}</p>{error}\
-<form method=\"post\" action=\"login\">\
+<form method=\"post\" action=\"login\">{hidden}\
 <label for=\"u\">{user_label}</label><input id=\"u\" name=\"username\" autocomplete=\"username\" required value=\"{username}\">\
 <label for=\"p\">{pw_label}</label><input id=\"p\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>\
 <label for=\"c\">{code_label}</label><input id=\"c\" name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\"><p class=\"hint\">{code_hint}</p>\
 <button class=\"go\" type=\"submit\">{submit}</button></form></div></main>",
-        host = escape(&portal.host),
-        name = escape(&portal.name),
-        lead = labels.login_lead,
+        host = escape(page.host),
+        name = escape(page.name),
+        lead = page.lead,
         user_label = labels.username,
         username = escape(username),
         pw_label = labels.password,
@@ -1481,7 +1537,7 @@ fn render_login(
     );
     html_page(
         labels.lang,
-        &format!("{} · {}", labels.login_title, escape(&portal.name)),
+        &format!("{} · {}", labels.login_title, escape(page.name)),
         nonce,
         &body,
         "",
@@ -1502,7 +1558,7 @@ fn security_headers(nonce: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn html(status: u16, nonce: &str, page: String) -> PortalResponse {
+pub(crate) fn html(status: u16, nonce: &str, page: String) -> PortalResponse {
     PortalResponse {
         status,
         content_type: "text/html; charset=utf-8",
@@ -1511,7 +1567,7 @@ fn html(status: u16, nonce: &str, page: String) -> PortalResponse {
     }
 }
 
-fn redirect(location: &str, cookie: Option<String>) -> PortalResponse {
+pub(crate) fn redirect(location: &str, cookie: Option<String>) -> PortalResponse {
     let mut headers = vec![
         ("location", location.to_owned()),
         ("cache-control", "no-store".to_owned()),
@@ -1527,7 +1583,7 @@ fn redirect(location: &str, cookie: Option<String>) -> PortalResponse {
     }
 }
 
-fn plain(status: u16, text: &'static str) -> PortalResponse {
+pub(crate) fn plain(status: u16, text: &'static str) -> PortalResponse {
     PortalResponse {
         status,
         content_type: "text/plain; charset=utf-8",

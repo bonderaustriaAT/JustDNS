@@ -14,7 +14,7 @@ use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Body as _;
 use hyper::body::Incoming;
 use hyper::header::{
-    CONNECTION, CONTENT_TYPE, COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, LOCATION, UPGRADE,
+    CONNECTION, CONTENT_TYPE, COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, LOCATION, SET_COOKIE, UPGRADE,
 };
 use hyper::{Method, Request, Response, StatusCode, Uri, Version};
 use hyper_util::rt::TokioIo;
@@ -30,9 +30,9 @@ use tracing::debug;
 
 /// Connect deadline to the target.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Deadline for the target's response headers (long polling included).
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
-/// Idle limit of a proxied client connection (WebSocket, long requests).
+/// Default deadline for the target's response headers (long polling included).
+pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Default idle limit of a proxied client connection (WebSocket, long requests).
 pub const PROXY_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Open connections to targets at once.
 static UPSTREAM: Semaphore = Semaphore::const_new(256);
@@ -54,9 +54,74 @@ pub struct ProxyTarget {
     pub path: String,
     /// Addresses of `host` from JustDNS (empty = system resolver).
     pub addrs: Vec<IpAddr>,
+    pub options: ProxyOptions,
+}
+
+/// Set or remove one header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderRule {
+    /// `None` removes the header.
+    pub value: Option<String>,
+    pub name: String,
+}
+
+/// Per-entry proxy settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProxyOptions {
+    /// `Host` = the target's address instead of the own domain.
+    pub host_target: bool,
+    /// Check the target's certificate (public CAs).
+    pub verify_tls: bool,
+    pub websocket: bool,
+    /// Applied to the request after the proxy's own headers.
+    pub request_headers: Vec<HeaderRule>,
+    /// Applied to the target's answer.
+    pub response_headers: Vec<HeaderRule>,
+    pub response_timeout: Duration,
+    pub idle_timeout: Duration,
+    /// Largest request body in bytes.
+    pub max_body: Option<u64>,
+}
+
+impl Default for ProxyOptions {
+    fn default() -> Self {
+        Self {
+            host_target: false,
+            verify_tls: false,
+            websocket: true,
+            request_headers: Vec::new(),
+            response_headers: Vec::new(),
+            response_timeout: RESPONSE_TIMEOUT,
+            idle_timeout: PROXY_IDLE_TIMEOUT,
+            max_body: None,
+        }
+    }
+}
+
+/// What the access check let through, and what to hide from the target.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Admit {
+    /// Session cookie of the proxy login, not passed on.
+    pub strip_cookie: Option<String>,
+    /// Basic-Auth credentials of the proxy, not passed on.
+    pub strip_authorization: bool,
 }
 
 impl ProxyTarget {
+    /// `host[:port]` as the target's own `Host`.
+    fn authority(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == if self.https { 443 } else { 80 } {
+            host
+        } else {
+            format!("{host}:{}", self.port)
+        }
+    }
+
     /// `scheme://authority` forms the target may put in a `Location`.
     fn origins(&self) -> Vec<String> {
         let scheme = if self.https { "https" } else { "http" };
@@ -90,8 +155,18 @@ pub async fn forward(
     host: &str,
     target: &ProxyTarget,
     client: IpAddr,
+    admit: &Admit,
 ) -> Response<ProxyBody> {
+    let options = &target.options;
     let upgrade = upgrade_of(req.headers());
+    if upgrade.is_some() && !options.websocket {
+        return simple(StatusCode::FORBIDDEN, None, "WebSocket is off for this address");
+    }
+    if let Some(max) = options.max_body
+        && content_length(req.headers()).is_some_and(|len| len > max)
+    {
+        return simple(StatusCode::PAYLOAD_TOO_LARGE, None, "request too large");
+    }
     let page = matches!(*req.method(), Method::GET | Method::HEAD) && upgrade.is_none();
     if page && req.uri().path() == "/" && !target.path.is_empty() && target.path != "/" {
         let mut to = target.path.clone();
@@ -109,8 +184,9 @@ pub async fn forward(
         None => None,
     };
     let downstream = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut req));
-    let body_sent = Arc::new(Notify::new());
-    let upstream_req = match build_request(req, host, upgrade.as_ref(), client, &body_sent) {
+    let body_sent = Arc::new(BodyState::default());
+    let upstream_req = match build_request(req, host, target, upgrade.as_ref(), client, admit, &body_sent)
+    {
         Some(built) => built,
         None => return simple(StatusCode::BAD_REQUEST, None, "bad request"),
     };
@@ -123,14 +199,18 @@ pub async fn forward(
     };
     // Response deadline counts from the end of the upload.
     let sent = body_sent.clone();
+    let response_timeout = options.response_timeout;
     let deadline = async move {
-        sent.notified().await;
-        tokio::time::sleep(RESPONSE_TIMEOUT).await;
+        sent.done.notified().await;
+        tokio::time::sleep(response_timeout).await;
     };
     let mut response = tokio::select! {
         answer = sender.send_request(upstream_req) => match answer {
             Ok(response) => response,
             Err(error) => {
+                if body_sent.over.load(std::sync::atomic::Ordering::Relaxed) {
+                    return simple(StatusCode::PAYLOAD_TOO_LARGE, None, "request too large");
+                }
                 debug!(target = %target.host, %error, "JustPort proxy request failed");
                 return bad_gateway();
             }
@@ -141,12 +221,12 @@ pub async fn forward(
         && let Some(downstream) = downstream
     {
         let upstream = hyper::upgrade::on(&mut response);
+        let idle = options.idle_timeout;
         tokio::spawn(async move {
             let _tunnel = tunnel;
             match tokio::try_join!(downstream, upstream) {
                 Ok((down, up)) => {
-                    let mut down =
-                        crate::net::IdleTimeout::new(TokioIo::new(down), PROXY_IDLE_TIMEOUT);
+                    let mut down = crate::net::IdleTimeout::new(TokioIo::new(down), idle);
                     let mut up = TokioIo::new(up);
                     let _ = tokio::io::copy_bidirectional(&mut down, &mut up).await;
                 }
@@ -161,6 +241,10 @@ pub async fn forward(
     let (mut parts, body) = response.into_parts();
     strip_hop_by_hop(&mut parts.headers, false);
     rewrite_location(&mut parts.headers, target, host);
+    if let Some(cookie) = &admit.strip_cookie {
+        drop_set_cookie(&mut parts.headers, cookie);
+    }
+    apply_rules(&mut parts.headers, &options.response_headers);
     parts.version = Version::HTTP_11;
     Response::from_parts(parts, body.boxed())
 }
@@ -180,17 +264,102 @@ fn upgrade_of(headers: &HeaderMap) -> Option<HeaderValue> {
     }
 }
 
-/// Request body that signals when it is fully read.
+fn content_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// Set or remove headers; invalid names or values are skipped.
+fn apply_rules(headers: &mut HeaderMap, rules: &[HeaderRule]) {
+    for rule in rules {
+        let Ok(name) = HeaderName::from_bytes(rule.name.as_bytes()) else {
+            continue;
+        };
+        match &rule.value {
+            None => {
+                headers.remove(&name);
+            }
+            Some(value) => {
+                if let Ok(value) = HeaderValue::from_str(value) {
+                    headers.insert(name, value);
+                }
+            }
+        }
+    }
+}
+
+/// `Cookie` pairs as raw bytes (values may hold non-ASCII).
+fn cookie_pairs(headers: &HeaderMap) -> Vec<Vec<u8>> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .flat_map(|v| v.as_bytes().split(|b| *b == b';'))
+        .map(<[u8]>::trim_ascii)
+        .filter(|pair| !pair.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// Replace `Cookie` with `pairs` joined, none = no header.
+fn set_cookies(headers: &mut HeaderMap, pairs: &[Vec<u8>]) {
+    headers.remove(COOKIE);
+    if !pairs.is_empty()
+        && let Ok(value) = HeaderValue::from_bytes(&pairs.join(&b"; "[..]))
+    {
+        headers.insert(COOKIE, value);
+    }
+}
+
+/// `Cookie` without the pairs named `name`.
+fn drop_cookie(headers: &mut HeaderMap, name: &str) {
+    let kept: Vec<Vec<u8>> = cookie_pairs(headers)
+        .into_iter()
+        .filter(|pair| pair.split(|b| *b == b'=').next().map(<[u8]>::trim_ascii) != Some(name.as_bytes()))
+        .collect();
+    set_cookies(headers, &kept);
+}
+
+/// `Set-Cookie` of the target without cookies named `name` (proxy login).
+fn drop_set_cookie(headers: &mut HeaderMap, name: &str) {
+    let kept: Vec<HeaderValue> = headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter(|value| {
+            value.as_bytes().split(|b| *b == b'=').next().map(<[u8]>::trim_ascii)
+                != Some(name.as_bytes())
+        })
+        .cloned()
+        .collect();
+    headers.remove(SET_COOKIE);
+    for value in kept {
+        headers.append(SET_COOKIE, value);
+    }
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Request body that signals when it is fully read and stops past a limit.
 struct Tracked {
     inner: Incoming,
-    done: Option<Arc<Notify>>,
+    done: Option<Arc<BodyState>>,
+    left: Option<u64>,
+}
+
+/// Upload end and limit hit, shared with [`forward`].
+#[derive(Default)]
+struct BodyState {
+    done: Notify,
+    over: std::sync::atomic::AtomicBool,
 }
 
 impl Tracked {
-    fn new(inner: Incoming, done: &Arc<Notify>) -> Self {
+    fn new(inner: Incoming, done: &Arc<BodyState>, limit: Option<u64>) -> Self {
         let mut tracked = Self {
             inner,
             done: Some(done.clone()),
+            left: limit,
         };
         if tracked.inner.is_end_stream() {
             tracked.finish();
@@ -200,25 +369,39 @@ impl Tracked {
 
     fn finish(&mut self) {
         if let Some(done) = self.done.take() {
-            done.notify_one();
+            done.done.notify_one();
         }
     }
 }
 
 impl hyper::body::Body for Tracked {
     type Data = Bytes;
-    type Error = hyper::Error;
+    type Error = BoxError;
 
     fn poll_frame(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, BoxError>>> {
+        use std::task::Poll;
         let this = self.get_mut();
         let poll = std::pin::Pin::new(&mut this.inner).poll_frame(cx);
-        if matches!(poll, std::task::Poll::Ready(None | Some(Err(_)))) {
+        if matches!(poll, Poll::Ready(None | Some(Err(_)))) {
             this.finish();
         }
-        poll
+        if let (Poll::Ready(Some(Ok(frame))), Some(left)) = (&poll, this.left.as_mut())
+            && let Some(data) = frame.data_ref()
+        {
+            let len = data.len() as u64;
+            if len > *left {
+                if let Some(state) = &this.done {
+                    state.over.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                this.finish();
+                return Poll::Ready(Some(Err("request body over the limit".into())));
+            }
+            *left -= len;
+        }
+        poll.map(|frame| frame.map(|result| result.map_err(BoxError::from)))
     }
 
     fn is_end_stream(&self) -> bool {
@@ -233,12 +416,14 @@ impl hyper::body::Body for Tracked {
 fn build_request(
     req: Request<Incoming>,
     host: &str,
+    target: &ProxyTarget,
     upgrade: Option<&HeaderValue>,
     client: IpAddr,
-    body_sent: &Arc<Notify>,
+    admit: &Admit,
+    body_sent: &Arc<BodyState>,
 ) -> Option<Request<Tracked>> {
     let (mut parts, body) = req.into_parts();
-    let body = Tracked::new(body, body_sent);
+    let body = Tracked::new(body, body_sent, target.options.max_body);
     let path = parts
         .uri
         .path_and_query()
@@ -249,14 +434,9 @@ fn build_request(
     let headers = &mut parts.headers;
     strip_hop_by_hop(headers, true);
     // HTTP/2 cookie crumbs as one HTTP/1.1 header.
-    let cookies: Vec<String> = headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .map(str::to_owned)
-        .collect();
-    if cookies.len() > 1 {
-        headers.insert(COOKIE, HeaderValue::from_str(&cookies.join("; ")).ok()?);
+    if headers.get_all(COOKIE).iter().count() > 1 {
+        let pairs = cookie_pairs(headers);
+        set_cookies(headers, &pairs);
     }
     for name in [
         "x-forwarded-for",
@@ -275,7 +455,18 @@ fn build_request(
     ] {
         headers.remove(name);
     }
-    headers.insert(HOST, HeaderValue::from_str(host).ok()?);
+    let own_host = if target.options.host_target {
+        target.authority()
+    } else {
+        host.to_owned()
+    };
+    headers.insert(HOST, HeaderValue::from_str(&own_host).ok()?);
+    if let Some(cookie) = &admit.strip_cookie {
+        drop_cookie(headers, cookie);
+    }
+    if admit.strip_authorization {
+        headers.remove(hyper::header::AUTHORIZATION);
+    }
     let ip = HeaderValue::from_str(&client.to_string()).ok()?;
     headers.insert(HeaderName::from_static("x-forwarded-for"), ip.clone());
     headers.insert(HeaderName::from_static("x-real-ip"), ip);
@@ -287,6 +478,7 @@ fn build_request(
         HeaderName::from_static("x-forwarded-host"),
         HeaderValue::from_str(host).ok()?,
     );
+    apply_rules(headers, &target.options.request_headers);
     if let Some(upgrade) = upgrade {
         headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
         headers.insert(UPGRADE, upgrade.clone());
@@ -380,7 +572,7 @@ async fn connect(
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
         let tls = tokio::time::timeout(
             CONNECT_TIMEOUT,
-            TlsConnector::from(client_config()).connect(name, tcp),
+            TlsConnector::from(client_config(target.options.verify_tls)).connect(name, tcp),
         )
         .await
         .map_err(|_| timed_out("TLS timed out"))??;
@@ -401,9 +593,29 @@ async fn connect(
     Ok(sender)
 }
 
-/// TLS to the target: any certificate (home network services, self-signed).
-fn client_config() -> Arc<ClientConfig> {
+/// TLS to the target: any certificate (home network services, self-signed),
+/// or checked against the public CAs.
+fn client_config(verify: bool) -> Arc<ClientConfig> {
+    static CHECKED: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    if verify {
+        return CHECKED
+            .get_or_init(|| {
+                #[allow(deprecated)]
+                let provider = Arc::new(rustls::crypto::ring::default_provider());
+                let roots = rustls::RootCertStore {
+                    roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+                };
+                let mut config = ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()
+                    .expect("ring supports the default protocol versions")
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+                config.alpn_protocols = vec![b"http/1.1".to_vec()];
+                Arc::new(config)
+            })
+            .clone();
+    }
     CONFIG
         .get_or_init(|| {
             #[allow(deprecated)]
@@ -503,6 +715,7 @@ mod tests {
             port,
             path: String::new(),
             addrs: Vec::new(),
+            options: ProxyOptions::default(),
         }
     }
 
@@ -578,12 +791,22 @@ mod tests {
 
     /// Proxy in front of `upstream`, served on a fresh local port.
     async fn proxy_in_front_of(upstream: u16, path: &str) -> std::net::SocketAddr {
+        proxy_with(upstream, path, ProxyOptions::default(), Admit::default()).await
+    }
+
+    async fn proxy_with(
+        upstream: u16,
+        path: &str,
+        options: ProxyOptions,
+        admit: Admit,
+    ) -> std::net::SocketAddr {
         let target = ProxyTarget {
             https: false,
             host: "127.0.0.1".into(),
             port: upstream,
             path: path.into(),
             addrs: Vec::new(),
+            options,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -591,9 +814,11 @@ mod tests {
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
                 let target = target.clone();
+                let admit = admit.clone();
                 tokio::spawn(async move {
                     let service = hyper::service::service_fn(move |req| {
                         let target = target.clone();
+                        let admit = admit.clone();
                         async move {
                             Ok::<_, std::convert::Infallible>(
                                 forward(
@@ -601,6 +826,7 @@ mod tests {
                                     "app.example.com",
                                     &target,
                                     "192.168.1.9".parse().unwrap(),
+                                    &admit,
                                 )
                                 .await,
                             )
@@ -736,6 +962,119 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
     }
 
+    #[tokio::test]
+    async fn header_rules_host_and_admit_apply() {
+        use tokio::io::AsyncWriteExt;
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let seen = tokio::spawn(async move {
+            let (mut stream, _) = upstream.accept().await.unwrap();
+            let got = read_head(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nX-Powered-By: php\r\nX-Frame-Options: ALLOW\r\nSet-Cookie: __Host-justport=evil; Path=/\r\nSet-Cookie: c=3\r\nContent-Length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+            got.to_ascii_lowercase()
+        });
+        let options = ProxyOptions {
+            host_target: true,
+            request_headers: vec![
+                HeaderRule {
+                    name: "x-test".into(),
+                    value: Some("yes".into()),
+                },
+                HeaderRule {
+                    name: "x-drop".into(),
+                    value: None,
+                },
+            ],
+            response_headers: vec![
+                HeaderRule {
+                    name: "x-frame-options".into(),
+                    value: Some("SAMEORIGIN".into()),
+                },
+                HeaderRule {
+                    name: "x-powered-by".into(),
+                    value: None,
+                },
+            ],
+            ..ProxyOptions::default()
+        };
+        let admit = Admit {
+            strip_cookie: Some("__Host-justport".into()),
+            strip_authorization: true,
+        };
+        let addr = proxy_with(port, "", options, admit).await;
+        let (_, answer) = raw(
+            addr,
+            "GET /a HTTP/1.1\r\nHost: app.example.com\r\nX-Drop: 1\r\nAuthorization: Basic eDp5\r\nCookie: a=1; __Host-justport=secret; b=2\r\n\r\n",
+        )
+        .await;
+        let answer = answer.to_ascii_lowercase();
+        assert!(answer.starts_with("http/1.1 200"), "{answer}");
+        assert!(answer.contains("x-frame-options: sameorigin"), "{answer}");
+        assert!(!answer.contains("x-powered-by"), "{answer}");
+        assert!(!answer.contains("evil"), "{answer}");
+        assert!(answer.contains("set-cookie: c=3"), "{answer}");
+        let seen = seen.await.unwrap();
+        assert!(seen.contains(&format!("host: 127.0.0.1:{port}")), "{seen}");
+        assert!(seen.contains("x-test: yes"), "{seen}");
+        assert!(!seen.contains("x-drop"), "{seen}");
+        assert!(!seen.contains("authorization"), "{seen}");
+        assert!(!seen.contains("secret"), "{seen}");
+        assert!(seen.contains("a=1"), "{seen}");
+        assert!(seen.contains("b=2"), "{seen}");
+    }
+
+    #[tokio::test]
+    async fn websocket_off_and_upload_limit() {
+        let dead = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let options = ProxyOptions {
+            websocket: false,
+            max_body: Some(10),
+            ..ProxyOptions::default()
+        };
+        let addr = proxy_with(port, "", options, Admit::default()).await;
+        let (_, answer) = raw(
+            addr,
+            "GET /ws HTTP/1.1\r\nHost: app.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+        let (_, answer) = raw(
+            addr,
+            "POST /up HTTP/1.1\r\nHost: app.example.com\r\nContent-Length: 11\r\n\r\n01234567890",
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn chunked_upload_over_the_limit_gets_413() {
+        use tokio::io::AsyncReadExt;
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        // Target reads the body and never answers.
+        tokio::spawn(async move {
+            let (mut stream, _) = upstream.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
+        });
+        let options = ProxyOptions {
+            max_body: Some(10),
+            ..ProxyOptions::default()
+        };
+        let addr = proxy_with(port, "", options, Admit::default()).await;
+        let (_, answer) = raw(
+            addr,
+            "POST /up HTTP/1.1\r\nHost: app.example.com\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n",
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+    }
+
     #[test]
     fn ipv6_origin_has_brackets() {
         let target = ProxyTarget {
@@ -744,6 +1083,7 @@ mod tests {
             port: 8080,
             path: String::new(),
             addrs: Vec::new(),
+            options: ProxyOptions::default(),
         };
         assert_eq!(target.origins(), vec!["http://[fd00::5]:8080".to_owned()]);
     }

@@ -4,6 +4,20 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustPort: Seite neu aufgebaut in drei Schritten: Ziel mit Live-Prüfung, öffnen nur im Heimnetz oder mit eigener Domain und HTTPS, Proxy-Einstellungen als eingeklappte Zeilen mit Zusammenfassung.
+- Proxy-Einstellungen je Eintrag mit eigener Domain:
+  - Wer darf rein: alle oder nur bestimmte Netze (IP, CIDR) und Gerätegruppen, Rest `403`.
+  - Anmeldung: JustDNS-Login (Seite unter `/.justport/login`, MFA, erlaubte Konten) oder Basic-Auth (Passwort nur als Argon2id-Hash). Drosselung wie beim Dashboard, Audit `port.login`. Login-Cookie bzw. Basic-Auth-Header gehen nicht ans Ziel, das Ziel kann das Login-Cookie nicht setzen. Passwort-/MFA-Reset beendet die Anmeldung.
+  - Header ans Ziel: `Host` = Domain oder Ziel-Adresse, eigene Header setzen/entfernen.
+  - Antwort-Header: Vorlagen für `Strict-Transport-Security`, `X-Frame-Options`, `Referrer-Policy`, `X-Content-Type-Options`, `Content-Security-Policy`, dazu eigene.
+  - Verbindung: WebSocket-Schalter, Zertifikat des Ziels prüfen, Antwortfrist, Leerlauf, max. Upload (`413`).
+- Einträge ohne Einstellungen verhalten sich wie bisher, nur Pfade unter `/.justport/` sind auf jeder eigenen Domain reserviert.
+- Zugriffsliste prüft immer die Adresse der Verbindung, `X-Forwarded-For` zählt nicht.
+- Cluster: Einstellungen in eigener Sammlung `justportProxy`, HTTPS geschützter Einträge in `justportGatedCert`. Ältere Nodes liefern geschützte Domains nicht aus, alle Nodes aktualisieren.
+- Doku: JustPort-Guide.
+
 ## [0.57.0-rc29] - 2026-12-07 (Beta)
 
 - JustACME, Konto: Kachel je CA mit Zustand (Bereit, Nicht geprüft, Fehler, Zugangsdaten fehlen), Häkchen für Zugangsdaten, Kontoschlüssel, Registrierung und Zertifikate.
