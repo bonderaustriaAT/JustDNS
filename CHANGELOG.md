@@ -3,6 +3,15 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- JustACME, account: one tile per CA with state (Ready, Not checked, Error, Credentials missing), check marks for credentials, account key, registration and certificates.
+- **Check now** creates the account at the CA right away, the CA's answer shows in the tile, audit `acme.account.check`. ZeroSSL: **Save and check**.
+- New EAB credentials create a new ZeroSSL account.
+- Fix ZeroSSL: longer waits (request 120 s, validation 10 min, issuance 15 min), wait for `ready` before finalizing. Let's Encrypt unchanged.
+- Adding a certificate: names without a zone at the DNS provider (a typo, for example) are refused right away.
+- New API route `POST /api/acme/accounts/{ca}/check`, `GET /api/acme` returns `accounts`. Account status per node in `justacme.json` (`accountStatus`), old files load unchanged.
+
 ## [0.57.0-rc28] - 2026-12-07 (Beta)
 
 - System, current problems: **Done** button per row (admin, per node), audit entry `support.ack`. If the error happens again, it shows up again.

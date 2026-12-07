@@ -12,6 +12,7 @@ import { Toggle } from "../components/Toggle";
 import {
   api,
   apiErrorText,
+  type AcmeAccount,
   type AcmeCa,
   type AcmeOrder,
   type AcmeProvider,
@@ -529,7 +530,7 @@ export function JustAcme() {
             <p className={rw.sectionLead}>{t("acme.accountLead")}</p>
           </div>
           <section className={rw.card}>
-            <AccountForm view={view} disabled={!canWrite || busy} onSave={run} />
+            <AccountPanel view={view} canWrite={canWrite} busy={busy} onRun={run} />
           </section>
         </section>
       ) : null}
@@ -617,77 +618,254 @@ function Steps({ at }: { at: AcmeStep | null }) {
   );
 }
 
-function AccountForm({
+type AccountState = "ready" | "unchecked" | "error" | "missing";
+
+function accountState(a: AcmeAccount): AccountState {
+  if (!a.credentialsSet) return "missing";
+  if (a.lastError) return "error";
+  // Konto im Einsatz (Zertifikate) gilt auch ohne Pruefung als bereit.
+  if (a.registeredMs > 0 || (a.keySet && a.certs > 0)) return "ready";
+  return "unchecked";
+}
+
+const ACCOUNT_PILL: Record<AccountState, { state: State; label: MessageKey }> = {
+  ready: { state: "ok", label: "acme.accReady" },
+  unchecked: { state: "wait", label: "acme.accUnchecked" },
+  error: { state: "err", label: "acme.accError" },
+  missing: { state: "wait", label: "acme.accMissing" },
+};
+
+function maskKid(kid: string): string {
+  return kid.length > 10 ? `${kid.slice(0, 4)}…${kid.slice(-4)}` : kid;
+}
+
+function Check({ done, children }: { done: boolean; children: ReactNode }) {
+  return (
+    <li className={s.check} data-done={done || undefined}>
+      <span className={s.checkMark} aria-hidden="true">
+        {done ? "✓" : ""}
+      </span>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/** Kontokarte: Status je CA, Pruefen, ZeroSSL-Zugangsdaten, E-Mail. */
+function AccountPanel({
   view,
-  disabled,
-  onSave,
+  canWrite,
+  busy,
+  onRun,
 }: {
   view: AcmeView;
-  disabled: boolean;
-  onSave: (action: () => Promise<unknown>) => Promise<boolean>;
+  canWrite: boolean;
+  busy: boolean;
+  onRun: (action: () => Promise<unknown>) => Promise<boolean>;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [email, setEmail] = useState(view.email);
   const [kid, setKid] = useState(view.zerosslKid);
   const [hmac, setHmac] = useState("");
+  const [editEab, setEditEab] = useState(false);
+  const [checking, setChecking] = useState<AcmeCa | null>(null);
 
   useEffect(() => {
     setEmail(view.email);
     setKid(view.zerosslKid);
   }, [view.email, view.zerosslKid]);
 
-  async function submit(event: FormEvent) {
+  const when = (ms: number) =>
+    new Date(ms).toLocaleString(lang, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const accounts = view.accounts ?? [];
+  const ready = accounts.filter((a) => accountState(a) === "ready").length;
+  const locked = !canWrite || busy || checking !== null;
+
+  async function check(ca: AcmeCa) {
+    setChecking(ca);
+    try {
+      await onRun(() => api.checkAcmeAccount(ca));
+    } finally {
+      setChecking(null);
+    }
+  }
+
+  async function saveEab(event: FormEvent) {
     event.preventDefault();
-    const ok = await onSave(() =>
-      api.saveAcmeSettings({ email, zerosslKid: kid, zerosslHmac: hmac.trim() ? hmac : undefined }),
+    const ok = await onRun(() =>
+      api.saveAcmeSettings({ email: view.email, zerosslKid: kid, zerosslHmac: hmac.trim() ? hmac : undefined }),
     );
-    if (ok) setHmac("");
+    if (!ok) return;
+    setHmac("");
+    setEditEab(false);
+    // Gleich pruefen: sofort sichtbar, ob die Daten passen.
+    if (kid.trim() && view.isPrimary && !view.needsPrimary) await check("zeroSsl");
+  }
+
+  async function saveEmail(event: FormEvent) {
+    event.preventDefault();
+    await onRun(() => api.saveAcmeSettings({ email, zerosslKid: view.zerosslKid }));
   }
 
   return (
-    <form className={`${rw.composer} ${s.account}`} data-quiet onSubmit={submit}>
-      <label className={s.field}>
-        <span className={s.label}>{t("acme.email")}</span>
-        <input
-          className={rw.inp}
-          type="email"
-          value={email}
-          disabled={disabled}
-          placeholder="admin@example.com"
-          onChange={(e) => setEmail(e.target.value)}
-        />
-      </label>
-      <label className={s.field}>
-        <span className={s.label}>{t("acme.eabKid")}</span>
-        <input
-          className={`${rw.inp} ${rw.mono}`}
-          value={kid}
-          disabled={disabled}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => setKid(e.target.value)}
-        />
-      </label>
-      <label className={s.field}>
-        <span className={s.label}>{t("acme.eabHmac")}</span>
-        <input
-          className={`${rw.inp} ${rw.mono}`}
-          type="password"
-          value={hmac}
-          disabled={disabled}
-          autoComplete="new-password"
-          placeholder={view.zerosslHmacSet ? t("acme.secretKeep") : ""}
-          onChange={(e) => setHmac(e.target.value)}
-        />
-      </label>
-      <SetupGuide topic="zeroSsl" wide />
-      <span className={s.accountSave}>
-        <p className={rw.hint}>{t("acme.accountHint")}</p>
-        <button type="submit" className={rw.btn} disabled={disabled}>
+    <div className={s.accPanel}>
+      <div className={s.accHead}>
+        <div className={s.stack}>
+          <span className={s.orderName}>{t("acme.accReadyCount", { ready, total: accounts.length })}</span>
+          <span className={s.accMeta}>{ready > 0 ? t("acme.accReadyLead") : t("acme.accNoneReady")}</span>
+        </div>
+        <span className={s.accPills}>
+          {accounts.map((a) => (
+            <span key={a.ca} className={s.pill} data-state={ACCOUNT_PILL[accountState(a)].state}>
+              {CA_LABEL[a.ca]}
+            </span>
+          ))}
+        </span>
+      </div>
+
+      {!view.isPrimary ? <p className={rw.hint}>{t("acme.accPrimaryOnly")}</p> : null}
+
+      <div className={s.accTiles}>
+        {accounts.map((a) => {
+          const st = accountState(a);
+          const zero = a.ca === "zeroSsl";
+          const registered = a.registeredMs > 0 || (a.keySet && a.certs > 0);
+          return (
+            <section key={a.ca} className={s.accTile} aria-label={CA_LABEL[a.ca]}>
+              <div className={s.accTileHead}>
+                <span className={s.orderName}>{CA_LABEL[a.ca]}</span>
+                {checking === a.ca ? (
+                  <span className={s.pill} data-state="run">
+                    <span className={s.spin} aria-hidden="true" />
+                    {t("acme.accChecking")}
+                  </span>
+                ) : (
+                  <span className={s.pill} data-state={ACCOUNT_PILL[st].state}>
+                    {t(ACCOUNT_PILL[st].label)}
+                  </span>
+                )}
+              </div>
+              <ul className={s.checks}>
+                {zero ? (
+                  <Check done={a.credentialsSet}>
+                    {a.credentialsSet
+                      ? t("acme.accEab", { kid: maskKid(view.zerosslKid) })
+                      : t("acme.accEabMissing")}
+                  </Check>
+                ) : null}
+                <Check done={a.keySet}>{a.keySet ? t("acme.accKey") : t("acme.accKeyMissing")}</Check>
+                <Check done={registered && !a.lastError}>
+                  {a.registeredMs > 0
+                    ? t("acme.accRegistered", { date: when(a.registeredMs) })
+                    : registered
+                      ? t("acme.accRegisteredInUse")
+                      : t("acme.accNotRegistered")}
+                </Check>
+                <Check done={a.certs > 0}>
+                  {a.certs === 1
+                    ? t("acme.accCertsOne")
+                    : a.certs > 1
+                      ? t("acme.accCerts", { count: a.certs })
+                      : t("acme.accCertsNone")}
+                </Check>
+              </ul>
+              {a.lastError ? (
+                <p className={s.errLine} role="status">
+                  <span className={s.errText}>{t("acme.accCaSaid", { error: a.lastError.replace(/^CA: /, "") })}</span>
+                </p>
+              ) : null}
+              {a.checkedMs > 0 ? <span className={s.accMeta}>{t("acme.accChecked", { date: when(a.checkedMs) })}</span> : null}
+
+              {zero && (editEab || !a.credentialsSet) ? (
+                <form className={s.accEab} onSubmit={saveEab}>
+                  <label className={s.field}>
+                    <span className={s.label}>{t("acme.eabKid")}</span>
+                    <input
+                      className={`${rw.inp} ${rw.mono}`}
+                      value={kid}
+                      disabled={locked}
+                      spellCheck={false}
+                      autoComplete="off"
+                      onChange={(e) => setKid(e.target.value)}
+                    />
+                  </label>
+                  <label className={s.field}>
+                    <span className={s.label}>{t("acme.eabHmac")}</span>
+                    <input
+                      className={`${rw.inp} ${rw.mono}`}
+                      type="password"
+                      value={hmac}
+                      disabled={locked}
+                      autoComplete="new-password"
+                      placeholder={view.zerosslHmacSet ? t("acme.secretKeep") : ""}
+                      onChange={(e) => setHmac(e.target.value)}
+                    />
+                  </label>
+                  <SetupGuide topic="zeroSsl" wide />
+                  {a.credentialsSet ? <p className={rw.hint}>{t("acme.accEabChangeNote")}</p> : null}
+                  <span className={s.accActions}>
+                    {a.credentialsSet ? (
+                      <button type="button" className={rw.btnGhost} data-size="sm" onClick={() => setEditEab(false)}>
+                        {t("acme.cancel")}
+                      </button>
+                    ) : null}
+                    <button type="submit" className={rw.btn} data-size="sm" disabled={locked || !kid.trim()}>
+                      {t("acme.accSaveCheck")}
+                    </button>
+                  </span>
+                </form>
+              ) : (
+                <span className={s.accActions}>
+                  {zero ? (
+                    <button
+                      type="button"
+                      className={rw.btnGhost}
+                      data-size="sm"
+                      disabled={locked}
+                      onClick={() => setEditEab(true)}
+                    >
+                      {t("acme.accEditEab")}
+                    </button>
+                  ) : null}
+                  {a.credentialsSet ? (
+                    <button
+                      type="button"
+                      className={st === "ready" ? rw.btnGhost : rw.btn}
+                      data-size="sm"
+                      disabled={locked || !view.isPrimary || view.needsPrimary}
+                      onClick={() => void check(a.ca)}
+                    >
+                      {st === "ready" ? t("acme.accRecheck") : t("acme.accCheck")}
+                    </button>
+                  ) : null}
+                </span>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      <form className={s.accEmail} onSubmit={saveEmail}>
+        <label className={s.field}>
+          <span className={s.label}>{t("acme.email")}</span>
+          <input
+            className={rw.inp}
+            type="email"
+            value={email}
+            disabled={!canWrite || busy}
+            placeholder="admin@example.com"
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        <button
+          type="submit"
+          className={rw.btnGhost}
+          data-size="sm"
+          disabled={!canWrite || busy || email === view.email}
+        >
           {t("acme.save")}
         </button>
-      </span>
-    </form>
+      </form>
+    </div>
   );
 }
 

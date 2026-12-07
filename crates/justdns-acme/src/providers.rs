@@ -104,7 +104,7 @@ pub fn find_zone(http: &Http, access: &ProviderAccess, domain: &str) -> Result<S
         ProviderKind::Rfc2136 => {
             let zone = clean(&access.settings.zone);
             if !inside(&domain, &zone) {
-                return Err(AcmeError::Provider(format!(
+                return Err(AcmeError::NoZone(format!(
                     "{domain} is not inside zone {zone}"
                 )));
             }
@@ -327,7 +327,7 @@ fn cloudflare_zone(http: &Http, token: &str, name: &str) -> Result<(String, Stri
             return Ok((id.to_owned(), candidate));
         }
     }
-    Err(AcmeError::Provider(format!(
+    Err(AcmeError::NoZone(format!(
         "Cloudflare: no zone for {name} visible to this token"
     )))
 }
@@ -350,9 +350,9 @@ fn desec_zone(http: &Http, token: &str, name: &str) -> Result<(String, u64), Acm
         return Err(api_error("deSEC", &reply));
     }
     let found = reply.json()?;
-    let zone = found[0]["name"].as_str().ok_or_else(|| {
-        AcmeError::Provider(format!("deSEC: no domain for {name} in this account"))
-    })?;
+    let zone = found[0]["name"]
+        .as_str()
+        .ok_or_else(|| AcmeError::NoZone(format!("deSEC: no domain for {name} in this account")))?;
     let min_ttl = found[0]["minimum_ttl"].as_u64().unwrap_or(DESEC_MIN_TTL);
     Ok((zone.to_owned(), min_ttl))
 }
@@ -462,7 +462,7 @@ fn hetzner_zone(http: &Http, token: &str, name: &str) -> Result<String, AcmeErro
             return Ok(zone.to_owned());
         }
     }
-    Err(AcmeError::Provider(format!(
+    Err(AcmeError::NoZone(format!(
         "Hetzner: no zone for {name} in this project"
     )))
 }

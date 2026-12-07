@@ -29,8 +29,6 @@ pub const MAX_DOMAINS: usize = 20;
 /// Renew this many days before expiry.
 pub const RENEW_DAYS: i64 = 30;
 
-const AUTHZ_TIMEOUT: Duration = Duration::from_secs(120);
-const ORDER_TIMEOUT: Duration = Duration::from_secs(120);
 const PROPAGATION_TIMEOUT: Duration = Duration::from_secs(180);
 /// Fixed wait when the authoritative servers cannot be checked.
 const BLIND_WAIT: Duration = Duration::from_secs(60);
@@ -45,6 +43,9 @@ pub enum AcmeError {
     Ca(String),
     #[error("DNS provider: {0}")]
     Provider(String),
+    /// Anbieter sieht keine Zone fuer den Namen (oft Tippfehler).
+    #[error("DNS provider: {0}")]
+    NoZone(String),
     #[error("protocol: {0}")]
     Protocol(String),
     #[error("crypto: {0}")]
@@ -80,6 +81,24 @@ impl Ca {
     }
 
     pub const ALL: [Ca; 3] = [Ca::LetsEncrypt, Ca::LetsEncryptStaging, Ca::ZeroSsl];
+
+    /// ZeroSSL braucht teils Minuten (Pruefung, `processing`).
+    fn slow(self) -> bool {
+        self == Ca::ZeroSsl
+    }
+
+    /// Wartezeit je Request.
+    pub fn http_timeout(self) -> Duration {
+        Duration::from_secs(if self.slow() { 120 } else { 30 })
+    }
+
+    fn authz_timeout(self) -> Duration {
+        Duration::from_secs(if self.slow() { 600 } else { 120 })
+    }
+
+    fn order_timeout(self) -> Duration {
+        Duration::from_secs(if self.slow() { 900 } else { 120 })
+    }
 }
 
 /// Normalise and check one certificate name. `*.` only as first label.
@@ -154,16 +173,31 @@ pub struct IssueRequest<'a> {
 pub struct Issued {
     pub cert_pem: String,
     pub key_pem: String,
+    /// Konto-URL bei der CA.
+    pub account_url: String,
+}
+
+/// Konto anlegen oder nachschlagen, ohne Zertifikat. Gibt die Konto-URL.
+pub fn register(
+    ca: Ca,
+    account: &AccountKey,
+    contact: Option<&str>,
+    eab: Option<Eab>,
+) -> Result<String, AcmeError> {
+    let http = Http::with_timeout(ca.http_timeout());
+    let key = AccountKey::from_pkcs8(account.pkcs8())?;
+    let mut client = client::Client::connect(http, ca.directory(), key)?;
+    client.account(contact, eab.as_ref().map(|e| (e.kid, e.hmac)))
 }
 
 /// Run one full order: account, DNS-01 for every name, finalize, download.
 pub fn issue(req: IssueRequest) -> Result<Issued, AcmeError> {
-    let http = Http::new();
+    let http = Http::with_timeout(req.ca.http_timeout());
     let key = AccountKey::from_pkcs8(req.account.pkcs8())?;
     let mut client = client::Client::connect(http.clone(), req.ca.directory(), key)?;
     (req.progress)("account");
     let eab = req.eab.as_ref().map(|e| (e.kid, e.hmac));
-    client.account(req.contact, eab)?;
+    let account_url = client.account(req.contact, eab)?;
 
     (req.progress)("order");
     let (order_url, order) = client.new_order(req.domains)?;
@@ -193,6 +227,12 @@ pub fn issue(req: IssueRequest) -> Result<Issued, AcmeError> {
     result?;
 
     (req.progress)("finalize");
+    // ZeroSSL setzt `ready` teils verzoegert: sonst orderNotReady.
+    let current = client.wait_order(&order_url, req.ca.order_timeout())?;
+    if current.status != "ready" && current.status != "valid" {
+        let why = current.error.map(|p| p.message()).unwrap_or(current.status);
+        return Err(AcmeError::Ca(format!("order not ready: {why}")));
+    }
     let cert_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
         .map_err(|e| AcmeError::Crypto(e.to_string()))?;
     let mut params = rcgen::CertificateParams::new(req.domains.to_vec())
@@ -205,7 +245,7 @@ pub fn issue(req: IssueRequest) -> Result<Issued, AcmeError> {
     let order = if order.status == "valid" {
         order
     } else {
-        client.wait_order(&order_url, ORDER_TIMEOUT)?
+        client.wait_order(&order_url, req.ca.order_timeout())?
     };
     if order.status != "valid" {
         let why = order.error.map(|p| p.message()).unwrap_or(order.status);
@@ -220,6 +260,7 @@ pub fn issue(req: IssueRequest) -> Result<Issued, AcmeError> {
     Ok(Issued {
         cert_pem,
         key_pem: cert_key.serialize_pem(),
+        account_url,
     })
 }
 
@@ -260,7 +301,7 @@ fn run_challenges(
         client.respond(challenge_url)?;
     }
     for (authz_url, _, fqdn, _) in pending {
-        let authz = client.wait_authorization(authz_url, AUTHZ_TIMEOUT)?;
+        let authz = client.wait_authorization(authz_url, req.ca.authz_timeout())?;
         if authz.status != "valid" {
             let why = authz.error().unwrap_or(authz.status);
             return Err(AcmeError::Ca(format!("{fqdn}: {why}")));
@@ -303,6 +344,13 @@ mod tests {
             .map(|i| format!("h{i}.example.com"))
             .collect();
         assert!(clean_domains(&many).is_err());
+    }
+
+    #[test]
+    fn zerossl_waits_longer() {
+        assert!(Ca::ZeroSsl.order_timeout() > Ca::LetsEncrypt.order_timeout());
+        assert!(Ca::ZeroSsl.authz_timeout() > Ca::LetsEncrypt.authz_timeout());
+        assert!(Ca::ZeroSsl.http_timeout() > Ca::LetsEncrypt.http_timeout());
     }
 
     #[test]

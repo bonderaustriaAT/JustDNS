@@ -988,6 +988,10 @@ fn router(state: AppState) -> Router {
             put(justacme::update_order).delete(justacme::delete_order),
         )
         .route("/api/acme/orders/{id}/issue", post(justacme::issue_now))
+        .route(
+            "/api/acme/accounts/{ca}/check",
+            post(justacme::check_account),
+        )
         .route("/api/acme/request", post(justacme::request_cert))
         .route("/api/cert-options", get(justacme::get_cert_options))
         .route("/api/justzone", get(justzone::get_zones))

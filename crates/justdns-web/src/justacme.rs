@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Json, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use justdns_acme::{
-    AccountKey, Ca, Eab, Http, IssueRequest, MAX_DOMAINS, ProviderAccess, ProviderKind,
+    AccountKey, AcmeError, Ca, Eab, Http, IssueRequest, MAX_DOMAINS, ProviderAccess, ProviderKind,
     ProviderSettings, RENEW_DAYS, clean_domain, clean_domains, find_zone, validate_provider,
 };
 use justdns_audit::AuditEntry;
@@ -115,12 +115,24 @@ pub struct AcmeBackup {
     pub orders: Vec<AcmeOrder>,
 }
 
+/// Node-lokaler Kontostatus je CA (nie synchronisiert).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AccountStatus {
+    /// Konto-URL bei der CA.
+    pub url: String,
+    pub registered_ms: u64,
+    pub checked_ms: u64,
+    pub last_error: Option<String>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Stored {
     #[serde(flatten)]
     data: AcmeBackup,
     status: BTreeMap<String, OrderStatus>,
+    account_status: BTreeMap<String, AccountStatus>,
 }
 
 pub type AcmeApiError = (StatusCode, String);
@@ -196,6 +208,7 @@ impl AcmeService {
             Stored {
                 data: current.data.clone(),
                 status: current.status.clone(),
+                account_status: current.account_status.clone(),
             }
         };
         let out = f(&mut next)?;
@@ -235,6 +248,9 @@ impl AcmeService {
         self.change(|stored| {
             let keep: HashSet<&str> = data.orders.iter().map(|o| o.id.as_str()).collect();
             stored.status.retain(|id, _| keep.contains(id.as_str()));
+            stored
+                .account_status
+                .retain(|ca, _| data.settings.accounts.contains_key(ca));
             stored.data = data;
             Ok(())
         })
@@ -482,19 +498,7 @@ fn issue_order(state: &AppState, data: &AcmeBackup, order: &AcmeOrder) -> Result
         .find(|p| p.id == order.provider_id)
         .ok_or("DNS provider was removed")?;
     let account = account_key(service, order.ca)?;
-    let eab = match order.ca {
-        Ca::ZeroSsl => {
-            if data.settings.zerossl_kid.trim().is_empty() || data.settings.zerossl_hmac.is_empty()
-            {
-                return Err("ZeroSSL needs EAB credentials".into());
-            }
-            Some(Eab {
-                kid: data.settings.zerossl_kid.trim(),
-                hmac: &data.settings.zerossl_hmac,
-            })
-        }
-        _ => None,
-    };
+    let eab = eab_for(data, order.ca)?;
     let progress = |step: &str| {
         let step: &'static str = match step {
             "account" => "account",
@@ -525,6 +529,7 @@ fn issue_order(state: &AppState, data: &AcmeBackup, order: &AcmeOrder) -> Result
         progress: &progress,
     })
     .map_err(|e| e.to_string())?;
+    note_account(service, order.ca, Ok(&issued.account_url));
     let key_pem = Zeroizing::new(issued.key_pem);
     store
         .store_acme(
@@ -534,6 +539,47 @@ fn issue_order(state: &AppState, data: &AcmeBackup, order: &AcmeOrder) -> Result
             &key_pem,
         )
         .map_err(|e| format!("certificate store: {e}"))
+}
+
+/// EAB-Daten fuer `ca` (nur ZeroSSL).
+fn eab_for(data: &AcmeBackup, ca: Ca) -> Result<Option<Eab<'_>>, String> {
+    if ca != Ca::ZeroSsl {
+        return Ok(None);
+    }
+    if data.settings.zerossl_kid.trim().is_empty() || data.settings.zerossl_hmac.is_empty() {
+        return Err("ZeroSSL needs EAB credentials".into());
+    }
+    Ok(Some(Eab {
+        kid: data.settings.zerossl_kid.trim(),
+        hmac: &data.settings.zerossl_hmac,
+    }))
+}
+
+/// Ergebnis einer Kontoanmeldung merken.
+fn note_account(service: &AcmeService, ca: Ca, result: Result<&str, &str>) {
+    let now = now_ms();
+    let _ = service.change(|stored| {
+        // EAB inzwischen geaendert (Schluessel weg): altes Ergebnis verwerfen.
+        if !stored.data.settings.accounts.contains_key(ca.key()) {
+            return Ok(());
+        }
+        let status = stored
+            .account_status
+            .entry(ca.key().to_owned())
+            .or_default();
+        status.checked_ms = now;
+        match result {
+            Ok(url) => {
+                if status.url != url || status.registered_ms == 0 {
+                    status.registered_ms = now;
+                }
+                status.url = url.to_owned();
+                status.last_error = None;
+            }
+            Err(message) => status.last_error = Some(message.to_owned()),
+        }
+        Ok(())
+    });
 }
 
 /// The stored account key for `ca`, created and saved on first use.
@@ -620,6 +666,23 @@ struct OrderView {
     status: OrderStatus,
 }
 
+/// Konto je CA fuer die Statuskarte.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountView {
+    ca: Ca,
+    /// Kontoschluessel vorhanden.
+    key_set: bool,
+    /// ZeroSSL: EAB-Daten gespeichert; sonst immer true.
+    credentials_set: bool,
+    /// Ausgestellte Zertifikate dieser CA.
+    certs: usize,
+    /// Auftraege dieser CA.
+    orders: usize,
+    #[serde(flatten)]
+    status: AccountStatus,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AcmeView {
@@ -632,6 +695,7 @@ pub(crate) struct AcmeView {
     email: String,
     zerossl_kid: String,
     zerossl_hmac_set: bool,
+    accounts: Vec<AccountView>,
     providers: Vec<ProviderView>,
     orders: Vec<OrderView>,
 }
@@ -639,12 +703,32 @@ pub(crate) struct AcmeView {
 fn view(state: &AppState) -> AcmeView {
     let service = &state.acme;
     let data = service.snapshot();
-    let status = service
-        .state
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .status
-        .clone();
+    let (status, account_status) = {
+        let stored = service.state.read().unwrap_or_else(PoisonError::into_inner);
+        (stored.status.clone(), stored.account_status.clone())
+    };
+    let accounts = [Ca::LetsEncrypt, Ca::ZeroSsl, Ca::LetsEncryptStaging]
+        .into_iter()
+        .filter(|ca| {
+            *ca != Ca::LetsEncryptStaging
+                || data.orders.iter().any(|o| o.ca == *ca)
+                || data.settings.accounts.contains_key(ca.key())
+        })
+        .map(|ca| AccountView {
+            ca,
+            key_set: data.settings.accounts.contains_key(ca.key()),
+            credentials_set: ca != Ca::ZeroSsl
+                || (!data.settings.zerossl_kid.is_empty()
+                    && !data.settings.zerossl_hmac.is_empty()),
+            certs: data
+                .orders
+                .iter()
+                .filter(|o| o.ca == ca && o.cert_id.is_some())
+                .count(),
+            orders: data.orders.iter().filter(|o| o.ca == ca).count(),
+            status: account_status.get(ca.key()).cloned().unwrap_or_default(),
+        })
+        .collect();
     let running = service
         .running
         .lock()
@@ -707,6 +791,7 @@ fn view(state: &AppState) -> AcmeView {
         email: data.settings.email,
         zerossl_kid: data.settings.zerossl_kid,
         zerossl_hmac_set: !data.settings.zerossl_hmac.is_empty(),
+        accounts,
         providers,
         orders,
     }
@@ -793,6 +878,12 @@ pub(crate) async fn put_settings(
             if !hmac.is_empty() && justdns_acme_b64_ok(&hmac).is_none() {
                 return Err(bad("EAB HMAC key is not valid base64"));
             }
+            // Neue EAB-Daten: neues ZeroSSL-Konto, alter Schluessel ist ans alte gebunden.
+            if settings.zerossl_kid != kid || settings.zerossl_hmac != hmac {
+                settings.accounts.remove(Ca::ZeroSsl.key());
+                stored.account_status.remove(Ca::ZeroSsl.key());
+            }
+            let settings = &mut stored.data.settings;
             settings.email = email;
             settings.zerossl_kid = kid;
             settings.zerossl_hmac = hmac;
@@ -1058,6 +1149,11 @@ pub(crate) async fn create_order(
     identity: Identity,
     Json(body): Json<OrderBody>,
 ) -> Response {
+    if state.acme.enabled()
+        && let Err((status, message)) = check_zones(&state, &body.provider_id, &body.domains).await
+    {
+        return error(status, message);
+    }
     let result = (|| -> Result<AcmeView, AcmeApiError> {
         require_on(&state)?;
         let name = state.acme.change(|stored| {
@@ -1085,6 +1181,19 @@ pub(crate) async fn update_order(
     Path(id): Path<String>,
     Json(body): Json<OrderBody>,
 ) -> Response {
+    let changed = state
+        .acme
+        .snapshot()
+        .orders
+        .iter()
+        .find(|o| o.id == id)
+        .is_some_and(|o| o.domains != body.domains || o.provider_id != body.provider_id);
+    if changed
+        && state.acme.enabled()
+        && let Err((status, message)) = check_zones(&state, &body.provider_id, &body.domains).await
+    {
+        return error(status, message);
+    }
     let result = (|| -> Result<AcmeView, AcmeApiError> {
         require_on(&state)?;
         let name = state.acme.change(|stored| {
@@ -1159,6 +1268,105 @@ pub(crate) async fn delete_order(
         Ok(view(&state))
     })();
     api(result)
+}
+
+/// `POST /api/acme/accounts/{ca}/check`: Konto bei der CA anlegen oder pruefen.
+pub(crate) async fn check_account(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(ca): Path<String>,
+) -> Response {
+    if let Err((status, message)) = require_on(&state) {
+        return error(status, message);
+    }
+    if !may_order(&state) {
+        return error(
+            StatusCode::CONFLICT,
+            "only the primary node talks to the CA",
+        );
+    }
+    let Some(ca) = Ca::ALL.into_iter().find(|c| c.key() == ca) else {
+        return error(StatusCode::NOT_FOUND, "unknown CA");
+    };
+    let for_task = state.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let service = &for_task.acme;
+        let data = service.snapshot();
+        let result = eab_for(&data, ca).and_then(|eab| {
+            let key = account_key(service, ca)?;
+            let contact = Some(data.settings.email.as_str());
+            justdns_acme::register(ca, &key, contact, eab).map_err(|e| e.to_string())
+        });
+        match &result {
+            Ok(url) => note_account(service, ca, Ok(url)),
+            Err(message) => note_account(service, ca, Err(message)),
+        }
+        result
+    })
+    .await;
+    let entry = match &outcome {
+        Ok(Ok(_)) => AuditEntry::success(&identity.username, "acme.account.check"),
+        Ok(Err(message)) => AuditEntry::failure(&identity.username, "acme.account.check")
+            .detail(message.chars().take(200).collect::<String>()),
+        Err(_) => AuditEntry::failure(&identity.username, "acme.account.check"),
+    };
+    record(&state, entry.target(ca.key()));
+    if outcome.is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "check failed");
+    }
+    Json(view(&state)).into_response()
+}
+
+/// Namen liegen in einer Zone des Anbieters? Nur "keine Zone" blockiert,
+/// Netzfehler nicht (Anbieter kurz weg).
+async fn check_zones(
+    state: &AppState,
+    provider_id: &str,
+    domains: &[String],
+) -> Result<(), AcmeApiError> {
+    let Some(provider) = state
+        .acme
+        .snapshot()
+        .providers
+        .into_iter()
+        .find(|p| p.id == provider_id)
+    else {
+        return Ok(());
+    };
+    let mut names: Vec<String> = domains
+        .iter()
+        .filter_map(|d| clean_domain(d).ok())
+        .map(|d| d.trim_start_matches("*.").to_owned())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    tokio::task::spawn_blocking(move || {
+        let http = Http::with_timeout(Duration::from_secs(10));
+        let access = ProviderAccess {
+            kind: provider.kind,
+            settings: &provider.settings,
+            secret: &provider.secret,
+        };
+        for name in names {
+            match find_zone(&http, &access, &format!("_acme-challenge.{name}")) {
+                Err(AcmeError::NoZone(_)) => {
+                    return Err(bad(format!(
+                        "{name} is not in any zone of DNS provider \"{}\". Check the name for typos.",
+                        provider.name
+                    )));
+                }
+                Err(e) => {
+                    // Anbieter nicht erreichbar: nicht blockieren, nicht weiter warten.
+                    warn!(%name, error = %e, "JustACME: zone check skipped");
+                    break;
+                }
+                Ok(_) => {}
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(internal)?
 }
 
 /// `POST /api/acme/orders/{id}/issue`: order or renew now.
@@ -1536,6 +1744,46 @@ mod tests {
         )
         .unwrap();
         AcmeService::load(dir.join("justacme.json"), Sealer::ephemeral(), config)
+    }
+
+    #[test]
+    fn account_status_tracks_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let svc = service(dir.path());
+        // Ohne Schluessel wird nichts gemerkt.
+        note_account(&svc, Ca::ZeroSsl, Ok("https://ca/acct/0"));
+        assert!(svc.state.read().unwrap().account_status.is_empty());
+        svc.change(|stored| {
+            stored
+                .data
+                .settings
+                .accounts
+                .insert("zerossl".into(), "key".into());
+            Ok(())
+        })
+        .unwrap();
+        note_account(&svc, Ca::ZeroSsl, Err("CA: EAB invalid"));
+        let st = svc.state.read().unwrap().account_status["zerossl"].clone();
+        assert_eq!(st.registered_ms, 0);
+        assert!(st.last_error.is_some());
+        note_account(&svc, Ca::ZeroSsl, Ok("https://ca/acct/1"));
+        let st = svc.state.read().unwrap().account_status["zerossl"].clone();
+        assert!(st.registered_ms > 0 && st.last_error.is_none());
+        assert_eq!(st.url, "https://ca/acct/1");
+        // Alte Datei ohne Kontostatus laedt.
+        let old: Stored =
+            serde_json::from_str(r#"{"settings":{},"providers":[],"orders":[]}"#).unwrap();
+        assert!(old.account_status.is_empty());
+    }
+
+    #[test]
+    fn eab_only_for_zerossl() {
+        let mut data = AcmeBackup::default();
+        assert!(eab_for(&data, Ca::LetsEncrypt).unwrap().is_none());
+        assert!(eab_for(&data, Ca::ZeroSsl).is_err());
+        data.settings.zerossl_kid = "kid".into();
+        data.settings.zerossl_hmac = "c2VjcmV0".into();
+        assert_eq!(eab_for(&data, Ca::ZeroSsl).unwrap().unwrap().kid, "kid");
     }
 
     #[test]

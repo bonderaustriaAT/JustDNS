@@ -318,6 +318,13 @@ export interface JustAcmeModuleSettings {
 /** Certificate authority. Matches the Rust `Ca`. */
 export type AcmeCa = "letsEncrypt" | "letsEncryptStaging" | "zeroSsl";
 
+/** Pfad-Schluessel je CA, wie `Ca::key` in Rust. */
+const ACME_CA_KEY: Record<AcmeCa, string> = {
+  letsEncrypt: "letsencrypt",
+  letsEncryptStaging: "letsencrypt-staging",
+  zeroSsl: "zerossl",
+};
+
 /** DNS provider type. Matches the Rust `ProviderKind`. */
 export type AcmeProviderKind = "cloudflare" | "desec" | "hetzner" | "rfc2136";
 
@@ -380,8 +387,24 @@ export interface AcmeView {
   email: string;
   zerosslKid: string;
   zerosslHmacSet: boolean;
+  /** Konto je CA (Let's Encrypt, ZeroSSL, Staging nur wenn benutzt). */
+  accounts: AcmeAccount[];
   providers: AcmeProvider[];
   orders: AcmeOrder[];
+}
+
+/** Konto bei einer CA; Status node-lokal auf dem Hauptnode. */
+export interface AcmeAccount {
+  ca: AcmeCa;
+  keySet: boolean;
+  /** ZeroSSL: EAB gespeichert; sonst immer true. */
+  credentialsSet: boolean;
+  certs: number;
+  orders: number;
+  url: string;
+  registeredMs: number;
+  checkedMs: number;
+  lastError?: string | null;
 }
 
 export interface AcmeOrderBody {
@@ -2954,6 +2977,9 @@ export const api = {
   updateAcmeOrder: (id: string, body: AcmeOrderBody) =>
     sendJson<AcmeView>("PUT", `/api/acme/orders/${encodeURIComponent(id)}`, body),
   deleteAcmeOrder: (id: string) => sendJson<AcmeView>("DELETE", `/api/acme/orders/${encodeURIComponent(id)}`),
+  /** Konto bei der CA anlegen oder pruefen. */
+  checkAcmeAccount: (ca: AcmeCa) =>
+    sendJson<AcmeView>("POST", `/api/acme/accounts/${ACME_CA_KEY[ca]}/check`),
   issueAcmeOrder: (id: string) =>
     sendJson<AcmeView>("POST", `/api/acme/orders/${encodeURIComponent(id)}/issue`),
   /** Order for names from a rewrite or zone entry; reuses a covering order. */

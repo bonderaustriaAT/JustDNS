@@ -107,10 +107,9 @@ zone "example.com" {
 
 1. Unter app.zerossl.com ein Konto anlegen oder anmelden.
 2. **Developer** öffnen und bei **EAB Credentials for ACME Clients** auf **Generate** klicken.
-3. *EAB KID* und *EAB HMAC Key* in JustDNS unter **Konto** bei **ZeroSSL EAB Key-ID** und
-   **HMAC-Key** eintragen und speichern.
-4. Beim Zertifikat als CA **ZeroSSL** wählen. Die Kontoschlüssel legt JustACME beim ersten
-   Zertifikat selbst an.
+3. *EAB KID* und *EAB HMAC Key* in JustDNS unter **Konto** in der Kachel **ZeroSSL** eintragen
+   und **Speichern und prüfen** klicken. JustACME legt das Konto sofort bei ZeroSSL an.
+4. Steht ZeroSSL auf **Bereit**, beim Zertifikat als CA **ZeroSSL** wählen.
 
 ## Zertifikat anlegen
 
@@ -124,6 +123,10 @@ zone "example.com" {
   die Zertifikate daraus sind nicht vertrauenswürdig. ZeroSSL braucht die EAB-Zugangsdaten unter
   **Konto**.
 - **Auto-Erneuern**: siehe unten.
+
+Beim Speichern fragt JustACME den DNS-Anbieter, ob jeder Name in einer seiner Zonen liegt.
+Findet der Anbieter keine Zone, etwa wegen eines Tippfehlers, wird nicht gespeichert und die
+Meldung nennt den Namen. Ist der Anbieter gerade nicht erreichbar, wird trotzdem gespeichert.
 
 Nach dem Speichern holt JustACME das Zertifikat sofort. Die Tabelle zeigt dabei die Schritte
 **Konto, Auftrag, TXT setzen, Sichtbar, Prüfung, Ausstellen, Abholen**. Bei **Sichtbar** wartet
@@ -165,11 +168,23 @@ unter *Zertifikate & TLS*.
 
 ## Konto
 
-- **E-Mail**: optional. Die CA schickt dorthin Hinweise, etwa zu Änderungen.
+Oben steht, wie viele CAs bereit sind. Darunter hat jede CA eine Kachel mit Häkchen:
+Zugangsdaten (nur ZeroSSL), Kontoschlüssel, bei der CA registriert und ausgestellte Zertifikate.
+Der Zustand ist **Bereit**, **Nicht geprüft**, **Fehler** oder **Zugangsdaten fehlen**.
+
+- **Jetzt prüfen** legt das Konto sofort bei der CA an oder fragt es ab. Lehnt die CA ab, etwa
+  weil EAB Key-ID und HMAC-Key nicht zusammenpassen, steht ihre Antwort in der Kachel. Prüfen
+  und Anfordern laufen nur auf dem Hauptnode, jede Prüfung steht im
+  [Audit-Log](users-roles-mfa.de.md) (`acme.account.check`).
 - **ZeroSSL EAB Key-ID und HMAC-Key**: aus dem ZeroSSL-Dashboard unter *Developer*. Nur für
   ZeroSSL nötig. Der HMAC-Key wird verschlüsselt gespeichert und nicht wieder angezeigt.
+  **Speichern und prüfen** speichert und prüft gleich. Neue Zugangsdaten legen ein neues
+  ZeroSSL-Konto an, bestehende Zertifikate bleiben gültig.
+- **E-Mail**: optional. Die CA schickt dorthin Hinweise, etwa zu Änderungen.
 
-Die Kontoschlüssel bei der CA legt JustACME beim ersten Zertifikat selbst an, einen je CA.
+Die Kontoschlüssel legt JustACME selbst an, einen je CA. ZeroSSL braucht für Prüfung und
+Ausstellung oft mehrere Minuten. JustACME wartet bei ZeroSSL bis zu 15 Minuten auf das
+Zertifikat, bei Let's Encrypt zwei.
 
 ## Cluster
 

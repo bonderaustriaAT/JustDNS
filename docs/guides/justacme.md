@@ -105,10 +105,9 @@ zone "example.com" {
 
 1. Create an account at app.zerossl.com or sign in.
 2. Open **Developer** and click **Generate** under **EAB Credentials for ACME Clients**.
-3. Enter *EAB KID* and *EAB HMAC Key* in JustDNS under **Account** at **ZeroSSL EAB key ID**
-   and **HMAC key** and save.
-4. Pick **ZeroSSL** as CA on the certificate. JustACME creates the account keys itself with the
-   first certificate.
+3. Enter *EAB KID* and *EAB HMAC Key* in JustDNS under **Account** in the **ZeroSSL** tile and
+   click **Save and check**. JustACME creates the account at ZeroSSL right away.
+4. Once ZeroSSL shows **Ready**, pick **ZeroSSL** as CA on the certificate.
 
 ## Adding a certificate
 
@@ -120,6 +119,10 @@ zone "example.com" {
 - **DNS provider**: where the TXT record is set.
 - **CA**: Let's Encrypt, **Staging** or ZeroSSL. Staging is for trying things out without
   limits; its certificates are not trusted. ZeroSSL needs the EAB credentials under **Account**.
+
+On save, JustACME asks the DNS provider whether every name is in one of its zones. If the
+provider finds no zone, for example because of a typo, nothing is saved and the message names
+the name. If the provider cannot be reached right now, the certificate is saved anyway.
 - **Auto renew**: see below.
 
 After saving, JustACME fetches the certificate right away. The table shows the steps
@@ -161,11 +164,22 @@ are on and *Certificate expiring* is selected. Every attempt is in the
 
 ## Account
 
-- **E-mail**: optional. The CA sends notices there, about changes for example.
-- **ZeroSSL EAB key ID and HMAC key**: from the ZeroSSL dashboard under *Developer*. Only needed
-  for ZeroSSL. The HMAC key is stored encrypted and not shown again.
+The top line shows how many CAs are ready. Below, every CA has a tile with check marks:
+credentials (ZeroSSL only), account key, registered at the CA and certificates issued. The
+state is **Ready**, **Not checked**, **Error** or **Credentials missing**.
 
-JustACME creates the account keys at the CA itself with the first certificate, one per CA.
+- **Check now** creates the account at the CA right away or looks it up. If the CA refuses, for
+  example because EAB key ID and HMAC key do not match, its answer shows in the tile. Checking
+  and ordering run on the primary node only, every check is in the
+  [audit log](users-roles-mfa.md) (`acme.account.check`).
+- **ZeroSSL EAB key ID and HMAC key**: from the ZeroSSL dashboard under *Developer*. Only needed
+  for ZeroSSL. The HMAC key is stored encrypted and not shown again. **Save and check** saves and
+  checks at once. New credentials create a new ZeroSSL account, existing certificates stay valid.
+- **E-mail**: optional. The CA sends notices there, about changes for example.
+
+JustACME creates the account keys itself, one per CA. ZeroSSL often needs several minutes to
+validate and issue. JustACME waits up to 15 minutes for a ZeroSSL certificate, two for Let's
+Encrypt.
 
 ## Cluster
 
