@@ -4,6 +4,20 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustHome: Gruppen frei auf einem Raster mit 12 Spalten anordnen. Beim Ziehen erscheint das Raster, Gruppe rastet ein,
+  andere rutschen nach unten, Lücken bleiben.
+- Breite je Gruppe 3 bis 12 Spalten über die Ecke unten rechts, breite Gruppen zeigen mehrere Kacheln nebeneinander.
+- Gruppen lassen sich jetzt auch in leere Bereiche und von unten nach oben ziehen, im Bearbeiten-Modus Platz unter der
+  letzten Gruppe.
+- Bestehende Portale werden beim ersten Öffnen automatisch in drei Spalten verteilt, Lücken neben hohen Gruppen werden
+  aufgefüllt. Schmale Bildschirme und Suche: Gruppen
+  fließen wie bisher.
+- Portal-Daten: optionales Feld `layout` je Gruppe (Spalte, Zeile, Breite). Nichts zu tun beim Update, im Cluster erst alle
+  Nodes aktualisieren, dann anordnen.
+- Doku: Raster und Breite im JustHome-Guide.
+
 ## [0.57.0-rc24] - 2026-12-06 (Beta)
 
 - Web-UI schneller: Tabwechsel lädt nicht mehr die ganze App neu (Anmeldung, Einstellungen, Konto wurden bei jedem

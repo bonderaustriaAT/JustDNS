@@ -23,7 +23,8 @@ use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::{AuditEntry, AuditStore};
 use justdns_auth::{Role, SessionStore, UserStore};
 use justdns_config::{
-    ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomePortal, HomeSection, HomeStyle, Settings,
+    ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomeLayout, HomePortal, HomeSection, HomeStyle,
+    Settings,
 };
 use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
 use justdns_rewrite::Rewriter;
@@ -34,6 +35,20 @@ use super::{AppState, Identity, LoginThrottle, blocking, record};
 
 pub const MAX_PORTALS: usize = 20;
 pub const MAX_SECTIONS: usize = 20;
+/// Portal grid: columns, narrowest section, lowest row.
+const GRID_COLS: u32 = 12;
+const GRID_MIN_W: u32 = 3;
+const GRID_MAX_Y: u32 = 20_000;
+
+/// Keep a section inside the grid.
+fn clean_layout(layout: HomeLayout) -> HomeLayout {
+    let w = layout.w.clamp(GRID_MIN_W, GRID_COLS);
+    HomeLayout {
+        x: layout.x.min(GRID_COLS - w),
+        y: layout.y.min(GRID_MAX_Y),
+        w,
+    }
+}
 pub const MAX_ENTRIES: usize = 200;
 const MAX_TITLE: usize = 80;
 const MAX_DESCRIPTION: usize = 160;
@@ -565,6 +580,7 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
             id: claim_id(&section.id, "section", &mut taken),
             title: title.to_owned(),
             entries,
+            layout: section.layout.map(clean_layout),
         });
     }
     let mut dock: Vec<String> = Vec::new();
@@ -2214,6 +2230,27 @@ mod tests {
             }],
             ..HomePortal::default()
         }
+    }
+
+    #[test]
+    fn layout_stays_inside_the_grid() {
+        let lay = |x, y, w| Some(HomeLayout { x, y, w });
+        let mut p = portal("home");
+        assert_eq!(normalize_portal(&p, &[]).unwrap().sections[0].layout, None);
+        p.sections[0].layout = lay(11, 99_999, 1);
+        let out = normalize_portal(&p, &[]).unwrap().sections[0].layout;
+        assert_eq!(out, lay(9, 20_000, 3));
+        p.sections[0].layout = lay(4, 30, 40);
+        let out = normalize_portal(&p, &[]).unwrap().sections[0].layout;
+        assert_eq!(out, lay(0, 30, 12));
+    }
+
+    #[test]
+    fn section_without_layout_still_reads() {
+        let json = r#"{"id":"a","title":"T","entries":[]}"#;
+        let s: HomeSection = serde_json::from_str(json).unwrap();
+        assert_eq!(s.layout, None);
+        assert!(!serde_json::to_string(&s).unwrap().contains("layout"));
     }
 
     #[test]

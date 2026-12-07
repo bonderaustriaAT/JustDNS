@@ -3,6 +3,20 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- JustHome: place groups freely on a 12 column grid. The grid shows while dragging, the group snaps in, others move
+  down, gaps stay.
+- Width per group 3 to 12 columns via the bottom right corner, wide groups show several tiles side by side.
+- Groups can now be dropped into empty areas and dragged from the bottom to the top, edit mode leaves room below the
+  last group.
+- Existing portals are spread over three columns the first time they open, gaps next to tall groups get filled.
+  Narrow screens and search: groups flow as
+  before.
+- Portal data: optional field `layout` per group (column, row, width). Nothing to do on update, in a cluster update every
+  node first, then arrange.
+- Docs: grid and width in the JustHome guide.
+
 ## [0.57.0-rc24] - 2026-12-06 (Beta)
 
 - Web UI faster: switching tabs no longer reloads the whole app (sign-in, settings and account were fetched again on

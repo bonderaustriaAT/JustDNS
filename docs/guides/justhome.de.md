@@ -27,6 +27,17 @@ Bearbeitungsmodus. Die Kacheln wackeln, solange du gestaltest.
 
 - **Halten und ziehen** ordnet Kacheln, Gruppen und das Dock. Eine Kachel aufs Dock
   ziehen legt sie dort ab, aus dem Dock herausziehen nimmt sie wieder heraus.
+- **Gruppen frei anordnen**: Die Seite liegt auf einem unsichtbaren Raster mit 12 Spalten.
+  Eine Gruppe am Griff (⠿) packen und irgendwo ablegen, auch in leere Bereiche. Beim
+  Ziehen erscheint das Raster, die Gruppe rastet ein. Liegt dort schon eine Gruppe, rutscht
+  sie nach unten. Lücken bleiben, wo du sie lässt.
+- **Breite**: Die Ecke unten rechts einer Gruppe zieht sie 3 bis 12 Spalten breit. Breite
+  Gruppen zeigen mehrere Kacheln nebeneinander. Die Höhe richtet sich nach dem Inhalt.
+- Auf schmalen Bildschirmen (Handy, kleines Tablet) und während einer Suche stehen die Gruppen untereinander, in der
+  Reihenfolge des Rasters von oben links nach unten rechts. Bestehende Portale ohne
+  gespeicherte Anordnung werden beim ersten Öffnen automatisch in drei Spalten verteilt.
+  Im Cluster zuerst alle Nodes aktualisieren: ältere Nodes kennen die Anordnung nicht und
+  können sie sonst verwerfen.
 - **Antippen** einer Kachel öffnet ihr Menü: Größe (klein, mittel, groß),
   Erreichbarkeit prüfen, Name, Adresse, Zeile, Symbol, Farbe, Im Dock und Entfernen.
 - Gruppennamen änderst du direkt im Titel. **Gruppe** legt eine neue an.
