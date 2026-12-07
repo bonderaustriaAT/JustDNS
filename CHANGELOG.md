@@ -9,6 +9,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - German names: Block/Allow is now **Block- & Freigabelisten**, blocked services **Dienste blocken**, access requests **Zugangsanfragen**.
 - Overview: removed doubled full stop at the end of the summary.
 - Docs: German guides follow the new terms.
+- Page analysis: **Allow** now asks whether for the device only or for everyone.
+- Lists: allows of single devices and groups show in the **Allowed** card and can be removed with ✕.
+- API: `DELETE /api/clients/allow` with `target` or `group` and `domain`, audit `clients.allow.remove`.
+- Docs: lists.
 
 ## [0.57.0-rc31] - 2026-12-07 (Beta)
 

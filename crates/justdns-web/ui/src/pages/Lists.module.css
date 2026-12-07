@@ -922,6 +922,17 @@
   white-space: nowrap;
 }
 
+.scoped {
+  margin-top: 12px;
+}
+
+.scopedTitle {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .ruleNote {
   color: var(--text-muted);
   font-size: 0.8rem;

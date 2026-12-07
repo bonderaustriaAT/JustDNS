@@ -52,6 +52,8 @@ export function PageAnalysis() {
   const [showBg, setShowBg] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [allowed, setAllowed] = useState<Allowed>({});
+  // Zeile, deren Freigeben-Auswahl offen ist.
+  const [choosing, setChoosing] = useState<string | null>(null);
   const [allowError, setAllowError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   // Server minus browser clock.
@@ -522,14 +524,57 @@ export function PageAnalysis() {
                                   <div className={styles.act}>
                                     {isBlocked ? (
                                       done ? (
-                                        <span className={styles.allowedTag}>{t("pa.allowed")}</span>
+                                        <span
+                                          className={styles.allowedTag}
+                                          title={
+                                            allowed[row.name] === "device"
+                                              ? t("pa.allowDevice", { device: deviceLabel })
+                                              : t("pa.allowAll")
+                                          }
+                                        >
+                                          {t("pa.allowed")}
+                                        </span>
+                                      ) : choosing === row.name ? (
+                                        <span className={styles.allowChoice} role="group" aria-label={t("pa.allowAsk", { domain: row.name })}>
+                                          <button
+                                            type="button"
+                                            className={styles.smallPrimary}
+                                            disabled={pending.has(row.name)}
+                                            onClick={() => {
+                                              setChoosing(null);
+                                              void allow(row.name, "device");
+                                            }}
+                                          >
+                                            {t("pa.allowOnlyDevice", { device: deviceLabel })}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={styles.small}
+                                            disabled={pending.has(row.name)}
+                                            onClick={() => {
+                                              setChoosing(null);
+                                              void allow(row.name, "all");
+                                            }}
+                                          >
+                                            {t("pa.allowEveryone")}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={styles.small}
+                                            aria-label={t("rewrites.cancel")}
+                                            onClick={() => setChoosing(null)}
+                                          >
+                                            ✕
+                                          </button>
+                                        </span>
                                       ) : (
                                         <button
                                           type="button"
                                           className={row.needed ? styles.smallPrimary : styles.small}
-                                          aria-label={t("pa.allowDomain", { domain: row.name })}
+                                          aria-label={t("pa.allowAsk", { domain: row.name })}
+                                          aria-expanded={false}
                                           disabled={pending.has(row.name)}
-                                          onClick={() => void allow(row.name, "device")}
+                                          onClick={() => setChoosing(row.name)}
                                         >
                                           {t("pa.allow")}
                                         </button>

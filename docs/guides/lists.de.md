@@ -46,6 +46,11 @@ Freigaben an Geräten, Gruppen und Zeitplänen und für Freigabe-Abos im AdGuard
 Regeln mit einschränkenden Optionen (`$client=`, `$dnstype=`) werden nicht übernommen,
 und `||example.com^$important` ohne `@@` ist ein Block, keine Freigabe.
 
+Freigaben, die nur für ein Gerät oder eine Gruppe gelten, stehen in derselben Karte
+unter **Nur für einzelne Geräte oder Gruppen**, mit dem Namen des Geräts bzw. der
+Gruppe. Über das ✕ entfernst du sie direkt dort. Solche Freigaben entstehen etwa in
+der Seitenanalyse mit **Nur {Gerät}**, im Protokoll oder über Zugangsanfragen.
+
 ### 2. Immer blocken
 
 Deine eigene manuelle Blockliste — Domains, die weg sollen, egal welches Abo. Es gilt

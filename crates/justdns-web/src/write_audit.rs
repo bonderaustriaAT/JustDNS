@@ -38,6 +38,7 @@ pub fn action(method: &Method, path: &str) -> Option<(String, Option<String>)> {
         ["rewrites", "enabled"] => named("rewrites.enabled"),
         ["aliases"] => named(&format!("aliases.{verb}")),
         ["clients"] => named(&format!("clients.{verb}")),
+        ["clients", "allow"] if verb == "remove" => named("clients.allow.remove"),
         ["clients", "allow"] => named("clients.allow"),
         ["groups"] => named(&format!("groups.{verb}")),
         ["schedules"] => named(&format!("schedules.{verb}")),

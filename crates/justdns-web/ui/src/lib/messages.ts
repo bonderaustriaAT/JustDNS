@@ -3714,6 +3714,13 @@ const de = {
   "certs.webStopped": "Aus",
   "certs.webStarting": "Wird gestartet …",
   "certs.webOpen": "Öffnen",
+  "lists.scopedTitle": "Nur für einzelne Geräte oder Gruppen",
+  "lists.scopedDevice": "nur für {name}",
+  "lists.scopedGroup": "nur für Gruppe {name}",
+  "audit.a.clients.allow.remove": "Freigabe für Gerät entfernt",
+  "pa.allowAsk": "{domain} freigeben: nur für dieses Gerät oder für alle?",
+  "pa.allowOnlyDevice": "Nur {device}",
+  "pa.allowEveryone": "Für alle",
 } as const;
 
 type Catalog = Record<keyof typeof de, string>;
@@ -7399,6 +7406,13 @@ const en: Catalog = {
   "certs.webStopped": "Off",
   "certs.webStarting": "Starting …",
   "certs.webOpen": "Open",
+  "lists.scopedTitle": "Only for single devices or groups",
+  "lists.scopedDevice": "only for {name}",
+  "lists.scopedGroup": "only for group {name}",
+  "audit.a.clients.allow.remove": "Device allow removed",
+  "pa.allowAsk": "Allow {domain}: only for this device or for everyone?",
+  "pa.allowOnlyDevice": "Only {device}",
+  "pa.allowEveryone": "For everyone",
 };
 
 export type MessageKey = keyof typeof de;
