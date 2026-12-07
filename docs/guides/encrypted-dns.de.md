@@ -15,9 +15,9 @@ verschlüsselten Kanal:
 
 Verschlüsselt wird dabei nur die Strecke zwischen deinen Geräten und JustDNS. Was
 JustDNS mit einer Anfrage macht — Filterung, deine Geräte- und Gruppenregeln,
-Cache, die Upstream-Abfrage — ist genau dasselbe wie bei einer Klartext-Anfrage
-auf Port 53. Die Strecke zu den *Upstream*-Resolvern ist eine eigene Einstellung
-(*Upstream verschlüsseln* in der Gruppe *JustDNS → Upstream-Resolver*; die
+Cache, die Upstream-Anfrage — ist genau dasselbe wie bei einer Klartext-Anfrage
+auf Port 53. Die Strecke zu den *Upstream*-Servern ist eine eigene Einstellung
+(*Upstream verschlüsseln* in der Gruppe *JustDNS → Upstream-Server*; die
 mitgelieferten Vorgaben DNS4EU und Quad9 nutzen DoT); dies verschlüsselt zusätzlich
 die *Client*-Seite.
 
@@ -114,7 +114,7 @@ höchstens **512** offene Verbindungen gleichzeitig an. Ein TLS-Handshake muss i
 Verbindung ohne Lese- oder Schreibfortschritt wird nach **15 s** geschlossen. HTTP/2
 erlaubt 64 gleichzeitige Streams je Verbindung. Ein Fehler auf einer Verbindung hält
 den Listener nie an. Hinter den Endpunkten hat jede Upstream-Anfrage **2 s** und eine
-ganze Auflösung über alle versuchten Upstreams **4 s**; danach bekommt der Client
+ganze Auflösung über alle versuchten Upstream-Server **4 s**; danach bekommt das Gerät
 **SERVFAIL** statt einer hängenden Anfrage.
 
 **Ports.** DoT lauscht standardmäßig auf `0.0.0.0:853`, DoH auf `0.0.0.0:8443`
@@ -130,11 +130,11 @@ des ausgelieferten (`dotCertId` / `dohCertId`); eine leere Id meint den
 Speicher-Standard. Weil `/data` das persistente Volume ist, **übersteht der Speicher
 Image-Updates und Neustarts** — ein Fingerabdruck bleibt über Upgrades gleich, du
 installierst die CA also nur einmal. Schlüssel liegen **nicht** in einer
-[Konfigurations-Sicherung](backup.de.md) (eine Sicherung enthält die An/Aus-Schalter,
+[Konfigurations-Backup](backup.de.md) (ein Backup enthält die An/Aus-Schalter,
 den Hostnamen und die Auswahlen, nicht die private Identität des Servers); nach dem
 Einspielen auf einer frischen Maschine die Zertifikate auf der Zertifikate-Seite neu
 erzeugen oder erneut hochladen. In einem [Cluster](high-availability.de.md) werden die
-Zertifikate selbst zwischen den Nodes abgeglichen, jede Node behält aber ihren
+Zertifikate selbst zwischen den Nodes synchronisiert, jede Node behält aber ihren
 eigenen Hostnamen und ihre eigene DoT/DoH-Auswahl.
 
 **Die selbstsignierte CA installieren.** Lade sie zuerst auf der

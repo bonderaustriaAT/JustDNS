@@ -254,10 +254,9 @@ export function Overview() {
             {median != null && (
               <>
                 {" "}
-                {t("overview.sayMedian")} <b>{nf1.format(median)}&#8239;ms</b>
+                {t("overview.sayMedian")} <b>{nf1.format(median)}&#8239;ms</b>.
               </>
             )}
-            .
           </p>
           <div className={styles.heroAct}>
             {isAdmin && (

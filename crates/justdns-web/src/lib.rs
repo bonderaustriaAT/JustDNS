@@ -1094,7 +1094,10 @@ fn router(state: AppState) -> Router {
                 .put(edit_client)
                 .delete(remove_client),
         )
-        .route("/api/clients/allow", post(allow_for_client))
+        .route(
+            "/api/clients/allow",
+            post(allow_for_client).delete(remove_client_allow),
+        )
         .route("/api/clients/share", get(clock::clients_share))
         .route(
             "/api/groups",
@@ -9849,6 +9852,47 @@ async fn allow_for_client(
     Ok(Json(ClientAllowResult { target, added }))
 }
 
+/// Gerät (`target`) oder Gruppe (`group`), genau eins.
+#[derive(Deserialize)]
+struct ClientAllowRemoveBody {
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    domain: String,
+}
+
+/// `DELETE /api/clients/allow`: Freigabe eines Geräts oder einer Gruppe
+/// entfernen. Editor.
+async fn remove_client_allow(
+    State(clients): State<ClientStore>,
+    Json(body): Json<ClientAllowRemoveBody>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let domain = body.domain.trim();
+    if domain.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "domain is required".to_owned()));
+    }
+    let removed = match (body.target.as_deref(), body.group.as_deref()) {
+        (Some(target), None) => clients.remove_device_allow(target, domain),
+        (None, Some(group)) => clients.remove_group_allow(group, domain),
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "give either target or group".to_owned(),
+            ));
+        }
+    }
+    .map_err(client_error)?;
+    if removed {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((
+            StatusCode::NOT_FOUND,
+            format!("{domain} is not allowed there"),
+        ))
+    }
+}
+
 /// Add `domain` to the allow delta of the group the asking device belongs to,
 /// merging into the group's existing policy. Errors when the device (or its group)
 /// can no longer be resolved, so the admin can fall back to a device or global
@@ -18126,6 +18170,32 @@ mod tests {
         let fresh = devices.iter().find(|d| d.target == "10.0.2.9").unwrap();
         assert_eq!(fresh.policy.allow, vec!["b.example".to_owned()]);
         assert!(state.lists.view().allow.is_empty(), "global list untouched");
+
+        // Entfernen: Gerät, danach 404, ohne Ziel 400.
+        let del = |json: &'static str| {
+            Request::delete("/api/clients/allow")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(json))
+                .unwrap()
+        };
+        let res = send(&app, del(r#"{"target":"10.0.2.9","domain":"b.example"}"#)).await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert!(
+            state
+                .clients
+                .view()
+                .iter()
+                .find(|d| d.target == "10.0.2.9")
+                .unwrap()
+                .policy
+                .allow
+                .is_empty()
+        );
+        let res = send(&app, del(r#"{"target":"10.0.2.9","domain":"b.example"}"#)).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let res = send(&app, del(r#"{"domain":"b.example"}"#)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
         // Bad input.
         let res = send(&app, post(r#"{"client":"nope","domain":"b.example"}"#)).await;

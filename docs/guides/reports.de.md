@@ -25,7 +25,7 @@ Jeder Bericht deckt ein Fenster ab, den jeweils vorigen vollen **Tag** oder die 
 - **Top-Domains**, **Top geblockte Domains** und **Top-Geräte**, jeweils als Rangliste der
   zehn aktivsten Einträge. Die Geräteliste zeigt den freundlichen [Gerätenamen](devices.de.md), sofern zum
   Zeitpunkt der Erzeugung einer passte.
-- **DNSSEC-Urteile** — die Zähler für sicher, unsigniert, ungültig und unbestimmt, nur
+- **DNSSEC-Ergebnisse** — die Zähler für sicher, unsigniert, ungültig und unbestimmt, nur
   angezeigt, wenn die [Validierung](dnssec.de.md) welche erfasst hat.
 
 Die Zahlen gelten **clusterweit**: In einem [Hochverfügbarkeits](high-availability.de.md)-
@@ -87,7 +87,7 @@ und Top-Listen als JSON auf der `/data`-Platte ab (`/data/reports.json`). Lässt
 diese Datei beim Start nicht lesen, wird sie als `reports.json.bad-<ms>` beiseitegelegt
 und die Liste beginnt leer, statt die Datei zu überschreiben. Weil er eingefroren ist, behält ein
 Bericht die Gerätenamen, wie sie beim Lauf waren, und späteres Lesen kostet nichts: keine
-erneute Abfrage.
+erneute Anfrage.
 
 **Der Scheduler** ist ein Hintergrund-Thread aus derselben Familie wie das Retention-Prune
 und die HA-Sync-Schleife. Er wacht alle 15 Minuten auf, berechnet das jeweils fällige Fenster

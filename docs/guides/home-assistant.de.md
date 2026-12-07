@@ -27,8 +27,8 @@ API-Token ist falsch oder wurde widerrufen." Zuerst unter **System & Diagnose**,
 
 ## 1. API-Token erstellen
 
-In JustDNS **Konto > API-Tokens** öffnen. Im Cluster auf der Hauptnode; nach dem
-nächsten Abgleich gilt der Token auf allen Nodes.
+In JustDNS **Konto > API-Tokens** öffnen. Im Cluster auf der Hauptnode; nach der
+nächsten Synchronisierung gilt der Token auf allen Nodes.
 
 1. Einen Namen vergeben, zum Beispiel *Home Assistant*.
 2. Die Rolle wählen. Sie bestimmt, was Home Assistant darf:
@@ -68,8 +68,8 @@ der Hauptnode** eintragen.
 
 - **Zahlen** gelten für den ganzen Cluster und die letzten 24 Stunden, wie in der
   Übersicht von JustDNS, egal welche Node du einträgst.
-- **Updates:** **Installieren** an der Update-Entität aktualisiert JustDNS mit der
-  üblichen Sicherung. Im Cluster startet es das Cluster-Update auf der Hauptnode, alle
+- **Updates:** **Installieren** an der Update-Entität aktualisiert JustDNS mit dem
+  üblichen Backup. Im Cluster startet es das Cluster-Update auf der Hauptnode, alle
   Nodes werden nacheinander aktualisiert, die Hauptnode zuletzt. Braucht einen
   Administrator-Token und JustDNS v0.56.0-rc20 oder neuer.
 - **Wer was drücken darf:** Die Dienste dürfen nur Home-Assistant-Administratoren
@@ -82,4 +82,4 @@ der Hauptnode** eintragen.
   Assistant fragt dann nach einem neuen Token.
 - **Benachrichtigungen:** Webhooks von JustDNS haben ein Feld `event` (zum Beispiel
   `node_down`, `update`), praktisch für einen Webhook-Trigger in Home Assistant
-  ([Benachrichtigungen & Alerts](notifications.de.md)).
+  ([Benachrichtigungen](notifications.de.md)).

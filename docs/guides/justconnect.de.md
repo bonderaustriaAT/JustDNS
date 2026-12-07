@@ -12,7 +12,7 @@ Logins: Wer welches Gerät öffnen darf, legst du pro JustDNS-Benutzer fest.
 | **Rechte** | pro Ordner und JustDNS-Benutzer, ein einzelnes Gerät kann sie überschreiben |
 | **Gespeicherte Zugänge** | SSH-Schlüssel (erzeugen oder importieren) und Passwörter, verschlüsselt, nie wieder angezeigt |
 | **Host-Key-Prüfung** | der Fingerabdruck wird beim ersten Verbinden bestätigt, ein geänderter Key blockt |
-| **Zweiter Faktor** | optional einmal TOTP beim Öffnen von JustConnect |
+| **Zwei-Faktor-Anmeldung** | optional einmal TOTP beim Öffnen von JustConnect |
 
 JustConnect spricht vorerst nur SSH.
 
@@ -25,12 +25,12 @@ Sitzung und nichts lässt sich ändern; gespeicherte Verbindungen bleiben erhalt
 ## Wer darf was
 
 JustConnect kennt nur die Benutzer aus JustDNS (siehe
-[Benutzer, Rollen und MFA](users-roles-mfa.de.md)).
+[Benutzer, Rollen und Zwei-Faktor-Anmeldung](users-roles-mfa.de.md)).
 
 - **Admins** sehen und ändern alles außer privaten Verbindungen anderer, legen Ordner und geteilte Zugänge an und vergeben die Rechte.
 - Rechte gibt es **pro Ordner** und Benutzer, in drei Stufen:
   - **Verbinden**: darf eine Sitzung öffnen und das Passwort selbst eintippen.
-  - **Zugangsdaten nutzen**: verbindet mit dem gespeicherten Zugang, ohne ihn je zu sehen.
+  - **Zugang nutzen**: verbindet mit dem gespeicherten Zugang, ohne ihn je zu sehen.
   - **Verwalten**: legt Geräte im Ordner an, ändert sie und bestätigt neue Host-Keys.
 - Ein einzelnes Gerät kann statt der Ordner-Rechte **eigene Rechte** bekommen (Schalter *Eigene
   Rechte für dieses Gerät*).
@@ -39,7 +39,7 @@ JustConnect kennt nur die Benutzer aus JustDNS (siehe
 - **Betrachter** sehen nur die Geräte, die ihnen ein Ordner oder ein Gerät freigibt.
 - API-Tokens können JustConnect nicht nutzen.
 
-Die Rechte-Matrix liegt unter **Zugangsdaten und Rechte → Rechte**. Ordner benennen Admins in der
+Die Rechte-Matrix liegt unter **Zugänge und Rechte → Rechte**. Ordner benennen Admins in der
 Liste über den Stift neben dem Ordnernamen um; dort lässt sich ein leerer Ordner auch löschen.
 
 ## Eine neue Verbindung
@@ -69,12 +69,12 @@ Beim ersten Verbinden zeigt JustConnect den Fingerabdruck des Geräts (etwa
 verbinden*. Bestätigen darf nur, wer das Gerät **verwalten** darf.
 
 Ändert sich der Fingerabdruck später, blockt JustConnect die Verbindung. Ist die Änderung erwartet
-(Gerät neu installiert), nutzt jemand mit **Verwalten** im Dialog des Geräts *Host-Key vergessen*
+(Gerät neu installiert), nutzt jemand mit **Verwalten** im Dialog des Geräts *Host-Key entfernen*
 und bestätigt den neuen. Auch eine geänderte Adresse oder ein geänderter Port vergisst den Key.
 
-## Zugangsdaten
+## Zugänge
 
-Unter **Zugangsdaten und Rechte → Zugangsdaten** legst du gespeicherte Zugänge an:
+Unter **Zugänge und Rechte → Zugänge** legst du gespeicherte Zugänge an:
 
 - **Schlüssel erzeugen**: JustDNS erzeugt einen Ed25519-Schlüssel. Die angezeigte Zeile trägst du
   auf dem Gerät in `~/.ssh/authorized_keys` ein. Der private Teil verlässt JustDNS nie.
@@ -83,14 +83,14 @@ Unter **Zugangsdaten und Rechte → Zugangsdaten** legst du gespeicherte Zugäng
 - **Passwort**: für Geräte, die nur Passwörter erlauben.
 
 Geteilte Zugänge legen Admins an und hängen sie an Geräte, genutzt werden sie von allen, denen ein
-Ordner *Zugangsdaten nutzen* gibt. Ändert jemand anderes Adresse, Port, Benutzer oder Ordner eines
+Ordner *Zugang nutzen* gibt. Ändert jemand anderes Adresse, Port, Benutzer oder Ordner eines
 solchen Geräts, wird der geteilte Zugang davon entfernt. Private Zugänge gehören einem Benutzer. Nach dem Speichern werden Schlüssel und
 Passwörter nie wieder angezeigt, auch nicht für Admins; *Ersetzen* setzt ein neues Geheimnis,
 *Umbenennen* ändert nur den Namen.
 
-## Zweiter Faktor beim Öffnen von JustConnect
+## Zwei-Faktor-Anmeldung beim Öffnen von JustConnect
 
-Unter **Zugangsdaten und Rechte → Sicherheit** kann ein Admin einen TOTP-Code verlangen.
+Unter **Zugänge und Rechte → Sicherheit** kann ein Admin einen Zwei-Faktor-Code verlangen.
 Standardmäßig ist das aus. Ist es an, zeigt JustConnect beim Öffnen zuerst *JustConnect entsperren*.
 Nach einem gültigen Code öffnen sich beliebig viele Sitzungen ohne neuen Code, bis du dich abmeldest,
 höchstens 12 Stunden. Eine neue Anmeldung fragt wieder. Benutzer ohne Zwei-Faktor-Anmeldung können
@@ -118,11 +118,11 @@ mit `JustConnect: WebSocket` bzw. `JustConnect: no WebSocket upgrade`.
 - Eine Sitzung ohne Eingabe wird nach einer Stunde geschlossen.
 - Es wird nichts aufgezeichnet. Das [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren)
   vermerkt, wer eine Sitzung geöffnet oder beendet, Geräte, Ordner oder Zugänge geändert und einen
-  Host-Key bestätigt oder vergessen hat.
+  Host-Key bestätigt oder entfernt hat.
 
-## Sicherung und Hochverfügbarkeit
+## Backup und Hochverfügbarkeit
 
-Eine [Sicherung](backup.de.md) enthält JustConnect vollständig: Ordner, Verbindungen, Rechte,
+Ein [Backup](backup.de.md) enthält JustConnect vollständig: Ordner, Verbindungen, Rechte,
 vertraute Host-Keys sowie die gespeicherten Schlüssel und Passwörter. In einem
 [Cluster](high-availability.de.md) wird all das über den verschlüsselten Sync zwischen den Nodes auf
 jede Node übertragen, eine Verbindung funktioniert also von jeder Node aus. Eine Sitzung läuft immer

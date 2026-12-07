@@ -9,7 +9,7 @@ Antwort hervor, die dorthin auflöst – fürs ganze Netz oder nur für ein Ger�
 Gruppe.
 
 Das ist **rein ein Lese-Marker**. Beobachten blockt nie etwas und berührt nie den
-DNS-Hotpath; es markiert und – wenn du willst – alarmiert. Um ein Ziel wirklich zu sperren,
+DNS-Hotpath; es markiert und – wenn du willst – benachrichtigt. Um ein Ziel wirklich zu blocken,
 nimmst du wie gewohnt eine Geräte- oder Gruppen-[Richtlinie](policies.de.md).
 
 ## Die Karte
@@ -47,19 +47,19 @@ Liste seiner Gruppe und seiner eigenen.
 - **Im DNS-Protokoll** trägt eine beobachtete Zeile ein bernsteinfarbenes **beobachtet**-
   Abzeichen und einen dezenten bernsteinfarbenen Rand – so fällt ein Gerät auf, das mit einem
   markierten Land oder Netz spricht.
-- **Als Alarm** (optional, standardmäßig aus): Schalte unter Benachrichtigungen
+- **Als Benachrichtigung** (optional, standardmäßig aus): Schalte unter Benachrichtigungen
   **Beobachtetes Land/Netz kontaktiert** ein, und JustDNS meldet an deinen Webhook, wenn eine
   jüngste Antwort in ein beobachtetes Netz aufgelöst hat. Ausgewertet wird node-lokal, mit
   einer Abklingzeit je Gerät und Netz (ein anhaltender Kontakt meldet höchstens stündlich) und unter
-  Beachtung der effektiven Beobachtungsmenge je Client (global, Gruppe, Gerät).
+  Beachtung der effektiven Beobachtungsmenge je Gerät (global, Gruppe, Gerät).
 
 ## Für technisch Interessierte
 
-- Die Beobachtungsmenge wird für die Protokoll-Markierung und den Alarm identisch aufgelöst,
+- Die Beobachtungsmenge wird für die Protokoll-Markierung und die Benachrichtigung identisch aufgelöst,
   darum stimmen beide überein.
 - An der Anfrage selbst wird nichts gespeichert: Die „beobachtet"-Markierung wird beim Lesen
   des Protokolls bestimmt, sodass eine geänderte Liste auch ältere Zeilen sofort neu markiert.
 - Die globale Beobachtungsliste liegt in den synchronisierten Einstellungen und wird so im
   Cluster geteilt; Geräte- und Gruppen-Beobachtungen reiten auf der normalen Geräte-Richtlinie.
-- Der Alarm feuert nie aus dem DNS-Hotpath – ein kleiner Hintergrund-Durchlauf scannt jüngste
-  Antworten, genau wie der Alarm zu Geräte-Ausreißern.
+- Die Benachrichtigung feuert nie aus dem DNS-Hotpath – ein kleiner Hintergrund-Durchlauf scannt jüngste
+  Antworten, genau wie die Benachrichtigung zu Geräte-Ausreißern.

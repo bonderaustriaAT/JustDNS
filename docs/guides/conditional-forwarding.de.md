@@ -3,7 +3,7 @@
 *Eine englische Fassung dieser Anleitung liegt in [conditional-forwarding.md](conditional-forwarding.md).*
 
 Mit Conditional Forwarding schickt JustDNS Anfragen für bestimmte Zonen an einen
-eigenen DNS-Server statt an die normalen Upstreams. Typische Fälle:
+eigenen DNS-Server statt an die normalen Upstream-Server. Typische Fälle:
 
 - **Lokale Gerätenamen:** `nas.fritz.box`, `drucker.home.arpa` oder `*.lan` an den
   Router, damit Gerätenamen im Heimnetz auflösen.
@@ -39,8 +39,8 @@ Klicke auf **+ Neue Regel**. Im Formular legst du fest:
   wählst du **DNS** (Adresse, optional mit Port), **DoT** oder **DoH**; bei DoT und DoH
   gehört der TLS-Name des Servers dazu, bei DoH optional der Pfad (Standard
   `/dns-query`). Jeder Server bekommt höchstens 2 Sekunden; antwortet nach insgesamt
-  4 Sekunden keiner, bekommt der Client SERVFAIL.
-- **Gilt für:** leer lassen für alle Clients, oder auf bestimmte Geräte und Gruppen
+  4 Sekunden keiner, bekommt das Gerät SERVFAIL.
+- **Gilt für:** leer lassen für alle Geräte, oder auf bestimmte Geräte und Gruppen
   einschränken (z. B. nur der Firmen-Laptop fragt den Firmen-DNS).
 - **Filtern:** an (Standard) bedeutet, Blocklisten, Phishing-Schutz und Zeitpläne greifen
   weiter, nur der Ziel-Server ist ein anderer. Aus bedeutet, die Anfrage geht direkt zum
@@ -50,12 +50,12 @@ Klicke auf **+ Neue Regel**. Im Formular legst du fest:
 - **Namen im Log** (nur bei Netzen): an (Standard) nutzt diese Regel, um Namen für die
   Client-Adressen im Protokoll nachzuschlagen, siehe unten.
 
-## Welche Regel gewinnt
+## Welche Regel Vorrang hat
 
-1. Die **genaueste Zone** gewinnt: eine Regel für `nas.fritz.box` schlägt eine für
+1. Die **genaueste Zone** hat Vorrang: eine Regel für `nas.fritz.box` schlägt eine für
    `fritz.box`.
-2. Bei gleicher Zone gewinnt die **genaueste Geltung**: Gerät vor Gruppe vor alle
-   Clients. Die Reihenfolge in der Liste spielt keine Rolle.
+2. Bei gleicher Zone hat die **genaueste Geltung** Vorrang: Gerät vor Gruppe vor alle
+   Geräte. Die Reihenfolge in der Liste spielt keine Rolle.
 3. **DNS-Rewrites** gehen immer vor.
 
 ## Testen
@@ -95,5 +95,5 @@ unverändert weiter.
 - Weitergeleitete Antworten werden im Cache pro Regel getrennt gehalten. Eine Regel, die
   nur für ein Gerät gilt, liefert ihre Antwort deshalb nie an ein anderes Gerät, und eine
   geänderte Regel nutzt sofort ihre neuen Server.
-- Im Query-Log steht als Resolver `forward:<Regelname>`. Dafür wurde das Format des
+- Im Query-Log steht als Upstream-Server `forward:<Regelname>`. Dafür wurde das Format des
   Protokolls nicht geändert, ein Rollback bleibt also möglich.

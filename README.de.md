@@ -24,8 +24,8 @@ Router darauf aus, und jede Namensauflösung aller Geräte läuft durch eine Ste
 es abhebt: Es listet nicht nur die geblockten Domains auf, sondern ordnet sie in
 Klartext den **Firmen hinter den Namen** zu (dieser Fernseher hat heute 240-mal Google
 kontaktiert) und zeigt auf einer Offline-Weltkarte, wohin Antworten auflösen.
-Werbung, Tracker und Schadsoftware werden blockiert, den Rest beantworten deine
-gewählten Resolver über eine verschlüsselte Verbindung, und nichts verlässt deine
+Werbung, Tracker und Malware werden geblockt, den Rest beantworten deine
+gewählten Upstream-Server über eine verschlüsselte Verbindung, und nichts verlässt deine
 Maschine: keine Konten, keine Cloud.
 
 > Status: aktiv in Entwicklung. Einstellungen und Details können sich zwischen
@@ -51,9 +51,9 @@ Maschine: keine Konten, keine Cloud.
   Antworten auflösen. Ein Klick blockt eine Firma überall oder nur für ein
   einzelnes Gerät. Dazu eine **DACH-Trackerliste** (INFOnline/IVW, ÖWA), die
   internationale Listen kaum abdecken.
-- **Blockt Werbung, Tracker und Schadsoftware** von Haus aus, mit kuratierten
+- **Blockt Werbung, Tracker und Malware** von Haus aus, mit kuratierten
   [Hagezi](https://github.com/hagezi/dns-blocklists)-Listen. Schalte die
-  eingebauten Kategorien an oder aus, ergänze jederzeit eigene Allow-/Block-
+  eingebauten Kategorien an oder aus, ergänze jederzeit eigene Block- und Freigabe-
   Einträge oder Listen-Abos und gib jedem **Gerät oder jeder Gruppe** eigene
   Regeln obendrauf.
 - **Blockt schlechte Antworten, nicht nur schlechte Namen.** Eine Response-IP-Liste
@@ -63,16 +63,16 @@ Maschine: keine Konten, keine Cloud.
   Honeypot-Netz, und eigene IP-Listen lassen sich per URL einbinden.
 - **Läuft als Cluster statt als Single Point of Failure.** Vernetze **bis zu vier
   gleichberechtigte Knoten** im Mesh, die synchron bleiben — was du auf einem
-  Knoten änderst, fließt zu allen anderen. Nimm einen zum Neustarten oder Updaten
+  Knoten änderst, fließt zu allen anderen. Nimm einen zum Neustarten oder Aktualisieren
   vom Netz, ohne dass es jemand merkt, und ein **rollendes Cluster-Update** hebt
   jeden Knoten einzeln auf eine neue Version — ohne DNS-Ausfall. Standardmäßig aus;
   schalte es ein, wenn du es brauchst.
-- **Privat von Anfang an.** Standardmäßig datenschutzfreundliche EU-Resolver
+- **Privat von Anfang an.** Standardmäßig datenschutzfreundliche Upstream-Server aus der EU
   (DNS4EU, Quad9) über **DNS-over-TLS**, um die Wette abgefragt. Nutze eigene
-  Resolver — Klartext, DoT oder DoH — oder wähle ein Profil **Privatsphäre /
+  Upstream-Server — Klartext, DoT oder DoH — oder wähle ein Profil **Privatsphäre /
   Ausgewogen / Tempo**.
 - **Schnell.** Ein Antwort-Cache mit Vorab-Erneuerung und Serve-Stale sowie warme
-  verschlüsselte Verbindungen halten wiederholte Abfragen nahezu sofort.
+  verschlüsselte Verbindungen halten wiederholte Anfragen nahezu sofort.
 - **Lokale Rewrites.** Eigene Namen aus festen Adressen beantworten (A / AAAA) —
   praktisch für ein NAS, eine Homelab-Kiste oder Split-Horizon.
 - **Safe Search.** Google, YouTube, Bing und DuckDuckGo netzweit auf ihre
@@ -85,15 +85,15 @@ Maschine: keine Konten, keine Cloud.
   Automationen, angemeldet mit einem widerrufbaren API-Token. Siehe
   [Home Assistant](docs/guides/home-assistant.de.md).
 - **Richtlinien pro Gerät & Gruppe.** Gib einem einzelnen Gerät oder einer ganzen
-  Gruppe eigene Sperrlisten und Erlauben/Sperren-Regeln. Die Regeln stapeln sich —
+  Gruppe eigene Blocklisten sowie Block- und Freigabe-Regeln. Die Regeln stapeln sich —
   globale Vorgabe → Gruppe → Gerät — du stellst also nur ein, was abweicht.
 - **Gehärtet für den echten Betrieb.** DNSSEC-Validierung, Benutzerkonten mit
-  **Rollen und TOTP-Zwei-Faktor** und jedes Geheimnis (Passwort-Hashes,
+  **Rollen und Zwei-Faktor-Anmeldung (TOTP)** und jedes Geheimnis (Passwort-Hashes,
   TOTP-Schlüssel, Wiederherstellungscodes) **verschlüsselt gespeichert**. Ein
-  benannter TLS-Zertifikatsspeicher bedient Dashboard, Sperrseite und
+  benannter TLS-Zertifikatsspeicher bedient Dashboard, Blockseite und
   verschlüsseltes DNS.
 - **Geführte Einrichtung.** Ein Assistent beim ersten Start führt durch
-  Administratorkonto, Resolver und Aufbewahrung. Oberfläche auf **Deutsch und
+  Administratorkonto, Upstream-Server und Aufbewahrung. Oberfläche auf **Deutsch und
   Englisch**.
 
 ## Ein Blick hinein
@@ -105,12 +105,12 @@ Maschine: keine Konten, keine Cloud.
       <sub><b>Protokoll</b>: jede Anfrage, welches Gerät fragte und wie sie beantwortet wurde, mit Live-Filtern.</sub>
     </td>
     <td width="33%" valign="top">
-      <img src="docs/assets/blocked-services.jpg" alt="Der Katalog blockierbarer Dienste"><br>
-      <sub><b>Blockierte Dienste</b>: ganze Dienste (TikTok, YouTube, …) global oder pro Gerät abschalten.</sub>
+      <img src="docs/assets/blocked-services.jpg" alt="Der Katalog unter Dienste blocken"><br>
+      <sub><b>Dienste blocken</b>: ganze Dienste (TikTok, YouTube, …) global oder pro Gerät abschalten.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="Der Einstellungsabschnitt Benachrichtigungen"><br>
-      <sub><b>Benachrichtigungen</b>: Webhook-Alerts bei Node-Ausfall, Update, ablaufendem Zertifikat, Geräte-Spike oder einem beobachteten Land oder Netz.</sub>
+      <sub><b>Benachrichtigungen</b>: Webhook-Benachrichtigungen bei Node-Ausfall, Update, ablaufendem Zertifikat, Geräte-Spike oder einem beobachteten Land oder Netz.</sub>
     </td>
   </tr>
   <tr>
@@ -144,15 +144,15 @@ Unterschiede — ehrlich, Gleichstand inklusive:
 | DNSSEC-Validierung | ✅ | ✅ | ✅ |
 | Response-IP-Blocklisten (Antwort-IPs, IPv4 + CIDR) | ✅ | — | — |
 | Richtlinien pro Gerät & Gruppe | ✅ | ⚠️ Client-Gruppen | ✅ Clients |
-| Benutzer, Rollen & TOTP-2FA | ✅ | ⚠️ ein Passwort + TOTP | — ein Login |
+| Benutzer, Rollen & Zwei-Faktor-Anmeldung (TOTP) | ✅ | ⚠️ ein Passwort + TOTP | — ein Login |
 | Geheimnisse verschlüsselt gespeichert | ✅ | — | — |
 | One-Click-Update in der App | ✅ | ⚠️ CLI | ✅ |
 | Deutsche UI + komplettes Handbuch | ✅ | ⚠️ teilweise | ⚠️ teilweise |
 
 Pi-hole und AdGuard Home sind hervorragende, weit erprobtere Projekte — wenn du
 die größte Community und die längste Historie willst, nimm sie. Greif zu JustDNS,
-wenn du **mehr als einen Knoten ohne DNS-Ausfall** willst, echte Konten und 2FA,
-Verschlüsselung und EU-Resolver als Vorgabe und eine durchgängig deutsche
+wenn du **mehr als einen Knoten ohne DNS-Ausfall** willst, echte Konten und Zwei-Faktor-Anmeldung,
+Verschlüsselung und Upstream-Server aus der EU als Vorgabe und eine durchgängig deutsche
 Oberfläche.
 
 ## Schnellstart (Docker)
@@ -160,7 +160,7 @@ Oberfläche.
 Empfohlen ist das Zwei-Container-Bundle in [`deploy/`](deploy): der **Resolver +
 Web-UI** plus ein kleines **Updater-Sidecar**, das One-Click-Updates aus dem
 Dashboard ermöglicht. Der Hauptprozess fasst den Docker-Socket nie an — nur das
-Sidecar —, damit das Updaten sicher bleibt. Beide Images kommen aus der öffentlichen
+Sidecar —, damit das Aktualisieren sicher bleibt. Beide Images kommen aus der öffentlichen
 GitHub Container Registry, es ist also nichts zu bauen.
 
 **Voraussetzung:** Docker Engine mit Compose-Plugin. Falls noch nicht installiert,
@@ -199,7 +199,7 @@ Proxy wird die Ersteinrichtung abgelehnt, außer du setzt `JUSTDNS_TRUST_PROXY_S
 Der Zustand (Protokoll, Konfiguration, Konten, Listen, Geräte, Zeitpläne und Caches)
 liegt im Volume `justdns-data`, der Schlüssel für die Verschlüsselung im eigenen
 Volume `justdns-keys`. Beide überstehen Neustarts und Updates; sichere das
-Schlüssel-Volume getrennt. Ab hier ist Updaten ein Klick auf der *System*-Seite des
+Schlüssel-Volume getrennt. Ab hier ist Aktualisieren ein Klick auf der *System*-Seite des
 Dashboards: Der Updater prüft, dass die neue Version gesund startet, und rollt sonst
 auf die vorige zurück. Siehe [JustDNS aktualisieren](docs/guides/updates.de.md).
 
@@ -266,7 +266,7 @@ wird beim Start über Umgebungsvariablen gesetzt:
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Adresse/Port für Weboberfläche und API |
 | `JUSTDNS_IPV6` | `false` | AAAA-Anfragen (IPv6) beantworten |
 | `JUSTDNS_CACHE_CAPACITY` | `10000` | Maximale Anzahl zwischengespeicherter Antworten |
-| `JUSTDNS_UPSTREAMS` | *(EU-Standard)* | Kommagetrennte Klartext-Resolver (`ip` oder `ip:port`) statt der mitgelieferten, praktisch, um auf einen lokalen Resolver zu zeigen |
+| `JUSTDNS_UPSTREAMS` | *(EU-Standard)* | Kommagetrennte Klartext-Upstream-Server (`ip` oder `ip:port`) statt der mitgelieferten, praktisch, um auf einen lokalen Upstream-Server zu zeigen |
 | `JUSTDNS_DNSSEC` | `false` | DNSSEC der Upstream-Antworten validieren (die Compose-Datei setzt `true`) |
 | `JUSTDNS_TRUST_PROXY_SETUP` | `false` | Ersteinrichtung über einen Reverse Proxy erlauben |
 
@@ -303,10 +303,10 @@ Oder nutze einfach das `Dockerfile`, das beide Schritte für dich erledigt.
 
 ## Wie es funktioniert
 
-Jede Anfrage läuft durch eine einzige Pipeline: Zuerst gewinnt ein lokaler
-**Rewrite**, dann die **Block**-Prüfung (ein Name, den die Richtlinie oder der
-Phishing-Schutz sperrt, wird vor jeder Auflösung abgelehnt), dann **Safe Search**, der
-**Cache** und schließlich die **Upstream**-Resolver über die gewählte
+Jede Anfrage läuft durch eine einzige Pipeline: Zuerst hat ein lokaler
+**Rewrite** Vorrang, dann die **Block**-Prüfung (ein Name, den die Richtlinie oder der
+Phishing-Schutz blockt, wird vor jeder Auflösung abgelehnt), dann **Safe Search**, der
+**Cache** und schließlich die **Upstream**-Server über die gewählte
 Übertragungsart. Aufgelöste Antworten werden noch einmal geprüft: Ein CNAME auf einen
 geblockten Tracker und eine Antwort-Adresse auf einer Response-IP-Liste werden
 ebenfalls geblockt. Jede behandelte Anfrage wird in einem lokalen

@@ -2919,6 +2919,13 @@ export const api = {
    *  gets a device of its own. Editor-gated; `added` is false on a re-allow. */
   allowForClient: (client: string, domain: string) =>
     sendJson<{ target: string; added: boolean }>("POST", "/api/clients/allow", { client, domain }),
+  /** Freigabe eines Geräts (`target`) oder einer Gruppe (Id) entfernen. */
+  removeScopedAllow: (scope: "device" | "group", key: string, domain: string) =>
+    sendJson<void>(
+      "DELETE",
+      "/api/clients/allow",
+      scope === "device" ? { target: key, domain } : { group: key, domain },
+    ),
   /** Add a device, or replace the name/note/kind of one with the same target.
    *  When `policy` is given, the device's group and delta are applied too. */
   setClient: (

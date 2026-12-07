@@ -63,12 +63,12 @@ um.
 
 JustDNS beantwortet die Adresse mit **seiner eigenen IP** und liefert die Seite selbst
 aus, auf Port 80 (HTTP) und 443 (HTTPS). Das ist derselbe Dienst wie bei der
-[Block-Seite](block-page.de.md); es startet kein zusätzlicher Webserver. Die eigene IP
+[Blockseite](block-page.de.md); es startet kein zusätzlicher Webserver. Die eigene IP
 erkennt JustDNS automatisch.
 
 - Die Geräte müssen JustDNS als DNS-Server nutzen, sonst kennen sie die Adresse nicht.
-- Gibt es für die Adresse schon einen eigenen [DNS-Rewrite](rewrites.de.md), gewinnt der
-  Rewrite, und JustHome zeigt eine Warnung beim Portal. Neue Adressen weichen solchen
+- Gibt es für die Adresse schon einen eigenen [DNS-Rewrite](rewrites.de.md), hat der
+  Rewrite Vorrang, und JustHome zeigt eine Warnung beim Portal. Neue Adressen weichen solchen
   Namen von selbst aus.
 - Bei Diensten reicht die Adresse ohne `http://`, etwa `nas.lan:5000`. JustHome ergänzt
   `http://` selbst.
@@ -76,17 +76,17 @@ erkennt JustDNS automatisch.
   suchen manche Browser nach dem Wort, statt die Seite zu öffnen.
 - Für Namen wie `home.justdns` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
   einfach `http://home.justdns`. Wer ein eigenes Zertifikat hat (zum Beispiel
-  `*.home.example.at`), wählt es bei der Block-Seite aus; dann klappt auch HTTPS ohne
+  `*.home.example.at`), wählt es bei der Blockseite aus; dann klappt auch HTTPS ohne
   Warnung.
 
 ## Im HA-Cluster
 
-Die Portale werden auf alle Nodes abgeglichen, und **jeder Node liefert sie selbst aus**.
-Jeder Node beantwortet die Portal-Adresse mit seiner eigenen IP. Fällt ein Node aus,
+Die Portale werden auf alle Nodes synchronisiert, und **jede Node liefert sie selbst aus**.
+Jede Node beantwortet die Portal-Adresse mit ihrer eigenen IP. Fällt eine Node aus,
 fragen die Geräte ihren zweiten DNS-Server, bekommen dessen IP und landen auf dem Portal
-dieses Nodes. Dafür müssen die Geräte alle Nodes als DNS-Server eingetragen haben.
+dieser Node. Dafür müssen die Geräte alle Nodes als DNS-Server eingetragen haben.
 
-Eine Anmeldung an einem Portal gilt nur auf dem Node, an dem sie passiert ist. Nach
+Eine Anmeldung an einem Portal gilt nur auf der Node, an der sie passiert ist. Nach
 einem Ausfall meldet man sich einmal neu an.
 
 ## Portale mit Login
@@ -131,7 +131,7 @@ sobald der Schalter an ist.
 | Problem | Lösung |
 |---|---|
 | `home.justdns` lädt nicht | Mit `http://` davor eingetippt? Nutzt das Gerät JustDNS als DNS? Ist Port 80 im Container nach außen freigegeben? Zeigt die JustHome-Seite oben eine Warnung? |
-| Statt dem Portal kommt die Block-Seite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
+| Statt dem Portal kommt die Blockseite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
 | Login klappt nicht | Ist der Benutzer beim Portal erlaubt? Konten mit Zwei-Faktor-Anmeldung brauchen den Code. Nach zu vielen Fehlversuchen kurz warten. |
 | Status-Ringe bleiben gestrichelt | Die erste Prüfung läuft bis zu einer Minute nach dem Einschalten. |
 | Alles „offline“, obwohl die Dienste im Browser gehen | JustDNS selbst erreicht die Dienste nicht (anderes Netz, Firewall, Docker-Netz). Erreichbarkeit unter **Hintergrund und Stil** für die Seite ausschalten. |

@@ -2,8 +2,8 @@
 
 *Die englische Fassung dieses Leitfadens steht in [metrics.md](metrics.md).*
 
-JustDNS kann seine Betriebskennzahlen — Abfragezahlen, Cache- und Listengrößen,
-DNSSEC-Urteile, Listener-Zustand und Latenz — unter **`GET /metrics`** im
+JustDNS kann seine Betriebskennzahlen — Anfragezahlen, Cache- und Listengrößen,
+DNSSEC-Ergebnisse, Listener-Zustand und Latenz — unter **`GET /metrics`** im
 [Prometheus](https://prometheus.io/)-Textformat bereitstellen, sodass du sie in ein
 bestehendes Monitoring- und Alarmierungssystem einlesen kannst. Das ist das
 maschinenlesbare Gegenstück zur Seite [System & Diagnose](system-logs.de.md).
@@ -105,14 +105,14 @@ Alle Namen tragen das Präfix `justdns_`.
 | --- | --- | --- |
 | `justdns_build_info{version}` | gauge | Immer 1; die laufende Version steht im Label. |
 | `justdns_uptime_seconds` | gauge | Sekunden seit Betriebsstart des Servers. |
-| `justdns_queries_total` | counter | Insgesamt bearbeitete DNS-Abfragen. |
-| `justdns_cache_hits_total` | counter | Aus dem Antwort-Cache beantwortete Abfragen. |
-| `justdns_queries_upstream_total` | counter | An einen Upstream weitergereichte Abfragen. |
-| `justdns_queries_local_total` | counter | Lokal beantwortete Abfragen (Rewrites, unterdrückte Records). |
-| `justdns_queries_blocked_total` | counter | Von der Blockier-Engine abgewiesene Abfragen. |
+| `justdns_queries_total` | counter | Insgesamt bearbeitete DNS-Anfragen. |
+| `justdns_cache_hits_total` | counter | Aus dem Antwort-Cache beantwortete Anfragen. |
+| `justdns_queries_upstream_total` | counter | An einen Upstream-Server weitergereichte Anfragen. |
+| `justdns_queries_local_total` | counter | Lokal beantwortete Anfragen (Rewrites, unterdrückte Records). |
+| `justdns_queries_blocked_total` | counter | Von der Block-Engine abgewiesene Anfragen. |
 | `justdns_responses_nxdomain_total` | counter | Als NXDOMAIN zurückgegebene Antworten. |
 | `justdns_responses_servfail_total` | counter | Als SERVFAIL zurückgegebene Antworten. |
-| `justdns_dnssec_verdicts_total{verdict}` | counter | DNSSEC-Urteile nach Ergebnis (`secure`/`insecure`/`bogus`/`indeterminate`). |
+| `justdns_dnssec_verdicts_total{verdict}` | counter | DNSSEC-Ergebnisse nach Art (`secure`/`insecure`/`bogus`/`indeterminate`). |
 | `justdns_cache_entries` | gauge | Aktuell im Antwort-Cache liegende Einträge. |
 | `justdns_active_clients` | gauge | Verschiedene Client-Adressen unter den letzten 1.000 Anfragen, die diese Node beantwortet hat. |
 | `justdns_list_entries{list}` | gauge | Geladene Listeneinträge nach Herkunft (`ads`/`malware`/`allow`/`custom`). |
@@ -121,11 +121,11 @@ Alle Namen tragen das Präfix `justdns_`.
 | `justdns_feed_last_refresh_success` | gauge | Ob die letzte Listenaktualisierung gelang, `1`/`0` (erst vorhanden, wenn eine gelaufen ist). |
 | `justdns_query_duration_avg_ms` | gauge | Mittlere Bearbeitungszeit über den letzten Tag. |
 | `justdns_query_duration_ms{quantile}` | gauge | Median und 95. Perzentil der Bearbeitungszeit über den letzten Tag. |
-| `justdns_resolver_queries_total{resolver}` | gauge | Antworten je Upstream über den letzten Tag (bis zu 20 Upstreams; fehlt, solange kein Upstream geantwortet hat). |
+| `justdns_resolver_queries_total{resolver}` | gauge | Antworten je Upstream-Server über den letzten Tag (bis zu 20 Upstream-Server; fehlt, solange kein Upstream-Server geantwortet hat). |
 | `justdns_resolver_duration_ms{resolver,quantile}` | gauge | Median/p95 der Bearbeitungszeit je Upstream über den letzten Tag. |
 
 Alle Werte gelten **je Node**: Im [Cluster](high-availability.de.md) fragst du jede Node
-ab. Abfragezähler und Latenzwerte stammen aus dem Protokoll, wachsen also nur, solange
+ab. Anfragezähler und Latenzwerte stammen aus dem Protokoll, wachsen also nur, solange
 **Anfrageprotokoll** in den [Einstellungen](settings.de.md) eingeschaltet ist.
 
 ---
@@ -133,7 +133,7 @@ ab. Abfragezähler und Latenzwerte stammen aus dem Protokoll, wachsen also nur, 
 ## Für die technisch Neugierigen
 
 **Billig abzuholen.** Jede Zahl kommt aus denselben In-Memory-Griffen, die auch das
-Dashboard liest — die laufenden Summen des Abfragespeichers, die Latenz-Zusammen­
+Dashboard liest — die laufenden Summen des Anfragespeichers, die Latenz-Zusammen­
 fassung des Tages sowie die Cache-, Blocker- und Laufzeitstatus-Griffe — ein Scrape
 führt also nie eine DuckDB-Abfrage aus. Die Counter zählen die eigenen Anfragen dieser Node. Beim Start werden sie aus den
 noch im Log liegenden Zeilen dieser Node neu aufgebaut, ein Neustart setzt sie also
@@ -146,7 +146,7 @@ p95 des Tages vor, nicht die rohen Buckets — die Dauer-Metriken sind daher ein
 Gauges mit genau diesen Werten (`quantile="0.5"` / `"0.95"`), kein Prometheus-
 `histogram`. Du liest die Quantile also direkt ab und wendest **kein**
 `histogram_quantile()` darauf an. Ein echtes Bucket-Histogramm bräuchte Buchführung je
-Abfrage im Hot-Path und ist ein möglicher späterer Schritt.
+Anfrage im Hot-Path und ist ein möglicher späterer Schritt.
 
 **Das Token.** Es wird in konstanter Zeit verglichen, ein falsches Token lässt sich
 also nicht über die Antwortzeit erraten. Der Endpunkt ist die einzige Stelle, an der

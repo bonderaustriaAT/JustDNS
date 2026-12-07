@@ -1,54 +1,54 @@
-# Blockierte Dienste
+# Dienste blocken
 
 *Eine englische Fassung dieser Anleitung liegt unter [blocked-services.md](blocked-services.md).*
 
-Manches, was du sperren willst, ist keine einzelne Domain, sondern ein ganzes Produkt —
+Manches, was du blocken willst, ist keine einzelne Domain, sondern ein ganzes Produkt —
 TikTok, YouTube, Netflix, ein Spiele-Store. Jedes davon erreicht das Internet über eine
-Handvoll Domains, und es von Hand zu sperren heißt, sie alle aufzuspüren. **Blockierte
-Dienste** nimmt dir das ab: ein kuratierter Katalog mit einem Schalter je Dienst, der
+Handvoll Domains, und es von Hand zu blocken heißt, sie alle aufzuspüren. **Dienste
+blocken** nimmt dir das ab: ein kuratierter Katalog mit einem Schalter je Dienst, der
 die Domains bündelt, auf die der Dienst angewiesen ist.
 
 ## Der globale Katalog
 
-Öffne die Seite **Blockierte Dienste** (unter *Regeln*, nur Admin). Du bekommst je Dienst
+Öffne die Seite **Dienste blocken** (unter *Regeln*, nur Admin). Du bekommst je Dienst
 eine Karte, gruppiert in Kategorien — soziale Netzwerke, Video, Messenger, Gaming, Musik.
 Filtere nach Kategorie oder suche nach dem Namen. Der Katalog umfasst derzeit Facebook,
 Instagram, TikTok, X (Twitter), Snapchat, Reddit, Pinterest, YouTube, Netflix, Twitch,
 Disney+, WhatsApp, Telegram, Discord, Steam, Epic Games und Spotify.
 
 Legst du einen Schalter um, ist dieser Dienst standardmäßig für das **ganze Netzwerk**
-gesperrt, sofort. Zurückgelegt ist er wieder freigegeben. Der Zähler oben sagt dir, wie
-viele Dienste global gesperrt sind.
+geblockt, sofort. Zurückgelegt ist er wieder freigegeben. Der Zähler oben sagt dir, wie
+viele Dienste global geblockt sind.
 
-Diese Seite setzt den **globalen Standard**, die Grundlinie, die jeder Client erbt —
-dieselbe Rolle, die [Block/Allow](lists.de.md) für Listen spielt.
+Diese Seite setzt den **globalen Standard**, die Grundlinie, die jedes Gerät erbt —
+dieselbe Rolle, die [Block- & Freigabelisten](lists.de.md) für Listen spielt.
 
 ## Je Gerät, Gruppe und Zeitplan
 
 Der globale Schalter ist selten die ganze Geschichte. Oft willst du einen Dienst überall
-sperren *außer* auf dem eigenen Handy, oder für die Kinder-Gruppe, oder nur während der
+blocken *außer* auf dem eigenen Handy, oder für die Kinder-Gruppe, oder nur während der
 Hausaufgabenzeit. Dafür sind die Schalter je Ebene da.
 
 In den [Geräte- und Gruppen-Editoren](policies.de.md) und im [Zeitplan-Editor](schedules.de.md)
-zeigt jeder Dienst dieselbe Drei-Zustand-Steuerung wie eine Sperrliste:
+zeigt jeder Dienst dieselbe Drei-Zustand-Steuerung wie eine Blockliste:
 
 - **Erben** — der übergeordneten Ebene folgen (globaler Standard bzw. Gruppe).
-- **An** — den Dienst hier sperren, auch wenn er oben aus ist.
+- **An** — den Dienst hier blocken, auch wenn er oben aus ist.
 - **Aus** — den Dienst hier freigeben, auch wenn er oben an ist.
 
-So kannst du TikTok global sperren und für dein eigenes Gerät auf **Aus** stellen, oder
+So kannst du TikTok global blocken und für dein eigenes Gerät auf **Aus** stellen, oder
 ihn global in Ruhe lassen und mit einem [Zeitplan](schedules.de.md) für eine einzelne
 Gruppe zwischen 18:00 und 20:00 Uhr auf **An** setzen.
 
 ## Gut zu wissen
 
-- **Eine Freigabe gewinnt immer.** Steht eine Domain auf deiner [Allow-Liste](lists.de.md),
-  wird sie durchgelassen, selbst wenn ein gesperrter Dienst sie fangen würde.
-- Sperrt ein Dienst eine Abfrage, nennt das [Abfrage-Protokoll](query-log.de.md) den
-  Dienst (zum Beispiel `TikTok`) als Grund — eine Sperre bleibt also nie ein Rätsel.
-- Welche Dienste global gesperrt sind, gehört zu deinem [Backup](backup.de.md).
-- Alles wirkt live auf neue Abfragen — kein Neustart.
-- Dienste sind **standardmäßig aus**: Eine frische Installation sperrt hier nichts, bis
+- **Eine Freigabe hat immer Vorrang.** Steht eine Domain auf deiner [Freigabeliste](lists.de.md),
+  wird sie erlaubt, selbst wenn ein geblockter Dienst sie fangen würde.
+- Blockt ein Dienst eine Anfrage, nennt das [Anfrage-Protokoll](query-log.de.md) den
+  Dienst (zum Beispiel `TikTok`) als Grund — ein Block bleibt also nie ein Rätsel.
+- Welche Dienste global geblockt sind, gehört zu deinem [Backup](backup.de.md).
+- Alles wirkt live auf neue Anfragen — kein Neustart.
+- Dienste sind **standardmäßig aus**: Eine frische Installation blockt hier nichts, bis
   du es sagst.
 
 ## Gut zu wissen zur Abdeckung
@@ -56,8 +56,8 @@ Gruppe zwischen 18:00 und 20:00 Uhr auf **An** setzen.
 Der Katalog zielt auf die Domains, die ein Dienst wirklich braucht, nicht auf jede, die er
 je berührt hat. Das hält den Kollateralschaden klein, aber eine hartnäckige App erreicht
 Inhalte womöglich noch über ein geteiltes CDN, das der Katalog in Ruhe lässt. Für eine
-lückenlose Sperre kombiniere den Dienst-Schalter mit einer aggressiven
-Sperr[liste](lists.de.md).
+lückenlosen Block kombiniere den Dienst-Schalter mit einer aggressiven
+Block[liste](lists.de.md).
 
 ---
 
@@ -74,16 +74,16 @@ per Subdomain gematcht — ein Eintrag für `tiktok.com` passt auf `tiktok.com` 
 (zum Beispiel `svc:tiktok`). Der globale Schalter speichert die nackte ID in
 `settings.blocked_services`; ein Schalter je Ebene schreibt die `svc:<id>`-ID in den
 Policy-Delta dieser Ebene — in denselben `listsAdded`/`listsDisabled`-Kanal, den die
-Sperrlisten nutzen. Nichts im Policy-Editor, in der Vererbungs-Rechnung oder im
-Zeitplan-Falten unterscheidet einen Dienst von einer Liste, also kommen Per-Client-Auflösung,
-Live-Rebuild, „Freigabe gewinnt" und Zeitpläne geschenkt dazu.
+Blocklisten nutzen. Nichts im Policy-Editor, in der Vererbungs-Rechnung oder im
+Zeitplan-Falten unterscheidet einen Dienst von einer Liste, also kommen Auflösung je Gerät,
+Live-Rebuild, „Freigabe hat Vorrang" und Zeitpläne geschenkt dazu.
 
 **Auflösungsreihenfolge.** Beim Rebuild wird jeder aktive Dienst zu einer Block-Quelle, die
 mit dem Dienstnamen beschriftet und direkt nach deinen aktiven Feeds und vor der
 eingebauten Werbung-&-Tracker-Menge einsortiert wird (die ganze Reihenfolge steht unter
 [Richtlinien](policies.de.md#für-die-technisch-neugierigen)). Die Engine prüft
-weiterhin zuerst das Allow-Set (eine Freigabe bricht sofort ab), dann die Block-Quellen; der
-erste Treffer ist der Grund, den das [Abfrage-Protokoll](query-log.de.md) festhält.
+weiterhin zuerst das Freigabe-Set (eine Freigabe bricht sofort ab), dann die Block-Quellen; der
+erste Treffer ist der Grund, den das [Anfrage-Protokoll](query-log.de.md) festhält.
 
 **Katalog erweitern.** Die Liste liegt in `crates/justdns-filter/src/services.rs` als
 statische Tabelle von `Service { id, name, category, domains }`. Einen Dienst hinzuzufügen

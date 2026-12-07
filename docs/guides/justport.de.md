@@ -56,8 +56,8 @@ einen Eintrag vorübergehend heraus, ohne ihn zu löschen.
 
 1. Der Browser fragt nach `kino.justdns`, JustDNS antwortet mit der eigenen IP.
 2. Der Browser verbindet sich auf Port 80. Das ist derselbe Dienst wie bei der
-   [Block-Seite](block-page.de.md) und JustHome, es startet kein zusätzlicher Webserver. Er
-   läuft auch, wenn die Block-Seite aus ist, sobald es mindestens einen Webseiten-Namen gibt.
+   [Blockseite](block-page.de.md) und JustHome, es startet kein zusätzlicher Webserver. Er
+   läuft auch, wenn die Blockseite aus ist, sobald es mindestens einen Webseiten-Namen gibt.
 3. JustDNS antwortet mit `302` auf das Ziel, Pfad und Query bleiben erhalten:
    `kino.justdns/web/index.html?x=1` führt zu `http://192.168.20.40:8096/web/index.html?x=1`.
 
@@ -98,10 +98,10 @@ hängt an den Eintrag eine eigene Domain samt Zertifikat:
 Was dann passiert:
 
 - JustDNS beantwortet die Domain selbst mit der IP dieser Node, wie die Kurzadresse. Die
-  Anfrage geht nie zu einem Upstream, ein eigener [DNS-Rewrite](rewrites.de.md) ist nicht
+  Anfrage geht nie zu einem Upstream-Server, ein eigener [DNS-Rewrite](rewrites.de.md) ist nicht
   nötig, JustDNS legt den Namen intern an.
-- Der Browser verbindet sich auf Port 443, denselben Port wie die Block-Seite. JustDNS wählt
-  das Zertifikat anhand des Namens im TLS-Aufbau (SNI), die Block-Seite behält ihr eigenes
+- Der Browser verbindet sich auf Port 443, denselben Port wie die Blockseite. JustDNS wählt
+  das Zertifikat anhand des Namens im TLS-Aufbau (SNI), die Blockseite behält ihr eigenes
   Zertifikat.
 - JustDNS arbeitet für die Domain als Reverse-Proxy: Es holt die Seite vom Ziel und gibt sie
   weiter, statt den Browser umzuleiten. Die Adresszeile bleibt `https://kino.example.com`, IP
@@ -121,7 +121,7 @@ Was dann passiert:
   Port 443 dieser Node erreicht, auch aus einem Gast-VLAN oder, bei Portweiterleitung, aus dem
   Internet. Das Ziel selbst muss dafür nicht erreichbar sein. Begrenze den Zugriff unter
   **Wer darf rein** oder schalte eine **Anmeldung** davor.
-- Die Weiterleitung auf HTTPS nennt keinen Port. Der HTTPS-Port der Block-Seite muss daher 443
+- Die Weiterleitung auf HTTPS nennt keinen Port. Der HTTPS-Port der Blockseite muss daher 443
   sein, auch bei Docker-Portzuordnungen.
 - Steht vor JustDNS ein anderer Reverse-Proxy, der TLS beendet, muss er `X-Forwarded-Proto:
   https` mitschicken, sonst leitet die Domain immer wieder auf HTTPS um.
@@ -221,10 +221,10 @@ Zeilen, jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderun
 - **Aus** (Standard), **JustDNS-Login** oder **Basic-Auth**.
 - **JustDNS-Login**: Wer nicht angemeldet ist, landet auf
   `https://<deine Domain>/.justport/login` und meldet sich mit seinem JustDNS-Konto an, mit
-  Zwei-Faktor wie im Dashboard. Unter **Erlaubte Konten** schränkst du auf bestimmte Konten ein,
+  Zwei-Faktor-Anmeldung wie im Dashboard. Unter **Erlaubte Konten** schränkst du auf bestimmte Konten ein,
   leer heißt jedes Konto. Die Anmeldung gilt 12 Stunden für diese Domain, abmelden über
   `/.justport/logout`. Das Ziel bekommt das Anmelde-Cookie nicht zu sehen und kann es nicht
-  überschreiben. Neues Passwort, zurückgesetzte Zwei-Faktor oder ein gelöschtes Konto beenden
+  überschreiben. Neues Passwort, zurückgesetzte Zwei-Faktor-Anmeldung oder ein gelöschtes Konto beenden
   die Anmeldung sofort.
 - Die Anmeldeseite läuft auf derselben Domain wie das Ziel. Ein Ziel mit Sicherheitslücke oder
   hochgeladenen Fremddateien könnte dort mitlesen. Für solche Ziele besser Basic-Auth nehmen
@@ -273,12 +273,12 @@ Port nötig: nimm dafür die Art **Sonstiges**.
 
 - Jeder Name lässt sich nur einmal vergeben, auch nicht zusätzlich als JustHome-Portal.
 - Gibt es für die Adresse schon einen eigenen [DNS-Rewrite](rewrites.de.md), lehnt JustPort
-  den Namen ab. Entsteht der Rewrite später, gewinnt er, und **Prüfung** zeigt eine Warnung.
+  den Namen ab. Entsteht der Rewrite später, hat er Vorrang, und **Prüfung** zeigt eine Warnung.
 
 ## Cluster und Backup
 
 Die Kurzadressen gelten auf allen Nodes eines [Clusters](high-availability.de.md), jeder
-Eintrag wird einzeln abgeglichen. Webseiten-Namen zeigt jede Node auf ihre eigene IP. Die
+Eintrag wird einzeln synchronisiert. Webseiten-Namen zeigt jede Node auf ihre eigene IP. Die
 Einträge liegen in `justport.json` im Datenverzeichnis (änderbar mit
 `JUSTDNS_JUSTPORT_PATH`) und sind Teil des [Backups](backup.de.md). Eigene Domain und
 Zertifikat stehen als optionale Felder `publicName` und `certId` bzw. `acmeOrderId` im

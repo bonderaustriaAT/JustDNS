@@ -15,7 +15,7 @@ passende Variante, und das Update per Klick funktioniert genauso. Ein 32-bit-Sys
 > **Keine Backups per NFS.** In der Pi-Version (arm64) ist NFS nicht enthalten. Das
 > automatische Backup geht auf dem Pi **nur auf eine Samba-/SMB-Freigabe**, in der
 > Oberfläche wird NFS deshalb gar nicht erst angeboten. Praktisch jede NAS (Synology,
-> QNAP, TrueNAS, Unraid, FRITZ!Box mit USB-Speicher) kann SMB. Die Sicherung als Datei
+> QNAP, TrueNAS, Unraid, FRITZ!Box mit USB-Speicher) kann SMB. Das Backup als Datei
 > zum Herunterladen funktioniert ganz normal.
 
 ## Welcher Pi passt
@@ -182,7 +182,7 @@ nach etwa einer halben Minute zusätzlich `healthy`. Bei Problemen hilft
 ## 8. Einrichten
 
 Öffne im Browser **http://192.168.1.10:8080** (deine Pi-Adresse). Der
-Einrichtungs-Assistent führt dich durch Admin-Konto, Resolver und Aufbewahrung, siehe
+Einrichtungs-Assistent führt dich durch Admin-Konto, Upstream-Server und Aufbewahrung, siehe
 [Ersteinrichtung](setup.de.md). Auf einem Pi mit 1 GB RAM stell die
 Protokoll-Aufbewahrung auf wenige Tage.
 
@@ -215,16 +215,16 @@ Kommt eine Antwort, läuft alles. Im Dashboard unter *Protokoll* siehst du die A
 
 ## Updates
 
-Wie überall: Auf der Seite *System & Diagnose* auf **Jetzt updaten** klicken. Der
+Wie überall: Auf der Seite *System & Diagnose* auf **Jetzt aktualisieren** klicken. Der
 Updater holt automatisch die arm64-Variante der neuen Version. In einem Cluster aus
-Pi und x86-Server funktioniert auch „Ganzen Cluster aktualisieren“, jeder Node zieht
-die Variante für seine Architektur.
+Pi und x86-Server funktioniert auch „Ganzen Cluster aktualisieren“, jede Node zieht
+die Variante für ihre Architektur.
 
 ## Tipps für den Dauerbetrieb
 
 - **SSD statt SD-Karte:** Das Protokoll schreibt laufend kleine Mengen. Eine SSD hält
   das ohne Weiteres aus, eine SD-Karte nutzt sich über die Jahre ab.
-- **Sicherung:** Unter *Einstellungen → Sichern & Wiederherstellen* ein automatisches
+- **Backup:** Unter *Einstellungen → Backup & Wiederherstellung* ein automatisches
   Backup auf ein NAS einrichten, siehe [Backup](backup.de.md). Auf dem Pi geht das
   **nur per Samba/SMB**, NFS ist in der arm64-Version nicht enthalten. Sichere außerdem das
   Volume `justdns-keys` getrennt.

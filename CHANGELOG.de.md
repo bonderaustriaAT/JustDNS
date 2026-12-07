@@ -6,6 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unveröffentlicht]
 
+- Deutsche Oberfläche: rund 560 Texte überarbeitet, holprige Übersetzungen und Grammatik korrigiert.
+- Einheitliche Begriffe: geblockt, Blockliste, Blockseite, Freigabe, Freigabeliste, synchronisieren, aktualisieren, Zwei-Faktor-Anmeldung, Upstream-Server, Backup, Malware.
+- Umbenannt: **Block/Allow** heißt **Block- & Freigabelisten**, **Blockierte Dienste** heißt **Dienste blocken**, **Freigaben** heißt **Zugangsanfragen**.
+- Übersicht: doppelter Punkt am Satzende entfernt.
+- Doku: deutsche Anleitungen an die neuen Begriffe angepasst.
+- Seitenanalyse: **Freigeben** fragt jetzt, ob nur für das Gerät oder für alle.
+- Listen: Freigaben einzelner Geräte und Gruppen stehen in der Karte **Freigegeben** und lassen sich per ✕ entfernen.
+- API: `DELETE /api/clients/allow` mit `target` oder `group` und `domain`, Audit `clients.allow.remove`.
+- Doku: Listen.
 - JustPort: **HTTPS mit lokalem Zertifikat** bei **Nur im Heimnetz**. `https://name.justdns` läuft als Reverse-Proxy mit allen Proxy-Einstellungen (Header, Host, Zugriffsliste, Anmeldung, Limits, WebSocket), `http://` leitet auf HTTPS um. Passt für Dienste, die im Heimnetz HTTPS brauchen, etwa Vaultwarden.
 - JustDNS-CA für `.justdns`: einmal auf jedem Gerät installieren (Download `.crt`/`.pem` auf der JustPort-Seite, Installationsschritte je System). P-256, 10 Jahre, Name Constraint nur `.justdns`, keine IP-Adressen. Warnung ab einem Jahr vor Ablauf, **Neue CA erstellen** ersetzt sie.
 - Zertifikat je Kurzname von dieser CA, Laufzeit am öffentlichen Maximum (CA/B SC-081: 200 Tage, ab 15.03.2027 100, ab 15.03.2029 47), automatische Erneuerung bei einem Drittel Restlaufzeit.

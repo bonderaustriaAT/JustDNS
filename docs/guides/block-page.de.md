@@ -1,34 +1,34 @@
-# Eigene Sperrseite
+# Eigene Blockseite
 
 *Eine englische Version findest du in [block-page.md](block-page.md).*
 
 Standardmäßig beantwortet JustDNS einen geblockten Namen mit der **Null-IP**
 (`0.0.0.0` / `::`) oder mit **NXDOMAIN** — die Verbindung scheitert einfach, oft als
-nacktes *„Verbindung abgelehnt"*, ohne jede Erklärung. Eine **eigene Sperrseite**
+nacktes *„Verbindung abgelehnt"*, ohne jede Erklärung. Eine **eigene Blockseite**
 ersetzt dieses stille Scheitern durch eine echte Webseite, die dem Nutzer sagt:
-*diese Seite ist gesperrt*.
+*diese Seite ist geblockt*.
 
-Du findest sie unter **Einstellungen → Block-Seite** (nur Admin). Sie ist
+Du findest sie unter **Einstellungen → Blockseite** (nur Admin). Sie ist
 standardmäßig **aus**.
 
 ## Drei Modi
 
-Wenn du die Sperrseite einschaltest, wählst du einen von drei **Modi**:
+Wenn du die Blockseite einschaltest, wählst du einen von drei **Modi**:
 
 - **Hinter eigenem Reverse-Proxy (empfohlen).** Hast du ohnehin schon einen
   Reverse-Proxy (NGINX Proxy Manager, Traefik …), lass ihn **nur das Zertifikat**
   liefern: Er terminiert HTTPS und reicht die Anfrage per HTTP an **dieselbe
   JustDNS-Node** weiter, die die Seite rendert. In JustDNS wählst du **kein**
   Zertifikat aus, und dein Proxy erneuert es automatisch (z. B. per Let's Encrypt).
-  Der klarste Weg zu einer sauberen HTTPS-Sperrseite. Siehe
+  Der klarste Weg zu einer sauberen HTTPS-Blockseite. Siehe
   [Hinter einem Reverse-Proxy](#hinter-einem-reverse-proxy).
 - **Auf eigener Domain hosten.** Kein eigener Proxy? Dann liefert JustDNS die Seite
   selbst unter *deinem eigenen* Hostnamen — z. B. `https://block.justfuture.at` —
   mit einem Zertifikat, das du in den [Zertifikatsspeicher](certificates.de.md) lädst
   und **für diesen Namen gültig** ist. Eine geblockte Domain wird dorthin
   weitergeleitet, der Besucher landet auf einer sauberen HTTPS-Seite **ohne
-  Warnung**, die sogar anzeigen kann, welche Domain gesperrt wurde.
-- **Direkt auf dieser Box anzeigen.** Die eingebaute Seite wird direkt unter der
+  Warnung**, die sogar anzeigen kann, welche Domain geblockt wurde.
+- **Direkt auf dieser Node anzeigen.** Die eingebaute Seite wird direkt unter der
   Adresse der geblockten Domain gerendert. Am einfachsten einzurichten, aber über
   HTTPS zeigt der Browser zuerst eine Zertifikatswarnung (siehe unten) — das lässt
   sich nicht vermeiden, wenn die Seite *als* fremde Domain antwortet.
@@ -36,16 +36,16 @@ Wenn du die Sperrseite einschaltest, wählst du einen von drei **Modi**:
 In jedem Modus ändert sich am Blocken sonst nichts: welche Namen geblockt werden,
 deine Regeln pro Gerät und Gruppe und die Protokolle funktionieren genau wie zuvor.
 Nur die *Antwort* auf einen geblockten Namen ändert sich, von einer toten IP zu
-einer, die die Seite ausliefert (oder dorthin weiterleitet). Solange die Sperrseite
+einer, die die Seite ausliefert (oder dorthin weiterleitet). Solange die Blockseite
 an ist, ersetzt sie die Wahl Null-IP / NXDOMAIN unter *Antwort auf geblockte Domains*.
 
 Die Seite trägt außerdem einen Knopf **Seite freigeben lassen**, über den ein Besucher
-dir eine [Freigabe-Anfrage](access-requests.de.md) schicken kann.
+dir eine [Zugangsanfrage](access-requests.de.md) schicken kann.
 
 ## Die Server-IP (alle Modi)
 
 Jeder Modus braucht **eines**: die **Server-IPv4**: die Adresse, unter der diese
-JustDNS-Box im LAN erreichbar ist (z. B. `192.168.20.2`). Geblockte `A`-Anfragen
+JustDNS-Node im LAN erreichbar ist (z. B. `192.168.20.2`). Geblockte `A`-Anfragen
 werden damit beantwortet, sodass der Browser sich mit JustDNS verbindet statt mit
 einer toten Adresse. **Lässt du sie leer, wird nichts ausgeliefert** — geblockte
 `A`-Anfragen bekommen eine leere Antwort (keine Adresse), der Browser hat also nichts,
@@ -58,12 +58,12 @@ die IPv4-Seite.
 Angenommen, deine Domain ist `justfuture.at` und die Seite soll unter
 `https://justdns.justfuture.at/blockpage` liegen:
 
-1. **_Block-Seite anzeigen_ einschalten** und Modus **Auf eigener Domain hosten**
+1. **_Blockseite anzeigen_ einschalten** und Modus **Auf eigener Domain hosten**
    wählen.
-2. **Adresse der Sperrseite** → `https://justdns.justfuture.at/blockpage`.
-3. **Server-IPv4** → die LAN-IP dieser Box, z. B. `192.168.20.2`.
+2. **Adresse der Blockseite** → `https://justdns.justfuture.at/blockpage`.
+3. **Server-IPv4** → die LAN-IP dieser Node, z. B. `192.168.20.2`.
 4. **Einen [DNS-Rewrite](rewrites.de.md) anlegen**: `justdns.justfuture.at →
-   192.168.20.2`, damit dieser Hostname auf diese Box auflöst.
+   192.168.20.2`, damit dieser Hostname auf diese Node auflöst.
 5. **Ein für `justdns.justfuture.at` gültiges Zertifikat** in den
    [Zertifikatsspeicher](certificates.de.md) hochladen (dein Let's-Encrypt- oder
    Wildcard-Zertifikat) und **als HTTPS-Zertifikat auswählen**.
@@ -72,13 +72,13 @@ Angenommen, deine Domain ist `justfuture.at` und die Seite soll unter
 Ein Gerät, das eine geblockte Domain über HTTP aufruft, wird jetzt nach
 `https://justdns.justfuture.at/blockpage?d=<die-geblockte-domain>` weitergeleitet;
 weil der Browser nun *deinen* Hostnamen anfragt, passt das Zertifikat, und die Seite
-lädt sauber und zeigt an, welche Domain gesperrt wurde.
+lädt sauber und zeigt an, welche Domain geblockt wurde.
 
 ## Lokaler Modus, Schritt für Schritt
 
-1. **_Block-Seite anzeigen_ einschalten** und den Modus auf **Direkt auf dieser Box
+1. **_Blockseite anzeigen_ einschalten** und den Modus auf **Direkt auf dieser Node
    anzeigen** lassen.
-2. **Server-IPv4** → die LAN-IP dieser Box.
+2. **Server-IPv4** → die LAN-IP dieser Node.
 3. Optional **ein HTTPS-Zertifikat wählen** und **Überschrift und Text schreiben**.
 4. Ports **80** und **443** veröffentlichen.
 
@@ -86,71 +86,71 @@ lädt sauber und zeigt an, welche Domain gesperrt wurde.
 
 Das ist der **empfohlene** Weg, wenn du ohnehin schon einen Reverse-Proxy betreibst —
 **NGINX Proxy Manager (NPM)**, Traefik, Caddy, ein nacktes nginx. Der Proxy steuert
-**nur das Zertifikat** bei; die Sperrseite liefert weiterhin **die JustDNS-Node
-selbst**. Der Proxy nimmt die Landing-Adresse per HTTPS entgegen, terminiert TLS mit
+**nur das Zertifikat** bei; die Blockseite liefert weiterhin **die JustDNS-Node
+selbst**. Der Proxy nimmt die Adresse der Blockseite per HTTPS entgegen, terminiert TLS mit
 *seinem* Zertifikat und reicht die Anfrage per **HTTP** an dieselbe Node weiter. Die
-Node erkennt am weitergereichten **`X-Forwarded-Host`**-Header, dass die Landing-Seite
+Node erkennt am weitergereichten **`X-Forwarded-Host`**-Header, dass die Blockseite
 gemeint ist, und rendert sie — ganz ohne Weiterleitungsschleife. Der Proxy ist also
 nur der TLS-Vorbau, nicht das Ziel.
 
 Der Durchfluss in einer Zeile:
 
 ```
-Browser ──HTTPS──▶ Reverse-Proxy (hat das Zert) ──HTTP + X-Forwarded-Host──▶ JustDNS-Node :80 ──▶ Sperrseite
+Browser ──HTTPS──▶ Reverse-Proxy (hat das Zert) ──HTTP + X-Forwarded-Host──▶ JustDNS-Node :80 ──▶ Blockseite
 ```
 
 ### In JustDNS einstellen
 
-1. **_Block-Seite anzeigen_ einschalten** und Modus **Hinter eigenem Reverse-Proxy**
+1. **_Blockseite anzeigen_ einschalten** und Modus **Hinter eigenem Reverse-Proxy**
    wählen.
-2. **Adresse der Sperrseite** → die öffentliche HTTPS-Adresse der Seite. Nimm eine
-   **eigene Subdomain** nur für die Sperrseite, z. B. `https://block.justfuture.at`.
+2. **Adresse der Blockseite** → die öffentliche HTTPS-Adresse der Seite. Nimm eine
+   **eigene Subdomain** nur für die Blockseite, z. B. `https://block.justfuture.at`.
 3. **Server-IPv4** → die LAN-IP **dieser JustDNS-Node** (z. B. `192.168.20.5`).
    Darauf zeigen geblockte `A`-Anfragen, und dorthin reicht der Proxy weiter.
 4. Optional **Überschrift und Text** anpassen.
 
-Ein Zertifikat für die **Landing-Seite** wählst du hier **nicht** — das macht der
+Ein Zertifikat für die **Blockseite** wählst du hier **nicht** — das macht der
 Proxy: Er terminiert HTTPS für `block.justfuture.at` und reicht per HTTP an die Node
 weiter. Die Node bindet aber trotzdem **selbst Port 443**, denn geblockte Domains
 zeigen direkt auf sie (`Server-IPv4`) und umgehen den Proxy — ruft jemand eine
 geblockte Domain über `https://` auf, landet er auf `:443` *dieser Node*. Dort zeigt
 sie das Standard-Zertifikat aus dem Speicher; der Browser warnt (wir haben kein Zert
-für fremde Domains) und leitet dann auf die saubere Landing-Seite weiter. Diese
+für fremde Domains) und leitet dann auf die saubere Blockseite weiter. Diese
 Warnung bei geblockten `https://`-Domains ist in **jedem** Modus unvermeidbar (siehe
 [Die HTTPS-Zertifikatswarnung](#die-https-zertifikatswarnung)); der Proxy räumt sie
-nur auf der Landing-Seite selbst weg.
+nur auf der Blockseite selbst weg.
 
 > **Der Pfad ist egal.** Die Node liefert die Seite auf **jedem** Pfad des
-> Landing-Hosts. `https://block.justfuture.at` genügt also — ein `/blockpage` am Ende
+> Hostnamens der Blockseite. `https://block.justfuture.at` genügt also — ein `/blockpage` am Ende
 > ist nicht nötig (schadet aber auch nicht). Dein Proxy muss darum **nicht** auf einen
 > bestimmten Pfad routen; den ganzen Host weiterzureichen reicht.
 
 > **Nimm eine eigene Subdomain** (z. B. `block.justfuture.at`), **nicht** den
 > Hostnamen deiner Admin-Oberfläche: Im einfachen Aufbau reicht der Proxy den *ganzen*
-> Host an die Sperrseite weiter — teilst du ihn mit der Admin-UI, verdeckt die
-> Sperrseite diese. (Willst du doch denselben Host nutzen, siehe
+> Host an die Blockseite weiter — teilst du ihn mit der Admin-UI, verdeckt die
+> Blockseite diese. (Willst du doch denselben Host nutzen, siehe
 > [Einen bestehenden Host mitbenutzen](#einen-bestehenden-host-mitbenutzen).)
 
 Geblockte Namen zeigen also wie gehabt **direkt auf die JustDNS-Node** (Server-IPv4).
-Der Proxy sitzt nur vor dem **Landing-Hostnamen** und leitet an dieselbe Node weiter.
+Der Proxy sitzt nur vor dem **Hostnamen der Blockseite** und leitet an dieselbe Node weiter.
 
 ### NGINX Proxy Manager, Schritt für Schritt
 
-Lege in NPM einen **Proxy Host** an, der den Landing-Hostnamen auf die JustDNS-Node
+Lege in NPM einen **Proxy Host** an, der den Hostnamen der Blockseite auf die JustDNS-Node
 weiterreicht:
 
 - **Details → Domain Names:** `block.justfuture.at` (genau der Host aus der Adresse
   oben).
 - **Details → Scheme:** `http`, **Forward Hostname / IP:** die LAN-IP **dieser
   JustDNS-Node** (z. B. `192.168.20.5`), **Forward Port:** der HTTP-Port der
-  Sperrseite (Standard **80**; in einem Docker-Setup der veröffentlichte oder
+  Blockseite (Standard **80**; in einem Docker-Setup der veröffentlichte oder
   containerinterne Port der Node).
 - **Details:** *Block Common Exploits* an schadet nicht; *Websockets* ist nicht
   nötig.
 - **SSL:** ein gültiges Zertifikat für `block.justfuture.at` (z. B. per
   Let's-Encrypt-Request direkt in NPM) wählen, **Force SSL** und **HTTP/2** an.
 - **Advanced → Custom Nginx Configuration:** den weitergereichten Host setzen, damit
-  die Node die Landing-Seite erkennt:
+  die Node die Blockseite erkennt:
 
   ```nginx
   proxy_set_header X-Forwarded-Host $host;
@@ -159,7 +159,7 @@ weiterreicht:
   (NPM setzt `X-Forwarded-For`/`-Proto` selbst; `X-Forwarded-Host` ist der eine
   Header, auf den JustDNS angewiesen ist.)
 
-Zuletzt muss der **Landing-Hostname** (`block.justfuture.at`) **auf den Proxy**
+Zuletzt muss der **Hostname der Blockseite** (`block.justfuture.at`) **auf den Proxy**
 auflösen (öffentlicher DNS-Eintrag oder ein [JustDNS-Rewrite](rewrites.de.md) auf die
 Proxy-IP), damit der Proxy TLS terminieren kann — die eigentliche Seite liefert
 dahinter die Node. Ab dann wird jeder geblockte Aufruf zu
@@ -167,16 +167,16 @@ dahinter die Node. Ab dann wird jeder geblockte Aufruf zu
 JustDNS-Node rendert die Seite.
 
 **Kurzer Test:** `http://<node-ip>/` (direkt, mit beliebigem `Host`-Header) muss die
-Sperrseite zeigen, und `https://block.justfuture.at/` über den Proxy ebenso — sauberes
+Blockseite zeigen, und `https://block.justfuture.at/` über den Proxy ebenso — sauberes
 Zertifikat, keine Warnung.
 
 #### Einen bestehenden Host mitbenutzen
 
 Willst du **keine** eigene Subdomain anlegen, sondern einen schon vorhandenen Host
-(etwa den deiner Admin-UI) nutzen, route in NPM **nur einen Pfad** zur Sperrseite:
+(etwa den deiner Admin-UI) nutzen, route in NPM **nur einen Pfad** zur Blockseite:
 Proxy Host → Reiter **Custom locations** → Location `/blockpage` → Forward auf
 `http://<node-ip>:80` (Header `X-Forwarded-Host $host;` wie oben). Der restliche Host
-bleibt bei deinem bisherigen Ziel. Trage dann als **Adresse der Sperrseite**
+bleibt bei deinem bisherigen Ziel. Trage dann als **Adresse der Blockseite**
 `https://<dein-host>/blockpage` ein, damit die Weiterleitung genau diesen Pfad trifft.
 
 > Andere Proxys verhalten sich gleich: Setze `X-Forwarded-Host` auf den angefragten
@@ -200,19 +200,19 @@ In der Praxis:
 - Über reines **HTTP** ist jeder Modus sauber, die Seite erscheint bzw. die
   Weiterleitung greift, ohne Warnung.
 - Über **HTTPS zur geblockten Domain** erscheint die Warnung in *jedem* Modus zuerst.
-- **Der Gewinn ist die *Landing*-Seite:** nach der Weiterleitung ist der Besucher auf
+- **Der Gewinn ist die *Blockseite* selbst:** nach der Weiterleitung ist der Besucher auf
   deinem eigenen Hostnamen mit gültigem Zertifikat — diese Seite ist sauber. Im
   Reverse-Proxy-Modus liefert das der Proxy, im Hosted-Modus das von JustDNS gewählte
   Zertifikat. In beiden Fällen bindet die Node ihr eigenes `:443` für die direkten
   Treffer der geblockten Domains; nur dort ist die Warnung unvermeidbar.
 - Die meisten geblockten Aufrufe sind heute Werbe- und Tracking-Endpunkte, die
   *innerhalb* einer Seite geladen werden; die scheitern einfach still, und genau das
-  ist der Zweck. Die sichtbare Sperrseite zählt vor allem, wenn jemand eine geblockte
+  ist der Zweck. Die sichtbare Blockseite zählt vor allem, wenn jemand eine geblockte
   Seite direkt ansteuert.
 
 ## Ports
 
-Die Sperrseite belegt die Ports **80** (HTTP) und **443** (HTTPS) des Hosts. Sind
+Die Blockseite belegt die Ports **80** (HTTP) und **443** (HTTPS) des Hosts. Sind
 sie nicht erreichbar, endet jede geblockte Domain in „Verbindung abgelehnt".
 
 **Normalerweise musst du nichts tun.** Eine frische Installation aus dem offiziellen
@@ -229,31 +229,31 @@ zeigt dann den Hinweis „Updater einmal erneuern" mit einem Befehl zum Kopieren
 **`network_mode: host`** betreiben, wo 80/443 immer erreichbar sind und kein Mapping
 nötig ist; der Updater lässt deine Compose dann unangetastet.
 
-## Der Browser zeigt „Website ist nicht erreichbar" statt der Sperrseite
+## Der Browser zeigt „Website ist nicht erreichbar" statt der Blockseite
 
 Fast immer ist es eine dieser beiden Ursachen:
 
-- **Falsche Server-IPv4.** Sie muss die LAN-Adresse **dieser JustDNS-Box** sein — die,
+- **Falsche Server-IPv4.** Sie muss die LAN-Adresse **dieser JustDNS-Node** sein — die,
   unter der die Ports 80/443 veröffentlicht sind. Steht dort die IP eines anderen Geräts,
-  landet die geblockte Domain bei einem Host ohne Sperrseite. Prüfen: Die geblockte Domain
-  muss auf genau diese IP auflösen, und `http://<diese-IP>/` muss die Sperrseite zeigen.
+  landet die geblockte Domain bei einem Host ohne Blockseite. Prüfen: Die geblockte Domain
+  muss auf genau diese IP auflösen, und `http://<diese-IP>/` muss die Blockseite zeigen.
 - **Chrome meldet `ERR_ADDRESS_INVALID`** (vor v0.21.3). Ohne gesetzte Server-IPv6
   beantwortete JustDNS die IPv6-Anfrage mit der Nulladresse `::`, die Browser sofort
   ablehnen. Ab **v0.21.3** bleibt diese Antwort leer und der Browser nutzt die IPv4-Seite —
-  einfach updaten.
-- **Die Block-Seite schaltete sich im Cluster immer wieder selbst ab** (vor v0.22.1). Ihr
+  einfach aktualisieren.
+- **Die Blockseite schaltete sich im Cluster immer wieder selbst ab** (vor v0.22.1). Ihr
   An/Aus-Schalter steckte im einen Einstellungs-Datensatz, den die Knoten synchronisieren,
   sodass eine fremde Einstellungsänderung auf einem Knoten einen älteren Stand „aus" auf
   den anderen tragen konnte — die Listener kamen beim Start hoch und gingen Sekunden
-  später wieder aus. Ab **v0.22.1** wird die Block-Seite als eigener Datensatz mit eigenem
-  Zeitstempel synchronisiert und ändert sich clusterweit nur noch, wenn du die Block-Seite
-  änderst. Einfach updaten.
+  später wieder aus. Ab **v0.22.1** wird die Blockseite als eigener Datensatz mit eigenem
+  Zeitstempel synchronisiert und ändert sich clusterweit nur noch, wenn du die Blockseite
+  änderst. Einfach aktualisieren.
 
 ---
 
 ## Für die technisch Neugierigen
 
-**Die DNS-Seite.** Ist die Sperrseite an, beantwortet der Block-Zweig der Pipeline
+**Die DNS-Seite.** Ist die Blockseite an, beantwortet der Block-Zweig der Pipeline
 ein geblocktes `A` mit der konfigurierten IPv4 und ein geblocktes `AAAA` mit der
 konfigurierten IPv6 statt mit der Null-IP. Eine Adressfamilie ohne konfigurierte IP
 und jeder andere Record-Typ bekommen eine leere Antwort (NOERROR ohne Records), sodass
@@ -267,16 +267,16 @@ Seite aktiv ist: reines HTTP auf `JUSTDNS_BLOCKPAGE_HTTP_LISTEN` (`0.0.0.0:80`) 
 TLS auf `JUSTDNS_BLOCKPAGE_HTTPS_LISTEN` (`0.0.0.0:443`). Für jede Anfrage schaut der
 Handler auf den `Host`-Header:
 
-- **Lokaler Modus** (keine Landing-URL): jede Anfrage rendert eine in sich
+- **Lokaler Modus** (keine Adresse der Blockseite): jede Anfrage rendert eine in sich
   geschlossene, dunkle HTML-Seite mit Status **451 (Unavailable For Legal Reasons)**
   und `Cache-Control: no-store`; der angefragte `Host`, deine Überschrift und dein
   Text werden HTML-escaped hineingeschrieben.
-- **Hosted-Modus** (eine Landing-URL ist gesetzt): eine Anfrage, deren Host
-  **nicht** der Landing-Host ist (eine hierher gelenkte geblockte Domain), bekommt
+- **Hosted-Modus** (eine Adresse der Blockseite ist gesetzt): eine Anfrage, deren Host
+  **nicht** der Hostname der Blockseite ist (eine hierher gelenkte geblockte Domain), bekommt
   `302 Found` mit `Location: <landing-url>?d=<geblockter-host>`; eine Anfrage, deren
-  Host der Landing-Host **ist**, bekommt die Seite selbst (`200 OK`), die `?d=`
+  Host der Hostname der Blockseite **ist**, bekommt die Seite selbst (`200 OK`), die `?d=`
   liest, um die geblockte Domain zu benennen. Der Abgleich ignoriert Port und
-  Groß-/Kleinschreibung, und *jeder* Pfad unter dem Landing-Host liefert die Seite —
+  Groß-/Kleinschreibung, und *jeder* Pfad unter dem Hostnamen der Blockseite liefert die Seite —
   so entsteht keine Weiterleitungsschleife.
 
 Den angefragten Host liest der Handler zuerst aus dem `Host`-Header; fehlt er (jede
@@ -285,10 +285,10 @@ der Request-URI. Im **Reverse-Proxy-Modus** (`behindReverseProxy`) kommt er aus
 `X-Forwarded-Host` — aber nur dann, denn ohne diese ausdrückliche Vertrauensstellung
 könnte ein Client den Header fälschen. Der `behindReverseProxy`-Schalter steuert
 **ausschließlich** dieses Vertrauen in `X-Forwarded-Host` — **nicht**, welche Ports
-binden: der Server hält `:80` **und** `:443`, solange die Sperrseite an ist, in jedem
+binden: der Server hält `:80` **und** `:443`, solange die Blockseite an ist, in jedem
 Modus. Das ist nötig, weil geblockte Domains per `server_ipv4` direkt auf die Node
 zeigen und den Proxy umgehen; ein `https://`-Aufruf einer geblockten Domain trifft
-also `:443` dieser Node. Der Proxy terminiert TLS nur für den Landing-Host.
+also `:443` dieser Node. Der Proxy terminiert TLS nur für den Hostnamen der Blockseite.
 
 Ein Supervisor startet und stoppt die Listener bei Settings-Änderung, und die
 HTTPS-Konfiguration wird aus dem [Zertifikatsspeicher](certificates.de.md) neu gebaut,
@@ -301,13 +301,13 @@ MITM — deshalb ist die Fremddomain-Warnung unvermeidbar, und deshalb ist das H
 der Seite unter deinem eigenen Namen (wo das Zertifikat *passt*) der saubere Weg.
 
 **Hochverfügbarkeit.** Der An/Aus-Schalter, Modus (inkl. Reverse-Proxy-Schalter),
-Überschrift, Text, Landing-URL **und die gewählte Zertifikats-id** werden im
+Überschrift, Text, Adresse der Blockseite **und die gewählte Zertifikats-id** werden im
 [Cluster](high-availability.de.md) **geteilt**: der
 Zertifikatsspeicher selbst wird synchronisiert (siehe
 [Zertifikate](certificates.de.md#für-die-technisch-neugierigen)), sodass die id auf jedem Knoten
 dasselbe Zertifikat benennt. Nur die **Server-IPs** bleiben **knotenlokal**: jeder
 Knoten lenkt geblockte Namen auf sich selbst, eine Synchronisierung trägt sie also
-nie zwischen Knoten (pro Knoten einstellbar bleibt es). Mit geteilter Landing-URL
+nie zwischen Knoten (pro Knoten einstellbar bleibt es). Mit geteilter Adresse der Blockseite
 leitet jeder Knoten auf dieselbe saubere Seite.
 
 **Seitensprache.** Die festen Texte der Seite — der Freigabe-Knopf, das

@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- German UI: about 560 texts reworked, clumsy translations and grammar fixed, consistent terms throughout.
+- German names: Block/Allow is now **Block- & Freigabelisten**, blocked services **Dienste blocken**, access requests **Zugangsanfragen**.
+- Overview: removed doubled full stop at the end of the summary.
+- Docs: German guides follow the new terms.
+- Page analysis: **Allow** now asks whether for the device only or for everyone.
+- Lists: allows of single devices and groups show in the **Allowed** card and can be removed with ✕.
+- API: `DELETE /api/clients/allow` with `target` or `group` and `domain`, audit `clients.allow.remove`.
+- Docs: lists.
 - JustPort: **HTTPS with a local certificate** for **Home network only**. `https://name.justdns` runs as a reverse proxy with all proxy settings (headers, host, access list, sign-in, limits, WebSocket), `http://` redirects to HTTPS. Suits services that need HTTPS at home, e.g. Vaultwarden.
 - JustDNS CA for `.justdns`: install once on every device (download `.crt`/`.pem` on the JustPort page, install steps per system). P-256, 10 years, name constraint only `.justdns`, no IP addresses. Warning from one year before expiry, **Create new CA** replaces it.
 - Certificate per short name from that CA, lifetime at the public maximum (CA/B SC-081: 200 days, from 2027-03-15 100, from 2029-03-15 47), renewed automatically with a third left.

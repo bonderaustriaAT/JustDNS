@@ -32,7 +32,7 @@ dich nichts.
   `Origin`, der nicht zum Host passt). Skripte und Werkzeuge, die keinen der beiden Header
   senden, etwa `curl`, sind nicht betroffen.
 - **Kein Caching von API-Antworten.** Jede API-Antwort trägt `Cache-Control: no-store`,
-  weil manche davon Geheimnisse enthalten (MFA-Einrichtung, Admin-Einstellungen, Backups).
+  weil manche davon Geheimnisse enthalten (Einrichtung der Zwei-Faktor-Anmeldung, Admin-Einstellungen, Backups).
 - **Ein Cookie, der an seinem Platz bleibt.** Das Login-Cookie ist `HttpOnly` (kein Skript
   kann es lesen) und `SameSite=Strict` (es wird nicht mitgeschickt, wenn du von einer
   fremden Seite kommst), sodass es sich nicht durch eine besuchte Seite abschöpfen lässt.

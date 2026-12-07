@@ -4,7 +4,7 @@
 
 Mehrere JustDNS-Funktionen liefern TLS aus: die verschlüsselten Client-Endpunkte
 [DoT und DoH](encrypted-dns.de.md) und die HTTPS-Seite der
-[Block-Seite](block-page.de.md). Statt dass jede ihr eigenes Zertifikat mitträgt,
+[Blockseite](block-page.de.md). Statt dass jede ihr eigenes Zertifikat mitträgt,
 hält JustDNS einen zentralen **Zertifikatsspeicher** — einen benannten Katalog, den
 du an einer Stelle verwaltest und dann überall dort **auswählst**, wo ein
 Zertifikat gebraucht wird, ohne erneuten Upload.
@@ -21,7 +21,7 @@ Jeder Eintrag hat einen **Namen**, den du vergibst, einen **Typ** und die aus de
 Zertifikat selbst gelesenen Fakten — Betreff, die Namen, für die es gilt, das
 Ablaufdatum (*Gültig bis*, mit dem Abzeichen *läuft bald ab* in den letzten 30 Tagen
 und *abgelaufen* danach) und einen SHA-256-Fingerabdruck. Die Spalte **Genutzt von**
-zeigt, welche Funktionen es gerade auswählen (DoT, DoH, die Block-Seite oder das
+zeigt, welche Funktionen es gerade auswählen (DoT, DoH, die Blockseite oder das
 Dashboard über HTTPS, solange sie eingeschaltet sind, dazu JustACME, solange es das
 Zertifikat verwaltet), damit du auf einen Blick siehst, was eine Änderung beträfe.
 
@@ -78,7 +78,7 @@ verschwindet dann für ihn.
 
 **Löschen** entfernt ein Zertifikat endgültig aus dem Speicher. Ein Zertifikat, das
 eine Funktion noch auswählt, **lässt sich nicht löschen**: Weise DoT, DoH, die
-Block-Seite und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
+Blockseite und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
 Speicher-Standard, auf den eine leere Auswahl zurückfällt. Ein Zertifikat, das
 JustACME verwaltet, entfernst du auf der Seite JustACME. Der Speicher behält
 immer mindestens ein Zertifikat.
@@ -98,7 +98,7 @@ einen Knopf zum Öffnen. Ein erneuertes Zertifikat übernimmt der Port von selbs
 
 Der normale HTTP-Port `8080` bleibt immer offen, damit du dich nie aussperrst. Mit
 **HTTP auf HTTPS umleiten** springen Seitenaufrufe über HTTP auf den HTTPS-Port. Die
-API, Prometheus und der Abgleich zwischen den Nodes bleiben auf HTTP, die Umleitung
+API, Prometheus und die Synchronisierung zwischen den Nodes bleiben auf HTTP, die Umleitung
 greift nur, solange der HTTPS-Port wirklich läuft. Zum Einschalten der Umleitung öffnest
 du das Dashboard zuerst über HTTPS, so ist sicher, dass der Port erreichbar ist. Die
 Umleitung ist vorübergehend und wird nicht zwischengespeichert, Ausschalten wirkt also
@@ -152,7 +152,7 @@ atomar; **kein Listener wird neu gebunden und keine Verbindung abgerissen.**
 
 **Auswahl und Draht.** Eine Funktion speichert die gewählte **Id**, nicht das
 Material. DoT und DoH halten ihre in den Encrypted-DNS-Einstellungen (`dotCertId` /
-`dohCertId`), die Block-Seite hält `certId`. Eine leere / fehlende Auswahl bedeutet
+`dohCertId`), die Blockseite hält `certId`. Eine leere / fehlende Auswahl bedeutet
 „Speicher-Standard", sodass eine Funktion immer ein Zertifikat hat, selbst wenn das
 benannte gelöscht wurde.
 
@@ -162,13 +162,13 @@ anlegst, hochlädst oder erneuerst, wird auf jeden anderen Knoten übertragen �
 **inklusive privatem Schlüssel** —, sodass eine Speicher-Id überall dasselbe
 Zertifikat meint. (Das Schlüsselmaterial reist nur über den eigenen,
 authentifizierten Cluster-Sync, nie zu einem Client.) Weil die Ids übereinstimmen,
-ist auch die Zertifikatsauswahl der **Block-Seite** geteilt. Die **DoT/DoH**-Auswahl
+ist auch die Zertifikatsauswahl der **Blockseite** geteilt. Die **DoT/DoH**-Auswahl
 bleibt dagegen **knotenlokal**: Jeder Knoten antwortet unter seinem eigenen
 Hostnamen und wählt daher das auf *seinen* Namen ausgestellte Zertifikat. Löscht du
-ein Zertifikat auf einem Knoten, verschwindet es beim nächsten Abgleich clusterweit.
+ein Zertifikat auf einem Knoten, verschwindet es bei der nächsten Synchronisierung clusterweit.
 
-**Private Schlüssel und Sicherungen.** Schlüssel werden nur für den Eigentümer
+**Private Schlüssel und Backups.** Schlüssel werden nur für den Eigentümer
 lesbar geschrieben (`0600`) und sind **nicht** in einer
-[Konfigurationssicherung](backup.de.md) enthalten — eine Sicherung trägt die
+[Konfigurations-Backup](backup.de.md) enthalten — ein Backup trägt die
 Auswahlen, nicht die private Identität des Servers. Nach dem Wiederherstellen auf
 einer frischen Maschine die Zertifikate neu erzeugen oder hochladen.

@@ -9,7 +9,7 @@ weg. Dafür muss JustDNS nicht aus dem Internet erreichbar sein, und auch Wildca
 `*.home.example.com` funktionieren.
 
 Die geholten Zertifikate landen im [Zertifikatsspeicher](certificates.de.md). Dort wählst du sie
-wie jedes andere Zertifikat für DoT, DoH, die Block-Seite oder das Dashboard über HTTPS aus.
+wie jedes andere Zertifikat für DoT, DoH, die Blockseite oder das Dashboard über HTTPS aus.
 
 ## Einschalten
 
@@ -100,7 +100,7 @@ zone "example.com" {
    Schritte live.
 3. Klappt das, das Zertifikat bearbeiten und auf **Let's Encrypt** umstellen. JustACME holt dann
    gleich das echte Zertifikat.
-4. Unter **Zertifikate** das neue Zertifikat für DoT, DoH, die Block-Seite oder das
+4. Unter **Zertifikate** das neue Zertifikat für DoT, DoH, die Blockseite oder das
    [Dashboard über HTTPS](certificates.de.md#dashboard-über-https) wählen.
 
 ### ZeroSSL
@@ -174,7 +174,7 @@ Der Zustand ist **Bereit**, **Nicht geprüft**, **Fehler** oder **Zugangsdaten f
 
 - **Jetzt prüfen** legt das Konto sofort bei der CA an oder fragt es ab. Lehnt die CA ab, etwa
   weil EAB Key-ID und HMAC-Key nicht zusammenpassen, steht ihre Antwort in der Kachel. Prüfen
-  und Anfordern laufen nur auf dem Hauptnode, jede Prüfung steht im
+  und Anfordern laufen nur auf der Hauptnode, jede Prüfung steht im
   [Audit-Log](users-roles-mfa.de.md) (`acme.account.check`).
 - **ZeroSSL EAB Key-ID und HMAC-Key**: aus dem ZeroSSL-Dashboard unter *Developer*. Nur für
   ZeroSSL nötig. Der HMAC-Key wird verschlüsselt gespeichert und nicht wieder angezeigt.
@@ -188,17 +188,17 @@ Zertifikat, bei Let's Encrypt zwei.
 
 ## Cluster
 
-Mit [Hochverfügbarkeit](high-availability.de.md) bestellt und erneuert nur der **Hauptnode**.
-Anbieter, Zertifikate, Konto und Schlüssel werden auf alle Nodes abgeglichen, die fertigen
-Zertifikate kommen über den Abgleich des Zertifikatsspeichers dorthin. Auf den anderen Nodes ist
-die Seite nur lesbar. Wird eine andere Node zum Hauptnode, erneuert ab dann diese. In einem Cluster ohne
+Mit [Hochverfügbarkeit](high-availability.de.md) bestellt und erneuert nur die **Hauptnode**.
+Anbieter, Zertifikate, Konto und Schlüssel werden auf alle Nodes synchronisiert, die fertigen
+Zertifikate kommen über die Synchronisierung des Zertifikatsspeichers dorthin. Auf den anderen Nodes ist
+die Seite nur lesbar. Wird eine andere Node zur Hauptnode, erneuert ab dann diese. In einem Cluster ohne
 Hauptnode bestellt keine Node, damit nicht jede dieselben Zertifikate holt; die Seite bittet
-dann darum, einen Hauptnode festzulegen.
+dann darum, eine Hauptnode festzulegen.
 
-## Sicherung
+## Backup
 
-Anbieter, die Liste der Zertifikate, Konto und alle Schlüssel sind Teil der
-[Sicherung](backup.de.md). Die geholten Zertifikate selbst sind es wie der ganze
+Anbieter, die Liste der Zertifikate, Konto und alle Schlüssel sind Teil des
+[Backups](backup.de.md). Die geholten Zertifikate selbst sind es wie der ganze
 Zertifikatsspeicher nicht: Nach einer Wiederherstellung auf einer frischen Maschine holt
 JustACME sie von selbst neu. Die Datei liegt unter `/data/justacme.json`
 (`JUSTDNS_JUSTACME_PATH`) und ist verschlüsselt.
@@ -219,7 +219,7 @@ löschen** entfernt es trotzdem, das Zertifikat bleibt dann bei der CA bis zum A
 Das Audit-Log vermerkt `revoked`, `not revoked` oder `expired`.
 
 Solange JustACME ein Zertifikat verwaltet, lässt es sich unter Zertifikate nicht löschen;
-entferne es hier. Wird das Zertifikat noch von DoT, DoH, Block-Seite oder Dashboard genutzt,
+entferne es hier. Wird das Zertifikat noch von DoT, DoH, Blockseite oder Dashboard genutzt,
 lässt es sich nicht entfernen, weise dort zuerst ein anderes zu.
 
 Ein Zertifikat, das noch mit einem Rewrite oder Zoneneintrag verknüpft ist, lässt sich hier

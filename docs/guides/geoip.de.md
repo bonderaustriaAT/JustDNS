@@ -9,7 +9,7 @@ Blick, dass dein Smart-TV gerade einen Namen in ein Netz in einem anderen Land a
 hat. Aus „was wurde gefragt" wird „und wohin zeigt das".
 
 Es läuft **ausschließlich offline**: die Zuordnung kommt aus einer lokalen Datenbankdatei,
-nie aus einer Abfrage bei einem Online-Dienst. Genau das ist der Sinn für ein
+nie aus einer Anfrage bei einem Online-Dienst. Genau das ist der Sinn für ein
 Privatsphäre-Werkzeug – JustDNS zeigt, wohin der Verkehr deiner Geräte geht, ohne selbst zu
 einer weiteren Stelle zu werden, die mitschaut.
 
@@ -67,7 +67,7 @@ eigener Lizenz – deshalb ist es nicht mitgeliefert.)
   und das System kann sie bei Speicherdruck zurückholen; nur wenn das Mapping scheitert,
   wird eine Datei in den Speicher gelesen.
 - Nachschläge werden pro Adresse im Speicher gecacht (bis zu 50.000 Adressen, dann beginnt
-  der Cache von vorn); dieselben aktiven Ziele (große CDNs, deine Resolver) werden einmal
+  der Cache von vorn); dieselben aktiven Ziele (große CDNs, deine Upstream-Server) werden einmal
   zugeordnet und sind danach gratis.
 - Private, Loopback-, Link-Local-, CGNAT-, IPv6-ULA- und andere reservierte Adressen werden
   lokal erkannt und erreichen die

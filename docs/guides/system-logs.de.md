@@ -24,7 +24,7 @@ läuft und du Hilfe brauchst (Discord oder GitHub-Issue).
 1. **Zeitraum** wählen: letzte 1, 6, 12 oder 24 Stunden (Standard 1 h).
 2. **Geräte anonymisieren** an lassen (Standard). Geräte-IPs, MAC-Adressen,
    Gerätenamen, Benutzernamen und der Host-Name werden durch Platzhalter ersetzt.
-   Die IPs der Nodes, des Clusters und der Upstreams bleiben sichtbar, sie sind für
+   Die IPs der Nodes, des Clusters und der Upstream-Server bleiben sichtbar, sie sind für
    Netzwerkfehler nötig.
 3. **Support-Bundle erstellen** klicken. Die ZIP-Datei
    `justdns-support-<node>-<zeit>.zip` wird sofort heruntergeladen.
@@ -46,24 +46,24 @@ ausgeschaltetem Anonymisieren. Das Erstellen ist nur für Admins und steht im
 ### Aktuelle Probleme
 
 Darunter zeigt **Aktuelle Probleme** alles, was in den letzten 24 Stunden schiefging
-und noch nicht wieder in Ordnung ist, zum Beispiel ein Port, den die Block-Seite nicht
-belegen kann, ein ausgefallener Upstream oder ein fehlgeschlagener Listen-Abgleich.
+und noch nicht wieder in Ordnung ist, zum Beispiel ein Port, den die Blockseite nicht
+belegen kann, ein ausgefallener Upstream-Server oder ein fehlgeschlagener Listen-Abgleich.
 Ist das Problem behoben, verschwindet die Zeile von selbst. Jede Zeile lässt sich
 kopieren. "Keine offenen Probleme" heißt: alles in Ordnung.
 
 Mit **Erledigt** nimmt ein Admin eine Zeile von Hand aus der Liste, etwa wenn der
-Fehler bekannt und harmlos war. Das gilt für diesen Node und steht im
+Fehler bekannt und harmlos war. Das gilt für diese Node und steht im
 [Audit-Log](users-roles-mfa.de.md) (`support.ack`). Tritt der Fehler danach wieder auf,
 erscheint die Zeile erneut.
 
-Fehleingaben wie ein falsches Passwort, ein falscher MFA-Code oder eine ungültige
+Fehleingaben wie ein falsches Passwort, ein falscher Zwei-Faktor-Code oder eine ungültige
 Eingabe sind keine Probleme. Sie stehen nur im Audit-Log. Fehler, die die Oberfläche
 meldet, zeigen das Konto, von dem die Meldung kam.
 
 ### Zeitleiste
 
 **Zeitleiste anzeigen** klappt alle Ereignisse der letzten 24 Stunden auf, neueste
-zuerst, wahlweise für einen **Bereich** (DNS-Listener, Upstreams, Listen, Cluster,
+zuerst, wahlweise für einen **Bereich** (DNS-Listener, Upstream-Server, Listen, Cluster,
 Backup, Anmeldung und so weiter) und mit **Nur Probleme**. Die Zeitleiste ist für den
 Support gedacht: Normale Ereignisse wie ein Listen-Abgleich oder eine Anmeldung sind
 keine Probleme. Jede Zeile und die ganze Liste lassen sich kopieren.
@@ -94,14 +94,14 @@ Sekunden aktualisiert:
   einem Punkt: grün, wenn der Dienst bedient, grau, wenn er aus ist. DoT und DoH sind
   aus, bis du sie unter [Verschlüsseltes Client-DNS](encrypted-dns.de.md)
   einschaltest – grau ist dort also normal.
-- **Letzter Listen-Abgleich** – wann die Block-/Allow-Abos zuletzt geholt wurden und
+- **Letzter Listen-Abgleich** – wann die Block- und Freigabe-Abos zuletzt geholt wurden und
   ob der Lauf erfolgreich war. Die Kachel wird rot, wenn der letzte Abgleich
   fehlschlug.
 - **Cache-Einträge** – wie viele Antworten gerade im Antwort-Cache liegen.
 - **Aktive Geräte** – wie viele verschiedene Client-Adressen unter den letzten 1.000
   Anfragen vorkommen, die diese Node beantwortet hat.
 - **Geladene Listeneinträge** – die Gesamtzahl der geladenen Regeln, aufgeschlüsselt
-  nach Werbung/Tracker, Malware, eigenen Blocks und Allow-Einträgen.
+  nach Werbung & Tracker, Malware, eigenen Block-Einträgen und erlaubten Einträgen.
 
 ## Das Diagnose-Protokoll
 
@@ -109,7 +109,7 @@ Unter dem Status läuft das **Diagnose-Protokoll** mit bis zu 500 der jüngsten
 Ereignisse. Jede Zeile ist ein Ereignis, das der Server ausgegeben hat, neueste zuerst, mit **Zeit**, einem farbigen **Schwere-Abzeichen**,
 der **Quelle** (welcher Teil von JustDNS es protokolliert hat) und der **Meldung**.
 
-- **Nach Schwere filtern** über die Knöpfe: *Alle*, *Warnungen+* (Warnungen und
+- **Nach Schwere filtern** über die Knöpfe: *Alle*, *Ab Warnung* (Warnungen und
   Fehler) oder *Nur Fehler*.
 - **Suche** engt die Liste auf Zeilen ein, deren Meldung, Quelle oder Felder deinen
   Text enthalten – sofort beim Tippen.
@@ -117,7 +117,7 @@ der **Quelle** (welcher Teil von JustDNS es protokolliert hat) und der **Meldung
   Teilsystem protokolliert hat): nur *Kern*, *DNS & Upstreams*, *Listen*, *Web & HA*,
   *Speicher* oder *Zeitpläne*, um einen Teil des Servers zu beobachten, ohne dass der
   Rest vorbeiscrollt.
-- **Als .txt laden** speichert genau das, was du gerade siehst (mit Filter und Suche)
+- **Als .txt herunterladen** speichert genau das, was du gerade siehst (mit Filter und Suche)
   als Textdatei – praktisch für einen Fehlerbericht.
 - Ist ein **Fehler** sichtbar, erscheint über dem Protokoll ein **roter Hinweis**,
   und die Fehlerzeilen sind rot hinterlegt, damit ein Problem kaum zu übersehen ist.
@@ -127,7 +127,7 @@ der **Quelle** (welcher Teil von JustDNS es protokolliert hat) und der **Meldung
 Über dem Protokoll liegt ein **Ausführlichkeits**-Schalter – *Normal*, *Debug* oder
 *Trace*. Er ändert, wie viel JustDNS schreibt, nicht nur, was der Strom zeigt:
 *Debug* und *Trace* schalten den Mehrwert frei, den der DNS-Dienst sonst stillhält
-(Upstream-Wiederholungen pro Abfrage, Matcher-Neuaufbau u. a.). Er wirkt sofort, ohne
+(Upstream-Wiederholungen pro Anfrage, Matcher-Neuaufbau u. a.). Er wirkt sofort, ohne
 Neustart.
 
 Die Änderung ist **bewusst vorübergehend**: Ein Neustart kehrt zu *Normal* zurück,
@@ -142,8 +142,8 @@ Auswahl hier überschreibt das bis zum nächsten Neustart.)
 Ereignisse, die früher unsichtbar waren – damit ein Problem hier auftaucht und nicht
 nur an den Symptomen:
 
-- **Upstream-Zustand** – antwortet ein Resolver nicht mehr, wird er als *ungesund*
-  markiert (eine Warnung, nicht eine pro Abfrage); antwortet er wieder, eine Zeile
+- **Upstream-Zustand** – antwortet ein Upstream-Server nicht mehr, wird er als *ungesund*
+  markiert (eine Warnung, nicht eine pro Anfrage); antwortet er wieder, eine Zeile
   *recovered*.
 - **Listen-Abgleich** – jedes Abo protokolliert seine neue Eintragszahl und die
   Dauer des Downloads, plus eine **Warnung**, wenn ein Feed plötzlich die meisten
@@ -155,7 +155,7 @@ nur an den Symptomen:
   Cache-Tuning und Policies neu) und das Öffnen/Schließen eines Zeitplan-Fensters
   protokollieren je eine Zeile, sodass eine Live-Änderung nachvollziehbar ist.
 
-Das meiste davon ist *Info* oder *Warnung* und immer an. Das Detail pro Abfrage
+Das meiste davon ist *Info* oder *Warnung* und immer an. Das Detail pro Anfrage
 (Wiederholung über TCP, der DNSSEC-Gegenprobe mit abgeschalteter Prüfung) ist *Debug*
 und erscheint nur, solange der Ausführlichkeits-Schalter auf *Debug* oder *Trace*
 steht.
@@ -224,7 +224,7 @@ Diese Endpunkte versorgen die Seite:
   Health-Checker. Der Docker-`HEALTHCHECK` des Containers ruft ihn alle 30 Sekunden per
   curl ab. `failing` nennt `dns`, wenn der eigene DNS-Listener seinen Selbsttest nicht
   mehr beantwortet. Das Feld `upstream` (`ok`, `fail`, `unknown`) sagt, ob die
-  DNS-Upstreams in der letzten Keepalive-Runde geantwortet haben. Es ist ein Hinweis für
+  DNS-Upstream-Server in der letzten Keepalive-Runde geantwortet haben. Es ist ein Hinweis für
   den Updater und macht die Antwort nie zu 503.
 - `GET /api/logs/system?level=&limit=` – **nur Admin**. Liefert die jüngsten
   Ereignisse aus dem Speicher-Ring, neueste zuerst, optional auf eine Mindestschwere
@@ -234,12 +234,12 @@ Diese Endpunkte versorgen die Seite:
   Reload-Schicht und wird nicht persistiert. Ein Setzen wird im
   [Audit-Log](users-roles-mfa.de.md) festgehalten (`logs.level`).
 - `GET /api/diag` – **nur Admin**. Liefert die Status-Momentaufnahme hinter den
-  Kacheln (Version, Laufzeit, Dienste, Abgleich, Cache- und Listengrößen, aktive
-  Clients und die aktive Protokollstufe).
+  Kacheln (Version, Laufzeit, Dienste, Listen-Abgleich, Cache- und Listengrößen, aktive
+  Geräte und die aktive Protokollstufe).
 - `GET /api/support/status`: **nur Admin**. Aktuelle Probleme und Ereigniszahlen je
   Bereich; `GET /api/support/journal?area=&hours=&limit=` liefert die Zeitleiste.
 - `POST /api/support/problems/ack`: **nur Admin**. Ein Problem quittieren
-  (`{"area", "action", "key"}`), gilt für diesen Node.
+  (`{"area", "action", "key"}`), gilt für diese Node.
 - `GET /api/support/bundle?hours=&anonymize=`: **nur Admin**. Das Support-Bundle als
   ZIP, im Cluster mit allen Nodes.
 - `GET`/`POST`/`DELETE /api/support/reproduce`: **nur Admin**. Fehler nachstellen

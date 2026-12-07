@@ -21,12 +21,12 @@ JustDNS hält die Konfigurationen synchron und zeigt dir den Zustand jedes Knote
 schwenkt den Verkehr aber **nicht** selbst um (siehe
 [Warum es kein automatisches Failover gibt](#warum-es-kein-automatisches-failover-gibt)).
 
-Die Knoten bilden ein **vollständiges Mesh**: Jeder gleicht direkt mit jedem anderen
-ab, sodass ein ausgefallener Knoten den Abgleich der übrigen nie unterbricht und ein
+Die Knoten bilden ein **vollständiges Mesh**: Jeder synchronisiert direkt mit jedem anderen,
+sodass ein ausgefallener Knoten die Synchronisierung der übrigen nie unterbricht und ein
 zurückkehrender Knoten automatisch aufholt. Einen neuen Knoten verbindest du immer nur
 mit **einem** bestehenden von Hand — die anderen findet und vermascht er selbst.
 
-Die Funktion ist **standardmäßig aus**. Es läuft kein Abgleich und die
+Die Funktion ist **standardmäßig aus**. Es läuft keine Synchronisierung und die
 Knoten-Schnittstelle bleibt geschlossen, bis du sie aktivierst und die Knoten selbst
 verbindest.
 
@@ -34,21 +34,21 @@ verbindest.
 
 Alles, was du im Dashboard einstellst:
 
-- **Einstellungen**: alle Servereinstellungen (Resolver, DNSSEC, Tempo-Profil, das
+- **Einstellungen**: alle Servereinstellungen (Upstream-Server, DNSSEC, Tempo-Profil, das
   Ziel des automatischen Backups …).
-- **Listen** — deine Allow- und Block-Einträge und deine Feed-Abos.
+- **Listen** — deine Block- und Freigabe-Einträge und deine Feed-Abos.
 - **Rewrites** — DNS-Rewrites und die Adressobjekte, auf die sie verweisen.
-- **Geräte und Gruppen** — benannte Clients, ihre Gruppen und die Richtlinien je Ebene.
+- **Geräte und Gruppen** — benannte Geräte, ihre Gruppen und die Richtlinien je Ebene.
 - **Zeitpläne** — die wiederkehrenden Zeitfenster.
-- **Freigabe-Anfragen**: Anfragen, die auf der Block-Seite irgendeines Knotens
+- **Zugangsanfragen**: Anfragen, die auf der Blockseite irgendeines Knotens
   gestellt werden, damit die Hauptnode die Warteschlange aller Knoten sieht. Eine auf
   einem Follower gestellte Anfrage erreicht die Hauptnode, und Freigeben oder Verwerfen
   dort räumt sie überall ab.
 - **Zertifikate** — der ganze [Zertifikatsspeicher](certificates.de.md),
   **inklusive der privaten Schlüssel**, sodass ein Zertifikat, das du auf einem Knoten
   anlegst, hochlädst oder erneuerst, auf allen vorhanden ist (sein Schlüssel reist nur
-  über diesen authentifizierten Knoten-zu-Knoten-Abgleich, nie zu einem Client). Die
-  Zertifikatsauswahl der Block-Seite wird mitgeteilt; die DoT/DoH-Auswahl bleibt
+  über diese authentifizierte Knoten-zu-Knoten-Synchronisierung, nie zu einem Gerät). Die
+  Zertifikatsauswahl der Blockseite wird mitgeteilt; die DoT/DoH-Auswahl bleibt
   knotenlokal, weil jeder Knoten seinen eigenen Hostnamen bedient.
 - **JustConnect**: Ordner, Verbindungen, Rechte, vertraute Host-Keys sowie die
   gespeicherten SSH-Schlüssel und Passwörter, damit eine Verbindung von jeder Node aus
@@ -60,26 +60,26 @@ Alles, was du im Dashboard einstellst:
   Bestellt und erneuert wird nur auf der Hauptnode (ohne Hauptnode auf keiner), die Zertifikate kommen über den
   Zertifikatsspeicher auf die anderen Nodes. Das Dashboard über HTTPS bleibt
   knotenlokal.
-- **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor
+- **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor-Anmeldung
   (TOTP-Secret und Wiederherstellungscodes). So gelten dieselben Logins, inklusive
-  erzwungener MFA, auf jedem Knoten. Mit einer Hauptnode folgen die Konten der
-  Hauptnode: Passwort oder MFA änderst du dort (ein Follower weist Kontoänderungen ab,
-  weil der nächste Abgleich sie wieder zurücksetzen würde). Anmelden auf einem Follower
+  erzwungener Zwei-Faktor-Anmeldung, auf jedem Knoten. Mit einer Hauptnode folgen die Konten der
+  Hauptnode: Passwort oder Zwei-Faktor-Anmeldung änderst du dort (ein Follower weist Kontoänderungen ab,
+  weil die nächste Synchronisierung sie wieder zurücksetzen würde). Anmelden auf einem Follower
   funktioniert wie gewohnt, und ein auf einem Follower verbrauchter
   Wiederherstellungscode bleibt auf jedem Knoten verbraucht. Ohne Hauptnode gilt
-  bestätigte MFA als „klebrig": Hat ein Knoten sie für ein Konto, behält der Abgleich
+  eine bestätigte Zwei-Faktor-Anmeldung als „klebrig": Hat ein Knoten sie für ein Konto, behält die Synchronisierung
   sie und trägt sie auf die anderen Knoten, eine versehentlich ältere Kopie kann die
   Zwei-Faktor-Anmeldung also nie still abschalten. Der Kompromiss ist bewusst: **In
-  einem Cluster ohne Hauptnode musst du MFA auf jedem Knoten löschen, um sie von einem
-  Konto zu entfernen**, sonst spielt ein Knoten, der sie noch hat, sie beim nächsten
-  Abgleich wieder ein.
+  einem Cluster ohne Hauptnode musst du die Zwei-Faktor-Anmeldung auf jedem Knoten löschen, um sie von einem
+  Konto zu entfernen**, sonst spielt ein Knoten, der sie noch hat, sie bei der nächsten
+  Synchronisierung wieder ein.
 
 - **Protokoll / Statistik-Historie** — jeder Knoten zieht auch die
   **Protokolleinträge der anderen Knoten**, sodass der *Protokoll*-Explorer auf jedem
   Knoten den gesamten Cluster-Verkehr über das Aufbewahrungsfenster zeigt und die
   Lebenszeit-Statistik nach einem Schwenk auf einen anderen Knoten nicht bei null
   steht. Nur der Explorer und die Gesamtzähler vereinigen sich; das Live-Dashboard
-  (der jüngste Ring, die heutige Aktivität, die Geräte- und Resolver-Ansichten)
+  (der jüngste Ring, die heutige Aktivität, die Geräte- und Upstream-Server-Ansichten)
   bleibt knotenlokal. Jede Protokollzeile trägt ein kleines **Knoten-Badge**, das
   zeigt, von welchem Knoten sie stammt. Wie weit das zurückreicht, bestimmt die
   **Protokoll-Aufbewahrung** unter *Einstellungen → Protokoll* (standardmäßig sieben
@@ -95,14 +95,14 @@ Alles, was du im Dashboard einstellst:
 
 Bewusst **nicht** synchronisiert wird alles Knotenlokale — die Knoten-ID, die eigene
 Adresse und der Anzeigename dieses Knotens, sein DoT/DoH-**Hostname** samt
-Zertifikatsauswahl, die **Block-Seiten-Server-IP** (jeder Knoten zeigt geblockte
+Zertifikatsauswahl, die **Blockseiten-Server-IP** (jeder Knoten zeigt geblockte
 Namen auf sich selbst), die Mesh-Mitgliedschaft, **Login-Sitzungen** (du meldest dich
 an jedem Knoten separat an) und der Betriebszustand. Die Hochverfügbarkeit auf einem
 Knoten abzuschalten schaltet sie darum nie auch auf den anderen ab.
 
 ## Einrichtung
 
-Du richtest zuerst **jede JustDNS-Instanz ganz normal** ein, jede auf eigenem Host.
+Du richtest zuerst **jede JustDNS-Node ganz normal** ein, jede auf eigenem Host.
 Dann auf **jedem** Knoten:
 
 1. **Öffne *Hochverfügbarkeit*** in der Seitenleiste (nur für Admins).
@@ -128,7 +128,7 @@ einfach bei Schritt 4, bis ein anderer Knoten ihm beitritt, und wechselt dann vo
 selbst in die Cluster-Ansicht.
 
 Sobald ein Knoten vermascht ist, wird die Seite zur **Knotenliste**: dieser Knoten und
-jeder Partner, je mit Ampel, Adresse, Version und Zeitpunkt des letzten Abgleichs, dazu
+jeder Partner, je mit Ampel, Adresse, Version und Zeitpunkt der letzten Synchronisierung, dazu
 die Knöpfe **Jetzt synchronisieren** und **Cluster verlassen** sowie **Knoten
 entfernen** je Partner (das × auf seiner Karte).
 
@@ -142,15 +142,15 @@ Einen Partner mit dem **×** entfernen oder selbst **Cluster verlassen** fragt z
 nach und **benachrichtigt dann die verbleibenden Knoten**, der Knoten verschwindet also
 mesh-weit auf einmal und bleibt nicht als unerreichbarer Eintrag liegen, den jeder
 Knoten weiter anzusprechen versucht. Auch der entfernte Knoten selbst wird direkt
-benachrichtigt und verlässt den Cluster; ist er in dem Moment offline, geht er beim
-nächsten Abgleich, sobald er die Entfernung sieht. Das Entfernen bleibt: Die Kopie
+benachrichtigt und verlässt den Cluster; ist er in dem Moment offline, geht er bei der
+nächsten Synchronisierung, sobald er die Entfernung sieht. Das Entfernen bleibt: Die Kopie
 eines anderen Knotens kann ihn nicht wieder hereinholen, und ein Knoten, der gegangen
 ist, wird nie von selbst zurückgeholt.
 
 Einen versehentlich entfernten Knoten holst du durch **ausdrückliches erneutes
 Beitreten** zurück, von beiden Seiten aus: auf dem entfernten Knoten mit **Beitreten**
 oder indem du seine Adresse auf einem Cluster-Knoten einträgst. Seine Daten auf den
-anderen Knoten bleiben erhalten, der Abgleich konvergiert also günstig. Ein Knoten, der
+anderen Knoten bleiben erhalten, die Synchronisierung konvergiert also günstig. Ein Knoten, der
 gegangen ist, vergisst außerdem seine alte Hauptnode und kann so sauber einem anderen
 Cluster beitreten.
 
@@ -167,13 +167,13 @@ Für einen **dritten oder vierten** Knoten öffne in der Knotenliste **Weiteren 
 hinzufügen**. Der Assistent führt dich durch und zeigt einen Live-Knotenzähler (z. B.
 *2/4 Knoten*): Richte den neuen Knoten ein, schalte HA ein und setze dann am neuen
 Knoten denselben **gemeinsamen Schlüssel** (**Schlüssel anzeigen** zeigt ihn hier zum
-Kopieren, sobald du dein aktuelles Passwort und, falls aktiv, deinen MFA-Code eingibst)
+Kopieren, sobald du dein aktuelles Passwort und, falls aktiv, deinen Zwei-Faktor-Code eingibst)
 und trage **eine** Seed-Adresse dieses Clusters ein (der Assistent bietet die Adresse
 dieses Knotens zum Kopieren an). Der neue Knoten vermascht sich dann von selbst mit
 allen, bis zu vier Knoten insgesamt; ab vier meldet der Assistent, dass der Cluster
 voll ist.
 
-### Wer beim Beitritt gewinnt
+### Wer beim Beitritt Vorrang hat
 
 Jeder Knoten wurde getrennt eingerichtet, hat also schon eigene Einstellungen, einen
 eigenen Admin, vielleicht überlappende Listeneinträge.
@@ -184,14 +184,14 @@ weist darauf hin). Was nur auf dem beitretenden Knoten existiert, bleibt nicht
 erhalten; übertrage es vorher auf die Hauptnode, wenn du es brauchst.
 
 **Hat der Cluster keine Hauptnode**, triffst du beim Beitritt **eine Wahl**: *der
-Cluster* (Standard: dieser Knoten übernimmt dessen Konfiguration) oder *diese Instanz*
+Cluster* (Standard: dieser Knoten übernimmt dessen Konfiguration) oder *diese Node*
 (die Konfiguration dieses Knotens setzt sich durch). Diese Wahl entscheidet **jeden
 echten Konflikt** auf einmal: dieselbe Einstellung, denselben Listeneintrag, dieselbe
 Gruppe, denselben Gerätenamen, Benutzer und so weiter. Was nur auf **einer** Seite
 existiert, bleibt immer erhalten, ein Beitritt ist eine Vereinigung, nie eine Löschung.
 Nach dem Beitritt konvergieren die Knoten, und ab dann gilt die normale Regel: **Die
-jeweils neuere Änderung gewinnt.** (Genau darum überträgt sich eine auf einem Knoten neu
-eingerichtete MFA auf alle: Eine frische Einrichtung ist schlicht die neueste Änderung.)
+jeweils neuere Änderung hat Vorrang.** (Genau darum überträgt sich eine auf einem Knoten neu
+eingerichtete Zwei-Faktor-Anmeldung auf alle: Eine frische Einrichtung ist schlicht die neueste Änderung.)
 
 ### Den Schlüssel per Umgebungsvariable pinnen
 
@@ -206,7 +206,7 @@ und lässt ihn dort nicht ändern. Zwei weitere optionale Variablen justieren de
 
 ```
 JUSTDNS_NODE_ID=<stabile ID>       # wird automatisch erzeugt und gespeichert, wenn leer
-JUSTDNS_SYNC_INTERVAL=30           # Sekunden zwischen den Abgleichen (mindestens 5)
+JUSTDNS_SYNC_INTERVAL=30           # Sekunden zwischen den Synchronisierungen (mindestens 5)
 ```
 
 ### Sicherheit: Behandle den Schlüssel wie die Passwort-Datenbank
@@ -220,25 +220,25 @@ Geheimtext, und der gemeinsame Schlüssel selbst reist **nie** — ein Knoten be
 er ihn hält, indem er eine Nutzlast schickt, die sich unter ihm öffnen lässt. Das gilt
 auch über eine offene `http`-Leitung im selben Netz. Der gemeinsame Schlüssel bleibt
 damit das Kronjuwel: Wer ihn hat, kann denselben Schlüssel ableiten, den Snapshot lesen
-und verändern (und damit auch MFA aushebeln). Darum:
+und verändern (und damit auch die Zwei-Faktor-Anmeldung aushebeln). Darum:
 
 - **Nutze einen langen, zufälligen Schlüssel** (mindestens 16 Zeichen; der Assistent
   verlangt das). Ein kurzer oder erratbarer Schlüssel gibt die Credential-Datenbank preis.
 - **TLS ist jetzt optionale Härtung, keine Pflicht.** Die Nutzlast ist ohnehin
   verschlüsselt; eine HTTPS-Adresse des Partners legt nur eine zweite Schicht darüber.
 - **Den Schlüssel anzuzeigen verlangt dein Passwort.** **Schlüssel anzeigen** fragt nach
-  dem aktuellen Passwort (und bei aktiver MFA nach dem MFA-Code), eine gestohlene Sitzung
+  dem aktuellen Passwort (und bei aktiver Zwei-Faktor-Anmeldung nach dem Zwei-Faktor-Code), eine gestohlene Sitzung
   allein kann ihn also nicht lesen.
 - **Bei Verdacht auf einen kompromittierten Schlüssel:** den Schlüssel auf jedem Knoten
   wechseln **und** alle Passwörter neu setzen, denn der alte Schlüssel konnte die Hashes
   bereits kopiert haben.
 
 > **Gemischte Versionen während eines Updates.** Knoten auf verschiedenen Versionen
-> gleichen weiter ab: Ein älterer Knoten behält Daten, die er von einem neueren nicht
+> synchronisieren weiter: Ein älterer Knoten behält Daten, die er von einem neueren nicht
 > lesen kann, und reicht sie unverändert weiter, statt sie zu löschen. Aktualisiere die
 > Follower vor der Hauptnode (**Ganzen Cluster aktualisieren** erledigt das für dich).
-> Versionen von vor dem verschlüsselten Peer-Abgleich können mit aktuellen gar nicht
-> sprechen; dort pausiert der Abgleich, bis jeder Knoten aktualisiert ist, die Auflösung
+> Versionen von vor der verschlüsselten Peer-Synchronisierung können mit aktuellen gar nicht
+> sprechen; dort pausiert die Synchronisierung, bis jeder Knoten aktualisiert ist, die Auflösung
 > läuft die ganze Zeit weiter.
 
 ## Den ganzen Cluster von einer Node aus verwalten
@@ -254,7 +254,7 @@ dieses Knotens fest. Ab dann gilt:
   Adresse der Hauptnode und weist Änderungen ab, auch Kontoänderungen. (Die Seite
   Hochverfügbarkeit selbst bleibt auf einer Follower-Node bedienbar, damit du den Cluster
   reparieren oder die Rolle übernehmen kannst.)
-- **Die Konfiguration der Hauptnode gewinnt immer.** Follower spiegeln die Konfiguration
+- **Die Konfiguration der Hauptnode hat immer Vorrang.** Follower spiegeln die Konfiguration
   der Hauptnode als Ganzes, ein veralteter Knoten kann also nie eine Einstellung
   clusterweit abschalten.
 
@@ -265,10 +265,10 @@ Entfernen die Festlegung löscht.
 
 Jeder Knoten hat zudem ein paar Einstellungen, die *nie* synchronisieren, weil sie pro
 Knoten verschieden sein müssen: Anzeigename, DoT/DoH-Hostname, welches gespeicherte
-Zertifikat er zeigt und seine Block-Page-Adresse (jeder Knoten zeigt blockierte Namen auf
+Zertifikat er zeigt und seine Blockseiten-Adresse (jeder Knoten zeigt geblockte Namen auf
 sich selbst). Von der Seite Hochverfügbarkeit der Hauptnode aus setzt du diese auf
 **jeder** Node: Öffne die Karte der Node, bearbeite **Node-Einstellungen** und speichere.
-Ebenso löst du dort mit **Node updaten** ein Ein-Klick-Update auf jeder Node aus (sie
+Ebenso löst du dort mit **Node aktualisieren** ein Ein-Klick-Update auf jeder Node aus (sie
 sichert sich zuerst, verschlüsselt mit dem eingegebenen Passwort), sodass du dich nie auf
 den anderen Knoten einloggen musst.
 
@@ -299,11 +299,11 @@ mit leerer `nodeId`).
 Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose**,
 **Werkzeuge** und **Cluster-Update**.
 
-**Verlauf & Diagnose** beginnt mit einem Urteil (*Alles in Ordnung*, *Achtung* oder
+**Verlauf & Diagnose** beginnt mit einem Ergebnis (*Alles in Ordnung*, *Achtung* oder
 *Gestört*) und diesen Prüfpunkten:
 
-- **Nodes erreichbar**: jede Node gleicht ab.
-- **Abgleich pünktlich**: Anteil erfolgreicher Abgleiche der letzten 24 Stunden.
+- **Nodes erreichbar**: jede Node synchronisiert.
+- **Synchronisierung pünktlich**: Anteil erfolgreicher Synchronisierungen der letzten 24 Stunden.
 - **Gleiche Version**: alle Nodes laufen auf derselben Version.
 - **Uhrzeit**: Abweichung der Uhren unter 5 Sekunden (sonst NTP prüfen).
 - **Konfiguration gleich**: alle synchronisierten Bereiche haben dieselbe Prüfsumme.
@@ -315,9 +315,9 @@ Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose*
   viele Geräte nur eine Node fragen, ist also normal, auch wenn beide Nodes
   eingetragen sind.
 
-Darunter liegen Kennzahlen, der Abgleich je Node im 15-Minuten-Raster über 24 Stunden,
+Darunter liegen Kennzahlen, die Synchronisierung je Node im 15-Minuten-Raster über 24 Stunden,
 die Liste **Geräte je Node**, der Vergleich der Konfiguration je Bereich, die
-Verbindung zu jeder Node (Dauer des Abgleichs, Uhr, Laufzeit, Updater) und die
+Verbindung zu jeder Node (Dauer der Synchronisierung, Uhr, Laufzeit, Updater) und die
 Ereignisse des Clusters.
 
 Unter **Werkzeuge**:
@@ -328,7 +328,7 @@ Unter **Werkzeuge**:
   keine Anfragen) und zeigt danach, wie viele Geräte auf eine andere Node
   ausgewichen sind. So prüfst du, ob der Ausweichweg deiner Geräte wirklich
   funktioniert. Die Probe endet von selbst und startet nur, wenn eine andere Node
-  gerade abgleicht.
+  gerade synchronisiert.
 
 Unter **Cluster-Update** listet die Hauptnode zuerst jede Node, deren Updater einmal
 von Hand erneuert werden muss (ein alter Updater von vor v0.56.0 oder gar keiner; das
@@ -354,11 +354,11 @@ Hauptnode bleibt dann unverändert, wenn:
 Ist die Node aktualisiert, meldet sich aber von einer anderen Adresse als ihrer
 Cluster-Adresse, läuft das Update weiter und die Zeile zeigt die neue Adresse.
 Korrigiere die Adresse (feste `ipv4_address` oder die neue Adresse im Cluster),
-sonst scheitert der Abgleich mit dieser Node.
+sonst scheitert die Synchronisierung mit dieser Node.
 
-## Beide Knoten bei den Clients eintragen
+## Beide Knoten bei den Geräten eintragen
 
-Weil JustDNS den Verkehr nicht selbst umschwenkt, sollten deine Clients **beide**
+Weil JustDNS den Verkehr nicht selbst umschwenkt, sollten deine Geräte **beide**
 Knoten nutzen können. Zwei gängige Wege:
 
 - **Zwei Resolver.** Verteile beide JustDNS-IPs per DHCP (oder in den
@@ -368,7 +368,7 @@ Knoten nutzen können. Zwei gängige Wege:
   **Werkzeuge > Ausfall proben**.
 - **Eine gemeinsame virtuelle IP.** Setze etwas wie `keepalived` vor das Paar, sodass
   eine schwebende IP immer auf einen lebenden Knoten zeigt. Mehr bewegliche Teile,
-  aber die Clients sehen nur eine Adresse.
+  aber die Geräte sehen nur eine Adresse.
 
 ## Warum es kein automatisches Failover gibt
 
@@ -380,7 +380,7 @@ sicher zu machen braucht Quorum und Fencing — viel Maschinerie für einen Reso
 Heim- oder Kleinbüro-Einsatz.
 
 JustDNS hört bewusst bei **Sync + Status** auf. Beide Knoten antworten weiter, deine
-Clients erreichen ohnehin beide — das gibt dir die Ausfallsicherheit ohne das
+Geräte erreichen ohnehin beide — das gibt dir die Ausfallsicherheit ohne das
 Split-Brain-Risiko. Der Resolver-Rückfall des Betriebssystems *ist* dein Failover,
 und er ist erprobt.
 
@@ -390,14 +390,14 @@ und er ist erprobt.
 
 **Mit einer Hauptnode ist die Hauptnode maßgeblich.** Je Zyklus holt ein Follower den
 Snapshot der Hauptnode und spiegelt deren Konfiguration und Ledger als Ganzes; seine
-eigene Kopie oder die eines anderen Followers gewinnt nie, und gleicht er mit einem
-anderen Follower ab, behält er, was er hat. Genau das hindert einen veralteten Knoten
+eigene Kopie oder die eines anderen Followers hat nie Vorrang, und synchronisiert er mit einem
+anderen Follower, behält er, was er hat. Genau das hindert einen veralteten Knoten
 daran, eine Einstellung (einen Schutzschalter, das Privacy-Modul, die Festlegung der
 Hauptnode selbst) clusterweit zu löschen, nur weil er etwas anderes mit neuerem Stempel
 speichert. Zwei Dinge werden weiterhin von der Follower-Seite zusammengeführt:
-Freigabe-Anfragen von der Block-Seite eines Followers (Last-Writer-Wins in beide
+Zugangsanfragen von der Blockseite eines Followers (Last-Writer-Wins in beide
 Richtungen) und auf einem Follower verbrauchte Wiederherstellungscodes (ist die Code-Liste
-einer Seite eine echte Teilmenge der anderen, gewinnt die kleinere). Danach stellt jeder
+einer Seite eine echte Teilmenge der anderen, hat die kleinere Vorrang). Danach stellt jeder
 Knoten seine eigenen Identitätsfelder wieder her, das Spiegeln benennt also nie einen
 Knoten um und zeigt seine Zertifikate nie woanders hin.
 
@@ -405,10 +405,10 @@ Knoten um und zeigt seine Zertifikate nie woanders hin.
 kleines *Ledger* in `/data/ha.json`: Für jede synchronisierte Entität (Schlüssel
 `"<Sammlung>/<ID>"`) vermerkt er einen Inhalts-Hash, den Zeitpunkt, zu dem ihr
 aktueller Zustand gesetzt wurde, und welcher Knoten ihn gesetzt hat. Je Zyklus holt
-ein Knoten das Ledger und die Sammlungen des Partners; pro Schlüssel gewinnt das
-spätere `(Zeitstempel, Knoten-ID)`. Eine Löschung hinterlässt einen **Tombstone** —
-eine datierte Markierung, dass die Entität weg ist —, damit „auf A gelöscht" gegen
-„auf B noch vorhanden" gewinnt, statt dass B sie in der nächsten Runde neu anlegt.
+ein Knoten das Ledger und die Sammlungen des Partners; pro Schlüssel hat das
+spätere `(Zeitstempel, Knoten-ID)` Vorrang. Eine Löschung hinterlässt einen **Tombstone** —
+eine datierte Markierung, dass die Entität weg ist —, damit „auf A gelöscht" Vorrang vor
+„auf B noch vorhanden" hat, statt dass B sie in der nächsten Runde neu anlegt.
 Tombstones werden nach 30 Tagen entfernt. Ein Knoten, der nach mehr als diesen 30 Tagen
 zurückkommt, stempelt sein ganzes Ledger einmalig auf den ältesten Zeitpunkt um, sodass
 beim ersten Merge jeder Konflikt an den Cluster geht und Löschungen, die er nie gesehen
@@ -433,7 +433,7 @@ verbindet sich ein Knoten mit jedem Roster-Mitglied, mit dem er noch nicht verma
 ist, bis zu drei Partner; **eine** Seed-Adresse genügt also, damit ein neuer Knoten den
 ganzen Cluster findet und sich mit ihm vermascht. Der Roster trägt auch **Tombstones**:
 einen Knoten entfernen — oder ein Knoten, der geht — markiert seinen Roster-Eintrag als
-entfernt, auf diesen Moment gestempelt, und diese Markierung gewinnt und gossippt
+entfernt, auf diesen Moment gestempelt, und diese Markierung hat Vorrang und gossippt
 genauso, sodass eine lebende Kopie auf einem anderen Knoten ihn nicht wiederbeleben kann
 und das Auto-Mesh die Verbindung einstellt. Der entfernende (oder gehende) Knoten meldet
 den Weggang zusätzlich direkt bei den verbleibenden Partnern und beim entfernten Knoten
@@ -448,9 +448,9 @@ beschädigte `ha.json` wird als `ha.json.bad-<Zeit>` beiseitegelegt und die
 Hochverfügbarkeit startet ausgeschaltet.
 
 **Ein Beitritt ist nur ein einmaliger Zeitstempel-Schub.** Die Wahl „der Cluster /
-diese Instanz" ist kein eigener Modus: Das gesamte Ledger des beitretenden Knotens wird
-einmalig gestempelt — weit zurück, um den Cluster zu übernehmen, oder auf jetzt, um zu
-gewinnen —, sodass das normale Last-Writer-Wins danach jeden echten Konflikt
+diese Node" ist kein eigener Modus: Das gesamte Ledger des beitretenden Knotens wird
+einmalig gestempelt — weit zurück, um den Cluster zu übernehmen, oder auf jetzt, um Vorrang zu
+bekommen —, sodass das normale Last-Writer-Wins danach jeden echten Konflikt
 entscheidet, während Einträge, die es nur auf einem Knoten gibt, keinen Gegner haben
 und einfach erhalten bleiben. Automatisch entdeckte Partner stempeln nie um; der Seed
 hat das bereits entschieden. Ein alleinstehender Knoten, der mit *der Cluster* beitritt,
@@ -459,16 +459,16 @@ dem er beitritt, entscheidet, wer die Hauptnode ist. Sobald der beitretende Knot
 Hauptnode des Clusters kennt, gilt das maßgebliche Spiegeln von oben, und die Wahl spielt
 keine Rolle mehr.
 
-**MFA wird so zusammengeführt, dass ein Abgleich sie nicht abschalten kann.** Ein
+**Die Zwei-Faktor-Anmeldung wird so zusammengeführt, dass eine Synchronisierung sie nicht abschalten kann.** Ein
 Benutzerdatensatz wird als Ganzes per Last-Writer-Wins aufgelöst — das konnte, als die
 Knoten erstmals Benutzer synchronisierten, einen Knoten, dessen Kopie einen späteren
-Zeitstempel *ohne* zweiten Faktor trug, allen die MFA nehmen lassen. Darum wird MFA in
-einem Cluster ohne Hauptnode eigens zusammengeführt: Hat eine der Seiten einen
-*bestätigten* Faktor für ein Konto, behält ihn der zusammengeführte Datensatz. Die
-Auswahl ist deterministisch und symmetrisch, sodass die Knoten auf „MFA aktiv"
-konvergieren statt zu flattern. Der bewusste, sichere Preis: MFA entfernen propagiert
+Zeitstempel *ohne* Zwei-Faktor-Anmeldung trug, allen die Zwei-Faktor-Anmeldung nehmen lassen. Darum wird die Zwei-Faktor-Anmeldung in
+einem Cluster ohne Hauptnode eigens zusammengeführt: Hat eine der Seiten eine
+*bestätigte* Zwei-Faktor-Anmeldung für ein Konto, behält sie der zusammengeführte Datensatz. Die
+Auswahl ist deterministisch und symmetrisch, sodass die Knoten auf „Zwei-Faktor-Anmeldung aktiv"
+konvergieren statt zu flattern. Der bewusste, sichere Preis: Das Entfernen der Zwei-Faktor-Anmeldung propagiert
 dort nicht, lösche sie auf jedem Knoten. Mit einer Hauptnode werden Konten von der
-Hauptnode gespiegelt, MFA auf der Hauptnode zu entfernen propagiert also.
+Hauptnode gespiegelt, die Zwei-Faktor-Anmeldung auf der Hauptnode zu entfernen propagiert also.
 
 **Das Protokoll synchronisiert sich als append-only Vereinigung.** Ein Query-Event
 wird nie geändert oder gelöscht, es gibt also keinen Konflikt zu lösen: jeder Knoten
@@ -476,7 +476,7 @@ zieht die Events der *anderen* Knoten und hängt sie an sein eigenes durable Log
 Eine Zeile trägt eine **Herkunft** — leer für eine lokal beantwortete Anfrage, die
 Knoten-ID des Peers für eine gezogene — und ein Knoten liefert **nur seine eigenen**
 Zeilen aus, sodass im Vollmesh nichts weitergeleitet wird und keine Schleife entsteht.
-Der Abgleich ist inkrementell: jeder Knoten führt je Peer ein **Wasserzeichen** (das
+Die Synchronisierung ist inkrementell: jeder Knoten führt je Peer ein **Wasserzeichen** (das
 jüngste `at_ms`, das er eingespielt hat) und fragt nur Zeilen ab dort an, wobei die
 Grenz-Millisekunde erneut gezogen und per natürlichem Schlüssel entdoppelt wird. Ein
 Hintergrund-Prune löscht auf jedem Knoten Zeilen jenseits des Aufbewahrungsfensters,
@@ -504,26 +504,26 @@ und eigene Adresse, verschlüsselt mit ChaCha20-Poly1305); dass es sich öffnen 
 zugleich der Authentizitätsbeweis — der Schlüssel reist nie als Token, und ein Stempel
 außerhalb eines 60-Sekunden-Fensters wird abgewiesen, was Replays begrenzt. Die
 Antworten von `/api/ha/hello`, `/api/ha/snapshot` und `/api/ha/queries` sind ebenso
-versiegelt, sodass die Nutzlast — Zertifikatsschlüssel, Passwort-Hashes, MFA-Secrets —
+versiegelt, sodass die Nutzlast — Zertifikatsschlüssel, Passwort-Hashes, TOTP-Secrets —
 nie im Klartext über die Leitung geht. Versuche mit falschem Schlüssel werden gebremst,
 der Schlüssel lässt sich also nicht in Leitungsgeschwindigkeit erraten. Die Endpunkte
 antworten mit **404**, bis die Hochverfügbarkeit aktiv *und* ein Schlüssel gesetzt ist,
-auf einer Instanz, die die Funktion nicht nutzt, existiert die Sync-Fläche also gar
+auf einer Node, die die Funktion nicht nutzt, existiert die Sync-Fläche also gar
 nicht. Eine bestehende Paarung wird bewusst **nicht** verlangt (der Schlüssel ist die
 Absicherung), sonst könnten sich zwei frische Knoten nie zum ersten Mal verbinden. Die
 Verwaltungs-Endpunkte (aktivieren, Schlüssel setzen, Schlüssel anzeigen, verbinden,
-jetzt abgleichen, Hauptnode festlegen) liegen hinter dem normalen Admin-Login.
+jetzt synchronisieren, Hauptnode festlegen) liegen hinter dem normalen Admin-Login.
 
 **Die Hauptnode wird an zwei Stellen durchgesetzt.** Die Knoten-ID des gewählten Primary
 reist in der synchronisierten Konfiguration (`cluster.primaryNodeId`) als eigener Eintrag
 mit eigenem Stempel (`primarySetAtMs`), der sich nur bei einer ausdrücklichen Änderung
 bewegt (Hauptnode festlegen oder übernehmen, oder das Löschen, wenn die Hauptnode
-entfernt wird). Die neueste ausdrückliche Wahl gewinnt auf jedem Knoten, ein unabhängiges
+entfernt wird). Die neueste ausdrückliche Wahl hat auf jedem Knoten Vorrang, ein unabhängiges
 Speichern von Einstellungen kann sie also weder verschieben noch löschen. Auf einer
 Follower-Node weist der Auth-Guard jeden Schreibzugriff (jede Anfrage außer GET, HEAD und
 OPTIONS) mit einem 403 ab, das die Adresse der Hauptnode nennt. Ausgenommen ist nur die
 Fläche `/api/ha`, damit du den Cluster von einer Follower-Node aus reparieren oder
-übernehmen kannst; Kontoänderungen sind **nicht** ausgenommen, weil der nächste Abgleich
+übernehmen kannst; Kontoänderungen sind **nicht** ausgenommen, weil die nächste Synchronisierung
 den Benutzerbestand des Followers von der Hauptnode ersetzen und sie still rückgängig
 machen würde. Das Dashboard spiegelt dieselbe Regel, indem es seine Bearbeiten-Elemente
 abschaltet, du siehst also eine Nur-Lese-Ansicht statt Knöpfen, die fehlschlagen würden.
@@ -585,8 +585,8 @@ Hauptnode-Kennzeichen.
 
 **Uhren-Drift ist wichtig.** Last-Writer-Wins und die Peer-Tokens vertrauen den Uhren,
 halte also jeden Knoten per NTP synchron. Der Knoten-ID-Tiebreak verhindert Flattern, wenn
-zwei Stempel auf genau dieselbe Millisekunde fallen, aber eine stark falsche Uhr kann eine
-veraltete Änderung gewinnen lassen, der übliche Vorbehalt jedes LWW-Systems. Weichen die
+zwei Stempel auf genau dieselbe Millisekunde fallen, aber eine stark falsche Uhr kann einer
+veralteten Änderung Vorrang geben, der übliche Vorbehalt jedes LWW-Systems. Weichen die
 Uhren zweier Knoten um mehr als 60 Sekunden ab, weist der Partner das Token ab, und die
 Knotenkarte zeigt einen Uhrzeit-Fehler („clock skew over 60 s between this node and the
 peer; check NTP/time sync on both") statt eines Authentifizierungsfehlers.
@@ -594,7 +594,7 @@ peer; check NTP/time sync on both") statt eines Authentifizierungsfehlers.
 **Einstellungen mergen als eine Einheit.** Ohne Hauptnode ist das gesamte
 Einstellungsobjekt ein einzelner Ledger-Eintrag; werden also *zwei verschiedene*
 Einstellungen fast gleichzeitig auf zwei Knoten geändert, verliert der ältere Gesamtstand
-beide. Die Block-Seite und die Festlegung der Hauptnode reisen als eigene Einträge, ein
+beide. Die Blockseite und die Festlegung der Hauptnode reisen als eigene Einträge, ein
 unabhängiges Speichern von Einstellungen kann sie also nicht umkippen. Für einen Cluster
 im Heim- oder Kleinbüro-Einsatz ist das ein vertretbarer Kompromiss; mit einer Hauptnode
 stellt sich die Frage nicht, weil nur die Hauptnode bearbeitet.
