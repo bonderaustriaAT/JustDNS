@@ -367,6 +367,12 @@ impl CertStore {
         ids.iter().filter_map(|id| self.export(id)).collect()
     }
 
+    /// Leaf chain and key PEM of `id` (revocation).
+    pub fn pair(&self, id: &str) -> Option<(String, String)> {
+        let record = self.export(id)?;
+        Some((record.cert_pem, record.key_pem))
+    }
+
     /// One certificate's full material, or `None` if it cannot be read.
     fn export(&self, id: &str) -> Option<CertRecord> {
         let path = self.dir.join(id);

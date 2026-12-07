@@ -73,8 +73,10 @@ chain brings its own issuer, so *Download CA* disappears for it.
 **Delete** removes a certificate from the store for good. A certificate that a
 feature still selects **cannot be deleted**: reassign DoT, DoH, the block page and the
 dashboard over HTTPS to another certificate first, then delete. This includes the store default that an
-empty selection falls back to. A certificate JustACME manages has to be removed on the
-JustACME page first. The store always keeps at least one certificate.
+empty selection falls back to. A certificate JustACME manages is removed on the
+JustACME page. The store always keeps at least one certificate.
+For a JustACME certificate without an entry there, **Delete** first revokes it at the CA that
+issued it. If the CA cannot be reached, the dialog offers **Delete without revoking**.
 A certificate linked to a [DNS rewrite](rewrites.md#linking-a-certificate) or a JustZone
 entry cannot be deleted either; the **Used by** column then shows Rewrite or JustZone.
 

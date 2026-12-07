@@ -199,9 +199,21 @@ store: after a restore on a fresh machine, JustACME fetches them again by itself
 
 ## Removing
 
-**Remove** on a certificate only stops renewing it. The certificate already fetched stays in the
-certificate store. While JustACME manages a certificate it cannot be deleted there; remove it
-here first.
+**Remove** on a certificate first revokes it at the CA (Let's Encrypt or ZeroSSL), then deletes
+it together with its entry from the certificate store. That way it is really gone at the CA as
+well; ZeroSSL only allows revoking ACME certificates through the ACME client, not in its
+portal. Revoking goes through your ACME account with the reason "cessation of operation". If
+the account may not (for example after new ZeroSSL credentials), JustDNS signs with the
+certificate's own key; the CA may record that as a compromised key. Expired certificates are
+removed without revoking. While a fetch for the certificate is running, wait until it is done.
+
+If the CA cannot be reached, removing stops and names the error. **Delete without revoking**
+removes it anyway, the certificate then stays valid at the CA until it expires. The audit log
+notes `revoked`, `not revoked` or `expired`.
+
+While JustACME manages a certificate it cannot be deleted under Certificates; remove it here.
+While DoT, DoH, the block page or the dashboard still use the certificate it cannot be removed,
+assign another one there first.
 
 A certificate still linked to a rewrite or zone entry cannot be removed here. JustDNS names the
 entries, unlink it there first.

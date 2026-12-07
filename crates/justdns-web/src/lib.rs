@@ -32,7 +32,7 @@ use justdns_clients::{
 };
 use justdns_config::{BackupProtocol, BackupSync, BlockPage, Cluster, ConfigStore, Settings};
 use justdns_dns::cache::DnsCache;
-use justdns_dns::cert_store::{CertInfo, CertRecord, CertStore};
+use justdns_dns::cert_store::{CertInfo, CertKind, CertRecord, CertStore};
 use justdns_filter::Blocker;
 use justdns_geoip::{GeoDb, GeoInfo};
 use justdns_lists::{
@@ -4763,11 +4763,13 @@ async fn renew_cert(
     Ok(Json(cert_list(&state)?))
 }
 
-/// Remove a certificate. Refused while any feature still selects it.
+/// Remove a certificate. Refused while any feature still selects it. A
+/// JustACME certificate is revoked at its CA first (`force`: delete anyway).
 async fn delete_cert(
     State(state): State<AppState>,
     identity: Identity,
     Path(id): Path<String>,
+    Query(query): Query<justacme::DeleteQuery>,
 ) -> Result<Json<Vec<CertListItem>>, (StatusCode, String)> {
     let store = state.certs.clone().ok_or_else(certs_unavailable)?;
     let settings = state.config.get();
@@ -4781,6 +4783,35 @@ async fn delete_cert(
     used_by.extend(cert_link_users(&state, |link| {
         link.cert_id.as_deref() == Some(id.as_str())
     }));
+    let mut revoked = None;
+    // Last certificate: delete refuses it, so never revoke it either.
+    if used_by.is_empty()
+        && store.list().len() > 1
+        && let Some(info) = store.info(&id).filter(|i| i.kind == CertKind::Acme && !i.expired)
+    {
+        let pair = store.pair(&info.id);
+        let outcome = tokio::task::spawn_blocking(move || {
+            let (cert_pem, key_pem) = pair.ok_or("certificate unreadable")?;
+            let key_pem = zeroize::Zeroizing::new(key_pem);
+            let ca = justdns_acme::ca_of(&cert_pem).ok_or("issuing CA unknown")?;
+            justdns_acme::revoke(ca, &cert_pem, &key_pem).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap_or_else(|_| Err("revocation task failed".to_owned()));
+        revoked = Some(match outcome {
+            Ok(()) => "revoked",
+            Err(message) if query.force() => {
+                warn!(%id, %message, "certificate deleted without revocation");
+                "not revoked"
+            }
+            Err(message) => {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    format!("revocation failed: {message}"),
+                ));
+            }
+        });
+    }
     let deleted = if used_by.is_empty() {
         store
             .delete(&id)
@@ -4801,10 +4832,11 @@ async fn delete_cert(
     if let Some(reload) = &state.cert_reload {
         reload();
     }
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "certs.delete").target(&id),
-    );
+    let mut entry = AuditEntry::success(&identity.username, "certs.delete").target(&id);
+    if let Some(revoked) = revoked {
+        entry = entry.detail(revoked);
+    }
+    record(&state, entry);
     Ok(Json(cert_list(&state)?))
 }
 
@@ -18317,6 +18349,58 @@ mod tests {
                 Box::new(move |link| justacme::cert_id_of(&acme, link)),
             );
             (state, store, dir)
+        }
+
+        #[tokio::test]
+        async fn acme_remove_takes_the_certificate_along() {
+            let (state, cookie) = admin_state();
+            let (state, store, dir) = with_certs(state);
+            state
+                .config
+                .update(|s| s.modules.just_acme.enabled = true)
+                .unwrap();
+            // Expired: removed without asking the CA (no network here).
+            let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+            let mut params =
+                rcgen::CertificateParams::new(vec!["old.example.com".into()]).unwrap();
+            params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+            params.not_after = rcgen::date_time_ymd(2021, 1, 1);
+            let cert = params.self_signed(&key).unwrap();
+            let old = store
+                .store_acme(None, "old", &cert.pem(), &key.serialize_pem())
+                .unwrap();
+            let used = store.generate("used", "used.example.com", &[]).unwrap();
+            let order = |id: &str, cert: &str| justacme::AcmeOrder {
+                id: id.into(),
+                name: id.into(),
+                domains: vec![format!("{id}.example.com")],
+                ca: justdns_acme::Ca::ZeroSsl,
+                provider_id: "p".into(),
+                cert_id: Some(cert.into()),
+                created_ms: 0,
+                auto_renew: true,
+            };
+            let mut data = state.acme.snapshot();
+            data.orders = vec![order("old", &old), order("used", &used)];
+            state.acme.import(data).unwrap();
+            state
+                .config
+                .update(|s| s.encrypted_dns.dot_cert_id = Some(used.clone()))
+                .unwrap();
+            let app = router(state.clone());
+            let del = |id: &str| json_req(Method::DELETE, &format!("/api/acme/orders/{id}"), &cookie, "");
+
+            // Certificate still selected by DoT: nothing revoked, nothing removed.
+            let res = send(&app, del("used")).await;
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            assert!(store.exists(&used));
+            assert_eq!(state.acme.snapshot().orders.len(), 2);
+
+            let res = send(&app, del("old")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(!store.exists(&old), "certificate removed with its order");
+            assert_eq!(state.acme.snapshot().orders.len(), 1);
+            let _ = std::fs::remove_dir_all(&dir);
         }
 
         #[tokio::test]

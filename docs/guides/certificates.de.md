@@ -80,8 +80,10 @@ verschwindet dann für ihn.
 eine Funktion noch auswählt, **lässt sich nicht löschen**: Weise DoT, DoH, die
 Block-Seite und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
 Speicher-Standard, auf den eine leere Auswahl zurückfällt. Ein Zertifikat, das
-JustACME verwaltet, entfernst du zuerst auf der Seite JustACME. Der Speicher behält
+JustACME verwaltet, entfernst du auf der Seite JustACME. Der Speicher behält
 immer mindestens ein Zertifikat.
+Ein JustACME-Zertifikat ohne Eintrag dort widerruft **Löschen** zuerst bei der CA, die es
+ausgestellt hat. Ist die CA nicht erreichbar, bietet der Dialog **Ohne Widerruf löschen** an.
 Ein Zertifikat, das mit einem [DNS-Rewrite](rewrites.de.md#zertifikat-verknüpfen) oder
 einem JustZone-Eintrag verknüpft ist, lässt sich ebenfalls nicht löschen; die Spalte
 **Genutzt von** zeigt dann Rewrite oder JustZone.

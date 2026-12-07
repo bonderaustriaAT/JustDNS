@@ -3,6 +3,13 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- JustACME: Remove first revokes the certificate at the CA (Let's Encrypt, ZeroSSL), then deletes it from the certificate store. Revoked via the ACME account (reason cessationOfOperation), certificate key as fallback. CA unreachable: stops with an error, **Delete without revoking** as a way out. Expired ones without revoking.
+- Certificates: deleting a JustACME certificate without an order revokes it too, CA from the issuer.
+- API: `DELETE /api/acme/orders/{id}` and `DELETE /api/certs/{id}` take an optional `?force=true`, `502` when revoking fails. Audit detail `revoked`, `not revoked`, `expired`.
+- Docs: JustACME, certificates.
+
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 
 - JustPort: page rebuilt in three steps: target with live check, open in the home network only or with an own domain and HTTPS, proxy settings as collapsed rows with a summary.

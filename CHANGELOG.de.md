@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- JustACME: Entfernen widerruft das Zertifikat zuerst bei der CA (Let's Encrypt, ZeroSSL) und löscht es dann aus dem Zertifikatsspeicher. Widerruf über das ACME-Konto (Grund cessationOfOperation), Ausweichweg Zertifikatsschlüssel. CA nicht erreichbar: Abbruch mit Fehler, **Ohne Widerruf löschen** als Ausweg. Abgelaufene ohne Widerruf.
+- Zertifikate: Löschen eines JustACME-Zertifikats ohne Auftrag widerruft es ebenfalls, CA aus dem Aussteller.
+- API: `DELETE /api/acme/orders/{id}` und `DELETE /api/certs/{id}` mit optional `?force=true`, `502` bei fehlgeschlagenem Widerruf. Audit-Detail `revoked`, `not revoked`, `expired`.
+- Doku: JustACME, Zertifikate.
+
 ## [0.57.0-rc30] - 2026-12-07 (Beta)
 
 - JustPort: Seite neu aufgebaut in drei Schritten: Ziel mit Live-Prüfung, öffnen nur im Heimnetz oder mit eigener Domain und HTTPS, Proxy-Einstellungen als eingeklappte Zeilen mit Zusammenfassung.

@@ -2309,6 +2309,7 @@ dependencies = [
  "justdns-zone",
  "libnfs",
  "nix 0.25.1",
+ "rcgen",
  "regex",
  "ring",
  "rust-embed",

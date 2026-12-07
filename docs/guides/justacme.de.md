@@ -205,9 +205,22 @@ JustACME sie von selbst neu. Die Datei liegt unter `/data/justacme.json`
 
 ## Löschen
 
-**Entfernen** bei einem Zertifikat beendet nur die Erneuerung. Das bereits geholte Zertifikat
-bleibt im Zertifikatsspeicher. Solange JustACME ein Zertifikat verwaltet, lässt es sich dort
-nicht löschen; entferne es zuerst hier.
+**Entfernen** bei einem Zertifikat widerruft es zuerst bei der CA (Let's Encrypt oder ZeroSSL)
+und löscht es dann samt Eintrag aus dem Zertifikatsspeicher. So ist es auch bei der CA wirklich
+weg; ZeroSSL erlaubt den Widerruf von ACME-Zertifikaten nur über den ACME-Client, nicht im
+Portal. Der Widerruf läuft über dein ACME-Konto mit dem Grund "Betrieb eingestellt". Darf das
+Konto nicht (etwa nach neuen ZeroSSL-Zugangsdaten), signiert JustDNS mit dem Schlüssel des
+Zertifikats; die CA kann das als kompromittierten Schlüssel vermerken. Abgelaufene Zertifikate
+werden ohne Widerruf entfernt. Läuft gerade ein Abruf für das Zertifikat, warte, bis er fertig
+ist.
+
+Ist die CA nicht erreichbar, bricht das Entfernen ab und nennt den Fehler. **Ohne Widerruf
+löschen** entfernt es trotzdem, das Zertifikat bleibt dann bei der CA bis zum Ablauf gültig.
+Das Audit-Log vermerkt `revoked`, `not revoked` oder `expired`.
+
+Solange JustACME ein Zertifikat verwaltet, lässt es sich unter Zertifikate nicht löschen;
+entferne es hier. Wird das Zertifikat noch von DoT, DoH, Block-Seite oder Dashboard genutzt,
+lässt es sich nicht entfernen, weise dort zuerst ein anderes zu.
 
 Ein Zertifikat, das noch mit einem Rewrite oder Zoneneintrag verknüpft ist, lässt sich hier
 nicht entfernen. JustDNS nennt die Einträge, löse dort zuerst die Verknüpfung.

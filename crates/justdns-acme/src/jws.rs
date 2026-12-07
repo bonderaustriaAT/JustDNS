@@ -93,6 +93,11 @@ pub fn dns01_value(token: &str, key: &AccountKey) -> String {
     ))
 }
 
+/// base64url without padding.
+pub fn b64(data: &[u8]) -> String {
+    B64.encode(data)
+}
+
 /// Decode base64url or standard base64, padding optional.
 pub fn decode_b64_lenient(input: &str) -> Option<Vec<u8>> {
     let cleaned: String = input

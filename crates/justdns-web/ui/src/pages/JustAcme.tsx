@@ -11,6 +11,7 @@ import { Seg } from "../components/Seg";
 import { Toggle } from "../components/Toggle";
 import {
   api,
+  ApiError,
   apiErrorText,
   type AcmeAccount,
   type AcmeCa,
@@ -170,7 +171,13 @@ export function JustAcme() {
   const [orderEdit, setOrderEdit] = useState<AcmeOrder | "new" | null>(null);
   const [providerEdit, setProviderEdit] = useState<AcmeProvider | "new" | null>(null);
   const [testing, setTesting] = useState<AcmeProvider | null>(null);
-  const [confirm, setConfirm] = useState<{ kind: "order" | "provider"; id: string; name: string } | null>(null);
+  const [confirm, setConfirm] = useState<{
+    kind: "order" | "provider";
+    id: string;
+    name: string;
+    /** Revocation failed: next confirm deletes without it. */
+    revokeError?: string;
+  } | null>(null);
 
   // Answers older than the last write are dropped.
   const seq = useRef(0);
@@ -246,9 +253,25 @@ export function JustAcme() {
 
   async function confirmDelete() {
     if (!confirm) return;
-    const ok = await run(() =>
-      confirm.kind === "order" ? api.deleteAcmeOrder(confirm.id) : api.deleteAcmeProvider(confirm.id),
-    );
+    if (confirm.kind === "order") {
+      setBusy(true);
+      setError(null);
+      seq.current++;
+      try {
+        const next = await api.deleteAcmeOrder(confirm.id, confirm.revokeError !== undefined);
+        seq.current++;
+        setView(next);
+        setConfirm(null);
+      } catch (err) {
+        const text = apiErrorText(err) ?? t("common.saveFailed");
+        if (err instanceof ApiError && err.status === 502) setConfirm({ ...confirm, revokeError: text.replace(/^revocation failed: /, "") });
+        else setError(text);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    const ok = await run(() => api.deleteAcmeProvider(confirm.id));
     if (ok) setConfirm(null);
   }
 
@@ -565,7 +588,12 @@ export function JustAcme() {
               ? t("acme.confirmOrderBody", { name: confirm.name })
               : t("acme.confirmProviderBody", { name: confirm.name })
           }
-          confirmLabel={t("acme.remove")}
+          details={
+            confirm.revokeError ? (
+              <p role="alert">{t("acme.revokeFailed", { error: confirm.revokeError })}</p>
+            ) : undefined
+          }
+          confirmLabel={confirm.revokeError ? t("acme.removeUnrevoked") : t("acme.remove")}
           cancelLabel={t("acme.cancel")}
           busy={busy}
           onConfirm={() => void confirmDelete()}

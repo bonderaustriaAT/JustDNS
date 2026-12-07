@@ -13,7 +13,7 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use base64::Engine;
@@ -217,7 +217,7 @@ impl AcmeService {
         Ok(out)
     }
 
-    fn snapshot(&self) -> AcmeBackup {
+    pub(crate) fn snapshot(&self) -> AcmeBackup {
         self.state
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1226,25 +1226,142 @@ pub(crate) async fn update_order(
     api(result)
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct DeleteQuery {
+    /// Delete even when the CA cannot be reached (no revocation).
+    force: bool,
+}
+
+impl DeleteQuery {
+    pub(crate) fn force(&self) -> bool {
+        self.force
+    }
+}
+
+/// `DELETE /api/acme/orders/{id}`: revoke at the CA, then remove the order
+/// and its certificate. A failed revocation stops the delete unless `force`.
 pub(crate) async fn delete_order(
     State(state): State<AppState>,
     identity: Identity,
     Path(id): Path<String>,
+    Query(query): Query<DeleteQuery>,
 ) -> Response {
-    let result = (|| -> Result<AcmeView, AcmeApiError> {
+    let checked = (|| -> Result<Option<(AcmeOrder, String)>, AcmeApiError> {
         require_on(&state)?;
-        if !has_order(&state.acme, &id) {
-            return Err((StatusCode::NOT_FOUND, "unknown certificate".to_owned()));
+        let order = state
+            .acme
+            .snapshot()
+            .orders
+            .into_iter()
+            .find(|o| o.id == id)
+            .ok_or((StatusCode::NOT_FOUND, "unknown certificate".to_owned()))?;
+        // A renewal finishing later would store a fresh, unrevoked certificate.
+        if state
+            .acme
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&id)
+        {
+            return Err((
+                StatusCode::CONFLICT,
+                "certificate is being fetched right now, try again shortly".to_owned(),
+            ));
         }
-        let users = super::cert_link_users(&state, |link| {
+        let mut users = super::cert_link_users(&state, |link| {
             link.acme_order_id.as_deref() == Some(id.as_str())
         });
+        let cert = order
+            .cert_id
+            .clone()
+            .filter(|cert| state.certs.as_ref().is_some_and(|s| s.exists(cert)));
+        if let (Some(cert), Some(store)) = (&cert, &state.certs) {
+            // The certificate goes too: nothing may still select it.
+            users.extend(super::cert_usage(
+                &state.config.get(),
+                cert,
+                store.default_id().as_deref(),
+            ));
+            users.extend(super::cert_link_users(&state, |link| {
+                link.cert_id.as_deref() == Some(cert.as_str())
+            }));
+        }
         if !users.is_empty() {
             return Err((
                 StatusCode::CONFLICT,
                 format!("certificate is linked to {}", users.join(", ")),
             ));
         }
+        // Never revoke what cannot be removed afterwards.
+        if cert.is_some() && state.certs.as_ref().is_some_and(|s| s.list().len() <= 1) {
+            return Err((
+                StatusCode::CONFLICT,
+                "cannot remove the last certificate".to_owned(),
+            ));
+        }
+        Ok(cert.map(|cert| (order, cert)))
+    })();
+    let issued = match checked {
+        Ok(issued) => issued,
+        Err((status, message)) => return error(status, message),
+    };
+
+    // Revoke first: a certificate that is gone here must be gone at the CA.
+    let mut revoked = "none";
+    if let Some((order, cert)) = &issued {
+        let store = state.certs.clone();
+        let pair = store.as_ref().and_then(|s| s.pair(cert));
+        let expired = store
+            .as_ref()
+            .and_then(|s| s.info(cert))
+            .is_some_and(|info| info.expired);
+        if let Some((cert_pem, key_pem)) = pair.filter(|_| !expired) {
+            let ca = order.ca;
+            let key_pem = Zeroizing::new(key_pem);
+            let for_task = state.clone();
+            let outcome = tokio::task::spawn_blocking(move || {
+                let service = &for_task.acme;
+                let data = service.snapshot();
+                // Ordering account (reason cessationOfOperation), never a new key.
+                let account = data.settings.accounts.get(ca.key()).and_then(|encoded| {
+                    let der = Zeroizing::new(B64.decode(encoded).ok()?);
+                    AccountKey::from_pkcs8(&der).ok()
+                });
+                let result = match (account, eab_for(&data, ca)) {
+                    (Some(account), Ok(eab)) => justdns_acme::revoke_as_account(
+                        ca,
+                        &account,
+                        Some(data.settings.email.as_str()),
+                        eab,
+                        &cert_pem,
+                        &key_pem,
+                    ),
+                    _ => justdns_acme::revoke(ca, &cert_pem, &key_pem),
+                };
+                result.map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap_or_else(|_| Err("revocation task failed".to_owned()));
+            match outcome {
+                Ok(()) => revoked = "revoked",
+                Err(message) if query.force => {
+                    warn!(order = %order.name, %message, "JustACME: deleted without revocation");
+                    revoked = "not revoked";
+                }
+                Err(message) => {
+                    return error(
+                        StatusCode::BAD_GATEWAY,
+                        format!("revocation failed: {message}"),
+                    );
+                }
+            }
+        } else {
+            revoked = "expired";
+        }
+    }
+
+    let result = (|| -> Result<AcmeView, AcmeApiError> {
         let name = state.acme.change(|stored| {
             let index = stored
                 .data
@@ -1261,9 +1378,20 @@ pub(crate) async fn delete_order(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&id);
+        if let (Some((_, cert)), Some(store)) = (&issued, &state.certs) {
+            if let Err(e) = store.delete(cert) {
+                warn!(%cert, error = %e, "JustACME: certificate kept");
+            }
+            if let Some(reload) = &state.cert_reload {
+                reload();
+            }
+            state.port.reload_certs();
+        }
         record(
             &state,
-            AuditEntry::success(&identity.username, "acme.order.delete").target(&name),
+            AuditEntry::success(&identity.username, "acme.order.delete")
+                .target(&name)
+                .detail(revoked),
         );
         Ok(view(&state))
     })();
