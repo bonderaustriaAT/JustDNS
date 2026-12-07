@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc34] - 2026-12-07 (Beta)
 
 - JustPort: **Allowed accounts** for the JustDNS login is now a list of all accounts on the instance to click instead of a text field. Nothing selected = every account. Deleted accounts still stored show as "deleted" and can be unticked.
 - Docs: JustPort.

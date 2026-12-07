@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc34] - 2026-12-07 (Beta)
 
 - JustPort: **Erlaubte Konten** beim JustDNS-Login ist jetzt eine Liste aller Konten der Instanz zum Anklicken statt eines Textfelds. Nichts gewählt = jedes Konto. Gelöschte, noch gespeicherte Konten stehen als „gelöscht“ da und lassen sich abwählen.
 - Doku: JustPort.
