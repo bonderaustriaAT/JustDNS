@@ -178,3 +178,45 @@ pub(crate) async fn journal_events(Query(query): Query<JournalQuery>) -> Respons
     super::redact::Redactor::secrets_only().json(&mut events);
     Json(events).into_response()
 }
+
+#[derive(Deserialize)]
+pub(crate) struct AckBody {
+    area: String,
+    action: String,
+    key: Option<String>,
+}
+
+/// `POST /api/support/problems/ack`: Admin quittiert ein Problem (node-lokal).
+pub(crate) async fn acknowledge(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(body): Json<AckBody>,
+) -> Response {
+    let Some(area) = Area::parse(&body.area) else {
+        return (StatusCode::BAD_REQUEST, "unknown area").into_response();
+    };
+    let want_key = body.key.as_deref().filter(|k| !k.is_empty());
+    // Status liefert redigierte Werte: gegen die redigierte Form vergleichen.
+    let redactor = super::redact::Redactor::secrets_only();
+    let found = journal::global().problems(0).into_iter().find(|e| {
+        e.area == area
+            && redactor.text(&e.action) == body.action
+            && e.key.as_deref().map(|k| redactor.text(k)).as_deref() == want_key
+    });
+    let Some(problem) = found else {
+        return (StatusCode::NOT_FOUND, "problem not open").into_response();
+    };
+    let key = problem.key.as_deref();
+    if !journal::global().acknowledge(area, &problem.action, key, &identity.username) {
+        return (StatusCode::NOT_FOUND, "problem not open").into_response();
+    }
+    let target = match want_key {
+        Some(key) => format!("{}/{}/{key}", area.as_str(), body.action),
+        None => format!("{}/{}", area.as_str(), body.action),
+    };
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "support.ack").target(target),
+    );
+    StatusCode::NO_CONTENT.into_response()
+}

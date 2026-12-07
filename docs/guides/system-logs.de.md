@@ -51,6 +51,15 @@ belegen kann, ein ausgefallener Upstream oder ein fehlgeschlagener Listen-Abglei
 Ist das Problem behoben, verschwindet die Zeile von selbst. Jede Zeile lässt sich
 kopieren. "Keine offenen Probleme" heißt: alles in Ordnung.
 
+Mit **Erledigt** nimmt ein Admin eine Zeile von Hand aus der Liste, etwa wenn der
+Fehler bekannt und harmlos war. Das gilt für diesen Node und steht im
+[Audit-Log](users-roles-mfa.de.md) (`support.ack`). Tritt der Fehler danach wieder auf,
+erscheint die Zeile erneut.
+
+Fehleingaben wie ein falsches Passwort, ein falscher MFA-Code oder eine ungültige
+Eingabe sind keine Probleme. Sie stehen nur im Audit-Log. Fehler, die die Oberfläche
+meldet, zeigen das Konto, von dem die Meldung kam.
+
 ### Zeitleiste
 
 **Zeitleiste anzeigen** klappt alle Ereignisse der letzten 24 Stunden auf, neueste
@@ -229,6 +238,8 @@ Diese Endpunkte versorgen die Seite:
   Clients und die aktive Protokollstufe).
 - `GET /api/support/status`: **nur Admin**. Aktuelle Probleme und Ereigniszahlen je
   Bereich; `GET /api/support/journal?area=&hours=&limit=` liefert die Zeitleiste.
+- `POST /api/support/problems/ack`: **nur Admin**. Ein Problem quittieren
+  (`{"area", "action", "key"}`), gilt für diesen Node.
 - `GET /api/support/bundle?hours=&anonymize=`: **nur Admin**. Das Support-Bundle als
   ZIP, im Cluster mit allen Nodes.
 - `GET`/`POST`/`DELETE /api/support/reproduce`: **nur Admin**. Fehler nachstellen

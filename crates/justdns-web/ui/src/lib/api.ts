@@ -3122,6 +3122,9 @@ export const api = {
   startReproduce: (minutes: number) =>
     sendJson<ReproduceView>("POST", "/api/support/reproduce", { minutes }),
   stopReproduce: () => sendJson<ReproduceView>("DELETE", "/api/support/reproduce"),
+  /** Problem quittieren (node-lokal, Admin). */
+  acknowledgeProblem: (area: string, action: string, key?: string) =>
+    sendJson<void>("POST", "/api/support/problems/ack", { area, action, key }),
   /** Seitenanalyse: state and rows of this node's capture. */
   pageCapture: (signal?: AbortSignal) => getJson<PageCapture>("/api/diag/page-capture", signal),
   startPageCapture: (client: string, seconds?: number) =>

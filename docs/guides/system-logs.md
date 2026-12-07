@@ -49,6 +49,15 @@ is not fixed yet, for example a port the block page cannot bind, an upstream tha
 down or a failed list refresh. Once the problem is fixed, the row disappears by
 itself. Every row can be copied. "No open problems" means: all fine.
 
+With **Done** an admin removes a row by hand, for example when the error was known
+and harmless. This applies to this node and is written to the
+[audit log](users-roles-mfa.md) (`support.ack`). If the error happens again, the row
+shows up again.
+
+Input mistakes such as a wrong password, a wrong MFA code or invalid input are not
+problems. They are only in the audit log. Errors reported by the web interface show
+the account that reported them.
+
 ### Timeline
 
 **Show timeline** expands all events of the last 24 hours, newest first, optionally
@@ -219,6 +228,8 @@ These endpoints back the page:
   and the active log level).
 - `GET /api/support/status`: **admin only**. Current problems and event counts per
   area; `GET /api/support/journal?area=&hours=&limit=` returns the timeline.
+- `POST /api/support/problems/ack`: **admin only**. Acknowledge a problem
+  (`{"area", "action", "key"}`), applies to this node.
 - `GET /api/support/bundle?hours=&anonymize=`: **admin only**. The support bundle as
   ZIP, in a cluster with all nodes.
 - `GET`/`POST`/`DELETE /api/support/reproduce`: **admin only**. Read, start

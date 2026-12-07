@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unveröffentlicht]
+
+- System, Aktuelle Probleme: Knopf **Erledigt** je Zeile (Admin, node-lokal), Audit-Eintrag `support.ack`. Tritt der Fehler wieder auf, erscheint er erneut.
+- Fehleingaben (falsches Passwort, falscher MFA-Code, ungültige Eingabe) nicht mehr als Problem, nur im Audit-Log. Anmelde-Drosselung bleibt als eigenes Problem stehen.
+- Fix: fehlgeschlagenes `token.create` blieb stehen, späteres erfolgreiches Anlegen räumt es jetzt ab.
+- Fehler aus der Oberfläche: Steuerzeichen und Zeilenumbrüche entfernt, meldendes Konto steht dabei.
+- Neue API-Route `POST /api/support/problems/ack` (nur Admin).
+
 ## [0.57.0-rc27] - 2026-12-07 (Beta)
 
 - Protokoll: Knopf **Herunterladen**. Zeitraum 1, 2 oder 4 Stunden oder frei in Minuten, Formate TXT, CSV (Semikolon

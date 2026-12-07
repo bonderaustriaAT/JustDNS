@@ -66,7 +66,28 @@ static RECENT: Mutex<VecDeque<ClientError>> = Mutex::new(VecDeque::new());
 /// Window start and used count per user.
 static BUDGET: Mutex<Option<(u64, HashMap<String, u32>)>> = Mutex::new(None);
 
+/// Steuer- und Richtungszeichen raus; `keep_lines` laesst `\n` (Stack).
+fn clean(value: &str, keep_lines: bool) -> String {
+    value
+        .chars()
+        .map(|c| match c {
+            '\n' if keep_lines => '\n',
+            '\u{200b}'..='\u{200f}'
+            | '\u{061c}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect()
+}
+
 fn clip(value: &str, max: usize) -> String {
+    clip_clean(&clean(value, false), max)
+}
+
+fn clip_clean(value: &str, max: usize) -> String {
     let value = value.trim();
     if value.len() <= max {
         return value.to_string();
@@ -114,14 +135,18 @@ pub(crate) async fn report(identity: Identity, Json(body): Json<Report>) -> Resp
             message: clip(&raw.message, MAX_MESSAGE),
             page: clip_opt(raw.page, MAX_SHORT),
             source: clip_opt(raw.source, MAX_SHORT),
-            stack: clip_opt(raw.stack, MAX_STACK),
+            stack: raw
+                .stack
+                .map(|v| clip_clean(&clean(&v, true), MAX_STACK))
+                .filter(|v| !v.is_empty()),
             status: raw.status,
             version: clip_opt(raw.version, 40),
             at_ms: raw.at_ms,
             received_ms: now,
             user: identity.username.clone(),
         };
-        let mut detail = format!("{} error", error.kind);
+        // Melder zuerst: Kuerzung trifft nur die Nachricht.
+        let mut detail = format!("{}: {} error", error.user, error.kind);
         if let Some(page) = &error.page {
             detail.push_str(&format!(" on {page}"));
         }
@@ -170,5 +195,11 @@ mod tests {
         let c = clip(&s, 5);
         assert!(c.ends_with("..."));
         assert!(c.len() <= 8);
+    }
+
+    #[test]
+    fn clean_strips_control_chars() {
+        assert_eq!(clip("a\nb\r\u{1b}[31mc\u{202e}d", 50), "a b  [31mc d");
+        assert_eq!(clean("x\ny\tz", true), "x\ny z");
     }
 }

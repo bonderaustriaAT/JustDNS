@@ -931,6 +931,8 @@ const CONNECT_UNLOCK_PATH: &str = "/api/connect/unlock";
 const CLIENT_ERRORS_PATH: &str = "/api/diag/client-errors";
 /// Node-local debug window.
 const REPRODUCE_PATH: &str = "/api/support/reproduce";
+/// Probleme quittieren: Journal ist node-lokal.
+const PROBLEM_ACK_PATH: &str = "/api/support/problems/ack";
 
 /// Read-only forwarding test: open to viewers and on followers.
 const FORWARD_TEST_PATH: &str = "/api/forwarding/test";
@@ -1169,6 +1171,7 @@ fn router(state: AppState) -> Router {
         .route("/api/diag", get(diag))
         .route("/api/support/bundle", get(support::api::download))
         .route("/api/support/status", get(support::api::status))
+        .route(PROBLEM_ACK_PATH, post(support::api::acknowledge))
         .route("/api/support/journal", get(support::api::journal_events))
         .route(
             REPRODUCE_PATH,
@@ -1474,7 +1477,8 @@ async fn require_auth(
         || path == CONNECT_PROBE_PATH
         || path == CONNECT_UNLOCK_PATH
         || path == CLIENT_ERRORS_PATH
-        || path == REPRODUCE_PATH;
+        || path == REPRODUCE_PATH
+        || path == PROBLEM_ACK_PATH;
     if is_write && !exempt {
         let role = cluster_role(&state);
         if !role.is_primary {
@@ -1752,20 +1756,27 @@ fn journal_audit(entry: &AuditEntry) {
         .or_else(|| entry.action.strip_suffix(".throttled"))
         .unwrap_or(&entry.action);
     // One problem for all cert creations, cleared by any success.
+    // Drosselung eigene Aktion: Fehlversuch/Erfolg raeumt sie nicht ab.
     let action = match action {
         "certs.upload" | "certs.generate" => "certs.create",
+        "login" if entry.action.ends_with(".throttled") => "login.throttle",
         other => other,
     };
     let failed = matches!(entry.outcome, justdns_audit::Outcome::Failure)
         || entry.action.ends_with(".failure")
         || entry.action.ends_with(".throttled");
-    let client_error = entry
-        .detail
-        .as_deref()
-        .is_some_and(|d| d.starts_with("HTTP 4"));
-    let keyless =
-        action == "login" || action == "certs.create" || area == justdns_journal::Area::Devices;
-    let mut detail = if action == "login" {
+    // Fehleingaben (Passwort, Code, ungueltige Eingabe): nur Audit, kein Problem.
+    let user_input = matches!(action, "mfa.enable" | "account.password" | "login");
+    let client_error = user_input
+        || entry
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.starts_with("HTTP 4"));
+    let keyless = matches!(
+        action,
+        "login" | "login.throttle" | "certs.create" | "token.create"
+    ) || area == justdns_journal::Area::Devices;
+    let mut detail = if action.starts_with("login") {
         let what = if entry.action.ends_with(".throttled") {
             "login throttled"
         } else if failed {
@@ -1780,7 +1791,7 @@ fn journal_audit(entry: &AuditEntry) {
     if !keyless && let Some(target) = &entry.target {
         detail.push_str(&format!(", target {target}"));
     }
-    if action != "login"
+    if !action.starts_with("login")
         && let Some(note) = &entry.detail
     {
         detail.push_str(&format!(": {note}"));
@@ -11728,6 +11739,37 @@ mod tests {
     use axum::http::Request;
     use justdns_store::QuerySource;
     use tower::ServiceExt;
+
+    fn open_problem(action: &str) -> bool {
+        justdns_journal::global()
+            .problems(0)
+            .iter()
+            .any(|e| e.action == action)
+    }
+
+    #[test]
+    fn journal_audit_skips_user_input_errors() {
+        journal_audit(&AuditEntry::failure("u1", "account.password").target("u1"));
+        journal_audit(&AuditEntry::failure("u1", "mfa.enable").target("u1"));
+        assert!(!open_problem("account.password"));
+        assert!(!open_problem("mfa.enable"));
+        // Drosselung bleibt trotz spaeterem Fehlversuch offen.
+        journal_audit(&AuditEntry::failure("system", "login.throttled").detail("address"));
+        journal_audit(&AuditEntry::failure("system", "login.failure").detail("password"));
+        assert!(open_problem("login.throttle"));
+    }
+
+    #[test]
+    fn journal_audit_token_create_success_clears_failure() {
+        journal_audit(&AuditEntry::failure("u1", "token.create").detail("HTTP 500: store"));
+        assert!(open_problem("token.create"));
+        journal_audit(
+            &AuditEntry::success("u1", "token.create")
+                .target("ha")
+                .detail("viewer"),
+        );
+        assert!(!open_problem("token.create"));
+    }
 
     /// A blocker with a tiny ads list, for the handler tests.
     fn test_blocker() -> Arc<Blocker> {

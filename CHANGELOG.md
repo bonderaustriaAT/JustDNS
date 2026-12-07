@@ -3,6 +3,14 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- System, current problems: **Done** button per row (admin, per node), audit entry `support.ack`. If the error happens again, it shows up again.
+- Input mistakes (wrong password, wrong MFA code, invalid input) no longer listed as problems, only in the audit log. Sign-in throttling stays listed as its own problem.
+- Fix: a failed `token.create` stayed listed, a later successful creation now clears it.
+- Errors reported by the web interface: control characters and line breaks removed, reporting account shown.
+- New API route `POST /api/support/problems/ack` (admin only).
+
 ## [0.57.0-rc27] - 2026-12-07 (Beta)
 
 - Query log: **Download** button. Period 1, 2 or 4 hours or any number of minutes, formats TXT, CSV (semicolon or

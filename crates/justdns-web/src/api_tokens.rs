@@ -101,7 +101,11 @@ pub(crate) async fn create_own(
     {
         record(
             &state,
-            AuditEntry::failure(&identity.username, "token.create").detail(refused.1.clone()),
+            AuditEntry::failure(&identity.username, "token.create").detail(format!(
+                "HTTP {}: {}",
+                refused.0.as_u16(),
+                refused.1
+            )),
         );
         return Err(refused);
     }
@@ -119,11 +123,13 @@ pub(crate) async fn create_own(
             Ok((StatusCode::CREATED, Json(CreatedToken { token, info })))
         }
         Err(error) => {
+            let (status, message) = auth_error(error);
             record(
                 &state,
-                AuditEntry::failure(&identity.username, "token.create").detail(error.to_string()),
+                AuditEntry::failure(&identity.username, "token.create")
+                    .detail(format!("HTTP {}: {message}", status.as_u16())),
             );
-            Err(auth_error(error))
+            Err((status, message))
         }
     }
 }
