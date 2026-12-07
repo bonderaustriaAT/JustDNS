@@ -183,6 +183,19 @@
   background: var(--warn-soft);
 }
 
+.pActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.copy:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
 .problem[data-outcome="fail"] {
   border-inline-start-color: var(--danger);
   background: var(--danger-soft);

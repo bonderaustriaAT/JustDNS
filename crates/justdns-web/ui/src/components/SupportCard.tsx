@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type JournalEvent, type SupportStatus } from "../lib/api";
+import { api, ApiError, type JournalEvent, type SupportStatus } from "../lib/api";
 import { copyText } from "../lib/home";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -25,6 +25,7 @@ export function SupportCard() {
   const [status, setStatus] = useState<SupportStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [acking, setAcking] = useState<string | null>(null);
   const [area, setArea] = useState("");
   const [showTimeline, setShowTimeline] = useState(false);
   const [reload, setReload] = useState(0);
@@ -91,6 +92,23 @@ export function SupportCard() {
       setMessage({ tone: "error", text: t("support.failed", { error }) });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function acknowledge(id: string, p: JournalEvent) {
+    setAcking(id);
+    setMessage(null);
+    try {
+      await api.acknowledgeProblem(p.area, p.action, p.key ?? undefined);
+    } catch (err) {
+      // 404: schon erledigt, nur neu laden.
+      if (!(err instanceof ApiError && err.status === 404)) {
+        const error = err instanceof Error ? err.message : t("common.unknownError");
+        setMessage({ tone: "error", text: t("support.ackFailed", { error }) });
+      }
+    } finally {
+      setAcking(null);
+      refresh();
     }
   }
 
@@ -193,9 +211,20 @@ export function SupportCard() {
                     </span>
                     <p className={styles.pDetail}>{p.detail ?? p.action}</p>
                   </div>
-                  <button type="button" className={styles.copy} onClick={() => copy(id, lineOf(p))}>
-                    {copied === id ? t("support.copied") : t("support.copy")}
-                  </button>
+                  <div className={styles.pActions}>
+                    <button type="button" className={styles.copy} onClick={() => copy(id, lineOf(p))}>
+                      {copied === id ? t("support.copied") : t("support.copy")}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.copy}
+                      disabled={acking !== null}
+                      title={t("support.ackHint")}
+                      onClick={() => acknowledge(id, p)}
+                    >
+                      {acking === id ? t("support.acking") : t("support.ack")}
+                    </button>
+                  </div>
                 </li>
               );
             })}

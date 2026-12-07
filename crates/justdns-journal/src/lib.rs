@@ -490,6 +490,26 @@ impl Journal {
         }
     }
 
+    /// Admin quittiert ein Problem: ok mit gleicher Aktion und Key.
+    pub fn acknowledge(&self, area: Area, action: &str, key: Option<&str>, by: &str) -> bool {
+        let open = self
+            .problems(0)
+            .into_iter()
+            .any(|e| e.area == area && e.action == action && e.key.as_deref() == key);
+        if !open {
+            return false;
+        }
+        let mut builder = entry(area, action, Outcome::Ok)
+            .detail(format!("acknowledged by {by}"))
+            .force();
+        if let Some(key) = key {
+            lock(&self.states).insert((area, key.to_string()), true);
+            builder = builder.key(key);
+        }
+        builder.record_in(self);
+        true
+    }
+
     /// Writes collapsed repeats and drop summaries that are due.
     pub fn flush_pending(&self, now: u64) {
         let mut out = Vec::new();
@@ -830,6 +850,20 @@ mod tests {
         // Re-added and failing again is recorded.
         j.transition(Area::Home, "check:a", false, "check", "a down");
         assert_eq!(j.problems(0).len(), 2);
+    }
+
+    #[test]
+    fn acknowledge_clears_problem() {
+        let j = Journal::new();
+        ev(&j, 1_000, "render", Outcome::Warn, "boom");
+        j.transition(Area::Home, "check:a", false, "check", "a down");
+        assert!(!j.acknowledge(Area::Ha, "other", None, "admin"));
+        assert!(j.acknowledge(Area::Ha, "render", None, "admin"));
+        assert!(j.acknowledge(Area::Home, "check", Some("check:a"), "admin"));
+        assert!(j.problems(0).is_empty());
+        // Wieder fehlerhaft: erscheint erneut.
+        j.transition(Area::Home, "check:a", false, "check", "a down");
+        assert_eq!(j.problems(0).len(), 1);
     }
 
     #[test]
