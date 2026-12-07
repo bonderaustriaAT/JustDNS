@@ -44,6 +44,10 @@ At the bottom of every zone is the field for a new entry:
 - **Target**: one or more IP addresses (IPv4 answers A, IPv6 answers AAAA), plus or instead
   [address objects](rewrites.md) as chips. A single name instead of an IP becomes a CNAME.
 - **TTL**: leave empty for the zone default.
+- **Pass on**: the chip next to **Answer** turns the entry into an exception. The zone does not
+  answer this name, it takes the normal path with Conditional Forwarding, block lists and the
+  upstream resolvers. Target and TTL do not apply. Typical case: `*` points at your own server,
+  but `mail` should get its public address from upstream.
 
 Each name exists once per zone. A CNAME always stands alone and never on `@`. Loops such as
 `a` points at `b`, `b` points at `a` are refused on save, and so are chains of more than 8
@@ -58,6 +62,8 @@ steps.
    `home.example`). When the inner zone is set to *pass on*, a name without an entry there takes
    the normal path and does not fall back to a wildcard of the outer zone.
 3. Inside a zone the exact entry wins over any wildcard, a longer wildcard over a shorter one.
+   This holds for **pass on** too: `mail` set to pass on beats `*`, a pass on for `*.cdn` takes
+   every name below `cdn` out.
 4. `*.home.example` matches subdomains only, not `home.example` itself. Use `@` for that.
    A wildcard also matches names below an existing entry, so `x.nas.home.example` despite `nas`.
 5. When the entry lacks the asked type (AAAA for a plain IPv4 address, or TXT), JustDNS answers
@@ -67,14 +73,15 @@ steps.
    `web.apps`) answer NODATA as well, never NXDOMAIN.
 
 The **Test a name** field at the top shows for any name who answers: a rewrite, which entry of
-which zone, NODATA, NXDOMAIN or the normal path.
+which zone, which entry passes on, NODATA, NXDOMAIN or the normal path.
 
 ## CNAME and filters
 
 When a CNAME points at a name in another zone or at a rewrite, JustDNS answers the whole chain
 itself. When the target lies outside, JustDNS asks upstream, honouring Conditional Forwarding
 and the cache, but **no block lists and no response IP filter**. Your own entries are trusted.
-The row carries the **unfiltered** tag for this.
+The row carries the **unfiltered** tag for this. The same holds when the target is a pass on
+entry.
 
 In the [query log](query-log.md) the decision trace of such answers names the entry, for
 example `JustZone: *.home.example` or `JustZone: cloud.home.example → my.dyndns.org`.
@@ -100,3 +107,5 @@ zones as they are. Nothing to do on update: without the file there are no zones.
 
 In a cluster, update every node first, then switch the module on. Older nodes only pass the
 zones along and do not answer them.
+Only nodes from this version on know pass on entries. An older node cannot read a zone holding
+one, so update every node before the first pass on entry.

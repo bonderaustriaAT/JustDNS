@@ -152,6 +152,11 @@ form.newZone {
   border-color: color-mix(in srgb, var(--violet) 45%, transparent);
 }
 
+.tag[data-k="forward"] {
+  color: var(--signal);
+  border-color: color-mix(in srgb, var(--signal) 45%, transparent);
+}
+
 .tag[data-k="warn"] {
   color: var(--amber);
   border-color: color-mix(in srgb, var(--amber) 45%, transparent);

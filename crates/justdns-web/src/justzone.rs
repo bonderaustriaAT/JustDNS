@@ -373,10 +373,13 @@ fn view(state: &AppState) -> ZoneView {
                 .filter(|record| record.kind == RecordKind::Cname)
                 .filter(|record| {
                     service.rewriter.lookup(&record.target).is_none()
-                        && !zones.iter().any(|z| {
+                        && (!zones.iter().any(|z| {
                             record.target == z.name
                                 || record.target.ends_with(&format!(".{}", z.name))
-                        })
+                        }) || matches!(
+                            service.live.lookup(&record.target),
+                            Some(Lookup::Entry(hit)) if hit.answer == Answer::Forward
+                        ))
                 })
                 .map(|record| full_name(&zone.name, &record.label))
         })
@@ -478,6 +481,11 @@ pub(crate) async fn test_name(
                 Answer::Cname(target) => {
                     out.kind = Some(RecordKind::Cname);
                     out.answer = vec![target.clone()];
+                }
+                Answer::Forward => {
+                    out.verdict = "pass";
+                    out.kind = Some(RecordKind::Forward);
+                    out.ttl = None;
                 }
             }
         }
