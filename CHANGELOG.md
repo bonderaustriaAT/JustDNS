@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.4] - 2026-12-08
 
 - Certificates: one JustDNS CA per cluster for JustPort and the certificate store. Generated certificates (incl. Standard) issued from it, lifetime at the public maximum (200 days, later 100/47) instead of until the year 4096, renewed automatically with a third left.
 - Certificates: type "Self-signed" now "JustDNS CA", "Download CA" gives the JustDNS CA. No CA key per certificate any more.
