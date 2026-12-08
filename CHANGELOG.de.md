@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [0.57.4] - 2026-12-08
 
 - Zertifikate: eine JustDNS-CA je Cluster für JustPort und den Zertifikatsspeicher. Erzeugte Zertifikate (inkl. Standard) daraus ausgestellt, Laufzeit nach öffentlichem Maximum (200 Tage, später 100/47) statt bis zum Jahr 4096, automatisch erneuert bei einem Drittel Restlaufzeit.
 - Zertifikate: Typ „Selbstsigniert“ heißt jetzt „JustDNS-CA“, „CA herunterladen“ liefert die JustDNS-CA. Kein CA-Schlüssel mehr je Zertifikat.
