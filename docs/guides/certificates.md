@@ -11,7 +11,7 @@ upload.
 
 You find it under **System → Certificates** (admin only).
 
-JustDNS mints a self-signed certificate, stores one you obtained elsewhere, or, with
+JustDNS issues a certificate from its own JustDNS CA, stores one you obtained elsewhere, or, with
 the [JustACME](justacme.md) module, gets real certificates from Let's Encrypt or
 ZeroSSL and renews them by itself.
 
@@ -27,19 +27,27 @@ what a change would affect.
 
 Three types:
 
-- **Self-signed** — JustDNS minted it itself, together with a local certificate
-  authority (CA). Download that CA and install it on each device that should trust
-  the connection (steps per platform are in the
-  [encrypted-DNS guide](encrypted-dns.md)).
+- **JustDNS CA**: JustDNS issued it itself from the JustDNS CA, the one
+  certificate authority of the cluster (the same CA as on the
+  [JustPort](justport.md) page). Download that CA once and install it on each device
+  that should trust the connection (steps per platform are in the
+  [encrypted-DNS guide](encrypted-dns.md)). Like the JustPort certificates it is valid
+  for the public maximum of the day (200 days now, 100 days from 2027-03-15, 47 days
+  from 2029-03-15). JustDNS renews it on its own when a third of the lifetime is
+  left and keeps name, id, hostname and IP addresses, so DoT, DoH and the block page
+  pick up the new certificate without a restart. Issuing and renewing happens on the
+  main node, the other nodes receive the certificates through the cluster sync.
 - **Uploaded** — a certificate chain and private key you supplied, for example
   from an internal company CA or one you obtained through an external ACME client.
   Devices that already trust that issuer need no extra setup.
 - **JustACME**: fetched by [JustACME](justacme.md) from Let's Encrypt or ZeroSSL and
   renewed from there. Every browser and device trusts it without setup.
 
-A fresh install starts with a single self-signed certificate named **Standard**,
-minted on the first start (or migrated from the pre-store era, see below); DoT and
-DoH point at it until you choose otherwise. It is minted for the encrypted-DNS
+A fresh install starts with a single certificate named **Standard**, issued from
+the JustDNS CA on the first start (or migrated from the pre-store era, see below);
+DoT and DoH point at it until you choose otherwise. On the very first start the
+JustDNS CA does not exist yet, so the Standard certificate briefly has its own CA;
+on the main node it is reissued from the JustDNS CA within about a minute. It is issued for the encrypted-DNS
 hostname set at that moment, which on a new install is usually still empty, so it
 then only covers `localhost`. After you have entered your hostname, **generate** a
 new certificate for it and select it for DoT and DoH.
@@ -48,9 +56,9 @@ new certificate for it and select it for DoT and DoH.
 
 In **Add certificate**, give it a name, then either:
 
-- **Generate** — mint a new self-signed certificate. Leave the hostname empty to
-  use your encrypted-DNS hostname, or set a specific one. JustDNS creates the CA
-  and the certificate for you.
+- **Generate**: issue a new certificate from the JustDNS CA. Leave the hostname
+  empty to use your encrypted-DNS hostname, or set a specific one. Besides names you
+  can enter IP addresses. JustDNS creates the certificate for you.
 - **Upload** — paste a certificate chain and its private key (both PEM). The pair
   is validated before it is stored; a mismatch is rejected with a clear message.
 
@@ -64,9 +72,9 @@ key, and if they are currently valid they take over the same entry — same name
 same id, so **every feature that already selected it keeps working** without you
 touching their settings. The replacement is checked first: an expired or
 not-yet-valid upload is refused and the old certificate stays. Renew is how you
-rotate an uploaded certificate before it expires, or swap a self-signed one for a
-real one later. Renewing a self-signed entry removes its local CA, because the new
-chain brings its own issuer, so *Download CA* disappears for it.
+rotate an uploaded certificate before it expires, or swap a JustDNS CA one for a
+real one later. Renewing a JustDNS CA entry with an upload removes its `ca.pem`,
+because the new chain brings its own issuer, so *Download CA* disappears for it.
 
 ## Deleting a certificate
 
@@ -104,10 +112,20 @@ container the port has to be published (`-p 9443:9443/tcp`).
 
 ## Downloading the CA
 
-For a self-signed certificate, **Download CA** gives you the local CA in PEM form.
-Install it as a trusted authority on every device that should connect without a
-warning. An uploaded certificate has no JustDNS CA, so the button is not shown for
+For a JustDNS CA certificate, **Download CA** gives you the JustDNS CA in PEM form,
+the same file as on the JustPort page. One installed CA covers all of these
+certificates and the `.justdns` names. Install it as a trusted authority on every
+device that should connect without a warning, and only on your own devices: the CA
+is not limited to certain names any more, so anyone who gets its key could create
+certificates your devices trust for any site. Protect the `/data` volume and copies
+of it. An uploaded certificate has no JustDNS CA, so the button is not shown for
 it — those devices trust it through the issuer you uploaded.
+
+When you update from a version with a CA limited to `.justdns`, JustDNS replaces it
+once on the main node with a new JustDNS CA (journal entry) and reissues all
+JustDNS CA certificates from it. Install the new CA once on your devices; until
+then JustPort short names and DoT, DoH and the block page with generated
+certificates show a warning. Uploaded and JustACME certificates are not touched.
 
 ---
 
@@ -117,7 +135,8 @@ it — those devices trust it through the issuer you uploaded.
 (`/data/certs` in the image), with one sub-directory per certificate named by its
 stable id. Each holds `cert.pem` (leaf + chain), `key.pem` (the private key, mode
 `0600`), and `meta.json` (the name, the type, and when it was created); a
-self-signed entry also keeps `ca.pem` / `ca-key.pem`. Because `/data` is the
+JustDNS CA entry also keeps `ca.pem`, the CA certificate (the CA key stays with the
+cluster in `local-ca` and is not stored per certificate). Because `/data` is the
 persistent volume, the store **survives image updates and restarts**, so a
 fingerprint stays the same across upgrades and the CA is installed once. A renewal
 or a synced update writes each file to a temporary name first and then renames it

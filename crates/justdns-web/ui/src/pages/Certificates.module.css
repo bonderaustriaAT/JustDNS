@@ -126,7 +126,8 @@
 /* Certificate rows */
 .certList {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) max-content max-content max-content;
+  /* max-content: Subgrid-Padding der Zeile zählt zur Randspalte */
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content;
   column-gap: 18px;
 }
 

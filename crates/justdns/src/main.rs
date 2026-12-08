@@ -603,9 +603,14 @@ async fn run() -> ExitCode {
             Box::new(move |link| justdns_web::justacme::cert_id_of(&acme, link)),
         );
     }
-    // JustPort HTTPS on .justdns names: local CA, one per cluster.
+    // JustDNS CA, one per cluster: JustPort .justdns names and minted certificates.
     match justdns_dns::local_ca::LocalCa::open(&config.local_ca_dir) {
-        Ok(ca) => port.set_local_ca(ca),
+        Ok(ca) => {
+            if let Some(store) = &certs {
+                store.set_local_ca(ca.clone());
+            }
+            port.set_local_ca(ca)
+        }
         Err(error) => warn!(%error, "local CA store unavailable"),
     }
     let portal: justdns_dns::blockpage::SharedPortal =

@@ -4,6 +4,16 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Zertifikate: eine JustDNS-CA je Cluster für JustPort und den Zertifikatsspeicher. Erzeugte Zertifikate (inkl. Standard) daraus ausgestellt, Laufzeit nach öffentlichem Maximum (200 Tage, später 100/47) statt bis zum Jahr 4096, automatisch erneuert bei einem Drittel Restlaufzeit.
+- Zertifikate: Typ „Selbstsigniert“ heißt jetzt „JustDNS-CA“, „CA herunterladen“ liefert die JustDNS-CA. Kein CA-Schlüssel mehr je Zertifikat.
+- Migration: eine auf `.justdns` beschränkte CA wird einmalig auf dem Hauptnode ersetzt, Geräte installieren die neue CA erneut. Erzeugte Zertifikate werden automatisch neu ausgestellt, hochgeladene und JustACME-Zertifikate bleiben unverändert.
+- Hinweis: die JustDNS-CA ist nicht mehr auf `.justdns` beschränkt, nur auf eigenen Geräten installieren.
+- HA: DoT/DoH und Blockseite laden ein per Cluster-Abgleich geändertes Zertifikat sofort neu.
+- Zertifikate: Symbole in der Liste überlappen den Namen nicht mehr.
+- Doku: Zertifikate, verschlüsseltes DNS, JustPort.
+
 ## [0.57.3] - 2026-12-08
 
 - Zustand: Container-RAM ohne sichtbare Grenze wieder mit Balken wie die Festplatte, gemessen an der Spitze (Spitze bei 80 %), Hinweis darunter.

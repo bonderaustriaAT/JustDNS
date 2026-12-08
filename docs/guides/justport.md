@@ -150,7 +150,7 @@ Browsers then open every short address without a warning, after every renewal to
 2. Save. Without a CA yet, the main node creates one: at once when you save there, otherwise
    within an hour. Without a designated main node, the node that also writes the cluster backup
    does it in a cluster, and only after the first sync.
-3. At the bottom of the **JustPort** page, under **JustDNS CA for .justdns**, get the CA with
+3. At the bottom of the **JustPort** page, under **JustDNS CA**, get the CA with
    **Download CA (.crt)** and install it on every device. **How to install the CA** lists the
    steps for Windows, macOS, iPhone and iPad, Android and Firefox.
 
@@ -173,16 +173,25 @@ What happens then:
 
 The CA:
 
-- A P-256 key, valid for 10 years. It may only issue names under `.justdns` (name
-  constraint), no other domains and no IP addresses. Even someone who steals its key cannot
-  forge another site with it in current browsers and systems. Some older Android and Java
-  programs ignore the name constraint.
+- One CA per cluster. A P-256 key, valid for 10 years. It is not limited to certain names: it
+  can sign any name and IP addresses, so the generated certificates of the
+  [certificate store](certificates.md) are issued from it too, and one installed CA covers
+  everything. Its key stays on the nodes of the cluster (synced over HA) and is not part of
+  JustDNS backups.
+- Because of that, install it only on your own devices and protect the `/data` volume and copies
+  of it: anyone who gets the key could create certificates your devices trust for any site.
+- When you update from a version with a CA limited to `.justdns`, the main node replaces it
+  once with a new JustDNS CA (journal entry) and issues all generated certificates again. Every
+  device has to install the new CA once, until then short addresses and DoT, DoH and the block
+  page with generated certificates show a warning. Uploaded and JustACME certificates are not
+  touched.
 - If the stored CA cannot be read, JustDNS does not replace it on its own because your devices
   trust it. The page shows this, **Create new CA** moves the old files aside.
 - Its name carries the creation date and time (UTC), like `JustDNS Local CA 2026-12-07 14:05`,
   so old and new CA can be told apart on a device.
-- From one year before it expires the page warns. **Create new CA** replaces it at once: every
-  certificate is issued again and every device has to install the new CA.
+- From one year before it expires the page warns. **Create new CA** replaces it at once: the
+  `.justdns` certificates and all generated certificates are issued again and every device
+  has to install the new CA.
 
 The certificates of the short addresses:
 

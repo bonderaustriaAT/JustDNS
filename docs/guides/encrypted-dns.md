@@ -34,7 +34,7 @@ endpoints are **off** until you turn them on.
    some routers also let you add a local hostname directly.
 3. **Choose a certificate** for each endpoint (see below). Changing the hostname
    does not re-issue an existing certificate: generate one for the new name on the
-   Certificates page. For a self-signed one, **download its CA** and install it on
+   Certificates page. For one from the JustDNS CA, **download the CA** and install it on
    each device.
 4. **Turn on DoT and/or DoH.** The endpoints start immediately — no restart.
 5. **Point your devices at the endpoint** shown under *Endpoints to set up*.
@@ -48,11 +48,11 @@ pick any entry from the [certificate store](certificates.md), or *Default
 or give each its own.
 
 The certificates themselves are created and managed on the **Certificates** page
-(System → Certificates) — there you **generate** a self-signed one or **upload**
+(System → Certificates). There you **generate** one from the JustDNS CA or **upload**
 your own, give it a name, **renew** it in place when it is due, and **download the
-CA** of a self-signed one to install on your devices. A fresh install already has a
-self-signed certificate named **Standard** that both endpoints use until you choose
-otherwise. It is minted at the first start for the hostname set then, which on a new
+JustDNS CA** to install on your devices. A fresh install already has a
+certificate from the JustDNS CA named **Standard** that both endpoints use until you choose
+otherwise. It is issued at the first start for the hostname set then, which on a new
 install is usually empty (the certificate then only covers `localhost`), so generate
 a certificate for your hostname once you have entered it. See the
 [certificates guide](certificates.md) for the full workflow.
@@ -71,7 +71,7 @@ button:
 
 **Android (Private DNS):** Settings → Network & internet → Private DNS → *Private
 DNS provider hostname* → enter your hostname. Android uses DoT on 853. With a
-self-signed certificate you must install the CA first (below).
+certificate from the JustDNS CA you must install the CA first (below).
 
 **A browser (Firefox, Chrome):** in the browser's secure-DNS / DoH setting, choose
 a custom provider and paste the DoH URL.
@@ -81,10 +81,10 @@ a custom provider and paste the DoH URL.
 install the profile via Settings → General → VPN & Device Management. The profile
 points the device at the DoT endpoint. It is unsigned, so iOS shows a one-time "not
 verified" note on install. With a publicly trusted certificate no CA install is
-needed; with a self-signed one, trust the CA first.
+needed; with one from the JustDNS CA, trust the CA first.
 
 **Whole-system DoH (Windows 11, macOS):** these accept a DoH URL in their network
-settings or via a configuration profile. On a self-signed setup the system must
+settings or via a configuration profile. With a certificate from the JustDNS CA the system must
 trust the CA first.
 
 ---
@@ -129,9 +129,9 @@ certificates on the Certificates page. In a [cluster](high-availability.md) the
 certificates themselves are synced between the nodes, but each node keeps its own
 hostname and its own DoT/DoH selection.
 
-**Installing the self-signed CA.** Download it from the
-[Certificates page](certificates.md) first — the file is named after the certificate
-(for the default, `Standard-ca.pem`). Then:
+**Installing the JustDNS CA.** Download it from the
+[Certificates page](certificates.md) first (or from the [JustPort](justport.md)
+page, it is the same CA for the whole cluster). Then:
 
 - **Windows:** double-click the file → *Install Certificate* → *Local
   Machine* → *Place all certificates in the following store* → **Trusted Root

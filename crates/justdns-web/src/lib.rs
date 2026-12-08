@@ -4737,9 +4737,16 @@ async fn create_cert_inner(
             (id, "certs.generate")
         }
     };
+    // Issued names in the audit: the CA is trusted for any name.
+    let names = store
+        .info(&id)
+        .map(|info| info.sans.join(", "))
+        .unwrap_or_default();
     record(
         &state,
-        AuditEntry::success(&identity.username, action).target(&id),
+        AuditEntry::success(&identity.username, action)
+            .target(&id)
+            .detail(names),
     );
     Ok(Json(cert_list(&state)?))
 }
@@ -6704,13 +6711,17 @@ fn ha_apply(
         .get("justportLocalTls")
         .map(|entities| entities.keys().collect())
         .unwrap_or_default();
+    let mut ca_changed = false;
     if let Some(ca) = state.port.local_ca() {
         let record = collections
             .get("localCa")
             .and_then(|entities| entities.get("ca"))
             .and_then(|value| serde_json::from_value(value.clone()).ok());
         match ca.replace_from(record.as_ref()) {
-            Ok(true) => state.port.reload_certs(),
+            Ok(true) => {
+                state.port.reload_certs();
+                ca_changed = true;
+            }
             Ok(false) => {}
             Err(error) => warn!(%error, "ha: local CA from the cluster unusable, kept the local one"),
         }
@@ -6795,10 +6806,26 @@ fn ha_apply(
     // has no store.
     if let Some(store) = &state.certs {
         let certs: Vec<CertRecord> = ha_collect(collections, "cert")?;
+        let prints = |store: &CertStore| {
+            store
+                .list()
+                .into_iter()
+                .map(|info| (info.id, info.fingerprint))
+                .collect::<Vec<_>>()
+        };
+        let before = prints(store);
         store
             .replace_from_records(&certs)
             .map_err(|error| error.to_string())?;
-        state.port.reload_certs();
+        // DoT/DoH and block page serve the synced material too.
+        match &state.cert_reload {
+            Some(reload) if prints(store) != before => reload(),
+            _ => state.port.reload_certs(),
+        }
+        // Root taken from a peer: minted certificates follow it here.
+        if ca_changed && mints_local_ca(state) {
+            justport::tend_local_ca_held(state);
+        }
     }
 
     // When the settings blob itself was not readable (a newer release's field), the

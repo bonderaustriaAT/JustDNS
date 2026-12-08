@@ -1337,22 +1337,58 @@ async fn prepare_secret(
 /// second fresh root would win the sync and replace the installed one.
 /// Then issue or renew the leaves ahead of the first visit.
 pub(crate) fn tend_local_ca(state: &AppState) {
+    // Not between refresh and apply of an HA sync.
+    let _sync = super::ha_sync_guard();
+    tend_local_ca_held(state);
+}
+
+/// [`tend_local_ca`] with the HA sync lock already held.
+pub(crate) fn tend_local_ca_held(state: &AppState) {
     let Some(ca) = state.port.local_ca() else {
         return;
     };
-    if !state.port.uses_local_tls() {
+    let minted = state.certs.as_ref().is_some_and(|store| store.has_auto());
+    if !state.port.uses_local_tls() && !minted {
         return;
     }
-    if ca.info().is_none() && super::mints_local_ca(state) {
-        match ca.ensure() {
-            Ok(true) => {
-                state.port.reload_certs();
-                justdns_journal::info(justdns_journal::Area::Home, "justport-local-ca")
-                    .detail("JustPort: local CA for .justdns created")
+    if super::mints_local_ca(state) {
+        if ca.info().is_none() {
+            match ca.ensure() {
+                Ok(true) => {
+                    state.port.reload_certs();
+                    justdns_journal::info(justdns_journal::Area::Home, "justport-local-ca")
+                        .detail("JustDNS CA created")
+                        .record();
+                }
+                Ok(false) => {}
+                Err(error) => warn!(%error, "JustDNS CA not created"),
+            }
+        } else if ca.legacy() {
+            // Old root limited to .justdns: cannot sign the other certificates.
+            match ca.rotate() {
+                Ok(()) => {
+                    state.port.reload_certs();
+                    justdns_journal::warn(justdns_journal::Area::Home, "justport-local-ca")
+                        .detail("JustDNS CA replaced (no longer limited to .justdns), install it again on the devices")
+                        .record();
+                }
+                Err(error) => warn!(%error, "JustDNS CA not replaced"),
+            }
+        }
+        if let Some(store) = &state.certs {
+            let changed = store.reissue_auto();
+            if !changed.is_empty() {
+                match &state.cert_reload {
+                    Some(reload) => reload(),
+                    None => state.port.reload_certs(),
+                }
+                justdns_journal::info(justdns_journal::Area::Tls, "cert-local-ca")
+                    .detail(format!(
+                        "{} certificate(s) issued from the JustDNS CA",
+                        changed.len()
+                    ))
                     .record();
             }
-            Ok(false) => {}
-            Err(error) => warn!(%error, "local CA not created"),
         }
     }
     for host in state.port.table().local.iter() {
