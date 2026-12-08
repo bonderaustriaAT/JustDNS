@@ -213,8 +213,8 @@ MFA). So:
 
 > **Mixed versions during an update.** Nodes on different releases keep syncing: an
 > older node keeps data it cannot read from a newer one and passes it on unchanged
-> instead of deleting it. Update the followers before the main node (**Update the
-> whole cluster** does this for you). Releases from before the encrypted peer sync
+> instead of deleting it. Update the followers before the main node (**Update cluster**
+> under **System & diagnostics** does this for you). Releases from before the encrypted peer sync
 > cannot talk to current ones at all; there, sync pauses until every node is updated,
 > while resolution keeps running the whole time.
 
@@ -246,7 +246,7 @@ from there with **Update node** (it backs itself up first, encrypted with the pa
 you enter), so you never have to log into the other nodes at all.
 
 You can also update the **whole cluster in one go** from the main node. On its
-High availability page, **Update the whole cluster** updates every node in a safe order:
+**System & diagnostics** page, **Update cluster** updates every node in a safe order:
 each follower one at a time, and the main node **last**. It only moves on to the next node
 once the one it just updated is back and serving the **new version** (so the cluster never
 has more than one node down at a time), and it updates the main node itself only after every
@@ -267,8 +267,8 @@ node clears it, and so does the API (`POST /api/ha/primary` with an empty `nodeI
 
 ## History, diagnostics and tools
 
-The **High availability** page has the tabs **Nodes**, **History & diagnosis**,
-**Tools** and **Cluster update**.
+The **High availability** page has the tabs **Nodes**, **History & diagnosis** and
+**Tools**. You start the cluster update on the main node under **System & diagnostics**.
 
 **History & diagnosis** starts with a verdict (*All good*, *Attention* or
 *Disrupted*) and these check points:
@@ -290,18 +290,20 @@ updater per node are on the [Health](health.md) page.
 
 Under **Tools**:
 
-- **Test connection** checks address, DNS resolution, port, JustDNS, key and clock
-  step by step and names the step that fails.
 - **Failover drill** takes one node out of DNS for a short time (it answers no
   queries) and then shows how many devices moved to another node. This tells you
   whether your devices really fall back. The drill ends by itself and only starts
   while another node is syncing.
+- **Outage alerts** shows whether a webhook reports when the sync with a node fails for
+  a longer time, and leads to the settings for it.
 
-Under **Cluster update** the main node first lists every node whose updater has to be
-refreshed by hand once (an old updater from before v0.56.0, or none at all; nodes on
-v0.57.0-rc2 or newer report this), each with its
-address and the command to copy. Run it over SSH on that node's host; the entry goes
-away once the new updater runs. The main node updates one follower after the other and
+### Cluster update
+
+The cluster update lives on the main node under **System & diagnostics** (**Update
+cluster**). If a node's updater has to be refreshed by hand once (an old updater from
+before v0.56.0, or none at all), the [Health](health.md) page on the main node
+shows that for every node, with the command to copy. Run the command over SSH on that node's host; the note goes away
+once the new updater runs. The main node updates one follower after the other and
 itself last. While a node restarts, its row shows how long the main node still waits
 (at most 15 minutes). The run stops early, with the main node unchanged, when:
 
@@ -487,7 +489,7 @@ rule holds for the management actions themselves, not only for ordinary edits. H
 shared key is already the cluster's root credential (it unseals every password hash in the
 snapshot), so these add no new trust.
 
-**The cluster update is orchestrated, not fired-and-forgotten.** "Update the whole cluster"
+**The cluster update is orchestrated, not fired-and-forgotten.** "Update cluster"
 runs a small state machine on the main node. It pins one target version for the whole run,
 asks every node that needs the update for a check through its updater (`GET
 /api/ha/update-check`, sealed like every peer call; the updater answers through

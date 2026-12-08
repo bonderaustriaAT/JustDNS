@@ -1721,45 +1721,6 @@ impl Ha {
     pub fn local_checksums(&self) -> BTreeMap<String, crate::ha_diag::Checksum> {
         checksums(&self.state.read().expect("ha state not poisoned").ledger)
     }
-
-    /// Hello mit Statuscode statt Fehlertext, für den Verbindungstest.
-    pub fn probe_hello(&self, url: &str) -> Result<Probe, ProbeError> {
-        let auth = self.peer_auth_header().ok_or(ProbeError::NoKey)?;
-        let url = endpoint(url.trim().trim_end_matches('/'), "api/ha/hello");
-        let sent = now_ms();
-        let started = std::time::Instant::now();
-        let response = ureq::get(&url)
-            .config()
-            .timeout_global(Some(PEER_TIMEOUT))
-            .http_status_as_error(false)
-            .build()
-            .header("X-Ha-Auth", &auth)
-            .header("User-Agent", &format!("justdns/{}", self.version))
-            .call()
-            .map_err(|error| ProbeError::Transport(error.to_string()))?;
-        let rtt_ms = started.elapsed().as_millis() as u64;
-        let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            return Err(ProbeError::Status(status));
-        }
-        let mut sealed = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .take(MAX_PEER_BYTES)
-            .read_to_end(&mut sealed)
-            .map_err(|error| ProbeError::Transport(error.to_string()))?;
-        let body = self.open_from_peer(&sealed).ok_or(ProbeError::Sealed)?;
-        let hello: Hello = serde_json::from_slice(&body).map_err(|_| ProbeError::Sealed)?;
-        let clock_skew_ms = hello
-            .now_ms
-            .map(|peer_now| peer_now as i64 - (sent + rtt_ms / 2) as i64);
-        Ok(Probe {
-            hello,
-            rtt_ms,
-            clock_skew_ms,
-        })
-    }
 }
 
 /// Versiegelter GET mit echtem Statuscode (`get_sealed_status`).
@@ -1815,21 +1776,6 @@ impl Ha {
             None => PeerGet::Unsealed,
         }
     }
-}
-
-/// Antwort des Verbindungstests.
-pub struct Probe {
-    pub hello: Hello,
-    pub rtt_ms: u64,
-    pub clock_skew_ms: Option<i64>,
-}
-
-#[derive(Debug)]
-pub enum ProbeError {
-    NoKey,
-    Status(u16),
-    Sealed,
-    Transport(String),
 }
 
 /// Prüfsummen je Bereich aus den Ledger-Hashes der lebenden Einträge.

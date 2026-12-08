@@ -181,9 +181,7 @@ JustDNS selbst läuft dabei weiter.
 - Der Befehl für **Nicht eingerichtet** liest Name, Image und Datenvolume aus dem
   laufenden JustDNS-Container und startet daneben `justdns-updater`.
 
-Im Cluster listet die Hauptnode zusätzlich unter **Hochverfügbarkeit > Cluster-Update**
-jede Node, die das braucht (das melden Nodes ab v0.57.0-rc2; eine ältere Node erscheint
-nach ihrem nächsten Update). Unter Unraid wird kein Updater vorgeschlagen, Unraid
+Im Cluster zeigt **Zustand** auf der Hauptnode jede Node mit ihrem Updater-Status. Unter Unraid wird kein Updater vorgeschlagen, Unraid
 verwaltet seine Container selbst. In einem LXC oder direkt am Host gibt es keinen
 Updater-Container, dort fehlt der Kasten.
 

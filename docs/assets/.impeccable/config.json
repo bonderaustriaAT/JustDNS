@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "C:/Users/justi/AppData/Local/Temp/claude/dea195b154d0e4da/4644151c-a574-4902-a41d-50168fa2a9b6/scratchpad/mg/comp4.html"
+        ],
+        "createdAt": "2026-11-29T09:24:21.446Z",
+        "reason": "Claude: Video-Frame, Logo-Glow ist die Markenbehandlung aus den bereits freigegebenen Videos 1-3"
+      },
+      {
+        "rule": "clipped-overflow-container",
+        "value": "*",
+        "files": [
+          "C:/Users/justi/AppData/Local/Temp/claude/dea195b154d0e4da/4644151c-a574-4902-a41d-50168fa2a9b6/scratchpad/mg/comp4.html"
+        ],
+        "createdAt": "2026-11-29T09:24:21.524Z",
+        "reason": "Claude: 1080x1920-Videobühne, Clipping auf den Frame ist beabsichtigt"
+      }
+    ]
+  }
+}

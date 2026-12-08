@@ -236,7 +236,8 @@ und verändern (und damit auch die Zwei-Faktor-Anmeldung aushebeln). Darum:
 > **Gemischte Versionen während eines Updates.** Knoten auf verschiedenen Versionen
 > synchronisieren weiter: Ein älterer Knoten behält Daten, die er von einem neueren nicht
 > lesen kann, und reicht sie unverändert weiter, statt sie zu löschen. Aktualisiere die
-> Follower vor der Hauptnode (**Ganzen Cluster aktualisieren** erledigt das für dich).
+> Follower vor der Hauptnode (**Cluster aktualisieren** unter **System & Diagnose** erledigt
+> das für dich).
 > Versionen von vor der verschlüsselten Peer-Synchronisierung können mit aktuellen gar nicht
 > sprechen; dort pausiert die Synchronisierung, bis jeder Knoten aktualisiert ist, die Auflösung
 > läuft die ganze Zeit weiter.
@@ -273,7 +274,7 @@ sichert sich zuerst, verschlüsselt mit dem eingegebenen Passwort), sodass du di
 den anderen Knoten einloggen musst.
 
 Du kannst von der Hauptnode aus auch den **ganzen Cluster auf einmal** aktualisieren. Auf
-ihrer Seite Hochverfügbarkeit aktualisiert **Ganzen Cluster aktualisieren** jede Node in
+ihrer Seite **System & Diagnose** aktualisiert **Cluster aktualisieren** jede Node in
 sicherer Reihenfolge: jeden Follower einzeln, die Hauptnode **zuletzt**. Zur nächsten Node
 geht es erst, wenn die eben aktualisierte wieder läuft und die **neue Version** ausliefert
 (so ist nie mehr als eine Node gleichzeitig unten), und die Hauptnode selbst kommt erst
@@ -296,8 +297,8 @@ mit leerer `nodeId`).
 
 ## Verlauf, Diagnose und Werkzeuge
 
-Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose**,
-**Werkzeuge** und **Cluster-Update**.
+Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose** und
+**Werkzeuge**. Das Cluster-Update startest du auf der Hauptnode unter **System & Diagnose**.
 
 **Verlauf & Diagnose** beginnt mit einem Ergebnis (*Alles in Ordnung*, *Achtung* oder
 *Gestört*) und diesen Prüfpunkten:
@@ -321,19 +322,21 @@ Clusters. Laufzeit, Container-RAM, Festplatte und Updater je Node stehen auf der
 
 Unter **Werkzeuge**:
 
-- **Verbindung testen** prüft Schritt für Schritt Adresse, DNS-Auflösung, Port,
-  JustDNS, Schlüssel und Uhrzeit und nennt den Schritt, an dem es hakt.
 - **Ausfall proben** nimmt eine Node für kurze Zeit aus dem DNS (sie beantwortet dann
   keine Anfragen) und zeigt danach, wie viele Geräte auf eine andere Node
   ausgewichen sind. So prüfst du, ob der Ausweichweg deiner Geräte wirklich
   funktioniert. Die Probe endet von selbst und startet nur, wenn eine andere Node
   gerade synchronisiert.
+- **Hinweise bei Ausfall** zeigt, ob ein Webhook meldet, wenn die Synchronisierung mit
+  einer Node länger ausfällt, und führt zu den Einstellungen dafür.
 
-Unter **Cluster-Update** listet die Hauptnode zuerst jede Node, deren Updater einmal
-von Hand erneuert werden muss (ein alter Updater von vor v0.56.0 oder gar keiner; das
-melden Nodes ab v0.57.0-rc2), jeweils mit Adresse und dem Befehl zum Kopieren. Den
-Befehl per SSH auf dem Host dieser Node ausführen; der Eintrag verschwindet, sobald
-der neue Updater läuft. Die Hauptnode aktualisiert einen Follower nach dem anderen
+### Cluster-Update
+
+Das Cluster-Update liegt auf der Hauptnode unter **System & Diagnose** (**Cluster
+aktualisieren**). Muss der Updater einer Node einmal von Hand erneuert werden (ein alter
+Updater von vor v0.56.0 oder gar keiner), zeigt die Seite [Zustand](health.de.md) auf der
+Hauptnode das für jede Node, mit dem Befehl zum Kopieren. Den Befehl per SSH auf dem Host dieser Node ausführen; der Hinweis verschwindet,
+sobald der neue Updater läuft. Die Hauptnode aktualisiert einen Follower nach dem anderen
 und sich selbst zuletzt.
 Während eine Node neu startet, zeigt ihre Zeile, wie lange
 die Hauptnode noch wartet (höchstens 15 Minuten). Der Lauf hält früher an, die
@@ -545,7 +548,7 @@ einer Stelle" gilt also auch für die Verwaltungsaktionen selbst, nicht nur für
 (er öffnet jeden Passwort-Hash im Snapshot), diese Endpunkte fügen also kein neues
 Vertrauen hinzu.
 
-**Das Cluster-Update ist orchestriert, nicht einfach ausgelöst.** „Ganzen Cluster
+**Das Cluster-Update ist orchestriert, nicht einfach ausgelöst.** „Cluster
 aktualisieren" fährt eine kleine Zustandsmaschine auf der Hauptnode. Sie fixiert eine
 Zielversion für den ganzen Lauf, lässt jede Node, die das Update braucht, über ihren
 Updater prüfen (`GET /api/ha/update-check`, versiegelt wie jeder Peer-Aufruf; der Updater
