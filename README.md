@@ -333,6 +333,8 @@ coder? A star, a bug report or plain feedback helps just as much. 😉
 ## Use of AI
 
 The UI was largely developed with AI, and the documentation was also largely generated with AI.
+We use AI in the rest of development as well. Every piece of code, whether just a snippet or a
+larger block, is **always** reviewed by the developers before it goes into the project.
 
 ## License
 
