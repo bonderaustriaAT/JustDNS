@@ -18,3 +18,5 @@ crates/justdns-web/ui/dist/
 /docker-compose.override.yml
 /deploy/docker-compose.override.yml
 .DS_Store
+
+.impeccable/
