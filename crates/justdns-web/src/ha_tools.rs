@@ -1,21 +1,19 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! HA-Werkzeuge: Einblick, Ausfallschutz, Verbindungstest, Ausfallprobe,
-//! Diagnose-Paket.
+//! HA-Werkzeuge: Einblick, Ausfallschutz, Ausfallprobe, HA-Teil fürs
+//! Support-Bundle.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use justdns_clients::ClientResolver;
 use serde::{Deserialize, Serialize};
 
-use crate::ha_diag::{self, Drill, SKEW_WARN_MS, SLOT_MS};
+use crate::ha_diag::{self, Drill, SLOT_MS};
 use crate::{AppState, AuditEntry, Identity, cluster_role, ha, now_ms, record};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -25,13 +23,11 @@ const DRILL_MIN_SECS: u64 = 15;
 const DRILL_MAX_SECS: u64 = 300;
 const COVERAGE_MAX_DEVICES: usize = 300;
 const DIAG_LOG_LINES: usize = 300;
-const TEST_TCP_TIMEOUT: Duration = Duration::from_secs(3);
-const TEST_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const NO_OTHER_NODE: &str = "no other node is reachable";
 pub(crate) const DRILL_RUNNING: &str = "a drill is already running";
 pub(crate) const PEER_TOO_OLD: &str = "node runs an older version without this feature";
 
-/// Peer sendet Meta-Daten, kennt also Probe und Diagnose.
+/// Peer sendet Meta-Daten, kennt also die Probe.
 fn peer_supports_tools(state: &AppState, node_id: &str) -> bool {
     state
         .ha
@@ -330,314 +326,6 @@ pub(crate) async fn coverage(
     }))
 }
 
-// Verbindungstest
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TestRequest {
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    node_id: Option<String>,
-}
-
-#[derive(Serialize, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TestStep {
-    id: &'static str,
-    /// ok, warn, fail, skip
-    state: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    detail: Option<String>,
-}
-
-impl TestStep {
-    fn new(id: &'static str, state: &'static str) -> Self {
-        Self {
-            id,
-            state,
-            ms: None,
-            code: None,
-            detail: None,
-        }
-    }
-
-    fn ms(mut self, ms: u64) -> Self {
-        self.ms = Some(ms);
-        self
-    }
-
-    fn code(mut self, code: &str) -> Self {
-        self.code = Some(code.to_owned());
-        self
-    }
-
-    fn detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
-        self
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TestResult {
-    url: String,
-    steps: Vec<TestStep>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    node_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    clock_skew_ms: Option<i64>,
-}
-
-/// Host und Port aus einer Basis-URL.
-fn parse_target(url: &str) -> Option<(String, u16)> {
-    let trimmed = url.trim();
-    let (scheme, rest) = trimmed.split_once("://")?;
-    let default_port = match scheme.to_ascii_lowercase().as_str() {
-        "http" => 80,
-        "https" => 443,
-        _ => return None,
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
-    if authority.is_empty() {
-        return None;
-    }
-    if let Some(inner) = authority.strip_prefix('[') {
-        let (host, after) = inner.split_once(']')?;
-        let port = match after.strip_prefix(':') {
-            Some(port) => port.parse().ok()?,
-            None if after.is_empty() => default_port,
-            None => return None,
-        };
-        return (!host.is_empty()).then(|| (host.to_owned(), port));
-    }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => (host, port.parse().ok()?),
-        None => (authority, default_port),
-    };
-    (!host.is_empty()).then(|| (host.to_owned(), port))
-}
-
-fn tcp_code(error: &std::io::Error) -> &'static str {
-    match error.kind() {
-        std::io::ErrorKind::ConnectionRefused => "refused",
-        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "timeout",
-        std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable => {
-            "unreachable"
-        }
-        _ => "failed",
-    }
-}
-
-fn skip_rest(steps: &mut Vec<TestStep>, ids: &[&'static str]) {
-    for id in ids {
-        steps.push(TestStep::new(id, "skip"));
-    }
-}
-
-fn run_test(state: &AppState, url: &str) -> TestResult {
-    let mut steps = Vec::new();
-    let mut result = TestResult {
-        url: url.to_owned(),
-        steps: Vec::new(),
-        version: None,
-        node_id: None,
-        clock_skew_ms: None,
-    };
-    const ALL: [&str; 6] = ["address", "dns", "tcp", "http", "auth", "clock"];
-
-    let Some((host, port)) = parse_target(url) else {
-        steps.push(TestStep::new("address", "fail").code("badUrl"));
-        skip_rest(&mut steps, &ALL[1..]);
-        result.steps = steps;
-        return result;
-    };
-    steps.push(TestStep::new("address", "ok").detail(format!("{host}:{port}")));
-
-    let started = Instant::now();
-    let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
-        Ok(addrs) => addrs.collect(),
-        Err(error) => {
-            steps.push(
-                TestStep::new("dns", "fail")
-                    .ms(started.elapsed().as_millis() as u64)
-                    .code("dnsFailed")
-                    .detail(error.to_string()),
-            );
-            skip_rest(&mut steps, &ALL[2..]);
-            result.steps = steps;
-            return result;
-        }
-    };
-    let Some(addr) = addrs.first().copied() else {
-        steps.push(TestStep::new("dns", "fail").code("dnsFailed"));
-        skip_rest(&mut steps, &ALL[2..]);
-        result.steps = steps;
-        return result;
-    };
-    steps.push(
-        TestStep::new("dns", "ok")
-            .ms(started.elapsed().as_millis() as u64)
-            .detail(addr.ip().to_string()),
-    );
-
-    let started = Instant::now();
-    match TcpStream::connect_timeout(&addr, TEST_TCP_TIMEOUT) {
-        Ok(_) => steps.push(TestStep::new("tcp", "ok").ms(started.elapsed().as_millis() as u64)),
-        Err(error) => {
-            steps.push(
-                TestStep::new("tcp", "fail")
-                    .ms(started.elapsed().as_millis() as u64)
-                    .code(tcp_code(&error)),
-            );
-            skip_rest(&mut steps, &ALL[3..]);
-            result.steps = steps;
-            return result;
-        }
-    }
-
-    let base = url.trim().trim_end_matches('/');
-    let started = Instant::now();
-    let health = ureq::get(&format!("{base}/api/health"))
-        .config()
-        .timeout_global(Some(TEST_HTTP_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .call();
-    let http_ms = started.elapsed().as_millis() as u64;
-    match health {
-        Ok(mut response) => {
-            let status = response.status().as_u16();
-            let body = response
-                .body_mut()
-                .with_config()
-                .limit(4096)
-                .read_to_string()
-                .unwrap_or_default();
-            let is_justdns = body.contains("\"uptimeSecs\"");
-            match (status, is_justdns) {
-                (200, true) => steps.push(TestStep::new("http", "ok").ms(http_ms)),
-                (503, true) => {
-                    steps.push(TestStep::new("http", "warn").ms(http_ms).code("degraded"))
-                }
-                _ => {
-                    steps.push(
-                        TestStep::new("http", "fail")
-                            .ms(http_ms)
-                            .code("notJustdns")
-                            .detail(status.to_string()),
-                    );
-                    skip_rest(&mut steps, &ALL[4..]);
-                    result.steps = steps;
-                    return result;
-                }
-            }
-        }
-        Err(error) => {
-            let text = error.to_string();
-            let code = if text.to_ascii_lowercase().contains("tls")
-                || text.to_ascii_lowercase().contains("certificate")
-            {
-                "tls"
-            } else {
-                "httpFailed"
-            };
-            steps.push(
-                TestStep::new("http", "fail")
-                    .ms(http_ms)
-                    .code(code)
-                    .detail(text),
-            );
-            skip_rest(&mut steps, &ALL[4..]);
-            result.steps = steps;
-            return result;
-        }
-    }
-
-    match state.ha.probe_hello(base) {
-        Ok(probe) => {
-            let own = probe.hello.node_id == state.ha.node_id();
-            let step = TestStep::new("auth", if own { "warn" } else { "ok" })
-                .ms(probe.rtt_ms)
-                .detail(probe.hello.version.clone());
-            steps.push(if own { step.code("self") } else { step });
-            result.version = Some(probe.hello.version.clone());
-            result.node_id = Some(probe.hello.node_id.clone());
-            result.clock_skew_ms = probe.clock_skew_ms;
-            match probe.clock_skew_ms {
-                Some(skew) if skew.abs() < SKEW_WARN_MS => {
-                    steps.push(TestStep::new("clock", "ok").detail(skew.to_string()))
-                }
-                Some(skew) if skew.abs() < 60_000 => steps.push(
-                    TestStep::new("clock", "warn")
-                        .code("skew")
-                        .detail(skew.to_string()),
-                ),
-                Some(skew) => steps.push(
-                    TestStep::new("clock", "fail")
-                        .code("skew")
-                        .detail(skew.to_string()),
-                ),
-                None => steps.push(TestStep::new("clock", "skip").code("unknown")),
-            }
-        }
-        Err(error) => {
-            let (state_label, code) = match &error {
-                ha::ProbeError::NoKey => ("fail", "noKey".to_owned()),
-                ha::ProbeError::Status(404) => ("fail", "haOff".to_owned()),
-                ha::ProbeError::Status(401) => ("fail", "keyMismatch".to_owned()),
-                ha::ProbeError::Status(412) => ("fail", "clockSkew".to_owned()),
-                ha::ProbeError::Status(429) => ("fail", "locked".to_owned()),
-                ha::ProbeError::Status(status) => ("fail", format!("status{status}")),
-                ha::ProbeError::Sealed => ("fail", "keyMismatch".to_owned()),
-                ha::ProbeError::Transport(_) => ("fail", "httpFailed".to_owned()),
-            };
-            let mut step = TestStep::new("auth", state_label).code(&code);
-            if let ha::ProbeError::Transport(text) = error {
-                step = step.detail(text);
-            }
-            steps.push(step);
-            if code == "clockSkew" {
-                steps.push(TestStep::new("clock", "fail").code("skew"));
-            } else {
-                skip_rest(&mut steps, &ALL[5..]);
-            }
-        }
-    }
-    result.steps = steps;
-    result
-}
-
-/// `POST /api/ha/test`
-pub(crate) async fn test_connection(
-    State(state): State<AppState>,
-    identity: Identity,
-    Json(request): Json<TestRequest>,
-) -> Result<Json<TestResult>, ApiError> {
-    let url = match (request.url, request.node_id) {
-        (Some(url), _) if !url.trim().is_empty() => url.trim().to_owned(),
-        (_, Some(node_id)) => crate::ha_peer_url(&state, node_id.trim())
-            .ok_or_else(|| err(StatusCode::NOT_FOUND, "unknown node"))?,
-        _ => return Err(err(StatusCode::BAD_REQUEST, "url or nodeId required")),
-    };
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "ha.test").target(&url),
-    );
-    let for_task = state.clone();
-    let result = tokio::task::spawn_blocking(move || run_test(&for_task, &url))
-        .await
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    Ok(Json(result))
-}
-
 // Ausfallprobe
 
 #[derive(Deserialize)]
@@ -913,7 +601,7 @@ pub(crate) async fn peer_drain(
     StatusCode::NO_CONTENT.into_response()
 }
 
-// Diagnose-Paket
+// HA-Teil fürs Support-Bundle
 
 pub(crate) fn diag_part(state: &AppState) -> serde_json::Value {
     let mut status = state.ha.status();
@@ -935,113 +623,4 @@ pub(crate) fn diag_part(state: &AppState) -> serde_json::Value {
         "events": state.ha.diag().events(300),
         "logs": state.logs.snapshot(None, DIAG_LOG_LINES),
     })
-}
-
-/// Peer-Seite: `GET /api/ha/peer-diag`, versiegelt.
-pub(crate) async fn peer_diag(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(deny) = crate::ha_peer_authorize(&state, &headers) {
-        return deny.into_response();
-    }
-    crate::ha_sealed(&state, &diag_part(&state))
-}
-
-/// `GET /api/ha/diagnostics`: Paket über alle Nodes.
-pub(crate) async fn diagnostics(State(state): State<AppState>, identity: Identity) -> Response {
-    let own = diag_part(&state);
-    let for_task = state.clone();
-    let peers = tokio::task::spawn_blocking(move || {
-        for_task
-            .ha
-            .peers()
-            .into_iter()
-            .map(|peer| {
-                let supported = peer
-                    .peer_node_id
-                    .as_deref()
-                    .is_some_and(|id| peer_supports_tools(&for_task, id));
-                let fetched = if supported {
-                    for_task.ha.get_sealed_json(&peer.url, "api/ha/peer-diag")
-                } else {
-                    Err(PEER_TOO_OLD.to_owned())
-                };
-                match fetched {
-                    Ok(part) => serde_json::json!({
-                        "nodeId": peer.peer_node_id,
-                        "url": peer.url,
-                        "ok": true,
-                        "data": part,
-                    }),
-                    Err(error) => serde_json::json!({
-                        "nodeId": peer.peer_node_id,
-                        "url": peer.url,
-                        "ok": false,
-                        "error": error,
-                    }),
-                }
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "ha.diagnostics"),
-    );
-    let now = now_ms();
-    let bundle = serde_json::json!({
-        "kind": "justdns-ha-diagnostics",
-        "generatedMs": now,
-        "node": own,
-        "peers": peers,
-    });
-    let id: String = state.ha.node_id().chars().take(8).collect();
-    let filename = format!("justdns-ha-diagnose-{id}-{}.json", now / 1000);
-    (
-        [
-            (header::CONTENT_TYPE, "application/json".to_owned()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{filename}\""),
-            ),
-        ],
-        serde_json::to_vec_pretty(&bundle).unwrap_or_default(),
-    )
-        .into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_target_handles_ports_and_ipv6() {
-        assert_eq!(
-            parse_target("http://192.168.1.5:8080"),
-            Some(("192.168.1.5".into(), 8080))
-        );
-        assert_eq!(
-            parse_target("https://dns.example/"),
-            Some(("dns.example".into(), 443))
-        );
-        assert_eq!(
-            parse_target("http://[fd00::1]:81/x"),
-            Some(("fd00::1".into(), 81))
-        );
-        assert_eq!(
-            parse_target("http://[fd00::1]"),
-            Some(("fd00::1".into(), 80))
-        );
-        assert_eq!(parse_target("ftp://x"), None);
-        assert_eq!(parse_target("192.168.1.5"), None);
-        assert_eq!(parse_target("http://:80"), None);
-        assert_eq!(parse_target("http://host:notaport"), None);
-    }
-
-    #[test]
-    fn tcp_codes() {
-        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
-        assert_eq!(tcp_code(&refused), "refused");
-        let timeout = std::io::Error::from(std::io::ErrorKind::TimedOut);
-        assert_eq!(tcp_code(&timeout), "timeout");
-    }
 }

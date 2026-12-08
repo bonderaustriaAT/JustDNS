@@ -10,8 +10,6 @@ import {
   type HaEvent,
   type HaInsights,
   type HaStatus,
-  type HaTestResult,
-  type HaTestStep,
   type NotificationSettings,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -815,116 +813,6 @@ export function DiagnoseTab({
 
 // Werkzeuge
 
-function stepText(step: HaTestStep, t: T, locale: string): string {
-  if (step.state === "ok") {
-    if (step.id === "auth" && step.detail) return t("ha.tool.test.okVersion", { v: step.detail });
-    if (step.id === "clock" && step.detail) return formatSkew(Number(step.detail), locale);
-    if (step.id === "dns" && step.detail) return step.detail;
-    if (step.id === "address" && step.detail) return step.detail;
-    return t("ha.tool.test.ok");
-  }
-  if (step.state === "skip" && !step.code) return t("ha.tool.test.skipped");
-  if (step.code === "skew") {
-    return step.detail
-      ? t("ha.tool.test.code.skew", { s: formatSkew(Number(step.detail), locale) })
-      : t("ha.tool.test.code.skewRejected");
-  }
-  if (step.code?.startsWith("status")) {
-    return t("ha.tool.test.code.status", { code: step.code.slice(6) });
-  }
-  const key = `ha.tool.test.code.${step.code}` as MessageKey;
-  const text = t(key, { detail: step.detail ?? "" });
-  return text === key ? (step.detail ?? step.code ?? "") : text;
-}
-
-function TestTool({ status }: { status: HaStatus }) {
-  const { t, locale } = useI18n();
-  const name = nodeNamer(status, t);
-  const peers = status.peers.filter((p) => p.peerNodeId);
-  const [target, setTarget] = useState<string>(peers[0]?.peerNodeId ?? "custom");
-  const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<HaTestResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    setResult(null);
-    try {
-      setResult(
-        await api.haTest(target === "custom" ? { url: url.trim() } : { nodeId: target }),
-      );
-    } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : t("ha.actionFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const failedStep = result?.steps.find((s) => s.state === "fail");
-  const warnStep = result?.steps.find((s) => s.state === "warn");
-  return (
-    <section className={styles.tool}>
-      <h3 className={styles.toolTitle}>{t("ha.tool.test.title")}</h3>
-      <p className={styles.toolDesc}>{t("ha.tool.test.desc")}</p>
-      <form className={styles.toolForm} onSubmit={run}>
-        <label className={styles.field}>
-          <span>{t("ha.tool.target")}</span>
-          <select className={styles.select} value={target} onChange={(e) => setTarget(e.target.value)}>
-            {peers.map((p) => (
-              <option key={p.peerNodeId} value={p.peerNodeId}>
-                {name(p.peerNodeId as string)}
-              </option>
-            ))}
-            <option value="custom">{t("ha.tool.test.custom")}</option>
-          </select>
-        </label>
-        {target === "custom" && (
-          <label className={styles.field}>
-            <span>{t("ha.tool.test.url")}</span>
-            <input
-              className={styles.input}
-              type="url"
-              inputMode="url"
-              required
-              value={url}
-              placeholder={t("ha.connect.urlPlaceholder")}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </label>
-        )}
-        <button className={styles.primary} type="submit" disabled={busy}>
-          {busy ? t("ha.tool.test.running") : t("ha.tool.test.start")}
-        </button>
-      </form>
-      {error && <p className={styles.error}>{error}</p>}
-      {result && (
-        <div className={styles.result} aria-live="polite">
-          <p className={styles.resultHead} data-state={failedStep ? "fail" : warnStep ? "warn" : "ok"}>
-            {failedStep
-              ? t("ha.tool.test.failedAt", { step: t(`ha.tool.test.step.${failedStep.id}` as MessageKey) })
-              : warnStep
-                ? t("ha.tool.test.warnAt", { step: t(`ha.tool.test.step.${warnStep.id}` as MessageKey) })
-                : t("ha.tool.test.allOk")}
-          </p>
-          <ol className={styles.testSteps}>
-            {result.steps.map((step) => (
-              <li key={step.id} data-state={step.state}>
-                <i aria-hidden="true" />
-                <span className={styles.stepName}>{t(`ha.tool.test.step.${step.id}` as MessageKey)}</span>
-                <span className={styles.stepText}>{stepText(step, t, locale)}</span>
-                {step.ms != null && <span className={styles.stepMs}>{step.ms} ms</span>}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-    </section>
-  );
-}
-
 const DRILL_SECONDS = [30, 60, 120] as const;
 
 function DrillTool({
@@ -1109,19 +997,6 @@ function DrillTool({
   );
 }
 
-function BundleTool() {
-  const { t } = useI18n();
-  return (
-    <section className={styles.tool}>
-      <h3 className={styles.toolTitle}>{t("ha.tool.bundle.title")}</h3>
-      <p className={styles.toolDesc}>{t("ha.tool.bundle.desc")}</p>
-      <a className={styles.secondary} href="/api/ha/diagnostics" download>
-        {t("ha.tool.bundle.download")}
-      </a>
-    </section>
-  );
-}
-
 function AlertsTool() {
   const { t } = useI18n();
   const [notifications, setNotifications] = useState<NotificationSettings | null>(null);
@@ -1168,9 +1043,7 @@ export function ToolsTab({
 }) {
   return (
     <div className={styles.tools}>
-      <TestTool status={status} />
       <DrillTool status={status} insights={insights} clockOffset={clockOffset} reload={reload} />
-      <BundleTool />
       <AlertsTool />
     </div>
   );

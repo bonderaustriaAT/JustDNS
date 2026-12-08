@@ -176,9 +176,7 @@ by itself once the new updater runs (about a minute). JustDNS keeps running mean
 - The command for **Not set up** reads name, image and data volume from the running
   JustDNS container and starts `justdns-updater` next to it.
 
-In a cluster the main node also lists every node that needs it under **High
-availability > Cluster update** (nodes on v0.57.0-rc2 or newer report this; an older
-node shows up after its next update). On Unraid no updater is suggested, Unraid manages
+In a cluster **Health** on the main node shows every node with its updater status. On Unraid no updater is suggested, Unraid manages
 its containers itself. In an LXC or directly on the host there is no updater container,
 so the box is not shown.
 

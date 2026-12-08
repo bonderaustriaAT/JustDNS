@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 
 import {
   ApiError,
@@ -632,12 +631,7 @@ export function UpdateCard() {
       ) : null}
 
       {clusterMode && cluster.state && cluster.state.phase !== "idle" ? (
-        <>
-          <ClusterUpdateProgress state={cluster.state} />
-          <Link className={styles.releaseLink} to="/ha">
-            {t("update.clusterDetails")}
-          </Link>
-        </>
+        <ClusterUpdateProgress state={cluster.state} />
       ) : null}
 
       <p className={styles.checked}>{t("update.lastChecked", { time: lastChecked })}</p>

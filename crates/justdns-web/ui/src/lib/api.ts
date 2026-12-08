@@ -2450,24 +2450,6 @@ export interface HaCoverage {
   devices: HaCoverageDevice[];
 }
 
-export type HaTestStepId = "address" | "dns" | "tcp" | "http" | "auth" | "clock";
-
-export interface HaTestStep {
-  id: HaTestStepId;
-  state: "ok" | "warn" | "fail" | "skip";
-  ms?: number;
-  code?: string;
-  detail?: string;
-}
-
-export interface HaTestResult {
-  url: string;
-  steps: HaTestStep[];
-  version?: string;
-  nodeId?: string;
-  clockSkewMs?: number;
-}
-
 /** A node's own identity fields — the per-node settings that never sync, managed
  *  from the primary. Matches the Rust `NodeConfig`. */
 export interface NodeConfig {
@@ -3338,9 +3320,6 @@ export const api = {
   /** Welche Geräte welche Nodes fragen. */
   haCoverage: (hours = 24, signal?: AbortSignal) =>
     getJson<HaCoverage>(`/api/ha/coverage?hours=${hours}`, signal),
-  /** Verbindungstest zu einer Adresse oder einem Node. */
-  haTest: (target: { url?: string; nodeId?: string }) =>
-    sendJson<HaTestResult>("POST", "/api/ha/test", target),
   /** Ausfallprobe starten. */
   haDrillStart: (nodeId: string, seconds: number) =>
     sendJson<void>("POST", "/api/ha/drill", { nodeId, seconds }),
