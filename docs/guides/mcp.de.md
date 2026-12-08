@@ -149,8 +149,3 @@ Den MCP Connector findest du auch per **Strg+K** (bzw. Cmd+K) in der Suchleiste.
 | `get_access_requests` | Ausstehende Client-Zugriffsanfragen (Admin) |
 
 Tools mit **(Admin)** brauchen einen Admin-Token, alle anderen funktionieren mit Viewer.
-
-## Voraussetzungen
-
-- Node.js 18+
-- JustDNS-Instanz mit API-Token

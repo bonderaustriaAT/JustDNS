@@ -149,8 +149,3 @@ You can also find the MCP Connector via **Ctrl+K** (or Cmd+K) in the search bar.
 | `get_access_requests` | Pending client access requests (admin) |
 
 Tools marked **(admin)** need an admin token, all others work with Viewer.
-
-## Requirements
-
-- Node.js 18+
-- JustDNS instance with API token
