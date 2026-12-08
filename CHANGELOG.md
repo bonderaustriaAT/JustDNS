@@ -3,10 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.2] - 2026-12-08
 
 - Health: Docker containers without a limit no longer show the host's RAM as the limit (0.57.1 showed e.g. 31 GB instead of the LXC's 4 GB). Limit only from a Docker limit, directly in an LXC/on the host or from an LXCFS `/proc/meminfo` mount; otherwise usage only, no bar, with a link to the guide.
 - Docs: Health, showing the RAM limit inside a container (`mem_limit` or the LXC's `/proc/meminfo`).
+- README: use of AI, code always reviewed by the developers.
 
 ## [0.57.1] - 2026-12-08
 
