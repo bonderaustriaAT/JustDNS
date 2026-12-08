@@ -640,6 +640,48 @@
   user-select: all;
 }
 
+.mcpConfig {
+  margin-block-start: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+}
+
+.mcpLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-block-end: 8px;
+}
+
+.mcpLabel svg {
+  inline-size: 15px;
+  block-size: 15px;
+  color: var(--signal);
+}
+
+.mcpPre {
+  max-inline-size: 100%;
+  padding: 0;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  color: var(--text-primary);
+}
+
+.mcpCopyRow {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: 10px;
+}
+
 .tokenList {
   display: flex;
   flex-direction: column;

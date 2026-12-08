@@ -192,6 +192,7 @@ export function ApiTokens({ userRole, mfaEnabled }: { userRole: Role; mfaEnabled
               {t("tokens.done")}
             </button>
           </div>
+          <McpConfigBlock token={created.token} />
         </div>
       )}
 
@@ -290,6 +291,60 @@ export function ApiTokens({ userRole, mfaEnabled }: { userRole: Role; mfaEnabled
         </div>
       </form>
     </section>
+  );
+}
+
+function McpConfigBlock({ token }: { token: string }) {
+  const { t } = useI18n();
+  const [mcpCopied, setMcpCopied] = useState(false);
+  const origin = window.location.origin;
+  const hint = token.length > 16 ? token.slice(0, 16) + "…" : token;
+
+  const config = JSON.stringify(
+    {
+      mcpServers: {
+        justdns: {
+          command: "npx",
+          args: ["-y", "justdns-mcp"],
+          env: { JUSTDNS_URL: origin, JUSTDNS_TOKEN: hint },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  async function copyConfig() {
+    const full = config.replace(hint, token);
+    try {
+      if (!navigator.clipboard) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(full);
+      setMcpCopied(true);
+      setTimeout(() => setMcpCopied(false), 2000);
+    } catch {
+      // silent
+    }
+  }
+
+  return (
+    <div className={styles.mcpConfig}>
+      <div className={styles.mcpLabel}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M17 12h2a2 2 0 0 1 0 4h-2v-4z" />
+          <path d="M7 12H5a2 2 0 0 0 0 4h2v-4z" />
+          <line x1="7" y1="14" x2="17" y2="14" />
+          <circle cx="7" cy="14" r="1" />
+          <circle cx="17" cy="14" r="1" />
+        </svg>
+        {t("tokens.mcpLabel")}
+      </div>
+      <pre className={styles.mcpPre}>{config}</pre>
+      <div className={styles.mcpCopyRow}>
+        <button type="button" className={styles.buttonPrimary} onClick={() => void copyConfig()}>
+          <span aria-live="polite">{mcpCopied ? t("tokens.copied") : t("tokens.mcpCopy")}</span>
+        </button>
+      </div>
+    </div>
   );
 }
 

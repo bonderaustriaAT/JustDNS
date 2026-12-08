@@ -209,4 +209,13 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M12 15v2.5" />
     </svg>
   ),
+  mcp: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17 12h2a2 2 0 0 1 0 4h-2v-4z" />
+      <path d="M7 12H5a2 2 0 0 0 0 4h2v-4z" />
+      <line x1="7" y1="14" x2="17" y2="14" />
+      <circle cx="7" cy="14" r="1" />
+      <circle cx="17" cy="14" r="1" />
+    </svg>
+  ),
 };

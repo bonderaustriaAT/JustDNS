@@ -1,8 +1,8 @@
-# MCP-Server
+# MCP Connector
 
 *Eine englische Fassung dieser Anleitung liegt in [mcp.md](mcp.md).*
 
-Der MCP-Server gibt KI-Assistenten wie Claude, Cursor oder GitHub Copilot **nur lesenden** Zugriff
+Der MCP Connector gibt externen Tools wie Claude, Cursor oder GitHub Copilot **nur lesenden** Zugriff
 auf dein JustDNS. Du kannst in natürlicher Sprache fragen, was im Netz passiert, ohne das Dashboard
 zu öffnen.
 
@@ -25,9 +25,11 @@ zu öffnen.
 
 ### 1. API-Token erzeugen
 
-Öffne **Einstellungen → Konto → API-Tokens** und lege einen neuen Token an. Ein **Viewer**-Token
+Öffne **Konto → API-Tokens** und lege einen neuen Token an. Ein **Viewer**-Token
 reicht für die meisten Abfragen. Für Cluster-Status, Zertifikate, Audit-Log und Systemlogs ist ein
 **Admin**-Token nötig.
+
+Nach dem Erstellen zeigt die UI direkt einen kopierbereiten MCP Connector Config-Block an.
 
 ### 2. MCP-Client konfigurieren
 
@@ -56,8 +58,12 @@ Gleiche Konfiguration — wo sie hingehört, steht in der Doku deines Clients.
 
 ### 3. Cluster
 
-Im Cluster zeigt die URL immer auf die **Hauptnode**. Der MCP-Server funktioniert auf Einzelinstanzen
+Im Cluster zeigt die URL immer auf die **Hauptnode**. Der MCP Connector funktioniert auf Einzelinstanzen
 und im Cluster, aber der Zugriff läuft im Cluster immer über die Hauptnode.
+
+### Schnellzugriff
+
+Den MCP Connector findest du auch per **Strg+K** (bzw. Cmd+K) in der Suchleiste.
 
 ## Verfügbare Tools
 
