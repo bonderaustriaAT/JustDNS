@@ -5,7 +5,6 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
   DiagnoseTab,
   ToolsTab,
-  formatDuration,
   nodeNamer,
   hostOf,
   useHaInsights,
@@ -17,7 +16,6 @@ import {
   api,
   type HaInsights,
   type HaPeer,
-  type HaPeerLive,
   type HaStatus,
   type HaPrefer,
   type NodeConfig,
@@ -961,7 +959,7 @@ function Cluster({
       {tab === "nodes" && (
         <>
           <ul className={styles.nodeList}>
-            <SelfNode status={status} reload={reload} insights={insights} />
+            <SelfNode status={status} reload={reload} />
             {status.peers.map((peer) => (
               <PeerNode
                 key={peer.peerNodeId ?? peer.url}
@@ -972,8 +970,6 @@ function Cluster({
                 onRemove={setPendingRemove}
                 status={status}
                 reload={reload}
-                live={peer.peerNodeId ? insights?.peers[peer.peerNodeId] : undefined}
-                nowMs={insights?.nowMs}
               />
             ))}
           </ul>
@@ -1229,15 +1225,7 @@ function NodeManage({
 }
 
 /** This node's own card in the cluster list, with an editable advertised address. */
-function SelfNode({
-  status,
-  reload,
-  insights,
-}: {
-  status: HaStatus;
-  reload: () => Promise<void>;
-  insights: HaInsights | null;
-}) {
+function SelfNode({ status, reload }: { status: HaStatus; reload: () => Promise<void> }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(status.selfUrl ?? "");
@@ -1300,18 +1288,6 @@ function SelfNode({
             <dt>{t("ha.tracked", { n: status.tracked })}</dt>
             <dd>{status.tracked}</dd>
           </div>
-          {insights && (
-            <>
-              <div>
-                <dt>{t("ha.dx.links.uptime")}</dt>
-                <dd>{formatDuration(insights.nowMs - insights.own.startedMs, t)}</dd>
-              </div>
-              <div>
-                <dt>{t("ha.dx.links.updater")}</dt>
-                <dd>{updaterLabel(insights.own.updater, t)}</dd>
-              </div>
-            </>
-          )}
         </dl>
       )}
       <NodeManage nodeId={status.nodeId} status={status} reload={reload} />
@@ -1329,8 +1305,6 @@ function PeerNode({
   onRemove,
   status,
   reload,
-  live,
-  nowMs,
 }: {
   peer: HaPeer;
   health: Health;
@@ -1339,8 +1313,6 @@ function PeerNode({
   onRemove: (peer: HaPeer) => void;
   status: HaStatus;
   reload: () => Promise<void>;
-  live?: HaPeerLive;
-  nowMs?: number;
 }) {
   const { t } = useI18n();
   const formatTime = (ms?: number) =>
@@ -1384,28 +1356,9 @@ function PeerNode({
           <dt>{t("ha.lastSync")}</dt>
           <dd>{formatTime(peer.lastSyncMs)}</dd>
         </div>
-        {live?.startedMs != null && nowMs != null && (
-          <div>
-            <dt>{t("ha.dx.links.uptime")}</dt>
-            <dd>{formatDuration(nowMs - live.startedMs, t)}</dd>
-          </div>
-        )}
-        <div>
-          <dt>{t("ha.dx.links.updater")}</dt>
-          <dd>{updaterLabel(live?.updater, t)}</dd>
-        </div>
       </dl>
       {peer.lastError && <p className={styles.fieldError}>{t("ha.lastError")}: {peer.lastError}</p>}
       {peer.peerNodeId && <NodeManage nodeId={peer.peerNodeId} status={status} reload={reload} />}
     </li>
   );
-}
-
-function updaterLabel(
-  updater: HaPeerLive["updater"],
-  t: ReturnType<typeof useI18n>["t"],
-): string {
-  if (!updater) return t("ha.dx.unknown");
-  if (!updater.present) return t("ha.dx.updater.missing");
-  return updater.rc ? t("ha.dx.updater.ready") : t("ha.dx.updater.noRc");
 }

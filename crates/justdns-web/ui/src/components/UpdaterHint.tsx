@@ -69,7 +69,7 @@ export function containerHex(id?: number): string | undefined {
   return id.toString(16).padStart(12, "0");
 }
 
-function CopyLine({ text, label }: { text: string; label: string }) {
+export function CopyLine({ text, label }: { text: string; label: string }) {
   const { t } = useI18n();
   const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
   const pre = useRef<HTMLPreElement>(null);

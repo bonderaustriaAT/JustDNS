@@ -100,6 +100,7 @@ function useAreas(accessPending: number): Area[] {
       icon: "settings",
       pages: [
         { to: "/einstellungen", icon: "settings", labelKey: "nav.settings" },
+        ...admin<Page>({ to: "/zustand", icon: "health", labelKey: "nav.health" }),
         ...admin<Page>({ to: "/ha", icon: "ha", labelKey: "nav.ha" }),
         ...admin<Page>({ to: "/zertifikate", icon: "certs", labelKey: "nav.certs" }),
         ...admin<Page>({ to: "/freigaben", icon: "release", labelKey: "nav.access", badge: accessPending }),

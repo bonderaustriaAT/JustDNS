@@ -2291,6 +2291,69 @@ export interface HaUpdaterState {
   /** Container-ID als Zahl (12 Hex-Zeichen). */
   container?: number;
   unraid?: boolean;
+  /** Letztes Lebenszeichen des Sidecars, auch veraltet; fehlt = nie gesehen oder ältere Node. */
+  beatMs?: number;
+}
+
+/** Container-RAM aus der cgroup (Bytes). */
+export interface HealthRam {
+  used: number;
+  limit?: number;
+  peak?: number;
+  oomKills: number;
+  process?: number;
+}
+
+/** Festplatte unter /data (Bytes). `kind`: volume, bind, root oder layer. */
+export interface HealthDisk {
+  total: number;
+  free: number;
+  data?: number;
+  kind?: "volume" | "bind" | "root" | "layer";
+  source?: string;
+  path: string;
+}
+
+/** Zustand eines Nodes, wie `/api/cluster/health` ihn meldet. */
+export interface NodeHealth {
+  name: string;
+  runtime: "docker" | "podman" | "lxc" | "host" | string;
+  net?: "host" | "bridge" | "own";
+  ram?: HealthRam;
+  cpuPct?: number;
+  disk?: HealthDisk;
+  listeners: DiagListeners;
+  upstream?: boolean;
+  failing?: string[];
+  qps?: number;
+  activeClients: number;
+  cacheEntries: number;
+  listEntries: number;
+  feedsAt?: string;
+  feedsError?: boolean;
+  latest?: string;
+  updateAvailable?: boolean;
+  channel: string;
+}
+
+export interface HealthNode {
+  nodeId: string;
+  isSelf: boolean;
+  role?: "primary" | "follower";
+  url?: string;
+  version?: string;
+  startedMs?: number;
+  lastSyncMs?: number;
+  failingSinceMs?: number;
+  updater?: HaUpdaterState;
+  /** Fehlt bei Nodes, die das noch nicht melden. */
+  health?: NodeHealth;
+}
+
+export interface ClusterHealth {
+  haEnabled: boolean;
+  nowMs: number;
+  nodes: HealthNode[];
 }
 
 export interface HaChecksum {
@@ -2671,6 +2734,8 @@ export const api = {
       `/api/stats/range?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
       signal,
     ),
+  /** Zustand je Knoten (Admin). */
+  clusterHealth: (signal?: AbortSignal) => getJson<ClusterHealth>("/api/cluster/health", signal),
   /** Per-node figures of the cluster over `[from, to)`, default last 24 h. */
   clusterStats: (from?: number, to?: number, signal?: AbortSignal) => {
     const params = new URLSearchParams();

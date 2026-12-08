@@ -70,6 +70,7 @@ const Rewrites = page(() => import("./pages/Rewrites"), "Rewrites");
 const ModulesPage = page(() => import("./pages/Settings"), "ModulesPage");
 const Settings = page(() => import("./pages/Settings"), "Settings");
 const SystemLogs = page(() => import("./pages/SystemLogs"), "SystemLogs");
+const Health = page(() => import("./pages/Health"), "Health");
 const PageAnalysis = page(() => import("./pages/PageAnalysis"), "PageAnalysis");
 const Users = page(() => import("./pages/Users"), "Users");
 const Zeitplaene = page(() => import("./pages/Zeitplaene"), "Zeitplaene");
@@ -140,6 +141,7 @@ export function App() {
           <Route path="/system" element={isAdmin ? <SystemLogs /> : <NoAccess />} />
           <Route path="/system/page-analysis" element={isAdmin ? <PageAnalysis /> : <NoAccess />} />
           <Route path="/berichte" element={isAdmin ? <Reports /> : <NoAccess />} />
+          <Route path="/zustand" element={isAdmin ? <Health /> : <NoAccess />} />
           <Route path="/ha" element={isAdmin ? <HighAvailability /> : <NoAccess />} />
           <Route path="*" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />

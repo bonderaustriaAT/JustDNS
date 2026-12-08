@@ -125,7 +125,7 @@ pub struct SyncSnapshot {
 }
 
 /// Laufzeitwerte, die ein Node mit dem Snapshot mitschickt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeMeta {
     /// Uhrzeit beim Absender, für die Uhr-Abweichung.
@@ -136,6 +136,9 @@ pub struct NodeMeta {
     /// Ausfallprobe aktiv bis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draining_until_ms: Option<u64>,
+    /// Zustand (RAM, Festplatte, DNS). Fehlt bei älteren Nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<Box<crate::node_health::NodeHealth>>,
 }
 
 /// One cluster member as the roster records it: the base URL to reach it, when
@@ -645,6 +648,9 @@ pub struct HelloUpdater {
     /// Node laeuft unter Unraid (dockerMan), dort kein Updater-Vorschlag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unraid: bool,
+    /// Letztes Lebenszeichen des Sidecars, auch wenn veraltet; fehlt = nie gesehen oder ältere Node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beat_ms: Option<u64>,
 }
 
 /// The decrypted contents of an `X-Ha-Auth` token.
@@ -2096,6 +2102,7 @@ mod tests {
             selfupdate: Some(true),
             container: Some(0x000a_1b2c_3d4e),
             unraid: false,
+            beat_ms: None,
         };
         let text = serde_json::to_string(&full).unwrap();
         assert_eq!(

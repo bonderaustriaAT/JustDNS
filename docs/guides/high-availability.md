@@ -278,8 +278,6 @@ The **High availability** page has the tabs **Nodes**, **History & diagnosis**,
 - **Same version**: all nodes run the same version.
 - **Clock**: clocks differ by less than 5 seconds (otherwise check NTP).
 - **Same configuration**: all synced areas have the same checksum.
-- **Updater**: the updater runs on every node, otherwise the cluster update skips
-  that node.
 - **Devices per node**: how many devices asked more than one node in 24 hours. This
   is only a **note** (grey dot), not a finding: devices usually ask the first DNS
   address they have and switch only when it does not answer. Many devices asking
@@ -287,7 +285,8 @@ The **High availability** page has the tabs **Nodes**, **History & diagnosis**,
 
 Below are key figures, the sync per node on a 15-minute grid over 24 hours, the
 **Devices per node** list, the configuration compared per area, the link to each
-node (sync duration, clock, uptime, updater) and the cluster events.
+node (sync duration, clock) and the cluster events. Uptime, container RAM, disk and
+updater per node are on the [Health](health.md) page.
 
 Under **Tools**:
 

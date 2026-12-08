@@ -159,7 +159,7 @@ fn network() -> Value {
 }
 
 /// Local IPv4 addresses from /proc/net/fib_trie.
-fn local_ipv4() -> Vec<String> {
+pub(crate) fn local_ipv4() -> Vec<String> {
     let text = fs::read_to_string("/proc/net/fib_trie").unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     let mut last: Option<&str> = None;

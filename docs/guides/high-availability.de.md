@@ -307,8 +307,6 @@ Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose*
 - **Gleiche Version**: alle Nodes laufen auf derselben Version.
 - **Uhrzeit**: Abweichung der Uhren unter 5 Sekunden (sonst NTP prüfen).
 - **Konfiguration gleich**: alle synchronisierten Bereiche haben dieselbe Prüfsumme.
-- **Updater**: der Updater läuft auf allen Nodes, sonst überspringt das
-  Cluster-Update diese Node.
 - **Geräte je Node**: wie viele Geräte in 24 Stunden mehr als eine Node gefragt haben.
   Das ist nur ein **Hinweis** (grauer Punkt) und kein Befund: Geräte fragen meist die
   erste eingetragene DNS-Adresse und wechseln erst, wenn sie nicht antwortet. Dass
@@ -317,8 +315,9 @@ Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose*
 
 Darunter liegen Kennzahlen, die Synchronisierung je Node im 15-Minuten-Raster über 24 Stunden,
 die Liste **Geräte je Node**, der Vergleich der Konfiguration je Bereich, die
-Verbindung zu jeder Node (Dauer der Synchronisierung, Uhr, Laufzeit, Updater) und die
-Ereignisse des Clusters.
+Verbindung zu jeder Node (Dauer der Synchronisierung, Uhr) und die Ereignisse des
+Clusters. Laufzeit, Container-RAM, Festplatte und Updater je Node stehen auf der Seite
+[Zustand](health.de.md).
 
 Unter **Werkzeuge**:
 

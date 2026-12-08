@@ -84,6 +84,9 @@ pub struct PeerLive {
     pub failing_since_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draining_until_ms: Option<u64>,
+    /// Nur für `/api/cluster/health`.
+    #[serde(skip)]
+    pub health: Option<crate::node_health::NodeHealth>,
 }
 
 /// Ergebnis eines erfolgreichen Abgleichs.
@@ -97,6 +100,7 @@ pub struct Observation {
     pub updater: Option<HelloUpdater>,
     pub checksums: BTreeMap<String, Checksum>,
     pub draining_until_ms: Option<u64>,
+    pub health: Option<Box<crate::node_health::NodeHealth>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -250,6 +254,7 @@ impl HaDiag {
                 entry.updater = obs.updater;
                 entry.checksums = obs.checksums;
                 entry.draining_until_ms = obs.draining_until_ms;
+                entry.health = obs.health.map(|h| *h);
                 entry.failing_since_ms = None;
             }
             Err(error) => {

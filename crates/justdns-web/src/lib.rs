@@ -76,6 +76,7 @@ pub mod liveness;
 mod web_https;
 pub use page_capture::global as page_capture;
 mod metrics;
+mod node_health;
 mod notify;
 mod page_capture;
 mod privacy_module;
@@ -950,6 +951,7 @@ fn router(state: AppState) -> Router {
         .route("/api/stats/clock", get(clock::stats_clock))
         .route("/api/stats/range", get(clock::stats_range))
         .route("/api/cluster/stats", get(clock::cluster_stats))
+        .route("/api/cluster/health", get(node_health::cluster_health))
         .route("/api/integration", get(integration::summary))
         .route("/api/activity", get(activity))
         .route("/api/queries", get(queries))
@@ -1358,6 +1360,7 @@ fn required_role(method: &Method, path: &str) -> Role {
         || path.starts_with("/api/access-requests")
         || path.starts_with("/api/notifications")
         || path.starts_with("/api/support")
+        || path == "/api/cluster/health"
     {
         return Role::Admin;
     }
@@ -6923,12 +6926,18 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<ha_diag::Observation, 
         version: remote.version.clone(),
         clock_skew_ms: remote
             .meta
+            .as_ref()
             .map(|meta| meta.now_ms as i64 - (sent / 2 + received / 2) as i64),
         skew_slack_ms: received.saturating_sub(sent) / 2,
-        started_ms: remote.meta.map(|meta| meta.started_ms),
-        updater: remote.meta.and_then(|meta| meta.updater),
+        started_ms: remote.meta.as_ref().map(|meta| meta.started_ms),
+        updater: remote.meta.as_ref().and_then(|meta| meta.updater),
         checksums: ha::checksums(&remote.ledger),
-        draining_until_ms: remote.meta.and_then(|meta| meta.draining_until_ms),
+        draining_until_ms: remote.meta.as_ref().and_then(|meta| meta.draining_until_ms),
+        health: remote
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.health.clone())
+            .map(|health| Box::new(health.clamped())),
     };
 
     // Everything from the local refresh to the apply runs under the sync lock and
@@ -7382,6 +7391,13 @@ async fn ha_snapshot(
     };
     ha_note_caller(&state, &caller);
     note_peer_seen(&state, &caller.node_id, &headers, ip);
+    // Zustand liest Dateisystem: nicht auf dem Async-Worker
+    let meta = tokio::task::spawn_blocking({
+        let state = state.clone();
+        move || ha_node_meta(&state)
+    })
+    .await
+    .unwrap_or_else(|_| ha_node_meta(&state));
     let (collections, ledger) = {
         let _guard = ha_sync_guard();
         ha_refresh(&state)
@@ -7394,7 +7410,7 @@ async fn ha_snapshot(
             ledger,
             version: state.ha.version(),
             roster: state.ha.roster(),
-            meta: Some(ha_node_meta(&state)),
+            meta: Some(meta),
         },
     )
 }
@@ -7407,6 +7423,7 @@ pub(crate) fn own_updater(state: &AppState) -> ha::HelloUpdater {
         selfupdate: Some(state.update.updater_supports("selfupdate")),
         container: update::container_id(),
         unraid: update::on_unraid(),
+        beat_ms: state.update.updater_beat_ms(),
     }
 }
 
@@ -7418,6 +7435,7 @@ fn ha_node_meta(state: &AppState) -> ha::NodeMeta {
         started_ms: now.saturating_sub(state.status.uptime_secs() * 1000),
         updater: Some(own_updater(state)),
         draining_until_ms: state.config.drain_until_ms(),
+        health: Some(Box::new(node_health::collect(state))),
     }
 }
 
@@ -15548,6 +15566,47 @@ mod tests {
             StatusCode::NOT_FOUND,
             "peer API closed while HA is off"
         );
+    }
+
+    #[tokio::test]
+    async fn cluster_health_reports_own_node_for_admins_only() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("bob", "viewerpass12", Role::Viewer, false)
+            .unwrap();
+        let admin = cookie_for(&state, "admin");
+        let viewer = cookie_for(&state, "bob");
+        let app = router(state.clone());
+
+        assert!(matches!(
+            required_role(&Method::GET, "/api/cluster/health"),
+            Role::Admin
+        ));
+        let res = send(
+            &app,
+            Request::get("/api/cluster/health")
+                .header("cookie", &viewer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let body = json_of(&app, &admin, "/api/cluster/health").await;
+        assert_eq!(body["haEnabled"], false);
+        let nodes = body["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1, "{body}");
+        let own = &nodes[0];
+        assert_eq!(own["isSelf"], true);
+        assert_eq!(own["nodeId"], state.ha.node_id());
+        assert!(own["updater"]["present"].is_boolean());
+        let health = &own["health"];
+        assert!(health["runtime"].is_string(), "{body}");
+        assert!(health["listeners"]["udp"].is_boolean());
+        assert!(health["channel"].is_string());
     }
 
     #[tokio::test]
