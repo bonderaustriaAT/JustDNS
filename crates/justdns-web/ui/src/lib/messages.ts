@@ -1539,6 +1539,8 @@ const de = {
   "tokens.copy": "Kopieren",
   "tokens.copied": "Kopiert",
   "tokens.done": "Fertig",
+  "tokens.mcpLabel": "MCP Connector Konfiguration",
+  "tokens.mcpCopy": "Config kopieren",
   "tokens.createdAt": "erstellt {when}",
   "tokens.lastUsed": "zuletzt benutzt {when}",
   "tokens.neverUsed": "auf dieser Node noch nicht benutzt",
@@ -2470,6 +2472,9 @@ const de = {
   "feat.pwa.title": "Als App installieren",
   "feat.pwa.desc":
     "JustDNS aufs Handy oder den Desktop bringen: als installierbare App mit eigenem Icon, ohne Store, direkt aus dem Browser.",
+  "feat.mcp.title": "MCP Connector",
+  "feat.mcp.desc":
+    "Externe Tools per MCP-Protokoll mit deinem JustDNS verbinden: nur lesend, Token-basiert, 40 Tools.",
   "whatsnew.title": "Neu in {version}",
   "whatsnew.dismiss": "Für diese Version ausblenden",
   "whatsnew.explore": "In der Übersicht ansehen",
@@ -5304,6 +5309,8 @@ const en: Catalog = {
   "tokens.copy": "Copy",
   "tokens.copied": "Copied",
   "tokens.done": "Done",
+  "tokens.mcpLabel": "MCP Connector configuration",
+  "tokens.mcpCopy": "Copy config",
   "tokens.createdAt": "created {when}",
   "tokens.lastUsed": "last used {when}",
   "tokens.neverUsed": "not used on this node yet",
@@ -6230,6 +6237,9 @@ const en: Catalog = {
   "feat.pwa.title": "Install as an app",
   "feat.pwa.desc":
     "Put JustDNS on your phone or desktop: an installable app with its own icon, no store, straight from the browser.",
+  "feat.mcp.title": "MCP Connector",
+  "feat.mcp.desc":
+    "Connect external tools to your JustDNS via MCP protocol: read-only, token-based, 40 tools.",
   "whatsnew.title": "New in {version}",
   "whatsnew.dismiss": "Hide for this version",
   "whatsnew.explore": "See in the guide",

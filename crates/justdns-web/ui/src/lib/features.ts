@@ -554,4 +554,19 @@ export const FEATURES: FeatureEntry[] = [
     keywords: { de: ["app installieren", "handy", "pwa", "startbildschirm"], en: ["install app", "phone", "pwa", "home screen"] },
     icon: "overview",
   },
+  {
+    id: "mcp",
+    category: "nav.sectionSystem",
+    titleKey: "feat.mcp.title",
+    descKey: "feat.mcp.desc",
+    route: "/konto",
+    roles: ["viewer", "editor", "admin"],
+    guide: "mcp",
+    since: "0.57.6",
+    keywords: {
+      de: ["mcp", "connector", "token", "api", "claude", "cursor", "copilot", "stdio", "npx"],
+      en: ["mcp", "connector", "token", "api", "claude", "cursor", "copilot", "stdio", "npx"],
+    },
+    icon: "mcp",
+  },
 ];
