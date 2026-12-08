@@ -4,6 +4,50 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.0] - 2026-12-08
+
+Alles aus den Betas 0.57.0-rc1 bis 0.57.0-rc35 in einer stabilen Version.
+
+- Neu: Reiter **Module** mit allen Modul-Schaltern. Jedes neue Modul startet aus, beim Update ist nichts zu tun.
+- Neues Modul **JustZone**: eigene Zonen im Heimnetz (z. B. `home.arpa`) mit Wildcards, A/AAAA, CNAME, TTL je Eintrag
+  und Eintragstyp **Weiterreichen**. Feld „Name testen“, im Cluster je Zone abgeglichen, Teil des Backups.
+- Neues Modul **JustPort**: kurze Namen wie `kino.justdns` für Dienste im Heimnetz (Webseite, Minecraft per SRV,
+  Sonstiges). Mit eigener Domain und Zertifikat als Reverse-Proxy mit HTTPS, WebSocket, Zugriffsliste, Anmeldung
+  (JustDNS-Login mit MFA und erlaubten Konten oder Basic-Auth), Header-Regeln und Limits. Lokale JustDNS-CA für
+  `https://name.justdns` (nur `.justdns`, einmal je Gerät installieren, im Cluster eine CA für alle Nodes).
+- Neues Modul **JustConnect**: SSH zu Geräten im Heimnetz direkt im Browser, nur mit JustDNS-Benutzern, Rechte je
+  Ordner, Ed25519-Schlüssel oder Passwort verschlüsselt gespeichert, Host-Key-Prüfung, optional zweiter Faktor.
+- Neues Modul **JustACME**: Zertifikate von Let's Encrypt oder ZeroSSL per DNS-01, auch Wildcards (Cloudflare, deSEC,
+  Hetzner, RFC 2136). Auto-Erneuern 30 Tage vor Ablauf, nur die Hauptnode bestellt, Entfernen widerruft bei der CA.
+  Zertifikate auch für Rewrites, JustZone und JustPort wählbar.
+- Dashboard über **HTTPS** auf eigenem Port 9443 (Docker: `9443:9443/tcp` veröffentlichen), Umleitung von HTTP optional.
+- Neu: **rekursive Auflösung** ab den Root-Servern mit eigener DNSSEC-Prüfung, standardmäßig aus, Ausweichen auf die
+  Upstreams als eigener Schalter. Lokale Namen gehen nie an die Root-Server.
+- Eigene Upstream-Resolver: DoT nur mit Hostnamen, DoH mit URL und eigenem Pfad, IP optional. Port in
+  `JUSTDNS_UPSTREAMS` bleibt erhalten.
+- Speicher: deutlich weniger RAM. Block-Feeds teilen sich eine Tabelle, Protokoll-Datenbank mit kleinerem Budget,
+  Speicher geht regelmäßig ans System zurück.
+- Freigaben greifen gegen jede Sperrquelle (Phishing, NRD, CNAME-Uncloaking, Response-IP-Filter), AdGuard-Schreibweise
+  `@@||example.com^` überall verstanden. Freigaben je Gerät und Gruppe sichtbar und entfernbar.
+- Neue Seite **Zustand**: Container-RAM, Container-Festplatte, CPU, Upstreams, Listen und Updater je Knoten, im Cluster
+  alle Knoten. Warnung, wenn `/data` in keinem Volume liegt.
+- Hochverfügbarkeit aufgeräumt: Tabs Nodes, Verlauf & Diagnose, Werkzeuge. Das Cluster-Update läuft über
+  **System & Diagnose**. Verbindungstest und HA-Diagnosepaket entfernt, das Support-Bundle enthält den HA-Teil.
+- Updates: Hinweis „Updater einmal erneuern“ mit Befehl zum Kopieren. Health prüft den eigenen DNS-Listener, ein Update
+  ohne funktionierendes DNS oder ohne erreichbare Upstreams wird zurückgerollt. Version wird aus dem Image gelesen (NAS
+  mit fester `APP_VERSION`). Alte Images werden aufgeräumt.
+- Protokoll: **Herunterladen** als TXT, CSV oder JSON Lines, Markierung „rekursiv“, Entscheidungsweg nennt JustZone.
+- System & Diagnose: Knopf **Erledigt** bei aktuellen Problemen, Fehleingaben nur noch im Audit-Log.
+- JustHome: Gruppen frei auf einem Raster mit 12 Spalten, Breite je Gruppe, Schalter „Erreichbarkeit prüfen“.
+- Oberfläche: schneller (Seiten laden erst beim Öffnen, kleineres Start-Paket), Konto-Menü rechts oben, rund 560
+  deutsche Texte überarbeitet und Begriffe vereinheitlicht.
+- Cache: Einstellung „TTL geblockter Antworten“ (Standard 10 Sekunden), NXDOMAIN und NODATA mit SOA.
+- Sicherung enthält jetzt auch Benutzerkonten, JustConnect, JustACME, Zonen und JustPort.
+- Cluster: neue Sammlungen werden von älteren Nodes durchgereicht. Für JustZone mit Weiterreichen, JustPort mit Proxy
+  und das Raster in JustHome zuerst alle Nodes aktualisieren.
+- Wartung: hickory 0.26.4, zip 9.9.
+- Doku: neue Anleitungen JustZone, JustPort, JustConnect, JustACME, Rekursive Auflösung und Zustand, alle übrigen ergänzt.
+
 ## [0.57.0-rc35] - 2026-12-08 (Beta)
 
 - Hochverfügbarkeit: Reiter **Cluster-Update** entfernt. Das Cluster-Update läuft nur noch über **System & Diagnose** (**Cluster aktualisieren**).
