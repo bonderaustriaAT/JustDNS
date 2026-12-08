@@ -16,8 +16,8 @@
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use x509_parser::prelude::*;
+
+use crate::local_ca::{LocalCa, max_leaf_days};
 
 /// ALPN protocol id advertised on the DoT listener (RFC 7858).
 pub const ALPN_DOT: &[&[u8]] = &[b"dot"];
@@ -128,6 +130,10 @@ pub struct CertStore {
     /// The known ids in insertion order, so the catalogue is stable. Metadata
     /// is read from disk on demand; this is just the index.
     ids: RwLock<Vec<String>>,
+    /// JustDNS CA for minted certificates; fallback without it.
+    ca: RwLock<Option<Arc<LocalCa>>>,
+    /// One writer for existing entries (re-sign, renew, delete, sync).
+    write: Mutex<()>,
 }
 
 impl CertStore {
@@ -169,7 +175,71 @@ impl CertStore {
         Ok(std::sync::Arc::new(Self {
             dir,
             ids: RwLock::new(ids),
+            ca: RwLock::new(None),
+            write: Mutex::new(()),
         }))
+    }
+
+    /// CA for [`Self::generate`] and [`Self::reissue_auto`].
+    pub fn set_local_ca(&self, ca: Arc<LocalCa>) {
+        *self.ca.write().unwrap() = Some(ca);
+    }
+
+    fn local_ca(&self) -> Option<Arc<LocalCa>> {
+        self.ca
+            .read()
+            .unwrap()
+            .clone()
+            .filter(|ca| ca.info().is_some() && !ca.legacy())
+    }
+
+    /// Whether any certificate is minted by JustDNS.
+    pub fn has_auto(&self) -> bool {
+        self.list().iter().any(|info| info.kind == CertKind::Auto)
+    }
+
+    /// Re-sign minted certificates not from the current JustDNS CA or due for
+    /// renewal, names and addresses kept. Returns the changed ids.
+    pub fn reissue_auto(&self) -> Vec<String> {
+        let Some(ca) = self.local_ca() else {
+            return Vec::new();
+        };
+        let ids = self.ids.read().unwrap().clone();
+        let mut changed = Vec::new();
+        for id in ids {
+            let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+            let path = self.dir.join(&id);
+            // Re-read under the lock: deleted or replaced meanwhile.
+            if read_meta(&path).map(|meta| meta.kind).ok() != Some(CertKind::Auto) {
+                continue;
+            }
+            let Ok(chain_pem) = std::fs::read_to_string(path.join(LEAF_CERT)) else {
+                continue;
+            };
+            // Without ca.pem: replaced by hand, not ours to re-sign.
+            let Ok(ca_pem) = std::fs::read_to_string(path.join(CA_CERT)) else {
+                continue;
+            };
+            if ca.is_current(&chain_pem, Some(&ca_pem)) {
+                continue;
+            }
+            let result = parse_pem_chain(&chain_pem)
+                .and_then(|chain| {
+                    let leaf = chain
+                        .first()
+                        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty chain"))?;
+                    names_of(leaf)
+                })
+                .and_then(|(common_name, sans)| issue_into(&path, &ca, &common_name, sans));
+            match result {
+                Ok(()) => {
+                    info!(%id, "issued a certificate from the JustDNS CA");
+                    changed.push(id);
+                }
+                Err(error) => warn!(%id, %error, "certificate not issued from the JustDNS CA"),
+            }
+        }
+        changed
     }
 
     /// The whole catalogue, each entry with its derived validity facts. Entries
@@ -219,15 +289,21 @@ impl CertStore {
         })
     }
 
-    /// Mints a fresh self-signed certificate named `name` for `hostname`/`ips`
-    /// and returns its new id.
+    /// Mints a certificate named `name` for `hostname`/`ips` from the JustDNS
+    /// CA (own CA without it) and returns its new id.
     pub fn generate(&self, name: &str, hostname: &str, ips: &[IpAddr]) -> io::Result<String> {
         let id = new_id();
         let path = self.dir.join(&id);
-        mint_self_signed(&path, hostname, ips)?;
+        match self.local_ca() {
+            Some(ca) => {
+                let sans = subject_alt_names(hostname, ips)?;
+                issue_into(&path, &ca, common_name(hostname), sans)?;
+            }
+            None => mint_self_signed(&path, hostname, ips)?,
+        }
         write_meta(&path, name, CertKind::Auto)?;
         self.ids.write().unwrap().push(id.clone());
-        info!(%id, "minted a self-signed certificate");
+        info!(%id, "minted a certificate");
         Ok(id)
     }
 
@@ -280,6 +356,7 @@ impl CertStore {
     /// An expired or not-yet-valid certificate is refused and the stored one is
     /// left untouched.
     pub fn renew(&self, id: &str, cert_pem: &str, key_pem: &str) -> io::Result<()> {
+        let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.exists(id) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -307,6 +384,15 @@ impl CertStore {
         // longer matches and must not be handed out any more.
         let _ = std::fs::remove_file(path.join(CA_CERT));
         let _ = std::fs::remove_file(path.join(CA_KEY));
+        // Own chain now: no longer issued (or re-signed) by the JustDNS CA.
+        if let Ok(mut meta) = read_meta(&path)
+            && meta.kind == CertKind::Auto
+        {
+            meta.kind = CertKind::Uploaded;
+            let raw = serde_json::to_string_pretty(&meta)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            write_file_atomic(&path.join(META), raw.as_bytes(), false)?;
+        }
         info!(%id, "renewed a certificate in place");
         Ok(())
     }
@@ -315,6 +401,7 @@ impl CertStore {
     /// something for the endpoints to serve. The caller is responsible for
     /// refusing to delete a certificate a feature still selects.
     pub fn delete(&self, id: &str) -> io::Result<()> {
+        let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         let mut ids = self.ids.write().unwrap();
         if !ids.iter().any(|stored| stored == id) {
             return Err(io::Error::new(
@@ -401,6 +488,7 @@ impl CertStore {
         if records.is_empty() {
             return Ok(());
         }
+        let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         for record in records {
             self.write_record(record)?;
         }
@@ -619,14 +707,66 @@ fn import_legacy(dir: &Path, legacy: &Path) -> io::Result<()> {
     write_meta(&path, "Standard", kind)
 }
 
-/// Mints a self-signed local CA plus a leaf for `hostname`/`ips` into `path`.
+/// Leaf from `ca` into `path`; the CA key stays with the CA.
+fn issue_into(path: &Path, ca: &LocalCa, common_name: &str, sans: Vec<SanType>) -> io::Result<()> {
+    let issued = ca.issue(common_name, sans)?;
+    std::fs::create_dir_all(path)?;
+    validate_pair(&issued.chain_pem, &issued.key_pem)?;
+    // ca.pem first: a crash before the pair leaves it due for re-signing.
+    write_file_atomic(&path.join(CA_CERT), issued.ca_pem.as_bytes(), false)?;
+    let _ = std::fs::remove_file(path.join(CA_KEY));
+    replace_pair(path, &issued.chain_pem, &issued.key_pem)
+}
+
+/// Common name and SANs of a leaf, to issue it again.
+fn names_of(leaf: &CertificateDer<'_>) -> io::Result<(String, Vec<SanType>)> {
+    let (_, cert) = X509Certificate::from_der(leaf.as_ref())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    let mut sans = Vec::new();
+    if let Ok(Some(ext)) = cert.subject_alternative_name() {
+        for name in &ext.value.general_names {
+            match name {
+                GeneralName::DNSName(host) => sans.push(dns_name(host)?),
+                GeneralName::IPAddress(bytes) => {
+                    if let Ok(ip) = format_ip(bytes).parse::<IpAddr>() {
+                        sans.push(SanType::IpAddress(ip));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if sans.is_empty() {
+        sans.push(dns_name("localhost")?);
+    }
+    let cn = cert
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok())
+        .unwrap_or_default();
+    Ok((common_name(cn).to_owned(), sans))
+}
+
+fn common_name(hostname: &str) -> &str {
+    let host = hostname.trim();
+    if host.is_empty() { "localhost" } else { host }
+}
+
+/// Own CA plus a leaf for `hostname`/`ips` into `path`: before the JustDNS
+/// CA exists (first start), replaced by [`CertStore::reissue_auto`].
 fn mint_self_signed(path: &Path, hostname: &str, ips: &[IpAddr]) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
     let to_io = io::Error::other;
+    let unix = now_ms().max(0) as u64 / 1000;
+    let start = unix.saturating_sub(3600);
+    let at = |unix: u64| rcgen::date_time_ymd(1970, 1, 1) + Duration::from_secs(unix);
 
     let ca_key = KeyPair::generate().map_err(to_io)?;
     let mut ca_params = CertificateParams::default();
-    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    ca_params.not_before = at(start);
+    ca_params.not_after = at(start + 3650 * 86_400);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     ca_params
         .distinguished_name
@@ -643,7 +783,9 @@ fn mint_self_signed(path: &Path, hostname: &str, ips: &[IpAddr]) -> io::Result<(
     leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     leaf_params
         .distinguished_name
-        .push(DnType::CommonName, hostname);
+        .push(DnType::CommonName, common_name(hostname));
+    leaf_params.not_before = at(start);
+    leaf_params.not_after = at(start + max_leaf_days(unix) * 86_400 - 1);
     leaf_params.subject_alt_names = subject_alt_names(hostname, ips)?;
     // rcgen 0.14 signs against an `Issuer` (the CA's parameters plus its key)
     // rather than the CA certificate and key as separate arguments.
@@ -847,6 +989,57 @@ mod tests {
             "falls back to default"
         );
         assert!(store.ca_pem(DEFAULT_ID).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn minted_certs_come_from_the_justdns_ca() {
+        let dir = temp_dir();
+        let store = CertStore::load_or_init(dir.join("certs"), None, "dns.lan", &[]).unwrap();
+        // Before the CA: own CA, lifetimes within the public maximum.
+        let info = store.info(DEFAULT_ID).unwrap();
+        assert!(info.not_after_ms - info.not_before_ms < 201 * 86_400_000);
+        assert!(store.reissue_auto().is_empty(), "no CA set");
+
+        let ca = LocalCa::open(dir.join("ca")).unwrap();
+        store.set_local_ca(ca.clone());
+        assert!(store.reissue_auto().is_empty(), "CA without root");
+        ca.ensure().unwrap();
+        assert_eq!(store.reissue_auto(), vec![DEFAULT_ID.to_owned()]);
+        assert!(store.reissue_auto().is_empty());
+        assert_eq!(store.ca_pem(DEFAULT_ID).unwrap(), ca.ca_pem());
+        assert!(!dir.join("certs").join(DEFAULT_ID).join(CA_KEY).exists());
+        let info = store.info(DEFAULT_ID).unwrap();
+        assert_eq!(info.sans, vec!["dns.lan".to_owned()]);
+        assert!(info.subject.contains("dns.lan"));
+
+        let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let id = store.generate("x", "x.lan", &[ip]).unwrap();
+        assert_eq!(store.ca_pem(&id).unwrap(), ca.ca_pem());
+        let (cert, key) = mint_pair_pem("up.lan");
+        let uploaded = store.upload("up", &cert, &key).unwrap();
+        assert!(store.reissue_auto().is_empty());
+
+        ca.rotate().unwrap();
+        let mut changed = store.reissue_auto();
+        changed.sort();
+        let mut expected = vec![DEFAULT_ID.to_owned(), id.clone()];
+        expected.sort();
+        assert_eq!(changed, expected, "uploaded one untouched");
+        assert_eq!(
+            store.info(&id).unwrap().sans,
+            vec!["x.lan".to_owned(), "10.0.0.1".to_owned()]
+        );
+        assert!(store.ca_pem(&uploaded).unwrap().is_none());
+        assert!(store.build_config(Some(&id), ALPN_DOT).is_ok());
+
+        // Replaced by hand: kept, now listed as uploaded.
+        let (cert, key) = mint_pair_pem("own.lan");
+        store.renew(&id, &cert, &key).unwrap();
+        assert_eq!(store.info(&id).unwrap().kind, CertKind::Uploaded);
+        ca.rotate().unwrap();
+        assert_eq!(store.reissue_auto(), vec![DEFAULT_ID.to_owned()]);
+        assert_eq!(store.info(&id).unwrap().sans, vec!["own.lan".to_owned()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

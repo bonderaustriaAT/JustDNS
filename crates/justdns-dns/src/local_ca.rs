@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Local CA for `.justdns` names.
+//! JustDNS CA: JustPort `.justdns` names and the minted certificates of the
+//! certificate store.
 //!
-//! * Root: P-256, 10 years, name constraint `.justdns` (no IP names), path
-//!   length 0. Installed once on the devices, one per cluster (HA sync).
-//! * Leaf per name: lifetime at the public maximum of the day (CA/B SC-081),
-//!   renewed with a third left, never past the root.
-//! * Leaves are node-local, signed on demand; a new root drops all of them.
+//! * Root: P-256, 10 years, path length 0, no name constraint. Installed once
+//!   on the devices, one per cluster (HA sync). Older roots limited to
+//!   `.justdns` are still read and flagged [`LocalCa::legacy`].
+//! * Leaf: lifetime at the public maximum of the day (CA/B SC-081), renewed
+//!   with a third left, never past the root.
+//! * JustPort leaves are node-local, signed on demand; a new root drops them.
 
 use std::collections::HashMap;
 use std::io;
@@ -17,9 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
-    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
-    NameConstraints, PublicKeyData, SanType,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose, PublicKeyData, SanType,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
@@ -92,6 +93,16 @@ struct Root {
     info: CaInfo,
     /// Leaf folder of this root.
     tag: String,
+    /// Old profile limited to `.justdns`.
+    legacy: bool,
+}
+
+/// Certificate signed by the root, as PEM.
+pub struct Issued {
+    /// Leaf, then root.
+    pub chain_pem: String,
+    pub key_pem: String,
+    pub ca_pem: String,
 }
 
 #[derive(Clone)]
@@ -169,6 +180,11 @@ impl LocalCa {
         self.root().map(|root| root.info.clone())
     }
 
+    /// Root of the old profile, limited to `.justdns`.
+    pub fn legacy(&self) -> bool {
+        self.root().is_some_and(|root| root.legacy)
+    }
+
     /// Root certificate as PEM.
     pub fn ca_pem(&self) -> Option<String> {
         self.root().map(|root| root.record.cert_pem.clone())
@@ -194,7 +210,7 @@ impl LocalCa {
             return Err(bad("local CA unreadable, create a new one by hand"));
         }
         self.install(mint_root(now())?)?;
-        info!("minted the local CA for .justdns");
+        info!("minted the JustDNS CA");
         Ok(true)
     }
 
@@ -202,7 +218,7 @@ impl LocalCa {
     pub fn rotate(&self) -> io::Result<()> {
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         self.install(mint_root(now())?)?;
-        info!("rotated the local CA for .justdns");
+        info!("rotated the JustDNS CA");
         Ok(())
     }
 
@@ -217,6 +233,10 @@ impl LocalCa {
             return Ok(false);
         }
         let root = Root::parse(record.clone())?;
+        // Never back to the old .justdns root (peer on an older version).
+        if root.legacy && self.root().is_some_and(|own| !own.legacy) {
+            return Ok(false);
+        }
         if root.info.not_after_ms <= now() as i64 * 1000 {
             return Err(bad("cluster CA expired"));
         }
@@ -262,27 +282,27 @@ impl LocalCa {
             return None;
         }
         let unix = now();
-        let root_end = root.info.not_after_ms.max(0) as u64 / 1000;
-        if unix >= root_end {
+        let end = root_end(&root);
+        if unix >= end {
             return None;
         }
         if let Some(leaf) = self.cached(&host)
-            && fresh(&leaf, unix, root_end)
+            && fresh(&leaf, unix, end)
         {
             return Some(leaf.config);
         }
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         // Root changed while waiting.
         let root = self.root()?;
-        let root_end = root.info.not_after_ms.max(0) as u64 / 1000;
+        let end = root_end(&root);
         if let Some(leaf) = self.cached(&host)
-            && fresh(&leaf, unix, root_end)
+            && fresh(&leaf, unix, end)
         {
             return Some(leaf.config);
         }
         let dir = self.dir.join(LEAVES).join(&root.tag);
         let leaf = match load_leaf(&dir, &host, alpn) {
-            Some(leaf) if fresh(&leaf, unix, root_end) => leaf,
+            Some(leaf) if fresh(&leaf, unix, end) => leaf,
             _ => match mint_leaf(&root, &dir, &host, unix, alpn) {
                 Ok(leaf) => {
                     info!(%host, "issued a local certificate");
@@ -299,6 +319,48 @@ impl LocalCa {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(host, leaf.clone());
         Some(leaf.config)
+    }
+
+    /// Server certificate for `common_name` and `sans`, same lifetime rule
+    /// as the leaves.
+    pub fn issue(&self, common_name: &str, sans: Vec<SanType>) -> io::Result<Issued> {
+        let root = self.root().ok_or_else(|| bad("no JustDNS CA yet"))?;
+        let unix = now();
+        if unix >= root_end(&root) {
+            return Err(bad("JustDNS CA expired"));
+        }
+        let (cert, key) = sign_leaf(&root, common_name, sans, unix)?;
+        let leaf_pem = cert.pem();
+        let sep = if leaf_pem.ends_with('\n') { "" } else { "\n" };
+        Ok(Issued {
+            chain_pem: format!("{leaf_pem}{sep}{}", root.record.cert_pem),
+            key_pem: key.serialize_pem(),
+            ca_pem: root.record.cert_pem.clone(),
+        })
+    }
+
+    /// `chain_pem` comes from the current root and is not due for renewal.
+    pub fn is_current(&self, chain_pem: &str, ca_pem: Option<&str>) -> bool {
+        let Some(root) = self.root() else {
+            return false;
+        };
+        if ca_pem.map(str::trim) != Some(root.record.cert_pem.trim()) {
+            return false;
+        }
+        let Ok(der) = CertificateDer::from_pem_slice(chain_pem.as_bytes()) else {
+            return false;
+        };
+        let Ok((_, leaf)) = X509Certificate::from_der(der.as_ref()) else {
+            return false;
+        };
+        let Ok((_, ca)) = X509Certificate::from_der(root.der.as_ref()) else {
+            return false;
+        };
+        leaf.issuer().as_raw() == ca.subject().as_raw()
+            && leaf.verify_signature(Some(ca.public_key())).is_ok()
+            && validity(&der).is_some_and(|(from, until)| {
+                fresh_span(from, until, now(), root_end(&root))
+            })
     }
 
     fn cached(&self, host: &str) -> Option<Leaf> {
@@ -387,12 +449,20 @@ fn crate_valid_label(label: &str) -> bool {
 /// Valid now with more than a third left, and not longer than allowed today.
 /// A leaf cut at the root's end stays until then: a new one would be no longer.
 fn fresh(leaf: &Leaf, unix: u64, root_end: u64) -> bool {
-    let span = leaf.not_after.saturating_sub(leaf.not_before);
-    let capped = leaf.not_after >= root_end;
-    unix >= leaf.not_before
-        && unix < leaf.not_after
-        && (capped || unix + span / 3 < leaf.not_after)
+    fresh_span(leaf.not_before, leaf.not_after, unix, root_end)
+}
+
+fn fresh_span(not_before: u64, not_after: u64, unix: u64, root_end: u64) -> bool {
+    let span = not_after.saturating_sub(not_before);
+    let capped = not_after >= root_end;
+    unix >= not_before
+        && unix < not_after
+        && (capped || unix + span / 3 < not_after)
         && span <= max_leaf_days(unix) * DAY
+}
+
+fn root_end(root: &Root) -> u64 {
+    root.info.not_after_ms.max(0) as u64 / 1000
 }
 
 impl Root {
@@ -405,8 +475,8 @@ impl Root {
         if !cert.is_ca() {
             return Err(bad("not a CA certificate"));
         }
-        // Only the own profile: self-issued, path length 0, critical
-        // constraint to .justdns without IP names.
+        // Only the own profile: self-issued, path length 0, at most 10 years,
+        // no name constraint or the old one to .justdns without IP names.
         if cert.subject().as_raw() != cert.issuer().as_raw() {
             return Err(bad("CA is not self-issued"));
         }
@@ -418,7 +488,10 @@ impl Root {
         if path_len != Some(0) {
             return Err(bad("CA path length is not 0"));
         }
-        let constrained = cert.name_constraints().ok().flatten().is_some_and(|nc| {
+        let constraints = cert
+            .name_constraints()
+            .map_err(|e| bad(format!("CA name constraints: {e}")))?;
+        let legacy = constraints.as_ref().is_some_and(|nc| {
             let permitted: Vec<_> = nc
                 .value
                 .permitted_subtrees
@@ -435,8 +508,12 @@ impl Root {
                 && matches!(permitted.as_slice(), [GeneralName::DNSName(name)] if *name == CA_DOMAIN)
                 && excluded == 2
         });
-        if !constrained {
-            return Err(bad("CA is not limited to .justdns"));
+        if constraints.is_some() && !legacy {
+            return Err(bad("CA has foreign name constraints"));
+        }
+        let span = cert.validity().not_after.timestamp() - cert.validity().not_before.timestamp();
+        if span > ((ROOT_DAYS + 1) * DAY) as i64 {
+            return Err(bad("CA lifetime above 10 years"));
         }
         if cert.public_key().raw != key.subject_public_key_info().as_slice() {
             return Err(bad("CA key does not match the certificate"));
@@ -454,6 +531,7 @@ impl Root {
             der,
             info,
             tag,
+            legacy,
         })
     }
 }
@@ -486,13 +564,6 @@ fn mint_root(unix: u64) -> io::Result<Root> {
     );
     dn.push(DnType::OrganizationName, "JustDNS");
     params.distinguished_name = dn;
-    params.name_constraints = Some(NameConstraints {
-        permitted_subtrees: vec![GeneralSubtree::DnsName(CA_DOMAIN.to_owned())],
-        excluded_subtrees: vec![
-            GeneralSubtree::IpAddress(CidrSubnet::V4([0; 4], [0; 4])),
-            GeneralSubtree::IpAddress(CidrSubnet::V6([0; 16], [0; 16])),
-        ],
-    });
     let start = unix.saturating_sub(SKEW);
     params.not_before = at!(start);
     params.not_after = at!(start + ROOT_DAYS * DAY);
@@ -504,6 +575,25 @@ fn mint_root(unix: u64) -> io::Result<Root> {
 }
 
 fn mint_leaf(root: &Root, dir: &Path, host: &str, unix: u64, alpn: &[&[u8]]) -> io::Result<Leaf> {
+    let san = SanType::DnsName(
+        host.to_owned()
+            .try_into()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?,
+    );
+    let (cert, key) = sign_leaf(root, host, vec![san], unix)?;
+    std::fs::create_dir_all(dir)?;
+    let key_pem = key.serialize_pem();
+    write_secret(&dir.join(format!("{host}.key")), key_pem.as_bytes())?;
+    std::fs::write(dir.join(format!("{host}.pem")), cert.pem())?;
+    leaf_of(cert.der().clone(), &key_pem, alpn)
+}
+
+fn sign_leaf(
+    root: &Root,
+    common_name: &str,
+    sans: Vec<SanType>,
+    unix: u64,
+) -> io::Result<(rcgen::Certificate, KeyPair)> {
     let to_io = io::Error::other;
     let ca_key = KeyPair::from_pem(&root.record.key_pem).map_err(to_io)?;
     let issuer = Issuer::from_ca_cert_der(&root.der, ca_key).map_err(to_io)?;
@@ -514,25 +604,16 @@ fn mint_leaf(root: &Root, dir: &Path, host: &str, unix: u64, alpn: &[&[u8]]) -> 
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     params.use_authority_key_identifier_extension = true;
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, host);
+    dn.push(DnType::CommonName, common_name);
     params.distinguished_name = dn;
-    params.subject_alt_names = vec![SanType::DnsName(
-        host.to_owned()
-            .try_into()
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?,
-    )];
+    params.subject_alt_names = sans;
     let start = unix.saturating_sub(SKEW);
     // Validity counts both ends: one second off the day count.
-    let end = (start + max_leaf_days(unix) * DAY - 1)
-        .min(root.info.not_after_ms.max(0) as u64 / 1000);
+    let end = (start + max_leaf_days(unix) * DAY - 1).min(root_end(root));
     params.not_before = at!(start);
     params.not_after = at!(end);
     let cert = params.signed_by(&key, &issuer).map_err(to_io)?;
-    std::fs::create_dir_all(dir)?;
-    let key_pem = key.serialize_pem();
-    write_secret(&dir.join(format!("{host}.key")), key_pem.as_bytes())?;
-    std::fs::write(dir.join(format!("{host}.pem")), cert.pem())?;
-    leaf_of(cert.der().clone(), &key_pem, alpn)
+    Ok((cert, key))
 }
 
 fn load_leaf(dir: &Path, host: &str, alpn: &[&[u8]]) -> Option<Leaf> {
@@ -578,6 +659,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcgen::{CidrSubnet, GeneralSubtree, NameConstraints};
     use rustls::client::WebPkiServerVerifier;
     use rustls::client::danger::ServerCertVerifier;
     use rustls::pki_types::{ServerName, UnixTime};
@@ -644,11 +726,11 @@ mod tests {
         assert!(verify(&root, &leaf, "test.justdns"));
         assert!(!verify(&root, &leaf, "other.justdns"));
 
-        // Root: CA, path length 0, name constraint .justdns, 10 years.
+        // Root: CA, path length 0, no name constraint, 10 years.
         let (_, cert) = X509Certificate::from_der(&root).unwrap();
         assert!(cert.is_ca());
-        let constraints = cert.name_constraints().unwrap().unwrap();
-        assert!(constraints.critical);
+        assert!(cert.name_constraints().unwrap().is_none());
+        assert!(!ca.legacy());
         let days = (cert.validity().not_after.timestamp()
             - cert.validity().not_before.timestamp())
             / DAY as i64;
@@ -665,19 +747,67 @@ mod tests {
     }
 
     #[test]
-    fn a_root_outside_the_zone_cannot_vouch_for_other_names() {
-        // Same root, a leaf for google.com forged with its key: refused.
+    fn issued_certificates_cover_names_and_addresses() {
         let dir = temp_dir();
         let ca = LocalCa::open(&dir).unwrap();
+        assert!(ca.issue("dns.lan", Vec::new()).is_err(), "no root yet");
         ca.ensure().unwrap();
-        let root = ca.root().unwrap();
-        let ca_key = KeyPair::from_pem(&root.record.key_pem).unwrap();
-        let issuer = Issuer::from_ca_cert_der(&root.der, ca_key).unwrap();
+        let ip: std::net::IpAddr = "192.168.1.5".parse().unwrap();
+        let sans = vec![
+            SanType::DnsName("dns.lan".to_owned().try_into().unwrap()),
+            SanType::IpAddress(ip),
+        ];
+        let issued = ca.issue("dns.lan", sans).unwrap();
+        assert_eq!(issued.ca_pem, ca.ca_pem().unwrap());
+        let chain = crate::cert_store::parse_pem_chain(&issued.chain_pem).unwrap();
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[1].as_ref(), ca.ca_der().unwrap().as_slice());
+        let root = ca.ca_der().unwrap();
+        assert!(verify(&root, &chain[0], "dns.lan"));
+        assert!(verify(&root, &chain[0], "192.168.1.5"));
+        let (_, cert) = X509Certificate::from_der(chain[0].as_ref()).unwrap();
+        let span = cert.validity().not_after.timestamp() - cert.validity().not_before.timestamp();
+        assert!(span < (max_leaf_days(now()) * DAY) as i64);
+        assert!(ca.is_current(&issued.chain_pem, Some(&issued.ca_pem)));
+
+        // Other root, or no root at all: due for a new one.
+        assert!(!ca.is_current(&issued.chain_pem, None));
+        ca.rotate().unwrap();
+        assert!(!ca.is_current(&issued.chain_pem, Some(&issued.ca_pem)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn legacy_root_is_read_and_flagged() {
+        let dir = temp_dir();
+        let ca = LocalCa::open(&dir).unwrap();
         let key = KeyPair::generate().unwrap();
-        let mut params = CertificateParams::new(vec!["google.com".to_owned()]).unwrap();
-        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        let forged = params.signed_by(&key, &issuer).unwrap();
-        assert!(!verify(&root.der, forged.der(), "google.com"));
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        params.name_constraints = Some(NameConstraints {
+            permitted_subtrees: vec![GeneralSubtree::DnsName(CA_DOMAIN.to_owned())],
+            excluded_subtrees: vec![
+                GeneralSubtree::IpAddress(CidrSubnet::V4([0; 4], [0; 4])),
+                GeneralSubtree::IpAddress(CidrSubnet::V6([0; 16], [0; 16])),
+            ],
+        });
+        let start = now() - DAY;
+        params.not_before = at!(start);
+        params.not_after = at!(start + ROOT_DAYS * DAY);
+        let old = params.self_signed(&key).unwrap();
+        let record = LocalCaRecord {
+            cert_pem: old.pem(),
+            key_pem: key.serialize_pem(),
+        };
+        assert!(ca.replace_from(Some(&record)).unwrap());
+        assert!(ca.legacy());
+        assert!(ca.config_for("a.justdns", &[]).is_some());
+        ca.rotate().unwrap();
+        assert!(!ca.legacy());
+        // Peer still on the old root: never taken back.
+        let own = ca.ca_pem();
+        assert!(!ca.replace_from(Some(&record)).unwrap());
+        assert_eq!(ca.ca_pem(), own);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -803,13 +933,28 @@ mod tests {
     fn foreign_roots_are_refused() {
         let dir = temp_dir();
         let ca = LocalCa::open(&dir).unwrap();
-        // Plain CA without the .justdns constraint.
+        // rcgen default lifetime, far beyond 10 years.
         let key = KeyPair::generate().unwrap();
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         let open_root = params.self_signed(&key).unwrap();
         let record = LocalCaRecord {
             cert_pem: open_root.pem(),
+            key_pem: key.serialize_pem(),
+        };
+        assert!(ca.replace_from(Some(&record)).is_err());
+        // Limited to another zone.
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        params.not_before = at!(now() - DAY);
+        params.not_after = at!(now() + DAY);
+        params.name_constraints = Some(NameConstraints {
+            permitted_subtrees: vec![GeneralSubtree::DnsName("example.com".to_owned())],
+            excluded_subtrees: Vec::new(),
+        });
+        let other = params.self_signed(&key).unwrap();
+        let record = LocalCaRecord {
+            cert_pem: other.pem(),
             key_pem: key.serialize_pem(),
         };
         assert!(ca.replace_from(Some(&record)).is_err());

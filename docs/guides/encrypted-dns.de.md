@@ -36,7 +36,7 @@ Einstellungsseite den **Expertenmodus** einschalten), in der Gruppe *Deine Gerä
    JustDNS beantwortet; manche Router erlauben auch einen lokalen Hostnamen-Eintrag.
 3. **Je Endpunkt ein Zertifikat wählen** (siehe unten). Ein geänderter Hostname
    stellt ein vorhandenes Zertifikat nicht neu aus: Erzeuge auf der Seite
-   Zertifikate eines für den neuen Namen. Bei einem selbstsignierten dessen **CA
+   Zertifikate eines für den neuen Namen. Bei einem aus der JustDNS-CA die **CA
    herunterladen** und auf jedem Gerät installieren.
 4. **DoT und/oder DoH einschalten.** Die Endpunkte starten sofort — ohne Neustart.
 5. **Geräte auf den Endpunkt zeigen lassen**, wie unter *Endpunkte zum Einrichten*
@@ -51,12 +51,12 @@ für DoH*): wähle einen Eintrag aus dem [Zertifikatsspeicher](certificates.de.m
 zeigen lassen oder jedem ein eigenes geben.
 
 Die Zertifikate selbst werden auf der Seite **Zertifikate** (System → Zertifikate)
-erstellt und verwaltet — dort **erzeugst** du ein selbstsigniertes oder **lädst**
+erstellt und verwaltet. Dort **erzeugst** du eines aus der JustDNS-CA oder **lädst**
 dein eigenes **hoch**, gibst ihm einen Namen, **erneuerst** es bei Fälligkeit an Ort
-und Stelle und **lädst die CA** eines selbstsignierten herunter, um sie auf deinen
-Geräten zu installieren. Eine frische Installation hat bereits ein selbstsigniertes
-Zertifikat namens **Standard**, das beide Endpunkte nutzen, bis du etwas anderes
-wählst. Es wird beim ersten Start für den dann gesetzten Hostnamen erzeugt; bei einer
+und Stelle und **lädst die JustDNS-CA** herunter, um sie auf deinen
+Geräten zu installieren. Eine frische Installation hat bereits ein Zertifikat
+aus der JustDNS-CA namens **Standard**, das beide Endpunkte nutzen, bis du etwas anderes
+wählst. Es wird beim ersten Start für den dann gesetzten Hostnamen ausgestellt; bei einer
 neuen Installation ist der meist leer (das Zertifikat gilt dann nur für
 `localhost`), erzeuge also ein Zertifikat für deinen Hostnamen, sobald du ihn
 eingetragen hast. Den vollen Ablauf beschreibt die
@@ -76,7 +76,7 @@ Die Seite zeigt die beiden fertigen Endpunkt-Adressen — kopiere sie mit
 
 **Android (Privates DNS):** Einstellungen → Netzwerk & Internet → Privates DNS →
 *Hostname des privaten DNS-Anbieters* → deinen Hostnamen eintragen. Android nutzt
-DoT auf 853. Bei selbstsigniertem Zertifikat zuerst die CA installieren (unten).
+DoT auf 853. Bei einem Zertifikat aus der JustDNS-CA zuerst die CA installieren (unten).
 
 **Ein Browser (Firefox, Chrome):** in der Einstellung für sicheres DNS / DoH einen
 benutzerdefinierten Anbieter wählen und die DoH-URL einfügen.
@@ -87,11 +87,11 @@ sein) und installiere das Profil über Einstellungen → Allgemein → VPN &
 Geräteverwaltung. Das Profil zeigt das Gerät auf den DoT-Endpunkt. Es ist nicht
 signiert, daher zeigt iOS bei der Installation einmalig den Hinweis „nicht
 überprüft“. Mit einem öffentlich vertrauenswürdigen Zertifikat ist keine
-CA-Installation nötig; bei einem selbstsignierten zuerst der CA vertrauen.
+CA-Installation nötig; bei einem aus der JustDNS-CA zuerst der CA vertrauen.
 
 **Systemweites DoH (Windows 11, macOS):** akzeptieren eine DoH-URL in den
-Netzwerkeinstellungen oder über ein Konfigurationsprofil. Bei selbstsigniertem
-Zertifikat muss das System zuerst der CA vertrauen.
+Netzwerkeinstellungen oder über ein Konfigurationsprofil. Bei einem Zertifikat aus der
+JustDNS-CA muss das System zuerst der CA vertrauen.
 
 ---
 
@@ -137,9 +137,9 @@ erzeugen oder erneut hochladen. In einem [Cluster](high-availability.de.md) werd
 Zertifikate selbst zwischen den Nodes synchronisiert, jede Node behält aber ihren
 eigenen Hostnamen und ihre eigene DoT/DoH-Auswahl.
 
-**Die selbstsignierte CA installieren.** Lade sie zuerst auf der
-[Zertifikate-Seite](certificates.de.md) herunter — die Datei ist nach dem Zertifikat
-benannt (beim Standard `Standard-ca.pem`). Dann:
+**Die JustDNS-CA installieren.** Lade sie zuerst auf der
+[Zertifikate-Seite](certificates.de.md) herunter (oder auf der Seite
+[JustPort](justport.de.md), es ist dieselbe CA für den ganzen Cluster). Dann:
 
 - **Windows:** die Datei doppelklicken → *Zertifikat installieren* →
   *Lokaler Computer* → *Alle Zertifikate in folgendem Speicher ablegen* →

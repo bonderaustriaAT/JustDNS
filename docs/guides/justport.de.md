@@ -152,7 +152,7 @@ Erneuerung.
 2. Speichern. Gibt es noch keine CA, legt die Hauptnode sie an: sofort, wenn du dort speicherst,
    sonst spätestens nach einer Stunde. Ohne festgelegte Hauptnode übernimmt das im Cluster die
    Node, die auch das Cluster-Backup schreibt, und erst nach dem ersten Abgleich.
-3. Unten auf der Seite **JustPort** unter **JustDNS-CA für .justdns** die CA mit **CA
+3. Unten auf der Seite **JustPort** unter **JustDNS-CA** die CA mit **CA
    herunterladen (.crt)** laden und auf jedem Gerät installieren. **So installierst du die CA**
    zeigt die Schritte für Windows, macOS, iPhone und iPad, Android und Firefox.
 
@@ -175,16 +175,26 @@ Was dann passiert:
 
 Die CA:
 
-- Ein Schlüssel P-256, 10 Jahre gültig. Sie darf nur Namen unter `.justdns` ausstellen (Name
-  Constraint), keine anderen Domains und keine IP-Adressen. Auch wer ihren Schlüssel stiehlt,
-  kann damit bei aktuellen Browsern und Systemen keine fremde Webseite fälschen. Manche ältere
-  Android- und Java-Programme werten den Name Constraint nicht aus.
+- Eine CA je Cluster. Ein Schlüssel P-256, 10 Jahre gültig. Sie ist nicht auf bestimmte Namen
+  beschränkt: Sie kann jeden Namen und IP-Adressen signieren, deshalb werden auch die erzeugten
+  Zertifikate des [Zertifikatsspeichers](certificates.de.md) daraus ausgestellt, und eine
+  installierte CA deckt alles ab. Ihr Schlüssel bleibt auf den Nodes des Clusters (per HA
+  synchronisiert) und ist nicht Teil der JustDNS-Backups.
+- Installiere sie deshalb nur auf deinen eigenen Geräten und schütze das Volume `/data` und
+  Kopien davon: Wer den Schlüssel bekommt, könnte Zertifikate für beliebige Seiten erzeugen,
+  denen deine Geräte vertrauen.
+- Aktualisierst du von einer Version mit einer auf `.justdns` beschränkten CA, ersetzt die
+  Hauptnode sie einmalig durch eine neue JustDNS-CA (Eintrag im Journal) und stellt alle
+  erzeugten Zertifikate neu aus. Jedes Gerät muss die neue CA einmal installieren, bis dahin
+  zeigen Kurzadressen sowie DoT, DoH und die Blockseite mit erzeugten Zertifikaten eine
+  Warnung. Hochgeladene und JustACME-Zertifikate bleiben unberührt.
 - Ist die gespeicherte CA nicht lesbar, ersetzt JustDNS sie nicht von selbst, weil die Geräte ihr
   vertrauen. Die Seite zeigt das, **Neue CA erstellen** legt die alten Dateien beiseite.
 - Im Namen stehen Datum und Uhrzeit der Erstellung (UTC), etwa `JustDNS Local CA 2026-12-07 14:05`. So lassen sich alte
   und neue CA auf einem Gerät auseinanderhalten.
-- Ab einem Jahr vor dem Ablauf warnt die Seite. **Neue CA erstellen** ersetzt sie sofort: alle
-  Zertifikate werden neu ausgestellt und jedes Gerät muss die neue CA erneut installieren.
+- Ab einem Jahr vor dem Ablauf warnt die Seite. **Neue CA erstellen** ersetzt sie sofort: die
+  `.justdns`-Zertifikate und alle erzeugten Zertifikate werden neu ausgestellt und jedes
+  Gerät muss die neue CA erneut installieren.
 
 Die Zertifikate der Kurzadressen:
 

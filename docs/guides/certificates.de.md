@@ -11,7 +11,7 @@ Zertifikat gebraucht wird, ohne erneuten Upload.
 
 Du findest ihn unter **System → Zertifikate** (nur Admins).
 
-JustDNS erzeugt ein selbstsigniertes Zertifikat, speichert eines, das du anderswo
+JustDNS stellt ein Zertifikat aus der eigenen JustDNS-CA aus, speichert eines, das du anderswo
 bezogen hast, oder holt mit dem Modul [JustACME](justacme.de.md) echte Zertifikate von
 Let's Encrypt oder ZeroSSL und erneuert sie selbst.
 
@@ -27,10 +27,17 @@ Zertifikat verwaltet), damit du auf einen Blick siehst, was eine Änderung betr�
 
 Drei Typen:
 
-- **Selbstsigniert** — JustDNS hat es selbst erzeugt, zusammen mit einer lokalen
-  Zertifizierungsstelle (CA). Lade diese CA herunter und installiere sie auf jedem
-  Gerät, das der Verbindung vertrauen soll (die Schritte je Plattform stehen in der
-  [Anleitung zum verschlüsselten DNS](encrypted-dns.de.md)).
+- **JustDNS-CA**: JustDNS hat es selbst aus der JustDNS-CA ausgestellt, der einen
+  Zertifizierungsstelle des Clusters (dieselbe CA wie auf der Seite
+  [JustPort](justport.de.md)). Lade diese CA einmal herunter und installiere sie auf
+  jedem Gerät, das der Verbindung vertrauen soll (die Schritte je Plattform stehen in
+  der [Anleitung zum verschlüsselten DNS](encrypted-dns.de.md)). Wie die
+  JustPort-Zertifikate gilt es so lange, wie es öffentlich maximal erlaubt ist (jetzt
+  200 Tage, ab 2027-03-15 100 Tage, ab 2029-03-15 47 Tage). JustDNS erneuert es
+  selbst, wenn noch ein Drittel der Laufzeit übrig ist, und behält Name, Id,
+  Hostnamen und IP-Adressen, sodass DoT, DoH und die Blockseite das neue Zertifikat
+  ohne Neustart übernehmen. Ausstellen und Erneuern passiert auf der Hauptnode, die
+  anderen Nodes erhalten die Zertifikate über die Cluster-Synchronisation.
 - **Hochgeladen** — eine Zertifikatskette und ein privater Schlüssel, die du
   bereitstellst, etwa von einer internen Firmen-CA oder über einen externen
   ACME-Client bezogen. Geräte, die dieser Ausstellerin bereits vertrauen, brauchen
@@ -39,9 +46,12 @@ Drei Typen:
   und von dort aus erneuert. Jeder Browser und jedes Gerät vertraut ihm ohne
   Einrichtung.
 
-Eine frische Installation startet mit einem einzigen selbstsignierten Zertifikat
-namens **Standard**, beim ersten Start erzeugt (oder aus der Zeit vor dem Speicher
-migriert, siehe unten); DoT und DoH zeigen darauf, bis du etwas anderes wählst. Es
+Eine frische Installation startet mit einem einzigen Zertifikat namens
+**Standard**, beim ersten Start aus der JustDNS-CA ausgestellt (oder aus der Zeit vor
+dem Speicher migriert, siehe unten); DoT und DoH zeigen darauf, bis du etwas anderes
+wählst. Beim allerersten Start gibt es die JustDNS-CA noch nicht, das Zertifikat
+Standard hat dann kurz eine eigene CA; auf dem Hauptnode wird es innerhalb von etwa
+einer Minute aus der JustDNS-CA neu ausgestellt. Es
 wird für den Encrypted-DNS-Hostnamen erzeugt, der in diesem Moment gesetzt ist; bei
 einer neuen Installation ist der meist noch leer, dann gilt es nur für `localhost`.
 Hast du deinen Hostnamen eingetragen, **erzeuge** ein neues Zertifikat dafür und
@@ -51,9 +61,10 @@ wähle es für DoT und DoH aus.
 
 Gib unter **Zertifikat hinzufügen** einen Namen ein, dann entweder:
 
-- **Erzeugen** — ein neues selbstsigniertes Zertifikat prägen. Lass den Hostnamen
-  leer, um deinen Encrypted-DNS-Hostnamen zu verwenden, oder setze einen eigenen.
-  JustDNS erstellt die CA und das Zertifikat für dich.
+- **Erzeugen**: ein neues Zertifikat aus der JustDNS-CA ausstellen. Lass den
+  Hostnamen leer, um deinen Encrypted-DNS-Hostnamen zu verwenden, oder setze einen
+  eigenen. Neben Namen kannst du IP-Adressen eintragen. JustDNS erstellt das
+  Zertifikat für dich.
 - **Hochladen** — eine Zertifikatskette und ihren privaten Schlüssel einfügen
   (beide PEM). Das Paar wird vor dem Speichern geprüft; passt es nicht zusammen,
   wird es mit klarer Meldung abgelehnt.
@@ -69,9 +80,9 @@ denselben Eintrag — gleicher Name, gleiche Id, sodass **jede Funktion, die es
 bereits ausgewählt hatte, weiterarbeitet**, ohne dass du ihre Einstellungen
 anfasst. Der Ersatz wird zuerst geprüft: Ein abgelaufener oder noch nicht gültiger
 Upload wird verweigert, und das alte Zertifikat bleibt. So rotierst du ein
-hochgeladenes Zertifikat vor dem Ablauf oder tauschst später ein selbstsigniertes
-gegen ein echtes. Beim Erneuern eines selbstsignierten Eintrags wird seine lokale CA
-entfernt, weil die neue Kette ihre eigene Ausstellerin mitbringt; *CA herunterladen*
+hochgeladenes Zertifikat vor dem Ablauf oder tauschst später ein JustDNS-CA-Zertifikat
+gegen ein echtes. Beim Erneuern eines JustDNS-CA-Eintrags per Upload wird seine
+`ca.pem` entfernt, weil die neue Kette ihre eigene Ausstellerin mitbringt; *CA herunterladen*
 verschwindet dann für ihn.
 
 ## Zertifikat löschen
@@ -113,11 +124,22 @@ Docker-Container muss der Port veröffentlicht sein (`-p 9443:9443/tcp`).
 
 ## CA herunterladen
 
-Bei einem selbstsignierten Zertifikat gibt dir **CA herunterladen** die lokale CA
-im PEM-Format. Installiere sie als vertrauenswürdige Stelle auf jedem Gerät, das
-ohne Warnung verbinden soll. Ein hochgeladenes Zertifikat hat keine JustDNS-CA, der
-Knopf erscheint dort also nicht, diese Geräte vertrauen ihm über die von dir
-hochgeladene Ausstellerin.
+Bei einem JustDNS-CA-Zertifikat gibt dir **CA herunterladen** die JustDNS-CA im
+PEM-Format, dieselbe Datei wie auf der Seite JustPort. Eine installierte CA deckt
+alle diese Zertifikate und die `.justdns`-Namen ab. Installiere sie als
+vertrauenswürdige Stelle auf jedem Gerät, das ohne Warnung verbinden soll, und nur
+auf deinen eigenen Geräten: Die CA ist nicht mehr auf bestimmte Namen beschränkt,
+wer ihren Schlüssel bekommt, könnte also Zertifikate für beliebige Seiten erzeugen,
+denen deine Geräte vertrauen. Schütze das Volume `/data` und Kopien davon. Ein
+hochgeladenes Zertifikat hat keine JustDNS-CA, der Knopf erscheint dort also nicht,
+diese Geräte vertrauen ihm über die von dir hochgeladene Ausstellerin.
+
+Aktualisierst du von einer Version mit einer auf `.justdns` beschränkten CA, ersetzt
+JustDNS sie einmalig auf der Hauptnode durch eine neue JustDNS-CA (Eintrag im
+Journal) und stellt alle JustDNS-CA-Zertifikate daraus neu aus. Installiere die neue
+CA einmal auf deinen Geräten; bis dahin zeigen JustPort-Kurznamen sowie DoT, DoH und
+die Blockseite mit erzeugten Zertifikaten eine Warnung. Hochgeladene und
+JustACME-Zertifikate bleiben unberührt.
 
 ---
 
@@ -127,7 +149,8 @@ hochgeladene Ausstellerin.
 (`/data/certs` im Image), mit einem Unterverzeichnis je Zertifikat, benannt nach
 seiner stabilen Id. Jedes enthält `cert.pem` (Leaf + Kette), `key.pem` (den
 privaten Schlüssel, Modus `0600`) und `meta.json` (Name, Typ und Erstellzeit); ein
-selbstsignierter Eintrag hält zusätzlich `ca.pem` / `ca-key.pem`. Weil `/data` das
+JustDNS-CA-Eintrag hält zusätzlich `ca.pem`, das CA-Zertifikat (der CA-Schlüssel
+bleibt beim Cluster in `local-ca` und wird nicht je Zertifikat gespeichert). Weil `/data` das
 persistente Volume ist, **übersteht der Speicher Image-Updates und Neustarts**, ein
 Fingerabdruck bleibt über Upgrades gleich und die CA wird einmal installiert. Eine
 Erneuerung oder ein synchronisiertes Update schreibt jede Datei zuerst unter einem

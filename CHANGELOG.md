@@ -3,6 +3,16 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Certificates: one JustDNS CA per cluster for JustPort and the certificate store. Generated certificates (incl. Standard) issued from it, lifetime at the public maximum (200 days, later 100/47) instead of until the year 4096, renewed automatically with a third left.
+- Certificates: type "Self-signed" now "JustDNS CA", "Download CA" gives the JustDNS CA. No CA key per certificate any more.
+- Migration: a CA limited to `.justdns` is replaced once on the main node, devices install the new CA again. Generated certificates are issued again automatically, uploaded and JustACME certificates unchanged.
+- Note: the JustDNS CA is no longer limited to `.justdns`, install it on your own devices only.
+- HA: DoT/DoH and block page reload a certificate changed through the cluster sync right away.
+- Certificates: list icons no longer overlap the name.
+- Docs: certificates, encrypted DNS, JustPort.
+
 ## [0.57.3] - 2026-12-08
 
 - Health: container RAM without a visible limit has a bar again like the disk, scaled to the peak (peak at 80 %), note below.
