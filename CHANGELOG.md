@@ -3,6 +3,50 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.0] - 2026-12-08
+
+Everything from the betas 0.57.0-rc1 to 0.57.0-rc35 in one stable release.
+
+- New: **Modules** tab with every module switch. Each new module starts off, nothing to do on update.
+- New module **JustZone**: your own zones on the home network (e.g. `home.arpa`) with wildcards, A/AAAA, CNAME, TTL per
+  entry and the **Pass on** entry type. "Test a name" field, synced per zone in a cluster, part of the backup.
+- New module **JustPort**: short names such as `kino.justdns` for services on the home network (web page, Minecraft via
+  SRV, other). With your own domain and certificate it runs as a reverse proxy with HTTPS, WebSocket, access list,
+  sign-in (JustDNS login with MFA and allowed accounts, or Basic auth), header rules and limits. Local JustDNS CA for
+  `https://name.justdns` (`.justdns` only, install once per device, one CA for all nodes in a cluster).
+- New module **JustConnect**: SSH to devices on the home network right in the browser, JustDNS users only, rights per
+  folder, Ed25519 keys or passwords stored encrypted, host key check, optional second factor.
+- New module **JustACME**: certificates from Let's Encrypt or ZeroSSL via DNS-01, wildcards included (Cloudflare, deSEC,
+  Hetzner, RFC 2136). Auto-renew 30 days before expiry, only the main node orders, removing revokes at the CA.
+  Certificates can also be picked for rewrites, JustZone and JustPort.
+- Dashboard over **HTTPS** on its own port 9443 (Docker: publish `9443:9443/tcp`), redirect from HTTP optional.
+- New: **recursive resolution** from the root servers with its own DNSSEC validation, off by default, falling back to
+  the upstreams is a separate switch. Local names never go to the root servers.
+- Custom upstream resolvers: DoT with a hostname only, DoH with a URL and its own path, IP optional. A port in
+  `JUSTDNS_UPSTREAMS` is kept.
+- Memory: much less RAM. Block feeds share one table, the query log database has a smaller budget, memory goes back to
+  the system regularly.
+- Allows win against every blocking source (phishing, NRD, CNAME uncloaking, response IP filter), the AdGuard notation
+  `@@||example.com^` is understood everywhere. Allows per device and group are visible and removable.
+- New **Health** page: container RAM, container disk, CPU, upstreams, lists and updater per node, every node in a
+  cluster. Warning when `/data` is not in a volume.
+- High availability tidied up: tabs Nodes, History & diagnosis, Tools. The cluster update runs from
+  **System & diagnostics**. Connection test and HA diagnostics bundle removed, the support bundle includes the HA part.
+- Updates: note "Refresh the updater once" with a command to copy. Health checks its own DNS listener, an update without
+  working DNS or without reachable upstreams is rolled back. The version is read from the image (NAS with a fixed
+  `APP_VERSION`). Old images are pruned.
+- Query log: **Download** as TXT, CSV or JSON Lines, "recursive" marker, decision path names the JustZone entry.
+- System & diagnostics: **Done** button on current problems, wrong input only in the audit log.
+- JustHome: groups freely on a 12-column grid, width per group, switch "Check reachability".
+- Interface: faster (pages load on first open, smaller start bundle), account menu top right, about 560 German texts
+  reworked and terms unified.
+- Cache: setting "TTL of blocked answers" (10 seconds by default), NXDOMAIN and NODATA carry an SOA.
+- The backup now also holds user accounts, JustConnect, JustACME, zones and JustPort.
+- Cluster: older nodes pass new collections through. For JustZone pass-on entries, the JustPort proxy and the JustHome grid,
+  update every node first.
+- Maintenance: hickory 0.26.4, zip 9.9.
+- Docs: new guides JustZone, JustPort, JustConnect, JustACME, recursive resolution and Health, all others extended.
+
 ## [0.57.0-rc35] - 2026-12-08 (Beta)
 
 - New **Health** page: container RAM (cgroup, not host), container disk, CPU, upstreams, lists, version, updater per node. Cluster: every node via the sync.
