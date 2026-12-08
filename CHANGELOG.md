@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.0-rc35] - 2026-12-08 (Beta)
 
 - New **Health** page: container RAM (cgroup, not host), container disk, CPU, upstreams, lists, version, updater per node. Cluster: every node via the sync.
 - Updater status: Running, Outdated, No heartbeat, Not set up. Command to copy + guide link, no start command for "No heartbeat".
