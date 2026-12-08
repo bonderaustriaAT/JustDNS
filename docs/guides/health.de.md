@@ -22,10 +22,12 @@ führt ein Link zu **Hochverfügbarkeit**.
   oder des LXC) und die Spitze seit dem Start. Gemessen wird in der cgroup des
   Containers, wie bei `docker stats`, also ohne den Datei-Cache, den der Kernel jederzeit
   freigeben kann. Der RAM des Hosts zählt nicht mit. Läuft JustDNS direkt am Host,
-  heißt das Feld **RAM des Dienstes**. Ohne eigenes Limit für den Container steht dort
-  der RAM, den der Container sieht (im LXC der RAM des LXC, sonst der des Hosts), mit
-  dem Zusatz **kein Container-Limit**. JustDNS darf dann bis dorthin wachsen. **OOM**
-  zählt, wie oft der Kernel den Container wegen der Grenze beendet hat.
+  heißt das Feld **RAM des Dienstes**, die Grenze ist dann der RAM des Systems; direkt
+  im LXC ist es der RAM des LXC. Hat ein Docker-Container kein eigenes Limit, sieht er
+  die Grenze darüber (LXC oder Host) nicht: dann steht dort nur der Verbrauch mit
+  **kein Container-Limit**, ohne Balken. Siehe
+  [RAM-Grenze im Container sichtbar machen](#ram-grenze-im-container-sichtbar-machen).
+  **OOM** zählt, wie oft der Kernel den Container wegen der Grenze beendet hat.
 - **Container-Festplatte**: freier Platz und Größe des Dateisystems, auf dem `/data`
   liegt, dazu wie viel JustDNS davon selbst belegt. Darunter steht, wo die Daten
   liegen: ein **Volume** mit Namen, ein **Ordner** des Hosts (Bind-Mount), die
@@ -62,6 +64,24 @@ Container selbst, gehen Einstellungen, Listen und Protokolle beim nächsten Upda
 verloren. Die Karte wird dann rot. Abhilfe: zuerst unter **Einstellungen** ein Backup
 ziehen, dann den Container mit einem Volume für `/data` neu anlegen (siehe
 [Einrichtung](setup.de.md)) und das Backup einspielen.
+
+## RAM-Grenze im Container sichtbar machen
+
+Ein Docker-Container ohne Limit darf so viel RAM nutzen, wie das System darüber hat,
+sieht diese Grenze aber nicht: `/proc/meminfo` zeigt im Container den RAM des Hosts,
+auch wenn Docker in einem LXC läuft. Zustand zeigt dann nur den Verbrauch. Zwei Wege:
+
+- **Docker-Limit setzen** (empfohlen): in der Compose-Datei beim JustDNS-Dienst
+  `mem_limit: 1g` (bei `docker run`: `--memory 1g`), mit Luft über der **Spitze** auf
+  der Karte. Docker hält die Grenze ein, Zustand zeigt „von 1 GB“.
+- **Docker im LXC (Proxmox)**: den RAM des LXC in den Container reichen, in der
+  Compose-Datei unter `volumes:` `- /proc/meminfo:/proc/meminfo:ro`. Das geht nur, wenn
+  der LXC LXCFS nutzt (bei Proxmox Standard). Zustand zeigt dann „von 4 GB verfügbar“
+  mit dem RAM des LXC. Prüfen im LXC:
+  `docker run --rm -v /proc/meminfo:/proc/meminfo:ro alpine head -1 /proc/meminfo`
+  muss den RAM des LXC zeigen, nicht den des Hosts.
+
+Danach den Container neu anlegen (`docker compose up -d`).
 
 ## Woher die Werte kommen
 

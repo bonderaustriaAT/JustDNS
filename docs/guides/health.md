@@ -22,10 +22,11 @@ In a cluster a link leads to **High availability**.
   and the peak since start. It is measured in the container's cgroup, like
   `docker stats`, so without the file cache the kernel can drop at any time. Host RAM
   is not counted. When JustDNS runs directly on the host the field is called
-  **Service RAM**. Without a limit of its own the card shows the RAM the container can
-  see (inside an LXC the LXC's RAM, otherwise the host's), marked **no container
-  limit**. JustDNS may then grow up to that. **OOM** counts how often the kernel stopped
-  the container because of the limit.
+  **Service RAM** and the limit is the system's RAM; directly inside an LXC it is the
+  LXC's RAM. A Docker container without a limit of its own cannot see the limit above
+  it (LXC or host): the card then shows only the usage with **no container limit**, no
+  bar. See [Showing the RAM limit inside a container](#showing-the-ram-limit-inside-a-container).
+  **OOM** counts how often the kernel stopped the container because of the limit.
 - **Container disk**: free space and size of the file system `/data` lives on, plus how
   much JustDNS itself uses. Below it says where the data lives: a named **volume**, a
   host **folder** (bind mount), the LXC disk or the system disk. Docker usually does
@@ -61,6 +62,24 @@ If `/data` is neither a volume nor a host folder but lives inside the container,
 settings, lists and logs are lost on the next update. The card then turns red. To fix
 it, first take a backup under **Settings**, then recreate the container with a volume
 for `/data` (see [Setup](setup.md)) and restore the backup.
+
+## Showing the RAM limit inside a container
+
+A Docker container without a limit may use as much RAM as the system above it has, but
+it cannot see that limit: inside the container `/proc/meminfo` shows the host's RAM,
+even when Docker runs in an LXC. Health then shows only the usage. Two ways:
+
+- **Set a Docker limit** (recommended): in the compose file add `mem_limit: 1g` to the
+  JustDNS service (with `docker run`: `--memory 1g`), with room above the **peak** shown
+  on the card. Docker enforces it and Health shows "of 1 GB".
+- **Docker inside an LXC (Proxmox)**: pass the LXC's RAM into the container, in the
+  compose file under `volumes:` add `- /proc/meminfo:/proc/meminfo:ro`. This only works
+  when the LXC uses LXCFS (the Proxmox default). Health then shows "of 4 GB available"
+  with the LXC's RAM. Check inside the LXC:
+  `docker run --rm -v /proc/meminfo:/proc/meminfo:ro alpine head -1 /proc/meminfo`
+  must show the LXC's RAM, not the host's.
+
+Then recreate the container (`docker compose up -d`).
 
 ## Where the values come from
 

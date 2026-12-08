@@ -182,9 +182,12 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
                 process_rss().map(|rss| Ram {
                     used: rss,
                     process: Some(rss),
-                    visible: visible_ram(),
                     ..Ram::default()
                 })
+            })
+            .map(|ram| Ram {
+                visible: visible_ram(runtime),
+                ..ram
             }),
         cpu_pct,
         disk: disk(state.update.data_dir()),
@@ -386,7 +389,7 @@ impl Cgroup {
             peak,
             oom_kills: oom.unwrap_or(0),
             process: process_rss(),
-            visible: visible_ram(),
+            visible: None,
         })
     }
 
@@ -424,10 +427,26 @@ impl Cgroup {
     }
 }
 
-/// MemTotal aus /proc/meminfo.
-fn visible_ram() -> Option<u64> {
-    let info = fs::read_to_string("/proc/meminfo").ok()?;
-    meminfo_total(&info)
+/// MemTotal, nur wenn es der RAM dieser Umgebung ist: am Host, direkt im LXC oder
+/// per LXCFS eingehängt. Im Container zeigt /proc/meminfo sonst den Host.
+fn visible_ram(runtime: &str) -> Option<u64> {
+    let trusted = matches!(runtime, "host" | "lxc")
+        || fs::read_to_string("/proc/self/mountinfo").is_ok_and(|m| meminfo_from_lxcfs(&m));
+    if !trusted {
+        return None;
+    }
+    meminfo_total(&fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// /proc/meminfo kommt aus LXCFS (auch als Bind-Mount in Docker).
+fn meminfo_from_lxcfs(mountinfo: &str) -> bool {
+    mountinfo.lines().any(|line| {
+        let Some((head, tail)) = line.split_once(" - ") else {
+            return false;
+        };
+        head.split(' ').nth(4) == Some("/proc/meminfo")
+            && (tail.starts_with("fuse.lxcfs ") || tail.split(' ').nth(1) == Some("lxcfs"))
+    })
 }
 
 fn meminfo_total(info: &str) -> Option<u64> {
@@ -826,6 +845,16 @@ mod tests {
         assert_eq!((own.used, own.limit), (300, Some(2000)));
         let whole = cg.ram(true).unwrap();
         assert_eq!((whole.used, whole.limit), (800, Some(2000)));
+    }
+
+    #[test]
+    fn meminfo_trusted_only_from_lxcfs() {
+        let lxcfs = "1 0 0:1 / / rw - overlay overlay rw\n\
+                     7 1 0:50 /proc/meminfo /proc/meminfo ro,relatime - fuse.lxcfs lxcfs rw";
+        assert!(meminfo_from_lxcfs(lxcfs));
+        let docker = "1 0 0:1 / / rw - overlay overlay rw\n\
+                      5 1 0:20 / /proc rw - proc proc rw";
+        assert!(!meminfo_from_lxcfs(docker));
     }
 
     #[test]
