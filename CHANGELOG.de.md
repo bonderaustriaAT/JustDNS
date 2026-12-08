@@ -4,6 +4,10 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Zustand: Container-RAM ohne sichtbare Grenze wieder mit Balken wie die Festplatte, gemessen an der Spitze (Spitze bei 80 %), Hinweis darunter.
+
 ## [0.57.2] - 2026-12-08
 
 - Zustand: Docker-Container ohne Limit zeigen nicht mehr den RAM des Hosts als Grenze (0.57.1 zeigte z. B. 31 GB statt der 4 GB des LXC). Grenze nur noch aus Docker-Limit, direkt im LXC/am Host oder per LXCFS eingehängtem `/proc/meminfo`; sonst nur Verbrauch, ohne Balken, mit Link zur Doku.
