@@ -60,7 +60,8 @@ function ramTone(h?: NodeHealth): Tone {
   const ram = h?.ram;
   if (!ram) return "ok";
   if (ram.oomKills > 0) return "bad";
-  if (ram.limit && ram.used / ram.limit > RAM_WARN) return "warn";
+  const ceiling = ram.limit || ram.visible;
+  if (ceiling && ram.used / ceiling > RAM_WARN) return "warn";
   return "ok";
 }
 
@@ -149,7 +150,8 @@ function RamBlock({ h }: { h: NodeHealth }) {
       </div>
     );
   }
-  const base = ram.limit || Math.max(ram.peak ?? 0, ram.used, 1) * 1.25;
+  // Ohne Limit: sichtbarer RAM (LXC/Host) als Maßstab
+  const base = ram.limit || ram.visible || Math.max(ram.peak ?? 0, ram.used, 1) * 1.25;
   return (
     <div className={styles.block}>
       <div className={styles.rowBetween}>
@@ -159,7 +161,12 @@ function RamBlock({ h }: { h: NodeHealth }) {
       <Bar pct={(ram.used / base) * 100} tone={ramTone(h)} peak={ram.peak != null ? (ram.peak / base) * 100 : undefined} />
       <div className={styles.barText}>
         <span>
-          <b>{bytes(ram.used)}</b> {ram.limit ? t("health.ofLimit", { v: bytes(ram.limit) }) : t("health.noLimit")}
+          <b>{bytes(ram.used)}</b>{" "}
+          {ram.limit
+            ? t("health.ofLimit", { v: bytes(ram.limit) })
+            : ram.visible
+              ? t(h.runtime === "host" ? "health.ofVisibleHost" : "health.ofVisible", { v: bytes(ram.visible) })
+              : t("health.noLimit")}
         </span>
         {ram.peak != null && <span className={styles.faint}>{t("health.ram.peak", { v: bytes(ram.peak) })}</span>}
       </div>

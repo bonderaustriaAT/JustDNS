@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.1] - 2026-12-08
+
+- Health: container RAM without a Docker limit is now measured against the visible RAM (inside an LXC the LXC's, otherwise the host's) instead of the peak. Text "of X available, no container limit", warning above 85 % there too.
+- Docs: Health.
+
 ## [0.57.0] - 2026-12-08
 
 Everything from the betas 0.57.0-rc1 to 0.57.0-rc35 in one stable release.

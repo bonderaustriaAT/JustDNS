@@ -2302,6 +2302,8 @@ export interface HealthRam {
   peak?: number;
   oomKills: number;
   process?: number;
+  /** Sichtbarer RAM (LXC/Host), Maßstab ohne Limit. */
+  visible?: number;
 }
 
 /** Festplatte unter /data (Bytes). `kind`: volume, bind, root oder layer. */

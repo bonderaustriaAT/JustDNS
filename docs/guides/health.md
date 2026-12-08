@@ -22,8 +22,10 @@ In a cluster a link leads to **High availability**.
   and the peak since start. It is measured in the container's cgroup, like
   `docker stats`, so without the file cache the kernel can drop at any time. Host RAM
   is not counted. When JustDNS runs directly on the host the field is called
-  **Service RAM**. **OOM** counts how often the kernel stopped the container because of
-  the limit.
+  **Service RAM**. Without a limit of its own the card shows the RAM the container can
+  see (inside an LXC the LXC's RAM, otherwise the host's), marked **no container
+  limit**. JustDNS may then grow up to that. **OOM** counts how often the kernel stopped
+  the container because of the limit.
 - **Container disk**: free space and size of the file system `/data` lives on, plus how
   much JustDNS itself uses. Below it says where the data lives: a named **volume**, a
   host **folder** (bind mount), the LXC disk or the system disk. Docker usually does
