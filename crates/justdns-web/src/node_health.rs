@@ -41,6 +41,9 @@ pub struct Ram {
     /// RSS des JustDNS-Prozesses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<u64>,
+    /// Sichtbarer RAM (MemTotal, im LXC per LXCFS der des LXC), Maßstab ohne Limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -179,6 +182,7 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
                 process_rss().map(|rss| Ram {
                     used: rss,
                     process: Some(rss),
+                    visible: visible_ram(),
                     ..Ram::default()
                 })
             }),
@@ -382,6 +386,7 @@ impl Cgroup {
             peak,
             oom_kills: oom.unwrap_or(0),
             process: process_rss(),
+            visible: visible_ram(),
         })
     }
 
@@ -417,6 +422,22 @@ impl Cgroup {
             _ => cores,
         }
     }
+}
+
+/// MemTotal aus /proc/meminfo.
+fn visible_ram() -> Option<u64> {
+    let info = fs::read_to_string("/proc/meminfo").ok()?;
+    meminfo_total(&info)
+}
+
+fn meminfo_total(info: &str) -> Option<u64> {
+    info.lines()
+        .find(|l| l.starts_with("MemTotal:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse::<u64>()
+        .ok()
+        .map(|kb| kb * 1024)
 }
 
 fn process_rss() -> Option<u64> {
@@ -805,6 +826,15 @@ mod tests {
         assert_eq!((own.used, own.limit), (300, Some(2000)));
         let whole = cg.ram(true).unwrap();
         assert_eq!((whole.used, whole.limit), (800, Some(2000)));
+    }
+
+    #[test]
+    fn meminfo_total_in_bytes() {
+        let info = "MemTotal:        4194304 kB
+MemFree:  100 kB
+";
+        assert_eq!(meminfo_total(info), Some(4_294_967_296));
+        assert_eq!(meminfo_total("MemFree: 1 kB"), None);
     }
 
     #[test]

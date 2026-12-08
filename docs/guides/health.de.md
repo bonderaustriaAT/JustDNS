@@ -22,8 +22,10 @@ führt ein Link zu **Hochverfügbarkeit**.
   oder des LXC) und die Spitze seit dem Start. Gemessen wird in der cgroup des
   Containers, wie bei `docker stats`, also ohne den Datei-Cache, den der Kernel jederzeit
   freigeben kann. Der RAM des Hosts zählt nicht mit. Läuft JustDNS direkt am Host,
-  heißt das Feld **RAM des Dienstes**. **OOM** zählt, wie oft der Kernel den Container
-  wegen der Grenze beendet hat.
+  heißt das Feld **RAM des Dienstes**. Ohne eigenes Limit für den Container steht dort
+  der RAM, den der Container sieht (im LXC der RAM des LXC, sonst der des Hosts), mit
+  dem Zusatz **kein Container-Limit**. JustDNS darf dann bis dorthin wachsen. **OOM**
+  zählt, wie oft der Kernel den Container wegen der Grenze beendet hat.
 - **Container-Festplatte**: freier Platz und Größe des Dateisystems, auf dem `/data`
   liegt, dazu wie viel JustDNS davon selbst belegt. Darunter steht, wo die Daten
   liegen: ein **Volume** mit Namen, ein **Ordner** des Hosts (Bind-Mount), die

@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.1] - 2026-12-08
+
+- Zustand: Container-RAM ohne Docker-Limit jetzt gegen den sichtbaren RAM (im LXC der des LXC, sonst der des Hosts) statt gegen die Spitze. Text „von X verfügbar, kein Container-Limit“, Warnung ab 85 % auch dort.
+- Doku: Zustand.
+
 ## [0.57.0] - 2026-12-08
 
 Alles aus den Betas 0.57.0-rc1 bis 0.57.0-rc35 in einer stabilen Version.
