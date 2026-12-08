@@ -11154,6 +11154,7 @@ async fn nodes(State(state): State<AppState>) -> Json<NodesResponse> {
         .ha
         .roster()
         .into_iter()
+        .filter(|(_, member)| !member.deleted)
         .map(|(id, member)| {
             let is_self = id == self_id;
             NodeInfo {
