@@ -345,6 +345,8 @@ Kein Coder? Ein Stern, ein Fehlerbericht oder schlichtes Feedback hilft genauso.
 ## Einsatz von KI
 
 Die UI wurde großteils mit KI entwickelt, und auch die Doku wurde zu Großteilen mit KI generiert.
+Auch in der übrigen Entwicklung setzen wir KI ein. Jeder Code, ob nur ein Snippet oder ein
+größerer Block, wird dabei **immer** von den Entwicklern überprüft, bevor er ins Projekt kommt.
 
 ## Lizenz
 
