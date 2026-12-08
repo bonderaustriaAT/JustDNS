@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.3] - 2026-12-08
 
 - Health: container RAM without a visible limit has a bar again like the disk, scaled to the peak (peak at 80 %), note below.
 

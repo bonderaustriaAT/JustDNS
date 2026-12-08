@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [0.57.3] - 2026-12-08
 
 - Zustand: Container-RAM ohne sichtbare Grenze wieder mit Balken wie die Festplatte, gemessen an der Spitze (Spitze bei 80 %), Hinweis darunter.
 
