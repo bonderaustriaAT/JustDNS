@@ -150,17 +150,16 @@ function RamBlock({ h }: { h: NodeHealth }) {
       </div>
     );
   }
-  // Ohne Limit: RAM von Host/LXC, nur wenn wirklich sichtbar; sonst kein Balken
-  const base = ram.limit || ram.visible;
+  // Grenze: Limit oder sichtbarer RAM; sonst Balken bis zur Spitze (Spitze bei 80 %)
+  const ceiling = ram.limit || ram.visible;
+  const base = ceiling || Math.max(ram.peak ?? 0, ram.used, 1) / 0.8;
   return (
     <div className={styles.block}>
       <div className={styles.rowBetween}>
         <span className={styles.label}>{label}</span>
         {ram.oomKills > 0 && <Pill tone="bad">{t("health.ram.oom", { n: ram.oomKills })}</Pill>}
       </div>
-      {base ? (
-        <Bar pct={(ram.used / base) * 100} tone={ramTone(h)} peak={ram.peak != null ? (ram.peak / base) * 100 : undefined} />
-      ) : null}
+      <Bar pct={(ram.used / base) * 100} tone={ramTone(h)} peak={ram.peak != null ? (ram.peak / base) * 100 : undefined} />
       <div className={styles.barText}>
         <span>
           <b>{bytes(ram.used)}</b>{" "}
@@ -168,15 +167,18 @@ function RamBlock({ h }: { h: NodeHealth }) {
             ? t("health.ofLimit", { v: bytes(ram.limit) })
             : ram.visible
               ? t(h.runtime === "host" ? "health.ofVisibleHost" : "health.ofVisible", { v: bytes(ram.visible) })
-              : t("health.noLimit")}
+              : t("health.ram.inUse")}
         </span>
         {ram.peak != null && <span className={styles.faint}>{t("health.ram.peak", { v: bytes(ram.peak) })}</span>}
       </div>
-      {!base && (
-        <a className={styles.link} href={docUrl(lang, "health", t("health.anchor.ramLimit"))} target="_blank" rel="noreferrer">
-          {t("health.ram.howVisible")}
-          <span className={styles.srOnly}> {t("port.newTab")}</span>
-        </a>
+      {!ceiling && (
+        <span className={styles.faint}>
+          {t("health.noLimit")}{" "}
+          <a className={styles.link} href={docUrl(lang, "health", t("health.anchor.ramLimit"))} target="_blank" rel="noreferrer">
+            {t("health.ram.howVisible")}
+            <span className={styles.srOnly}> {t("port.newTab")}</span>
+          </a>
+        </span>
       )}
     </div>
   );

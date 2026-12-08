@@ -24,8 +24,8 @@ In a cluster a link leads to **High availability**.
   is not counted. When JustDNS runs directly on the host the field is called
   **Service RAM** and the limit is the system's RAM; directly inside an LXC it is the
   LXC's RAM. A Docker container without a limit of its own cannot see the limit above
-  it (LXC or host): the card then shows only the usage with **no container limit**, no
-  bar. See [Showing the RAM limit inside a container](#showing-the-ram-limit-inside-a-container).
+  it (LXC or host): the bar then runs to just above the **peak** (peak at 80 %), marked
+  **No container limit visible**. See [Showing the RAM limit inside a container](#showing-the-ram-limit-inside-a-container).
   **OOM** counts how often the kernel stopped the container because of the limit.
 - **Container disk**: free space and size of the file system `/data` lives on, plus how
   much JustDNS itself uses. Below it says where the data lives: a named **volume**, a
@@ -67,7 +67,7 @@ for `/data` (see [Setup](setup.md)) and restore the backup.
 
 A Docker container without a limit may use as much RAM as the system above it has, but
 it cannot see that limit: inside the container `/proc/meminfo` shows the host's RAM,
-even when Docker runs in an LXC. Health then shows only the usage. Two ways:
+even when Docker runs in an LXC. Health then scales the bar to the peak. Two ways:
 
 - **Set a Docker limit** (recommended): in the compose file add `mem_limit: 1g` to the
   JustDNS service (with `docker run`: `--memory 1g`), with room above the **peak** shown

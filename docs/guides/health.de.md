@@ -24,8 +24,8 @@ führt ein Link zu **Hochverfügbarkeit**.
   freigeben kann. Der RAM des Hosts zählt nicht mit. Läuft JustDNS direkt am Host,
   heißt das Feld **RAM des Dienstes**, die Grenze ist dann der RAM des Systems; direkt
   im LXC ist es der RAM des LXC. Hat ein Docker-Container kein eigenes Limit, sieht er
-  die Grenze darüber (LXC oder Host) nicht: dann steht dort nur der Verbrauch mit
-  **kein Container-Limit**, ohne Balken. Siehe
+  die Grenze darüber (LXC oder Host) nicht: dann reicht der Balken bis knapp über die
+  **Spitze** (Spitze bei 80 %), mit dem Hinweis **Kein Container-Limit sichtbar**. Siehe
   [RAM-Grenze im Container sichtbar machen](#ram-grenze-im-container-sichtbar-machen).
   **OOM** zählt, wie oft der Kernel den Container wegen der Grenze beendet hat.
 - **Container-Festplatte**: freier Platz und Größe des Dateisystems, auf dem `/data`
@@ -69,7 +69,7 @@ ziehen, dann den Container mit einem Volume für `/data` neu anlegen (siehe
 
 Ein Docker-Container ohne Limit darf so viel RAM nutzen, wie das System darüber hat,
 sieht diese Grenze aber nicht: `/proc/meminfo` zeigt im Container den RAM des Hosts,
-auch wenn Docker in einem LXC läuft. Zustand zeigt dann nur den Verbrauch. Zwei Wege:
+auch wenn Docker in einem LXC läuft. Zustand misst den Balken dann an der Spitze. Zwei Wege:
 
 - **Docker-Limit setzen** (empfohlen): in der Compose-Datei beim JustDNS-Dienst
   `mem_limit: 1g` (bei `docker run`: `--memory 1g`), mit Luft über der **Spitze** auf
