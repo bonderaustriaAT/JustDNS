@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unveröffentlicht]
+## [0.57.0-rc35] - 2026-12-08 (Beta)
 
 - Hochverfügbarkeit: Reiter **Cluster-Update** entfernt. Das Cluster-Update läuft nur noch über **System & Diagnose** (**Cluster aktualisieren**).
 - Hochverfügbarkeit > Werkzeuge: **Verbindung testen** und **Diagnose-Paket** entfernt, samt `POST /api/ha/test`, `GET /api/ha/diagnostics` und `GET /api/ha/peer-diag`. Das Support-Bundle unter System & Diagnose enthält den HA-Teil weiterhin.
