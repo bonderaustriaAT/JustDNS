@@ -3,10 +3,9 @@
 *A German version of this guide is in [system-logs.de.md](system-logs.de.md).*
 
 The **System & diagnostics** page (in the *System* section of the menu, admin only)
-answers one question at a glance:
-**is JustDNS healthy, and if something is wrong, where?** It pairs a snapshot of the
-server's **runtime status** with a live feed of its **diagnostic log** — the
-server's own operational events, so you rarely need to drop to `docker logs`. At the
+answers one question: **if something is wrong, where?** It shows a live feed of its
+**diagnostic log**, the server's own operational events, so you rarely need to drop
+to `docker logs`. At the
 top of the page sits the update card, covered in the [updates guide](updates.md).
 
 This is the **system** log (how the server itself is doing). It is a different thing
@@ -82,23 +81,11 @@ the navigation keeps working. The error is reported to the server (for signed-in
 users) together with script errors and server errors (HTTP 500). It shows up in the
 timeline under *Interface* and in the bundle as `ui-errors.json`.
 
-## Runtime status
+## Health
 
-The **Runtime status** tiles are a point-in-time snapshot, refreshed every two
-seconds:
-
-- **Version** — the running build, with the process **uptime** beneath it.
-- **Services** — the four DNS front ends (**UDP**, **TCP**, **DoT**, **DoH**), each
-  with a dot: green when it is serving, grey when it is off. DoT and DoH are off
-  until you enable them under [Encrypted client DNS](encrypted-dns.md), so grey
-  there is normal.
-- **Last list refresh** — when the block/allow subscriptions were last fetched, and
-  whether that run succeeded. The tile turns red if the last refresh failed.
-- **Cache entries** — how many answers are currently in the response cache.
-- **Active devices**: how many different client addresses appear among the last 1,000
-  queries this node answered.
-- **Loaded list entries** — the total number of rules loaded, broken down into
-  ads/trackers, malware, your own blocks and allow entries.
+Version, uptime, DNS front ends, list refresh, cache, active devices and loaded list
+entries are on the [Health](health.md) page, together with container RAM, disk and
+updater, in a cluster for every node. The **System & diagnostics** page links there.
 
 ## The diagnostic log
 
@@ -223,9 +210,10 @@ These endpoints back the page:
   live verbosity (`normal`/`debug`/`trace`). The change is applied through the
   reload layer and is not persisted. A set is recorded in the [audit log](users-roles-mfa.md)
   (`logs.level`).
-- `GET /api/diag` — **admin only**. Returns the runtime-status snapshot behind the
-  tiles (version, uptime, listeners, feeds, cache and list sizes, active clients,
-  and the active log level).
+- `GET /api/diag`: **admin only**. Returns a runtime-status snapshot (version, uptime,
+  listeners, feeds, cache and list sizes, active clients and the active log level). The
+  page reads the log level from it; the other values are shown on [Health](health.md)
+  via `GET /api/cluster/health`.
 - `GET /api/support/status`: **admin only**. Current problems and event counts per
   area; `GET /api/support/journal?area=&hours=&limit=` returns the timeline.
 - `POST /api/support/problems/ack`: **admin only**. Acknowledge a problem

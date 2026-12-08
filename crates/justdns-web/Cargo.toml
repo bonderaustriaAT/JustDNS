@@ -58,6 +58,10 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 # Stream-Trait fuer Download-Bodies
 futures-core = "0.3"
 
+# statvfs fuer freien Platz unter /data
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
 [features]
 # Compile the in-process NFS transport. Needs libnfs-dev + libclang at build
 # time and libnfs.so at runtime (see the Dockerfile). Off by default.

@@ -155,6 +155,61 @@ Registry zeigen lassen.
 
 ---
 
+## Updater von Hand erneuern
+
+Ein Updater von vor v0.56.0 kann sich noch nicht selbst aktualisieren, und eine
+Installation ohne Updater aktualisiert nur von Hand. Die Seite **Zustand** zeigt das je
+Knoten im Kasten **Updater-Container**:
+
+- **Läuft**: meldet sich regelmäßig und erneuert sich selbst. Nichts zu tun.
+- **Veraltet**: meldet sich, kann sich aber nicht selbst erneuern. Einmal von Hand
+  erneuern, danach hält er sich selbst aktuell.
+- **Nicht eingerichtet**: es gab nie ein Lebenszeichen. Updates gehen nur von Hand,
+  bis ein Updater dazukommt.
+- **Kein Lebenszeichen**: siehe [Updater meldet sich nicht](#updater-meldet-sich-nicht).
+
+Bei **Veraltet** und **Nicht eingerichtet** zeigen die Seiten **Zustand** (unter
+**Hinweise**) und **System & Diagnose** (Karte **Update**) den Hinweis „Updater einmal
+erneuern“ mit dem passenden Befehl zum Kopieren. Den Befehl per SSH auf dem Host dieses
+Knotens ausführen; braucht docker dort sudo (z. B. Synology), zuerst `sudo -i`. Der
+Hinweis verschwindet von selbst, sobald der neue Updater läuft (etwa eine Minute).
+JustDNS selbst läuft dabei weiter.
+
+- Der Befehl für **Veraltet** zieht das aktuelle Updater-Image und startet nur den
+  Updater neu, mit den Compose-Angaben, die am laufenden Updater-Container hängen. Ein
+  fest eingetragener Updater-Tag in `.env` wird dabei auf `latest` gestellt.
+- Der Befehl für **Nicht eingerichtet** liest Name, Image und Datenvolume aus dem
+  laufenden JustDNS-Container und startet daneben `justdns-updater`.
+
+Im Cluster listet die Hauptnode zusätzlich unter **Hochverfügbarkeit > Cluster-Update**
+jede Node, die das braucht (das melden Nodes ab v0.57.0-rc2; eine ältere Node erscheint
+nach ihrem nächsten Update). Unter Unraid wird kein Updater vorgeschlagen, Unraid
+verwaltet seine Container selbst. In einem LXC oder direkt am Host gibt es keinen
+Updater-Container, dort fehlt der Kasten.
+
+### Updater meldet sich nicht
+
+Der Updater schreibt alle paar Sekunden ein Lebenszeichen nach
+`/data/update/updater.json`. Ist das letzte älter als 2 Minuten, zeigt **Zustand**
+„Kein Lebenszeichen“ mit dem Zeitpunkt des letzten Signals. Der Updater war also
+eingerichtet, läuft aber nicht mehr oder kommt nicht an `/data`.
+
+Die Seite zeigt dafür bewusst keinen Startbefehl, denn Name und Einrichtung des
+Containers können abweichen. Auf dem Host des Knotens prüfen:
+
+```sh
+docker ps -a --filter name=updater
+```
+
+- Steht der Container auf `Exited`, ihn mit seinem Namen aus der Liste starten
+  (`docker start <name>`) und mit `docker logs --tail 50 <name>` nachsehen, warum er
+  gestoppt ist.
+- Fehlt er ganz, ihn wie unter
+  [Jede andere Installation: Updater dazustellen](#jede-andere-installation-updater-dazustellen)
+  neu anlegen.
+- Läuft er, aber das Lebenszeichen bleibt alt, hängt er nicht am selben Datenvolume wie
+  JustDNS. Dann den Updater mit demselben Volume für `/data` neu anlegen.
+
 ## Für die technisch Neugierigen
 
 **Der Prozess fasst Docker nie an.** Dem nach außen erreichbaren DNS-/API-Prozess
@@ -257,16 +312,8 @@ macht das Update selbst. `JUSTDNS_UPDATER_SELFUPDATE=0` schaltet das alles ab,
 `JUSTDNS_UPDATER_SYNC_SECS` stellt die Prüfung im Leerlauf ein (standardmäßig 600
 Sekunden).
 
-**Wenn der Updater einmal von Hand erneuert werden muss.** Ein Updater von vor v0.56.0 kann sich noch
-nicht selbst aktualisieren, und eine Installation ohne Updater aktualisiert nur von
-Hand. In beiden Fällen zeigt das Dashboard auf der Seite **System & Diagnose** (Karte
-**Update**) den Hinweis „Updater einmal erneuern" mit dem einen Befehl zum Kopieren.
-Im Cluster listet die Hauptnode unter **Hochverfügbarkeit > Cluster-Update** jede
-Node, die das braucht (das melden Nodes ab v0.57.0-rc2; eine ältere Node erscheint
-nach ihrem nächsten Update). Unter Unraid wird kein Updater vorgeschlagen, Unraid
-verwaltet seine Container selbst. Den
-Befehl per SSH auf dem Host dieser Node ausführen; der Hinweis verschwindet von selbst,
-sobald der neue Updater läuft. Alle anderen müssen nichts tun.
+**Wenn der Updater einmal von Hand erneuert werden muss:** siehe
+[Updater von Hand erneuern](#updater-von-hand-erneuern).
 
 **Alte Images werden automatisch aufgeräumt.** Nach einem erfolgreichen Update und bei
 jedem Start behält das Sidecar vom JustDNS-Image genau das laufende und seinen direkten

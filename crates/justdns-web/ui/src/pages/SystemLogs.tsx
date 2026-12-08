@@ -93,37 +93,6 @@ function useSystemData(level: LevelFilter) {
   return { diag, logs, error, loading, reload };
 }
 
-/** Seconds since start as a short "2 T 3 Std"-style string, dropping leading
- *  zero units and keeping at most the two most significant. */
-function useUptime() {
-  const { t } = useI18n();
-  return (secs: number): string => {
-    const d = Math.floor(secs / 86_400);
-    const h = Math.floor((secs % 86_400) / 3_600);
-    const m = Math.floor((secs % 3_600) / 60);
-    const s = secs % 60;
-    const parts: string[] = [];
-    if (d) parts.push(`${d} ${t("diag.unit.d")}`);
-    if (h) parts.push(`${h} ${t("diag.unit.h")}`);
-    if (!d && m) parts.push(`${m} ${t("diag.unit.m")}`);
-    if (!d && !h && s) parts.push(`${s} ${t("diag.unit.s")}`);
-    if (parts.length === 0) parts.push(`0 ${t("diag.unit.s")}`);
-    return parts.slice(0, 2).join(" ");
-  };
-}
-
-/** One listener dot with its label, tinted by whether it is serving. */
-function Listener({ label, up }: { label: string; up: boolean }) {
-  const { t } = useI18n();
-  return (
-    <span className={styles.listener} data-up={up || undefined}>
-      <span className={styles.listenerDot} aria-hidden="true" />
-      <span className={styles.listenerLabel}>{label}</span>
-      <span className={styles.listenerState}>{up ? t("diag.up") : t("diag.down")}</span>
-    </span>
-  );
-}
-
 export function SystemLogs() {
   const { t, locale, lang } = useI18n();
   const [level, setLevel] = useState<LevelFilter>(null);
@@ -136,7 +105,6 @@ export function SystemLogs() {
   // the next diag poll. Cleared once the poll confirms it (or on error).
   const [pendingLevel, setPendingLevel] = useState<LogVerbosity | null>(null);
   const { diag, logs, error, loading, reload } = useSystemData(level);
-  const formatUptime = useUptime();
 
   // Drop the optimistic override as soon as the server confirms the new level.
   useEffect(() => {
@@ -177,7 +145,6 @@ export function SystemLogs() {
       }),
     [locale],
   );
-  const numberFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
 
   // The subsystem categories present in the current stream, for the filter. Kept
   // as the raw crate prefixes; a friendly label is applied at render time.
@@ -259,76 +226,19 @@ export function SystemLogs() {
         </Link>
       </section>
 
-      {/* Runtime status tiles. */}
-      <section aria-label={t("diag.sectionTitle")}>
-        <h2 className={styles.sectionTitle}>{t("diag.sectionTitle")}</h2>
-        {diag === null ? (
-          <p className={styles.note}>
-            {error ? t("systemlogs.unreachable", { error }) : t("systemlogs.loading")}
-          </p>
-        ) : (
-          <div className={styles.tiles}>
-            <div className={styles.tile}>
-              <span className={styles.tileLabel}>{t("diag.version")}</span>
-              <span className={styles.tileValue}>{diag.version}</span>
-              <span className={styles.tileSub}>
-                {t("diag.uptime")}: {formatUptime(diag.uptimeSecs)}
-              </span>
-            </div>
-
-            <div className={styles.tile}>
-              <span className={styles.tileLabel}>{t("diag.listeners")}</span>
-              <div className={styles.listeners}>
-                <Listener label={t("diag.listener.udp")} up={diag.listeners.udp} />
-                <Listener label={t("diag.listener.tcp")} up={diag.listeners.tcp} />
-                <Listener label={t("diag.listener.dot")} up={diag.listeners.dot} />
-                <Listener label={t("diag.listener.doh")} up={diag.listeners.doh} />
-              </div>
-            </div>
-
-            <div className={styles.tile} data-tone={diag.feeds.lastError ? "danger" : undefined}>
-              <span className={styles.tileLabel}>{t("diag.feeds")}</span>
-              <span className={styles.tileValue}>
-                {diag.feeds.lastRefresh
-                  ? timeFmt.format(new Date(diag.feeds.lastRefresh))
-                  : t("diag.feedsNever")}
-              </span>
-              <span className={styles.tileSub}>
-                {diag.feeds.lastRefresh
-                  ? diag.feeds.lastError
-                    ? t("diag.feedsError")
-                    : t("diag.feedsOk")
-                  : "…"}
-              </span>
-            </div>
-
-            <div className={styles.tile}>
-              <span className={styles.tileLabel}>{t("diag.cache")}</span>
-              <span className={styles.tileValue}>{numberFmt.format(diag.cacheEntries)}</span>
-            </div>
-
-            <div className={styles.tile}>
-              <span className={styles.tileLabel}>{t("diag.activeClients")}</span>
-              <span className={styles.tileValue}>{numberFmt.format(diag.activeClients)}</span>
-            </div>
-
-            <div className={styles.tile}>
-              <span className={styles.tileLabel}>{t("diag.lists")}</span>
-              <span className={styles.tileValue}>
-                {numberFmt.format(
-                  diag.lists.ads + diag.lists.malware + diag.lists.custom + diag.lists.allow,
-                )}
-              </span>
-              <span className={styles.tileSub}>
-                {numberFmt.format(diag.lists.ads)} {t("diag.listsAds")} ·{" "}
-                {numberFmt.format(diag.lists.malware)} {t("diag.listsMalware")} ·{" "}
-                {numberFmt.format(diag.lists.custom)} {t("diag.listsCustom")} ·{" "}
-                {numberFmt.format(diag.lists.allow)} {t("diag.listsAllow")}
-              </span>
-            </div>
-          </div>
-        )}
+      {/* Laufzeitwerte stehen auf der Seite Zustand. */}
+      <section className={styles.paCard} aria-labelledby="health-card-title">
+        <div>
+          <h2 id="health-card-title" className={styles.sectionTitle}>
+            {t("systemlogs.healthTitle")}
+          </h2>
+          <p className={styles.paText}>{t("systemlogs.healthText")}</p>
+        </div>
+        <Link className={styles.paOpen} to="/zustand">
+          {t("systemlogs.healthOpen")}
+        </Link>
       </section>
+      {diag === null && error && <p className={styles.note}>{t("systemlogs.unreachable", { error })}</p>}
 
       {/* Verbosity: raise what the engine emits (not just what the stream
           shows). Temporary, a restart returns to the shipping default. */}

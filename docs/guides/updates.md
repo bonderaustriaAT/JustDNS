@@ -151,6 +151,58 @@ registry.
 
 ---
 
+## Refreshing the updater by hand
+
+An updater from before v0.56.0 cannot update itself yet, and an install without an
+updater only updates by hand. The **Health** page shows this per node in the
+**Updater container** box:
+
+- **Running**: reports regularly and renews itself. Nothing to do.
+- **Outdated**: reports, but cannot renew itself. Refresh it once by hand; after that
+  it keeps itself current.
+- **Not set up**: there never was a heartbeat. Updates work by hand only until an
+  updater is added.
+- **No heartbeat**: see [Updater not responding](#updater-not-responding).
+
+For **Outdated** and **Not set up** the **Health** page (under **Notes**) and the
+**System & diagnostics** page (card **Update**) show the note "Refresh the updater
+once" with the matching command to copy. Run it over SSH on that node's host; if
+docker needs sudo there (for example Synology), run `sudo -i` first. The note goes away
+by itself once the new updater runs (about a minute). JustDNS keeps running meanwhile.
+
+- The command for **Outdated** pulls the current updater image and restarts only the
+  updater, using the Compose details attached to the running updater container. A
+  pinned updater tag in `.env` is set to `latest`.
+- The command for **Not set up** reads name, image and data volume from the running
+  JustDNS container and starts `justdns-updater` next to it.
+
+In a cluster the main node also lists every node that needs it under **High
+availability > Cluster update** (nodes on v0.57.0-rc2 or newer report this; an older
+node shows up after its next update). On Unraid no updater is suggested, Unraid manages
+its containers itself. In an LXC or directly on the host there is no updater container,
+so the box is not shown.
+
+### Updater not responding
+
+The updater writes a heartbeat to `/data/update/updater.json` every few seconds. If the
+last one is older than 2 minutes, **Health** shows "No heartbeat" with the time of the
+last signal. The updater was set up, but no longer runs or cannot reach `/data`.
+
+The page deliberately shows no start command for this, because the container's name
+and setup may differ. On the node's host, check:
+
+```sh
+docker ps -a --filter name=updater
+```
+
+- If the container is `Exited`, start it by the name from the list
+  (`docker start <name>`) and look at `docker logs --tail 50 <name>` to see why it
+  stopped.
+- If it is missing, add it again as described under
+  [Any other install: add the updater](#any-other-install-add-the-updater).
+- If it runs but the heartbeat stays old, it is not attached to the same data volume as
+  JustDNS. Recreate the updater with the same volume for `/data`.
+
 ## For the technically curious
 
 **The process never touches Docker.** Giving the internet-facing DNS/API process
@@ -251,15 +303,8 @@ does not take over within 90 seconds, the current updater stays and does the upd
 itself. `JUSTDNS_UPDATER_SELFUPDATE=0` turns all of this off,
 `JUSTDNS_UPDATER_SYNC_SECS` sets the idle check (600 seconds by default).
 
-**An updater that needs refreshing by hand.** An updater from before v0.56.0 cannot update
-itself yet, and an install without an updater only updates by hand. In both cases
-the dashboard shows a note "Refresh the updater once" on the **System & diagnostics**
-page (card **Update**), with the one command to copy. In a cluster the main node lists
-every node that needs it under **High availability > Cluster update** (nodes on
-v0.57.0-rc2 or newer report this; an older node shows up after its next update).
-On Unraid no updater is suggested, Unraid manages its containers itself. Run the command over SSH on that node's host;
-the note goes away by itself once the new updater runs. Everyone else has nothing to
-do.
+**An updater that needs refreshing by hand:** see
+[Refreshing the updater by hand](#refreshing-the-updater-by-hand).
 
 **Old images are pruned automatically.** After a successful update and on every start
 the sidecar keeps exactly the running JustDNS image and its immediate predecessor, and

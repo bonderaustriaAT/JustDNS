@@ -175,6 +175,12 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M3 12h3l2.5 6 4-13 2.5 10 2-3h4" />
     </svg>
   ),
+  health: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 17a8 8 0 1 1 16 0" />
+      <path d="M12 17l4-5" />
+    </svg>
+  ),
   ha: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="3" y="4" width="7" height="7" rx="1.5" />

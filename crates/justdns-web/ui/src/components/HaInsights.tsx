@@ -9,7 +9,6 @@ import {
   type HaCoverage,
   type HaEvent,
   type HaInsights,
-  type HaPeerLive,
   type HaStatus,
   type HaTestResult,
   type HaTestStep,
@@ -262,33 +261,6 @@ export function buildChecks(
             areas: [...diffAreas].map((a) => t(`ha.dx.area.${a}` as MessageKey)).join(", "),
           })
         : t("ha.dx.check.configOk"),
-  });
-
-  const missing: string[] = [];
-  const noRc: string[] = [];
-  const wantsRc = status.version.includes("-rc");
-  const updaters: [string, { present: boolean; rc: boolean } | undefined][] = [
-    [status.nodeId, insights?.own.updater],
-    ...peerIds.map((id) => [id, live[id]?.updater] as [string, { present: boolean; rc: boolean } | undefined]),
-  ];
-  let known = 0;
-  for (const [id, updater] of updaters) {
-    if (!updater) continue;
-    known += 1;
-    if (!updater.present) missing.push(name(id));
-    else if (wantsRc && !updater.rc) noRc.push(name(id));
-  }
-  checks.push({
-    id: "updater",
-    state: !known ? "skip" : missing.length || noRc.length ? "warn" : "ok",
-    label: t("ha.dx.check.updater"),
-    detail: !known
-      ? t("ha.dx.check.updaterUnknown")
-      : missing.length
-        ? t("ha.dx.check.updaterMissing", { names: missing.join(", ") })
-        : noRc.length
-          ? t("ha.dx.check.updaterNoRc", { names: noRc.join(", ") })
-          : t("ha.dx.check.updaterOk"),
   });
 
   const single = coverage ? coverage.total - coverage.protected : 0;
@@ -738,18 +710,10 @@ function Events({ status, insights }: { status: HaStatus; insights: HaInsights }
   );
 }
 
-function updaterText(updater: HaPeerLive["updater"], t: T): { text: string; state: CheckState } {
-  if (!updater) return { text: t("ha.dx.unknown"), state: "skip" };
-  if (!updater.present) return { text: t("ha.dx.updater.missing"), state: "warn" };
-  if (!updater.rc) return { text: t("ha.dx.updater.noRc"), state: "ok" };
-  return { text: t("ha.dx.updater.ready"), state: "ok" };
-}
-
 function Links({ status, insights }: { status: HaStatus; insights: HaInsights }) {
   const { t, locale } = useI18n();
   const name = nodeNamer(status, t);
   const nf = new Intl.NumberFormat(locale);
-  const own = updaterText(insights.own.updater, t);
   return (
     <section className={styles.card}>
       <h3 className={styles.k}>{t("ha.dx.links.title")}</h3>
@@ -760,8 +724,6 @@ function Links({ status, insights }: { status: HaStatus; insights: HaInsights })
               <th>{t("ha.dx.links.node")}</th>
               <th>{t("ha.dx.links.duration")}</th>
               <th>{t("ha.dx.links.clock")}</th>
-              <th>{t("ha.dx.links.uptime")}</th>
-              <th>{t("ha.dx.links.updater")}</th>
             </tr>
           </thead>
           <tbody>
@@ -769,8 +731,6 @@ function Links({ status, insights }: { status: HaStatus; insights: HaInsights })
               <td>{name(status.nodeId)}</td>
               <td data-state="skip">{t("ha.dx.links.self")}</td>
               <td data-state="skip">{t("ha.dx.links.reference")}</td>
-              <td>{formatDuration(insights.nowMs - insights.own.startedMs, t)}</td>
-              <td data-state={own.state}>{own.text}</td>
             </tr>
             {status.peers
               .filter((p) => p.peerNodeId)
@@ -779,7 +739,6 @@ function Links({ status, insights }: { status: HaStatus; insights: HaInsights })
                 const live = insights.peers[id] ?? {};
                 const failing = live.failingSinceMs != null;
                 const skew = live.clockSkewMs;
-                const upd = updaterText(live.updater, t);
                 return (
                   <tr key={id}>
                     <td>{name(id)}</td>
@@ -803,12 +762,6 @@ function Links({ status, insights }: { status: HaStatus; insights: HaInsights })
                     >
                       {skew == null ? t("ha.dx.unknown") : formatSkew(skew, locale)}
                     </td>
-                    <td>
-                      {live.startedMs != null
-                        ? formatDuration(insights.nowMs - live.startedMs, t)
-                        : t("ha.dx.unknown")}
-                    </td>
-                    <td data-state={upd.state}>{upd.text}</td>
                   </tr>
                 );
               })}

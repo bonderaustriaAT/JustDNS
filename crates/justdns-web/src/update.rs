@@ -923,6 +923,16 @@ impl UpdateChecker {
             .unwrap_or(false)
     }
 
+    /// Letztes Lebenszeichen des Sidecars (Änderungszeit des Heartbeats), auch veraltet.
+    pub fn updater_beat_ms(&self) -> Option<u64> {
+        let modified = std::fs::metadata(self.update_dir().join("updater.json"))
+            .ok()?
+            .modified()
+            .ok()?;
+        let ms = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        u64::try_from(ms).ok()
+    }
+
     /// Whether the running updater sidecar advertises support for pre-release
     /// (`-rc`) versions. Read from the heartbeat's `features`. An older sidecar that
     /// predates this signal writes only a bare heartbeat, so this reads `false` and

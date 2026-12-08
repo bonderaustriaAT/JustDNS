@@ -44,7 +44,8 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Einstellungen](guides/settings.de.md) | Resolver, Tempo, Block-Antwort, Safe Search, Protokollierung und mehr |
 | [Benutzer, Rollen & Zwei-Faktor](guides/users-roles-mfa.de.md) | Konten anlegen, festlegen, was jeder ändern darf, Anmeldungen per MFA absichern und API-Tokens für Integrationen erstellen |
 | [Browser-Härtung](guides/browser-hardening.de.md) | Die HTTP-Sicherheits-Header, die das Dashboard sendet, standardmäßig aktiv |
-| [System & Diagnose](guides/system-logs.de.md) | Support-Bundle, aktuelle Probleme, Zeitleiste, Fehler nachstellen, Laufzeit-Status und das Diagnose-Protokoll |
+| [Zustand](guides/health.de.md) | Je Knoten Container-RAM, Festplatte, DNS, Version und Updater auf einen Blick |
+| [System & Diagnose](guides/system-logs.de.md) | Support-Bundle, aktuelle Probleme, Zeitleiste, Fehler nachstellen und das Diagnose-Protokoll |
 | [Home Assistant](guides/home-assistant.de.md) | JustDNS in Home Assistant anzeigen und steuern, mit der HACS-Integration und einem API-Token |
 | [Prometheus-Metriken](guides/metrics.de.md) | Betriebskennzahlen unter `/metrics` für ein externes Monitoring-System bereitstellen |
 | [Geplante Berichte](guides/reports.de.md) | Tägliche oder wöchentliche Zusammenfassungen des DNS-Geschehens, in der App angesehen und als HTML oder CSV heruntergeladen |

@@ -476,6 +476,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "system",
   },
   {
+    id: "health",
+    category: "nav.sectionSystem",
+    titleKey: "feat.health.title",
+    descKey: "feat.health.desc",
+    route: "/zustand",
+    roles: ["admin"],
+    guide: "health",
+    since: "0.57.0",
+    keywords: {
+      de: ["zustand", "health", "ram", "speicher", "festplatte", "updater", "cpu", "container"],
+      en: ["health", "status", "ram", "memory", "disk", "updater", "cpu", "container"],
+    },
+    icon: "health",
+  },
+  {
     id: "ha",
     category: "nav.sectionSystem",
     titleKey: "feat.ha.title",

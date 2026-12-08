@@ -4,6 +4,15 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Neue Seite **Zustand**: Container-RAM (cgroup, nicht Host), Container-Festplatte, CPU, Upstreams, Listen, Version, Updater je Knoten. Cluster: alle Knoten über den Abgleich.
+- Updater-Status: Läuft, Veraltet, Kein Lebenszeichen, Nicht eingerichtet. Befehl zum Kopieren + Doku-Link, kein Startbefehl bei „Kein Lebenszeichen“.
+- Warnung, wenn `/data` in keinem Volume liegt (Daten gingen beim Update verloren).
+- Aktualisieren weiter nur unter **System & Diagnose**. Kacheln von dort nach Zustand, Läuft seit + Updater aus **Hochverfügbarkeit** entfernt.
+- Neu: `GET /api/cluster/health`.
+- Doku: Zustand, Updater von Hand erneuern, Updater meldet sich nicht.
+
 ## [0.57.0-rc34] - 2026-12-07 (Beta)
 
 - JustPort: **Erlaubte Konten** beim JustDNS-Login ist jetzt eine Liste aller Konten der Instanz zum Anklicken statt eines Textfelds. Nichts gewählt = jedes Konto. Gelöschte, noch gespeicherte Konten stehen als „gelöscht“ da und lassen sich abwählen.

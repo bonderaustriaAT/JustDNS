@@ -3,6 +3,15 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- New **Health** page: container RAM (cgroup, not host), container disk, CPU, upstreams, lists, version, updater per node. Cluster: every node via the sync.
+- Updater status: Running, Outdated, No heartbeat, Not set up. Command to copy + guide link, no start command for "No heartbeat".
+- Warning when `/data` is not in a volume (data would be lost on update).
+- Updating stays under **System & diagnostics** only. Tiles from there moved to Health, uptime + updater removed from **High availability**.
+- New: `GET /api/cluster/health`.
+- Docs: Health, refreshing the updater by hand, updater not responding.
+
 ## [0.57.0-rc34] - 2026-12-07 (Beta)
 
 - JustPort: **Allowed accounts** for the JustDNS login is now a list of all accounts on the instance to click instead of a text field. Nothing selected = every account. Deleted accounts still stored show as "deleted" and can be unticked.

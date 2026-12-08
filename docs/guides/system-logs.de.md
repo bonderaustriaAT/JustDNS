@@ -3,9 +3,8 @@
 *Eine englische Fassung dieses Leitfadens liegt daneben: [system-logs.md](system-logs.md).*
 
 Die Seite **System & Diagnose** (im Menü-Abschnitt *System*, nur für Admins)
-beantwortet auf einen Blick eine Frage: **Ist JustDNS gesund, und wenn etwas klemmt, wo?** Sie stellt eine
-Momentaufnahme des **Laufzeit-Status** neben einen laufenden Strom des
-**Diagnose-Protokolls** – der betrieblichen Ereignisse des Servers –, sodass du nur
+beantwortet eine Frage: **Wenn etwas klemmt, wo?** Sie zeigt einen laufenden Strom des
+**Diagnose-Protokolls**, also der betrieblichen Ereignisse des Servers, sodass du nur
 noch selten auf `docker logs` ausweichen musst. Ganz oben auf der Seite liegt die
 Update-Karte, beschrieben im [Leitfaden zu Updates](updates.de.md).
 
@@ -84,24 +83,12 @@ die Navigation bleibt nutzbar. Der Fehler wird (für angemeldete Benutzer) zusam
 Skriptfehlern und Serverfehlern (HTTP 500) an den Server gemeldet. Er landet in der
 Zeitleiste unter *Oberfläche* und im Bundle als `ui-errors.json`.
 
-## Laufzeit-Status
+## Zustand
 
-Die Kacheln unter **Laufzeit-Status** sind eine Momentaufnahme, die sich alle zwei
-Sekunden aktualisiert:
-
-- **Version** – der laufende Build, darunter die **Laufzeit** des Prozesses.
-- **Dienste** – die vier DNS-Zugänge (**UDP**, **TCP**, **DoT**, **DoH**), je mit
-  einem Punkt: grün, wenn der Dienst bedient, grau, wenn er aus ist. DoT und DoH sind
-  aus, bis du sie unter [Verschlüsseltes Client-DNS](encrypted-dns.de.md)
-  einschaltest – grau ist dort also normal.
-- **Letzter Listen-Abgleich** – wann die Block- und Freigabe-Abos zuletzt geholt wurden und
-  ob der Lauf erfolgreich war. Die Kachel wird rot, wenn der letzte Abgleich
-  fehlschlug.
-- **Cache-Einträge** – wie viele Antworten gerade im Antwort-Cache liegen.
-- **Aktive Geräte** – wie viele verschiedene Client-Adressen unter den letzten 1.000
-  Anfragen vorkommen, die diese Node beantwortet hat.
-- **Geladene Listeneinträge** – die Gesamtzahl der geladenen Regeln, aufgeschlüsselt
-  nach Werbung & Tracker, Malware, eigenen Block-Einträgen und erlaubten Einträgen.
+Version, Läuft seit, DNS-Zugänge, Listen-Abgleich, Cache, aktive Geräte und geladene
+Listeneinträge stehen auf der Seite [Zustand](health.de.md), zusammen mit
+Container-RAM, Festplatte und Updater, im Cluster für jeden Knoten. Die Seite
+**System & Diagnose** verlinkt dorthin.
 
 ## Das Diagnose-Protokoll
 
@@ -233,9 +220,10 @@ Diese Endpunkte versorgen die Seite:
   Live-Ausführlichkeit (`normal`/`debug`/`trace`). Die Änderung läuft über die
   Reload-Schicht und wird nicht persistiert. Ein Setzen wird im
   [Audit-Log](users-roles-mfa.de.md) festgehalten (`logs.level`).
-- `GET /api/diag` – **nur Admin**. Liefert die Status-Momentaufnahme hinter den
-  Kacheln (Version, Laufzeit, Dienste, Listen-Abgleich, Cache- und Listengrößen, aktive
-  Geräte und die aktive Protokollstufe).
+- `GET /api/diag`: **nur Admin**. Liefert eine Status-Momentaufnahme (Version,
+  Laufzeit, Dienste, Listen-Abgleich, Cache- und Listengrößen, aktive Geräte und die
+  aktive Protokollstufe). Die Seite liest daraus die Protokollstufe; die übrigen Werte
+  zeigt [Zustand](health.de.md) über `GET /api/cluster/health`.
 - `GET /api/support/status`: **nur Admin**. Aktuelle Probleme und Ereigniszahlen je
   Bereich; `GET /api/support/journal?area=&hours=&limit=` liefert die Zeitleiste.
 - `POST /api/support/problems/ack`: **nur Admin**. Ein Problem quittieren
