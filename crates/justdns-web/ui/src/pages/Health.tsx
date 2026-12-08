@@ -138,7 +138,7 @@ function Bar({ pct, tone, peak }: { pct: number; tone: Tone; peak?: number }) {
 }
 
 function RamBlock({ h }: { h: NodeHealth }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const bytes = useBytes();
   const ram = h.ram;
   const label = h.runtime === "host" ? t("health.ram.host") : t("health.ram.container");
@@ -150,15 +150,17 @@ function RamBlock({ h }: { h: NodeHealth }) {
       </div>
     );
   }
-  // Ohne Limit: sichtbarer RAM (LXC/Host) als Maßstab
-  const base = ram.limit || ram.visible || Math.max(ram.peak ?? 0, ram.used, 1) * 1.25;
+  // Ohne Limit: RAM von Host/LXC, nur wenn wirklich sichtbar; sonst kein Balken
+  const base = ram.limit || ram.visible;
   return (
     <div className={styles.block}>
       <div className={styles.rowBetween}>
         <span className={styles.label}>{label}</span>
         {ram.oomKills > 0 && <Pill tone="bad">{t("health.ram.oom", { n: ram.oomKills })}</Pill>}
       </div>
-      <Bar pct={(ram.used / base) * 100} tone={ramTone(h)} peak={ram.peak != null ? (ram.peak / base) * 100 : undefined} />
+      {base ? (
+        <Bar pct={(ram.used / base) * 100} tone={ramTone(h)} peak={ram.peak != null ? (ram.peak / base) * 100 : undefined} />
+      ) : null}
       <div className={styles.barText}>
         <span>
           <b>{bytes(ram.used)}</b>{" "}
@@ -170,6 +172,12 @@ function RamBlock({ h }: { h: NodeHealth }) {
         </span>
         {ram.peak != null && <span className={styles.faint}>{t("health.ram.peak", { v: bytes(ram.peak) })}</span>}
       </div>
+      {!base && (
+        <a className={styles.link} href={docUrl(lang, "health", t("health.anchor.ramLimit"))} target="_blank" rel="noreferrer">
+          {t("health.ram.howVisible")}
+          <span className={styles.srOnly}> {t("port.newTab")}</span>
+        </a>
+      )}
     </div>
   );
 }
