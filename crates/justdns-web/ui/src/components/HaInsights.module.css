@@ -538,7 +538,6 @@
   min-inline-size: 0;
 }
 
-.input,
 .select {
   block-size: 44px;
   padding: 0 16px;
@@ -550,14 +549,12 @@
   min-inline-size: 0;
 }
 
-.input:focus-visible,
 .select:focus-visible {
   outline: 2px solid transparent;
   border-color: var(--signal-strong);
   box-shadow: var(--focus-ring);
 }
 
-.primary,
 .secondary {
   display: inline-flex;
   align-items: center;
@@ -575,20 +572,8 @@
     transform 0.18s var(--ease);
 }
 
-.toolForm .primary,
 .toolForm .secondary {
   align-self: flex-end;
-}
-
-.primary {
-  border: 1px solid var(--signal);
-  background: var(--signal);
-  color: var(--signal-ink);
-}
-
-.primary:hover:not(:disabled) {
-  background: var(--signal-strong);
-  border-color: var(--signal-strong);
 }
 
 .secondary {
@@ -602,12 +587,10 @@
   border-color: var(--signal-strong);
 }
 
-.primary:active,
 .secondary:active {
   transform: scale(0.96);
 }
 
-.primary:disabled,
 .secondary:disabled {
   opacity: 0.55;
   cursor: default;
@@ -647,63 +630,6 @@
 
 .resultHead[data-state="fail"] {
   color: var(--danger);
-}
-
-.testSteps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-
-.testSteps li {
-  display: grid;
-  grid-template-columns: 10px minmax(7rem, auto) minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: baseline;
-}
-
-.testSteps i {
-  inline-size: 10px;
-  block-size: 10px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.testSteps li[data-state="ok"] i {
-  background: var(--s-ok);
-}
-
-.testSteps li[data-state="warn"] i {
-  background: var(--warn);
-}
-
-.testSteps li[data-state="fail"] i {
-  background: var(--s-block);
-}
-
-.testSteps li[data-state="skip"] {
-  color: var(--text-faint);
-}
-
-.stepName {
-  font-weight: 600;
-}
-
-.stepText {
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-
-.testSteps li[data-state="fail"] .stepText {
-  color: var(--danger);
-}
-
-.stepMs {
-  color: var(--text-faint);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
 }
 
 .drillLive {
@@ -754,12 +680,6 @@
   }
   .events li {
     grid-template-columns: 4.5rem 10px minmax(0, 1fr);
-  }
-  .testSteps li {
-    grid-template-columns: 10px minmax(0, 1fr) auto;
-  }
-  .stepText {
-    grid-column: 2 / -1;
   }
 }
 

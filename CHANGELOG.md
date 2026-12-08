@@ -11,6 +11,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Updating stays under **System & diagnostics** only. Tiles from there moved to Health, uptime + updater removed from **High availability**.
 - New: `GET /api/cluster/health`.
 - Docs: Health, refreshing the updater by hand, updater not responding.
+- High availability: **Cluster update** tab removed. The cluster update now runs only from **System & diagnostics** (**Update cluster**).
+- High availability > Tools: **Test connection** and **Diagnostics bundle** removed, along with `POST /api/ha/test`, `GET /api/ha/diagnostics` and `GET /api/ha/peer-diag`. The support bundle under System & diagnostics still includes the HA part.
+- Docs: high availability, updates, Raspberry Pi.
 
 ## [0.57.0-rc34] - 2026-12-07 (Beta)
 

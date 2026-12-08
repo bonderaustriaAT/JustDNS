@@ -217,7 +217,7 @@ Kommt eine Antwort, läuft alles. Im Dashboard unter *Protokoll* siehst du die A
 
 Wie überall: Auf der Seite *System & Diagnose* auf **Jetzt aktualisieren** klicken. Der
 Updater holt automatisch die arm64-Variante der neuen Version. In einem Cluster aus
-Pi und x86-Server funktioniert auch „Ganzen Cluster aktualisieren“, jede Node zieht
+Pi und x86-Server funktioniert auch „Cluster aktualisieren“, jede Node zieht
 die Variante für ihre Architektur.
 
 ## Tipps für den Dauerbetrieb

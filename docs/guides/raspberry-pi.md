@@ -213,7 +213,7 @@ under *Log*.
 
 As everywhere: click **Update now** on the *System & diagnostics* page. The updater
 fetches the arm64 variant of the new version by itself. In a cluster of a Pi and an
-x86 server, "Update the whole cluster" works too; every node pulls the variant for
+x86 server, "Update cluster" works too; every node pulls the variant for
 its architecture.
 
 ## Tips for running it long term

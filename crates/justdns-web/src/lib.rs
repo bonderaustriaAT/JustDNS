@@ -1224,12 +1224,10 @@ fn router(state: AppState) -> Router {
         // Verlauf, Ausfallschutz, Werkzeuge.
         .route("/api/ha/insights", get(ha_tools::insights))
         .route("/api/ha/coverage", get(ha_tools::coverage))
-        .route("/api/ha/test", post(ha_tools::test_connection))
         .route(
             "/api/ha/drill",
             post(ha_tools::drill_start).delete(ha_tools::drill_stop),
         )
-        .route("/api/ha/diagnostics", get(ha_tools::diagnostics))
         // Designate (or take over as) the primary managing node.
         .route("/api/ha/primary", post(ha_set_primary))
         // Read or set a node's own identity fields (name, DoT/DoH hostname,
@@ -1278,7 +1276,6 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/update", post(ha_remote_update))
         .route("/api/ha/update-check", get(ha_update_check))
         .route("/api/ha/drain", post(ha_tools::peer_drain))
-        .route("/api/ha/peer-diag", get(ha_tools::peer_diag))
         .route("/api/ha/peer-support", get(support::api::peer_support))
         .route("/api/auth/state", get(auth_state))
         .route("/api/auth/setup", post(auth_setup))
@@ -15538,21 +15535,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::CONFLICT);
         assert!(state.config.drain_until_ms().is_none());
-
-        let res = send(
-            &app,
-            Request::post("/api/ha/test")
-                .header("content-type", "application/json")
-                .header("cookie", &cookie)
-                .body(Body::from(r#"{"url":"not a url"}"#))
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(res.status(), StatusCode::OK);
-        let test: serde_json::Value = serde_json::from_str(&body_of(res).await).unwrap();
-        assert_eq!(test["steps"][0]["state"], "fail");
-        assert_eq!(test["steps"][0]["code"], "badUrl");
-        assert_eq!(test["steps"].as_array().unwrap().len(), 6);
 
         let res = send(
             &app,

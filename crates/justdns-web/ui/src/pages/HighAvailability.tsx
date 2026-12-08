@@ -14,7 +14,6 @@ import { Toggle } from "../components/Toggle";
 import {
   ApiError,
   api,
-  type HaInsights,
   type HaPeer,
   type HaStatus,
   type HaPrefer,
@@ -22,16 +21,6 @@ import {
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
-import {
-  CLUSTER_NODE_PHASE_KEY,
-  CLUSTER_PHASE_KEY,
-  clusterNodeErrorText,
-  clusterNodeWaitText,
-  useClusterUpdate,
-} from "../lib/useClusterUpdate";
-import { ClusterUpdateFocus } from "../components/ClusterUpdateFocus";
-import { UpdaterHint, containerHex, type UpdaterHintNode } from "../components/UpdaterHint";
-import { RestoreDownload } from "../components/RestoreDownload";
 
 /** Server text for a 404 from the other node. */
 const PEER_NOT_FOUND = "the other node answered 404";
@@ -41,7 +30,7 @@ import styles from "./HighAvailability.module.css";
  *  the background thread shows up here without a reload. */
 const REFRESH_MS = 5_000;
 
-const TABS = ["nodes", "diagnose", "tools", "update"] as const;
+const TABS = ["nodes", "diagnose", "tools"] as const;
 type Tab = (typeof TABS)[number];
 
 /** The most nodes a cluster holds (one node plus up to three peers). */
@@ -658,151 +647,6 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
   );
 }
 
-/** Updater-Zustand aller Nodes für den Hinweis auf der Hauptnode. */
-function hintNodes(
-  status: HaStatus,
-  insights: HaInsights | null,
-  t: ReturnType<typeof useI18n>["t"],
-): UpdaterHintNode[] {
-  if (!insights) return [];
-  const own = insights.own.updater;
-  const nodes: UpdaterHintNode[] = [
-    {
-      key: status.nodeId,
-      label: status.selfUrl ? `${t("updaterHint.thisNode")} · ${hostOf(status.selfUrl)}` : t("updaterHint.thisNode"),
-      present: own.present,
-      selfUpdate: own.selfupdate,
-      containerId: containerHex(own.container),
-      unraid: own.unraid,
-    },
-  ];
-  for (const peer of status.peers) {
-    const peerLive = peer.peerNodeId ? insights.peers[peer.peerNodeId] : undefined;
-    const live = peerLive?.updater;
-    // Ohne aktuelle Meldung (oder Node gerade nicht erreichbar): kein Hinweis.
-    if (!live || peerLive?.failingSinceMs !== undefined) continue;
-    nodes.push({
-      key: peer.peerNodeId ?? peer.url,
-      label: hostOf(peer.url),
-      present: live.present,
-      selfUpdate: live.selfupdate,
-      containerId: containerHex(live.container),
-      unraid: live.unraid,
-    });
-  }
-  return nodes;
-}
-
-/** Update the whole cluster in order from the primary: a background update check,
- *  a password-confirmed start (typed twice), then live per-node progress. Shown
- *  only on the primary, when there are peers. */
-function ClusterUpdatePanel({ status, insights }: { status: HaStatus; insights: HaInsights | null }) {
-  const { t } = useI18n();
-  const cu = useClusterUpdate();
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [upToDate, setUpToDate] = useState(false);
-  const [target, setTarget] = useState<string | null>(null);
-
-  const { state } = cu;
-
-  async function openDialog() {
-    setUpToDate(false);
-    cu.clearError();
-    // Check for a release first, so the admin is not asked for a backup password
-    // when there is nothing to update to. A failed check (null) does not block —
-    // the dialog still opens so they can proceed.
-    const info = await cu.check();
-    if (info && !info.updateAvailable) {
-      setUpToDate(true);
-      return;
-    }
-    setTarget(info?.latestVersion ?? null);
-    setDialogOpen(true);
-  }
-
-  function closeDialog() {
-    setDialogOpen(false);
-  }
-
-  const hinted = !!state?.nodes.some((node) => node.hint);
-
-  async function confirmStart() {
-    if (await cu.start()) closeDialog();
-  }
-
-  return (
-    <div className={styles.clusterUpdate}>
-      <div className={styles.nodeManageRow}>
-        <span className={styles.clusterUpdateLabel}>{t("ha.cluster.updateHeading")}</span>
-        <button
-          type="button"
-          className={styles.linkButton}
-          onClick={openDialog}
-          disabled={cu.busy || cu.running || cu.checking}
-        >
-          {cu.checking ? t("update.checking") : t("ha.cluster.updateButton")}
-        </button>
-      </div>
-      <p className={styles.summarySub}>{t("ha.cluster.updateHint")}</p>
-      {!cu.running && <UpdaterHint nodes={hintNodes(status, insights, t)} />}
-
-      {upToDate && <p className={styles.summarySub}>{t("update.upToDate")}</p>}
-      {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
-
-      <ClusterUpdateFocus cluster={cu} />
-
-      {state && state.phase !== "idle" && (
-        <div className={styles.clusterUpdateState}>
-          <p className={styles.clusterUpdateOverall} data-phase={state.phase}>
-            {t(CLUSTER_PHASE_KEY[state.phase])}
-            {state.target ? ` → ${state.target}` : ""}
-          </p>
-          {state.message && !hinted && <p className={styles.fieldError}>{state.message}</p>}
-          <ul className={styles.clusterUpdateNodes}>
-            {state.nodes.map((node) => (
-              <li key={node.nodeId} className={styles.clusterUpdateNode}>
-                <span className={styles.clusterNodeLabel}>
-                  {node.label}
-                  {node.isPrimary ? ` (${t("ha.cluster.primaryTag")})` : ""}
-                </span>
-                <span className={styles.clusterNodePhase} data-phase={node.phase}>
-                  {t(CLUSTER_NODE_PHASE_KEY[node.phase])}
-                  {clusterNodeWaitText(node, state.nowMs, t)}
-                </span>
-                {(node.hint || node.error) && (
-                  <span className={styles.clusterNodeError}>{clusterNodeErrorText(node, t)}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {dialogOpen && (
-        <ConfirmDialog
-          title={t("ha.cluster.updateTitle")}
-          body={
-            target
-              ? `${t("ha.cluster.updateBody")} → ${target}`
-              : t("ha.cluster.updateBody")
-          }
-          details={
-            <>
-              <RestoreDownload />
-              {cu.error && <p className={styles.fieldError}>{cu.error}</p>}
-            </>
-          }
-          confirmLabel={t("ha.cluster.updateButton")}
-          cancelLabel={t("ha.cancel")}
-          busy={cu.busy}
-          onConfirm={confirmStart}
-          onCancel={closeDialog}
-        />
-      )}
-    </div>
-  );
-}
-
 function Cluster({
   status,
   lang,
@@ -990,15 +834,6 @@ function Cluster({
       {tab === "tools" && (
         <ToolsTab status={status} insights={insights} clockOffset={clockOffset} reload={reloadInsights} />
       )}
-
-      {tab === "update" &&
-        (status.peers.length === 0 ? (
-          <p className={styles.hint}>{t("ha.tool.drill.needPeer")}</p>
-        ) : status.isPrimary ? (
-          <ClusterUpdatePanel status={status} insights={insights} />
-        ) : (
-          <p className={styles.hint}>{t("ha.dx.updateOnlyPrimary")}</p>
-        ))}
 
       {leaving && (
         <ConfirmDialog

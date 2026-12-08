@@ -4,8 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [Unveröffentlicht]
 
+- Hochverfügbarkeit: Reiter **Cluster-Update** entfernt. Das Cluster-Update läuft nur noch über **System & Diagnose** (**Cluster aktualisieren**).
+- Hochverfügbarkeit > Werkzeuge: **Verbindung testen** und **Diagnose-Paket** entfernt, samt `POST /api/ha/test`, `GET /api/ha/diagnostics` und `GET /api/ha/peer-diag`. Das Support-Bundle unter System & Diagnose enthält den HA-Teil weiterhin.
+- Doku: Hochverfügbarkeit, Updates, Raspberry Pi.
 - Neue Seite **Zustand**: Container-RAM (cgroup, nicht Host), Container-Festplatte, CPU, Upstreams, Listen, Version, Updater je Knoten. Cluster: alle Knoten über den Abgleich.
 - Updater-Status: Läuft, Veraltet, Kein Lebenszeichen, Nicht eingerichtet. Befehl zum Kopieren + Doku-Link, kein Startbefehl bei „Kein Lebenszeichen“.
 - Warnung, wenn `/data` in keinem Volume liegt (Daten gingen beim Update verloren).
