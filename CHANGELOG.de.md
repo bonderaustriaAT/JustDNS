@@ -4,6 +4,10 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.5] - 2026-12-08
+
+- Konto-Menü: Token-Anzahl und Sprachumschalter ragen nicht mehr rechts aus dem Menü, das Menü wächst mit der breitesten Zeile, lange Einträge brechen auf schmalen Bildschirmen um.
+
 ## [0.57.4] - 2026-12-08
 
 - Zertifikate: eine JustDNS-CA je Cluster für JustPort und den Zertifikatsspeicher. Erzeugte Zertifikate (inkl. Standard) daraus ausgestellt, Laufzeit nach öffentlichem Maximum (200 Tage, später 100/47) statt bis zum Jahr 4096, automatisch erneuert bei einem Drittel Restlaufzeit.
