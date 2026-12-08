@@ -14,7 +14,6 @@ import { Toggle } from "../components/Toggle";
 import {
   ApiError,
   api,
-  type HaInsights,
   type HaPeer,
   type HaStatus,
   type HaPrefer,
