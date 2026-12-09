@@ -977,6 +977,11 @@ pub struct Settings {
     /// Dashboard over HTTPS. Node-local, never synced.
     #[serde(default)]
     pub web_https: WebHttps,
+    /// Only answer DNS queries from private/internal IP ranges (RFC 1918,
+    /// RFC 4193, loopback, link-local). Public source IPs get REFUSED.
+    /// Off by default so existing setups keep working.
+    #[serde(default)]
+    pub private_clients_only: bool,
 }
 
 /// Dashboard over HTTPS on its own port. Off by default; the HTTP port stays.
@@ -1026,6 +1031,7 @@ impl Default for Settings {
             forwarding: Forwarding::default(),
             home: Home::default(),
             web_https: WebHttps::default(),
+            private_clients_only: false,
         }
     }
 }
@@ -1091,6 +1097,8 @@ struct Inner {
     /// Ausfallprobe: bis hier verwirft der DNS-Server Anfragen (`0` = aus).
     /// Nur Laufzeit, nie gespeichert, nie synchronisiert.
     drain_until: Arc<AtomicU64>,
+    /// Only answer queries from private/internal source IPs.
+    private_clients_only: Arc<AtomicBool>,
     /// Run after each change to apply settings the engine owns (router, cache)
     /// that cannot be expressed as a simple atomic flag here.
     on_change: RwLock<Option<OnChange>>,
@@ -1157,6 +1165,7 @@ impl ConfigStore {
                 query_log: Arc::new(AtomicBool::new(settings.query_log)),
                 blocking_pause_until: Arc::new(AtomicU64::new(0)),
                 drain_until: Arc::new(AtomicU64::new(0)),
+                private_clients_only: Arc::new(AtomicBool::new(settings.private_clients_only)),
                 on_change: RwLock::new(None),
                 write: Mutex::new(()),
                 settings: RwLock::new(settings),
@@ -1241,6 +1250,9 @@ impl ConfigStore {
         self.inner
             .query_log
             .store(settings.query_log, Ordering::Relaxed);
+        self.inner
+            .private_clients_only
+            .store(settings.private_clients_only, Ordering::Relaxed);
         *self.inner.settings.write().expect("config lock poisoned") = settings.clone();
         // Apply engine-owned settings (router, cache tuning) live. Taken as a
         // clone so the lock is not held across the callback. Done even if the
@@ -1312,6 +1324,11 @@ impl ConfigStore {
     /// Ausfallprobe-Frist für den DNS-Server.
     pub fn drain_flag(&self) -> Arc<AtomicU64> {
         self.inner.drain_until.clone()
+    }
+
+    /// Shared flag: only private/internal source IPs may query.
+    pub fn private_clients_only_flag(&self) -> Arc<AtomicBool> {
+        self.inner.private_clients_only.clone()
     }
 
     /// Ausfallprobe für `secs` Sekunden, `0` beendet sie.

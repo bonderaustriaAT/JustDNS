@@ -68,6 +68,7 @@ const SERVER_DEFAULTS: ServerSettings = {
   notifications: DEFAULT_NOTIFICATIONS,
   metricsToken: "",
   modules: DEFAULT_MODULES,
+  privateClientsOnly: false,
 };
 
 const EXPERT_KEY = "justdns.expertMode";

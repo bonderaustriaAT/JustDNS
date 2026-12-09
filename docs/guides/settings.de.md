@@ -131,6 +131,11 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
 
 *Expertenmodus.*
 
+- **Nur private Netzwerke**: DNS-Anfragen von öffentlichen IP-Adressen mit REFUSED
+  abweisen. Aktiviert beantwortet JustDNS nur Anfragen aus privaten Bereichen
+  (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, Loopback, Link-Local, IPv6-ULA).
+  Verhindert den Missbrauch als offener Resolver und ist in der EU vorgeschrieben,
+  wenn der DNS-Port aus dem Internet erreichbar ist. Standardmäßig aus.
 - **IPv6 (AAAA-Antworten)**: ob JustDNS AAAA-(IPv6-)Anfragen beantwortet.
   Standardmäßig aus, Geräte nutzen dann IPv4.
 - **Metrics-Token (Prometheus)**: das Token, das `GET /metrics` einschaltet. Siehe

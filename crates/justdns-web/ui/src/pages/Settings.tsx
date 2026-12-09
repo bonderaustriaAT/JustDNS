@@ -3205,7 +3205,7 @@ export function Settings() {
                           )) ||
                         (category.id === "verschluesselung" && pendingKeys.has("encryptUpstream")) ||
                         (category.id === "cache" && pendingKeys.has("blockTtlSecs")) ||
-                        (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken"))) ||
+                        (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken") || pendingKeys.has("privateClientsOnly"))) ||
                         (category.id === "protokoll" &&
                           ["queryLog", "logRetentionDays", "activeWindowSecs"].some((k) => pendingKeys.has(k as SettingsKey)));
                       return (
@@ -3510,6 +3510,22 @@ export function Settings() {
 
               {active === "netzwerk" && (
                 <Category id="netzwerk" title={t("settings.cat.netzwerk")} description={t("settings.networkDesc")}>
+                  <Group title={t("settings.hz.grp.access")}>
+                    <Card>
+                      <Row
+                        label={t("settings.privateClientsLabel")}
+                        description={t("settings.privateClientsDesc")}
+                        details={t("settings.privateClientsDetails")}
+                        control={
+                          <Toggle
+                            label={t("settings.privateClientsLabel")}
+                            checked={s.privateClientsOnly}
+                            onChange={(v) => update("privateClientsOnly", v)}
+                          />
+                        }
+                      />
+                    </Card>
+                  </Group>
                   <Group title={t("settings.hz.grp.protocols")}>
                     <Card>
                       <Row

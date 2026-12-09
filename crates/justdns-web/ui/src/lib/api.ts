@@ -206,6 +206,8 @@ export interface ServerSettings {
   /// The opt-in module set (Privacy module). Off by default. Optional on the
   /// wire (an older server omits it).
   modules?: ModulesSettings;
+  /// Only answer queries from private/internal IPs. Public sources get REFUSED.
+  privateClientsOnly?: boolean;
 }
 
 /** Warn only (mark the query) or block it outright, chosen per category. Matches

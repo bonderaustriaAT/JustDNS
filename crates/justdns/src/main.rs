@@ -454,6 +454,7 @@ async fn run() -> ExitCode {
             drain_until: config_store.drain_flag(),
             ip_block: Some(ip_blocker.clone()),
             ip_allow: Some(ip_allower.clone()),
+            private_clients_only: config_store.private_clients_only_flag(),
         },
     )
     .with_observer(observer)
