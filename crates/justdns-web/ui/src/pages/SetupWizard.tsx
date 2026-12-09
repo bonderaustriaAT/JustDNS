@@ -39,8 +39,8 @@ const MODE_ICONS: Record<Mode, ReactNode> = {
 /// The wizard's steps depend on the chosen mode. The first screen is always the
 /// mode choice; both modes then create the admin account (a restore needs a
 /// signed-in admin, who keeps this login). A fresh setup walks the upstream/finish steps; a restore only needs
-/// the backup file. Blocking uses the global default lists, so there is no
-/// protection step to pick — devices and groups refine it later.
+/// the backup file. No protection step: only configured lists block, and without a
+/// list every name resolves.
 const STEPS_BY_MODE: Record<Mode, readonly string[]> = {
   fresh: ["mode", "account", "upstream", "finish"],
   restore: ["mode", "account", "restore"],

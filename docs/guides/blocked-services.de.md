@@ -64,8 +64,8 @@ Block[liste](lists.de.md).
 ## Für die technisch Neugierigen
 
 **Ein Mechanismus, kein neuer.** Ein Dienst ist nur eine weitere Block-Quelle in der
-[Policy-Engine](policies.de.md). Der Katalog ist in die Binärdatei einkompiliert (wie die
-mitgelieferten Ads-/Malware-Starter-Sets) und braucht daher keinen Netzzugang. Jeder Dienst
+[Policy-Engine](policies.de.md). Der Katalog ist in die Binärdatei einkompiliert
+und braucht daher keinen Netzzugang. Jeder Dienst
 trägt ein kleines [`DomainSet`](lists.de.md) seiner registrierbaren Wurzeln, exakt oder
 per Subdomain gematcht — ein Eintrag für `tiktok.com` passt auf `tiktok.com` und jedes
 `*.tiktok.com`.
@@ -79,8 +79,7 @@ Zeitplan-Falten unterscheidet einen Dienst von einer Liste, also kommen Auflösu
 Live-Rebuild, „Freigabe hat Vorrang" und Zeitpläne geschenkt dazu.
 
 **Auflösungsreihenfolge.** Beim Rebuild wird jeder aktive Dienst zu einer Block-Quelle, die
-mit dem Dienstnamen beschriftet und direkt nach deinen aktiven Feeds und vor der
-eingebauten Werbung-&-Tracker-Menge einsortiert wird (die ganze Reihenfolge steht unter
+mit dem Dienstnamen beschriftet und direkt nach deinen aktiven Feeds einsortiert wird (die ganze Reihenfolge steht unter
 [Richtlinien](policies.de.md#für-die-technisch-neugierigen)). Die Engine prüft
 weiterhin zuerst das Freigabe-Set (eine Freigabe bricht sofort ab), dann die Block-Quellen; der
 erste Treffer ist der Grund, den das [Anfrage-Protokoll](query-log.de.md) festhält.

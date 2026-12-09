@@ -25,7 +25,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [DNSSEC validation](guides/dnssec.md) | Check answer signatures and refuse tampered replies |
 | [Recursive resolution](guides/recursive-dns.md) | Resolve from the root servers yourself instead of forwarding to an upstream, with optional fallback |
 | [Phishing protection](guides/phishing.md) | Catch lookalike domains (confusable characters, Punycode) and newly registered domains, and warn or block as you choose |
-| [Block & allow lists](guides/lists.md) | Block ads/malware, subscribe to feeds, allow or block single domains |
+| [Block & allow lists](guides/lists.md) | Subscribe to block lists, allow or block single domains |
 | [Blocked services](guides/blocked-services.md) | Block whole services (TikTok, YouTube, …) with one switch, globally or per scope |
 | [Block page](guides/block-page.md) | Show a blocked device an explaining page over HTTP and HTTPS, instead of an empty error |
 | [Access requests](guides/access-requests.md) | Let a blocked device ask for a site to be unblocked, and release it per device, group or everyone |
@@ -67,14 +67,13 @@ short, fixed pipeline:
    client that asked. An **allow** always wins over a **block**. Which lists and
    rules apply depends on the client (see
    [policies](guides/policies.md)); by default every client gets the
-   **global default policy** you set under [Settings](guides/settings.md) and
-   [Lists](guides/lists.md). [Phishing protection](guides/phishing.md) in block
+   **global default policy** you set under [Lists](guides/lists.md). [Phishing protection](guides/phishing.md) in block
    mode refuses the name here too.
 3. **Safe Search**: search engines are steered to their filtered endpoints.
 4. **Cache & upstream** — anything not answered above is looked up at your
    resolvers and the answer is cached for next time.
 5. **Answer checks:** a resolved answer is blocked after all when its CNAME
-   points at a blocked tracker (CNAME uncloaking) or one of its addresses is on a
+   points at a name on a configured block list (CNAME uncloaking) or one of its addresses is on a
    response-IP list.
 
 The cache only ever holds real upstream answers, which are the same for everyone,

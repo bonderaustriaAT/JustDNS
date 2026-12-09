@@ -23,7 +23,7 @@ JustDNS is a filtering DNS resolver you run yourself. Point your router at it an
 every device's lookups pass through one place. What sets it apart: it does not
 just list the domains it blocked, it attributes them to the **companies behind the
 names** in plain language (this TV reached Google 240 times today), and shows on an
-offline world map where answers resolve. Ads, trackers and malware are blocked,
+offline world map where answers resolve. Your block lists decide what gets blocked,
 your chosen resolvers answer the rest over an encrypted connection, and nothing
 leaves your box: no accounts, no cloud.
 
@@ -50,10 +50,10 @@ leaves your box: no accounts, no cloud.
   resolve. One click blocks a company everywhere, or for a single device. It also
   ships a **DACH tracker list** (INFOnline/IVW, ÖWA) that international lists barely
   cover.
-- **Blocks ads, trackers and malware** out of the box, using curated
-  [Hagezi](https://github.com/hagezi/dns-blocklists) lists. Switch the built-in
-  categories on or off, add your own allow/block entries or list subscriptions any
-  time, and give any **device or group** its own rules on top.
+- **Blocks ads, trackers and malware** with block lists you pick, such as the curated
+  [Hagezi](https://github.com/hagezi/dns-blocklists) lists from the catalogue. Nothing
+  is blocked until you turn a list on. Add your own allow/block entries or list
+  subscriptions any time, and give any **device or group** its own rules on top.
 - **Blocks bad answers, not just bad names.** A response-IP list refuses any answer
   that resolves to a known-bad address (IPv4 and CIDR), so a name whose address is
   malicious is stopped even when the name itself is on no list. Ships the **JustDNS
@@ -296,7 +296,7 @@ Each query runs through a single pipeline: a local **rewrite** wins first, then
 the **block** check (a name blocked by the policy or by phishing protection is
 refused before any lookup), then **Safe Search**, the **cache**, and finally the
 **upstream** resolvers over your chosen transport. Resolved answers are checked once
-more: a CNAME pointing at a blocked tracker and an answer address on a response-IP
+more: a CNAME pointing at a name on one of your block lists and an answer address on a response-IP
 list are blocked too.
 Every handled query is recorded to a local DuckDB log that feeds the dashboard —
 and never leaves the machine.

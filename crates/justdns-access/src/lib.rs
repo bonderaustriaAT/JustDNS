@@ -80,7 +80,7 @@ pub struct AccessRequest {
     pub device: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// What blocked it: `"ads"`, `"malware"` or `"custom"`.
+    /// What blocked it: `"custom"`. Alte Eintraege: `"ads"`, `"malware"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_category: Option<String>,
     /// For a custom hit, the list or feed name that matched.

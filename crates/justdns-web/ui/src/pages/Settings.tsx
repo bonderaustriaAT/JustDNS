@@ -3364,7 +3364,7 @@ export function Settings() {
                     {inGroup.map((category) => {
                       const dirtyHere =
                         (category.id === "schutz" &&
-                          ["instanceName", "timezone", "blockAdsTrackers", "blockMalware", "safeSearch", "uncloakCname", "blockResponse"].some((k) =>
+                          ["instanceName", "timezone", "safeSearch", "uncloakCname", "blockResponse"].some((k) =>
                             pendingKeys.has(k as SettingsKey),
                           )) ||
                         (category.id === "blockseite" && pendingKeys.has("blockPage")) ||
@@ -3474,30 +3474,6 @@ export function Settings() {
 
                   <Group title={t("settings.hz.grp.filters")}>
                     <Card>
-                      <Row
-                        label={t("settings.adsLabel")}
-                        description={t("settings.adsDesc")}
-                        details={t("settings.adsDetails")}
-                        control={
-                          <Toggle
-                            label={t("settings.adsLabel")}
-                            checked={s.blockAdsTrackers}
-                            onChange={(v) => update("blockAdsTrackers", v)}
-                          />
-                        }
-                      />
-                      <Row
-                        label={t("settings.malwareLabel")}
-                        description={t("settings.malwareDesc")}
-                        details={t("settings.malwareDetails")}
-                        control={
-                          <Toggle
-                            label={t("settings.malwareLabel")}
-                            checked={s.blockMalware}
-                            onChange={(v) => update("blockMalware", v)}
-                          />
-                        }
-                      />
                       <Row
                         label={t("settings.safeSearchLabel")}
                         description={t("settings.safeSearchDesc")}

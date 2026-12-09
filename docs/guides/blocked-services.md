@@ -63,8 +63,8 @@ combine a service switch with an aggressive block [list](lists.md).
 ## For the technically curious
 
 **One mechanism, not a new one.** A service is just another block source in the
-[policy engine](policies.md). The catalogue is compiled into the binary (like the
-bundled ads/malware starter sets), so it needs no network access. Each service carries
+[policy engine](policies.md). The catalogue is compiled into the binary, so it needs
+no network access. Each service carries
 a small [`DomainSet`](lists.md) of its registrable roots, matched exactly or by
 sub-domain — an entry for `tiktok.com` matches `tiktok.com` and any `*.tiktok.com`.
 
@@ -77,8 +77,7 @@ knows a service from a list, so per-client resolution, live rebuild, "allow wins
 scheduling all come for free.
 
 **Resolution order.** At rebuild time each active service becomes a block source
-labelled with the service's name and slotted in right after your enabled feeds and
-before the built-in ads & trackers set (the full order is in
+labelled with the service's name and slotted in right after your enabled feeds (the full order is in
 [policies](policies.md#for-the-technically-curious)). The engine still checks
 the allow set first (an allow short-circuits), then the block sources; the first match
 is the reason the [query log](query-log.md) records.

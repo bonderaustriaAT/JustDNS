@@ -155,12 +155,10 @@ export interface CustomUpstream {
 /// The settings the server persists. Field names match the Rust `Settings`
 /// type (camelCase on the wire), so this is sent and received as-is.
 export interface ServerSettings {
-  blockAdsTrackers: boolean;
   safeSearch: boolean;
   /** Uncloak CNAME-cloaked trackers: block when a CNAME target in the answer is
-   *  on a block list, even if the queried first-party name is not. */
+   *  on a configured block list, even if the queried first-party name is not. */
   uncloakCname: boolean;
-  blockMalware: boolean;
   upstreamMode: UpstreamMode;
   encryptUpstream: boolean;
   speedProfile: SpeedProfile;
@@ -2069,8 +2067,6 @@ export interface DiagFeeds {
 
 /** The sizes of the loaded block/allow sets, by origin. */
 export interface DiagLists {
-  ads: number;
-  malware: number;
   allow: number;
   custom: number;
 }

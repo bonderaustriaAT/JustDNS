@@ -6,7 +6,7 @@
 //!
 //! The pieces live in three stores — [`ListStore`] owns the lists and feeds,
 //! [`ClientStore`] owns the groups and devices, and the [`Settings`] carry the
-//! ads/malware flags — so none of them can build the whole picture alone. This
+//! blocked services — so none of them can build the whole picture alone. This
 //! module is where they come together: on startup and after every change (each
 //! store runs [`rebuild`] through its on-change hook), it resolves one effective
 //! policy for the global default and one per device, and publishes them to the
@@ -19,16 +19,9 @@ use std::sync::Arc;
 
 use justdns_clients::{ClientMatch, ClientStore, Device, PolicyDelta, parse_target};
 use justdns_config::Settings;
-use justdns_filter::{
-    BlockCategory, BlockSource, DomainSet, Policy, PolicyEngine, bundled_ads, bundled_malware,
-};
+use justdns_filter::{BlockCategory, BlockSource, DomainSet, Policy, PolicyEngine};
 use justdns_lists::{ListObject, ListStore};
 use justdns_schedule::{EffectMode, Schedule, TargetScope};
-
-/// The id of the built-in advertising/tracking list object.
-const ADS_ID: &str = "ads";
-/// The id of the built-in malware/phishing list object.
-const MALWARE_ID: &str = "malware";
 
 /// One blockable service resolved into a ready-to-use block source: its
 /// list-object id (`svc:<id>`), its display name and the domains it blocks.
@@ -39,9 +32,8 @@ struct ServiceObject {
 }
 
 /// The building blocks every scope's policy is assembled from: the global allow
-/// set and own block list, the two bundled categories with their global default,
-/// the user's block feeds, and the blockable-services catalogue. Built once per
-/// rebuild and shared across scopes.
+/// set and own block list, the user's block feeds, and the blockable-services
+/// catalogue. Built once per rebuild and shared across scopes.
 ///
 /// Every set rides behind an [`Arc`], so assembling a policy is reference
 /// counting, not copying — a deep copy per scope is what once pushed a small
@@ -51,10 +43,6 @@ struct Catalog {
     /// Eigene globale Freigaben ohne Abos.
     own_allow: Arc<DomainSet>,
     own_block: Arc<DomainSet>,
-    ads: Arc<DomainSet>,
-    ads_default: bool,
-    malware: Arc<DomainSet>,
-    malware_default: bool,
     feeds: Vec<ListObject>,
     /// The whole compiled-in services catalogue, resolved to domain sets.
     services: Vec<ServiceObject>,
@@ -77,26 +65,16 @@ impl Catalog {
             allow: resolved.allow,
             own_allow: resolved.own_allow,
             own_block: Arc::new(resolved.own_block),
-            ads: Arc::new(bundled_ads()),
-            ads_default: settings.block_ads_trackers,
-            malware: Arc::new(bundled_malware()),
-            malware_default: settings.block_malware,
             feeds: resolved.block_feeds,
             services,
             blocked_services: settings.blocked_services.clone(),
         }
     }
 
-    /// The list-object ids on in the global default: the bundled categories per
-    /// their config flags, and every feed per its enabled flag.
+    /// The list-object ids on in the global default: every feed per its enabled
+    /// flag and the switched-on services.
     fn global_active(&self) -> HashSet<String> {
         let mut ids = HashSet::new();
-        if self.ads_default {
-            ids.insert(ADS_ID.to_owned());
-        }
-        if self.malware_default {
-            ids.insert(MALWARE_ID.to_owned());
-        }
         for feed in &self.feeds {
             if feed.enabled {
                 ids.insert(feed.id.clone());
@@ -117,9 +95,8 @@ impl Catalog {
     /// Assemble a resolved policy from the set of active list ids, extra ad-hoc
     /// allow domains (from the applicable scopes, plus any global schedule
     /// allows) and extra ad-hoc block sources (already ordered
-    /// group-then-device). Block sources are ordered malware,
-    /// custom (own list, ad-hoc, feeds), ads, so a block reports the most
-    /// meaningful source first.
+    /// group-then-device). Block sources are ordered own list, ad-hoc, feeds,
+    /// services.
     fn policy(
         &self,
         active: &HashSet<String>,
@@ -136,14 +113,6 @@ impl Catalog {
         }
 
         let mut sources = Vec::new();
-        if active.contains(MALWARE_ID) {
-            sources.push(BlockSource {
-                category: BlockCategory::Malware,
-                label: "Schadsoftware".to_owned(),
-                key: MALWARE_ID.into(),
-                set: Arc::clone(&self.malware),
-            });
-        }
         if !self.own_block.is_empty() {
             sources.push(BlockSource {
                 category: BlockCategory::Custom,
@@ -172,14 +141,6 @@ impl Catalog {
                     set: Arc::clone(&service.set),
                 });
             }
-        }
-        if active.contains(ADS_ID) {
-            sources.push(BlockSource {
-                category: BlockCategory::AdsTrackers,
-                label: "Werbung & Tracker".to_owned(),
-                key: ADS_ID.into(),
-                set: Arc::clone(&self.ads),
-            });
         }
 
         Policy::new(Arc::clone(&self.allow), allow_extra, sources)
@@ -521,7 +482,6 @@ fn fold_scope_schedule<'a>(
 mod tests {
     use std::net::IpAddr;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
 
     use justdns_clients::{ClientStore, PolicyDelta};
     use justdns_config::Settings;
@@ -537,10 +497,7 @@ mod tests {
     /// schedules decide. Returns the engine and the stores to drive a rebuild.
     fn harness() -> (tempfile::TempDir, ListStore, ClientStore, Settings) {
         let dir = tempfile::tempdir().unwrap();
-        let blocker = Arc::new(Blocker::with_bundled_lists(
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        ));
+        let blocker = Arc::new(Blocker::new());
         let lists = ListStore::load(
             dir.path().join("lists.json"),
             dir.path().join("cache"),
@@ -548,11 +505,7 @@ mod tests {
         )
         .unwrap();
         let clients = ClientStore::load(dir.path().join("clients.json")).unwrap();
-        let settings = Settings {
-            block_ads_trackers: false,
-            block_malware: false,
-            ..Default::default()
-        };
+        let settings = Settings::default();
         (dir, lists, clients, settings)
     }
 
@@ -588,12 +541,71 @@ mod tests {
     }
 
     #[test]
+    fn fresh_install_blocks_nothing() {
+        // Ohne hinterlegte Liste wird alles aufgeloest, auch frueher eingebaute Namen.
+        let (_dir, lists, clients, settings) = harness();
+        let engine = PolicyEngine::new();
+        let client: IpAddr = "10.0.0.5".parse().unwrap();
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+
+        for name in [
+            "doubleclick.net",
+            "ad.doubleclick.net",
+            "example.com",
+            "phishing.example",
+        ] {
+            assert!(!engine.blocks(client, name), "{name} darf nicht blocken");
+            assert!(engine.block_list(client, name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn own_block_entry_blocks_a_cname_target_with_own_key() {
+        // Eigene Blockliste traegt den Block, den CNAME-Uncloaking nutzt.
+        let (_dir, lists, clients, settings) = harness();
+        let engine = PolicyEngine::new();
+        let client: IpAddr = "10.0.0.6".parse().unwrap();
+
+        lists.add_block("tracker.example", None).unwrap();
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+
+        assert_eq!(
+            engine
+                .block_list_on_answer(client, "cdn.tracker.example")
+                .as_deref(),
+            Some(justdns_lists::OWN_BLOCK_KEY)
+        );
+    }
+
+    #[test]
+    fn a_pause_does_not_block_on_the_answer_check() {
+        // Die Namenspruefung hat die Pause schon angewendet; die Antwort-Pruefung
+        // darf einen durchgelassenen Namen nicht nachtraeglich blocken.
+        let (_dir, lists, clients, settings) = harness();
+        let engine = PolicyEngine::new();
+        let client: IpAddr = "10.0.0.7".parse().unwrap();
+
+        let sched = pause("p", "Schlafenszeit", TargetScope::Global, None);
+        rebuild(&engine, &lists, &clients, &settings, &[&sched]);
+        assert!(
+            engine.blocks(client, "example.com"),
+            "Pause blockt den Namen"
+        );
+        assert!(
+            engine
+                .block_list_on_answer(client, "cdn.example.com")
+                .is_none(),
+            "Pause blockt nicht noch einmal an der Antwort"
+        );
+    }
+
+    #[test]
     fn global_pause_blocks_every_client_when_active() {
         let (_dir, lists, clients, settings) = harness();
         let engine = PolicyEngine::new();
         let client: IpAddr = "10.0.0.9".parse().unwrap();
 
-        // No schedules: nothing blocked (both flags off).
+        // No schedules: nothing blocked.
         rebuild(&engine, &lists, &clients, &settings, &[]);
         assert!(!engine.blocks(client, "example.com"));
 

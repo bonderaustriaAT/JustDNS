@@ -43,8 +43,7 @@ Jede Karte in der Warteschlange zeigt:
 - **Wann** — wie lange die Anfrage her ist.
 - **IP-Adresse** — die Client-Adresse, von der sie kam.
 - **Geblockt durch** — *wodurch* die Seite gestoppt wurde: die passende eigene Liste
-  bzw. das Feed, oder die Kategorie (*Werbung & Tracker*, *Malware*, *Eigene
-  Liste*), mit der genauen Trefferregel, wenn sie von der Domain abweicht.
+  bzw. das Feed, oder die Kategorie (*Eigene Liste*), mit der genauen Trefferregel, wenn sie von der Domain abweicht.
 - **Begründung** — die Notiz des Besuchers, falls er eine hinterlassen hat.
 
 ## Eine Seite freigeben

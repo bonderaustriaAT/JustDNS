@@ -103,6 +103,17 @@ export function Overview() {
   const [allowed, setAllowed] = useState<Record<string, boolean>>({});
   const [allowBusy, setAllowBusy] = useState(false);
   const [allowError, setAllowError] = useState(false);
+  // Ohne Blockliste filtert nichts: Hero sagt das statt „geschützt“.
+  const [noLists, setNoLists] = useState(false);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api
+      .lists(ctrl.signal)
+      .then((view) => setNoLists(view.blockActive === 0))
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1_000);
@@ -245,9 +256,18 @@ export function Overview() {
           <h1 className={styles.title}>
             {isPaused ? t("overview.heroPaused") : t("overview.heroLine1")}
             <br />
-            {isPaused ? t("overview.heroPaused2") : t("overview.heroLine2")}
+            {isPaused
+              ? t("overview.heroPaused2")
+              : noLists
+                ? t("overview.heroNoLists")
+                : t("overview.heroLine2")}
             <span className={styles.titleDot}>.</span>
           </h1>
+          {!isPaused && noLists && (
+            <p className={styles.say}>
+              {t("overview.heroNoListsHint")} <Link to="/listen/fertige">{t("nav.listsPresets")}</Link>
+            </p>
+          )}
           <p className={styles.say}>
             {t("overview.sayPrefix")} <b>{nf.format(day.total)}</b> {t("overview.sayQueries")}{" "}
             <b>{nf.format(day.blocked)}</b> {t("overview.sayBlocked")}

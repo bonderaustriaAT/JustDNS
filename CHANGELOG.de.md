@@ -4,6 +4,18 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Schutz: Schalter **Werbung & Tracker blocken** und **Malware blocken** entfernt, samt eingebauter Werbe- und Malware-Liste. Geblockt wird nur noch über hinterlegte Listen (eigene Liste und Abos), ohne Liste wird alles aufgelöst.
+- **CNAME-Cloaking entlarven** prüft CNAME-Ziele nur noch gegen hinterlegte Blocklisten.
+- Geräte und Gruppen: Listen `ads` und `malware` nicht mehr im Richtlinien-Editor, alte Einträge werden ignoriert.
+- Alte Einstellungen mit `blockAdsTrackers` / `blockMalware` laden weiter, die Felder entfallen beim nächsten Speichern.
+- Übersicht: eigener Zustand **filtert noch nicht**, solange keine Blockliste hinterlegt ist, mit Link zu den fertigen Listen.
+- CNAME-Prüfung blockt während einer Pause nicht noch einmal, wenn der Name die Namensprüfung schon passiert hat.
+- Hochverfügbarkeit: ältere Nodes im gemischten Cluster bekommen die alten Schalter als aus geliefert, damit sie die eingebauten Listen abschalten und die Abgleich-Prüfsummen wieder stimmen.
+- API: `lists.ads` und `lists.malware` aus `GET /api/diag` entfernt, Metrik `justdns_list_entries` ohne `list="ads"` / `list="malware"`.
+- Doku: README, Doku-Übersicht, Listen, Einstellungen, Richtlinien, Dienste blocken, Zugangsanfragen, Protokoll, Metriken.
+
 ## [0.57.5] - 2026-12-08
 
 - Konto-Menü: Token-Anzahl und Sprachumschalter ragen nicht mehr rechts aus dem Menü, das Menü wächst mit der breitesten Zeile, lange Einträge brechen auf schmalen Bildschirmen um.

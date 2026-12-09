@@ -7,13 +7,12 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use justdns_access::AccessStore;
 use justdns_auth::{Role, UserStore};
 use justdns_clients::{ClientStore, DeviceKind};
 use justdns_config::{BlockResponse, ConfigStore, CustomTransport, Settings, SpeedProfile};
-use justdns_filter::{Blocker, DomainSet};
+use justdns_filter::Blocker;
 use justdns_lists::{ListKind, ListStore};
 use justdns_rewrite::{RewriteStore, Rewriter};
 use justdns_schedule::{EffectMode, ScheduleStore, TargetScope};
@@ -41,10 +40,6 @@ fn copy_fixtures() -> tempfile::TempDir {
     dir
 }
 
-fn flag() -> Arc<AtomicBool> {
-    Arc::new(AtomicBool::new(true))
-}
-
 fn ip(raw: &str) -> IpAddr {
     raw.parse().unwrap()
 }
@@ -52,10 +47,8 @@ fn ip(raw: &str) -> IpAddr {
 fn check_config(dir: &Path, sealer: &Sealer) -> ConfigStore {
     let store = ConfigStore::load(dir.join("config.json"), Settings::default(), sealer).unwrap();
     let settings = store.get();
-    assert!(settings.block_ads_trackers);
     assert!(!settings.modules.just_zone.enabled);
     assert!(settings.safe_search);
-    assert!(!settings.block_malware);
     assert_eq!(settings.speed_profile, SpeedProfile::Privacy);
     assert!(settings.custom_upstreams_enabled);
     assert_eq!(settings.custom_upstreams.len(), 1);
@@ -90,12 +83,7 @@ fn check_auth(dir: &Path, sealer: &Sealer) -> UserStore {
 }
 
 fn check_lists(dir: &Path) -> (ListStore, Arc<Blocker>) {
-    let blocker = Arc::new(Blocker::new(
-        DomainSet::new(),
-        flag(),
-        DomainSet::new(),
-        flag(),
-    ));
+    let blocker = Arc::new(Blocker::new());
     let store =
         ListStore::load(dir.join("lists.json"), dir.join("cache"), blocker.clone()).unwrap();
     let view = store.view();

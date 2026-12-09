@@ -11,9 +11,8 @@ You manage all of this on the **Devices** page.
 
 ## What you can set per device or group
 
-- **Which block lists are on.** Switch any built-in category (shown as *Werbung &
-  Tracker* and *Schadsoftware*) or any block-list subscription **on** or **off** just
-  for this scope. Subscriptions that are off globally are listed too, so you can
+- **Which block lists are on.** Switch any block-list subscription **on** or **off**
+  just for this scope. Subscriptions that are off globally are listed too, so you can
   switch a list on for one scope only. Allow feeds and IP block lists always apply
   to everyone and do not appear here.
 - **Which [services](blocked-services.md) are blocked**, with the same three states.
@@ -33,16 +32,15 @@ allow" list, it resolves — full stop.
 Think of three layers, each building on the one above it:
 
 ```
-Global default   ← Settings + Lists: applies to everyone
+Global default   ← Lists: applies to everyone
       │  (a group changes only what it wants to)
    Group          ← e.g. "Kids' room"
       │  (a device changes only what it wants to)
    Device         ← e.g. "Living-room tablet"
 ```
 
-- The **global default** is what you set under [Settings](settings.md) (the Ads and
-  Malware switches) and [Lists](lists.md) (your feed subscriptions and manual
-  entries).
+- The **global default** is what you set under [Lists](lists.md) (your feed
+  subscriptions and manual entries).
 - A **group** inherits the global default and only changes what differs.
 - A **device** inherits its group (or, if it has no group, the global default) and
   only changes what differs.
@@ -82,8 +80,9 @@ it rules.
 
 ### Example: looser rules for one laptop
 
-Your global default blocks ads for everyone, but a work tool keeps breaking on your
-laptop. Edit the laptop, set **Ads & trackers → Off**, and add the tool's domain
+Your global default blocks ads for everyone (for example through a Hagezi
+subscription), but a work tool keeps breaking on your laptop. Edit the laptop, set that
+subscription to **Off**, and add the tool's domain
 under **Always allow** for good measure. Every other device still gets ads blocked.
 
 ### Example: stricter rules for the kids
@@ -132,14 +131,14 @@ schedule on one device keeps the group and rules it gets from its range.
 inherits:
 
 - `listsAdded` / `listsDisabled` — list IDs switched on or off relative to the
-  parent. A list ID is a block-feed subscription's ID, the built-ins `ads` /
-  `malware`, or a service as `svc:<id>`.
+  parent. A list ID is a block-feed subscription's ID or a service as `svc:<id>`. Old
+  IDs `ads` / `malware` are ignored.
 - `allow` / `block` — ad-hoc single domains.
 - `watchCountries` / `watchAsns`: log markers only, never part of the blocking
   policy.
 
 At rebuild time (on startup and after any change to lists, groups, devices,
-schedules, blocked services or the ads/malware switches) JustDNS folds
+schedules or blocked services) JustDNS folds
 `global → group → device`, then the schedules open right now, into **one finished
 policy per device** plus one global policy. The DNS hot path never walks the
 inheritance tree — it does a longest-prefix client lookup and then a normal
@@ -148,9 +147,9 @@ filtering adds no measurable latency.
 
 **Precedence inside a policy.** Within the resolved policy the order is: allow set
 first (an allow short-circuits and the name resolves), then block sources in a fixed
-order: malware, your own manual block list, blocks from global schedules, group
+order: your own manual block list, blocks from global schedules, group
 ad-hoc blocks, blocks from group schedules, device ad-hoc blocks, blocks from device
-schedules, your enabled feeds, blocked services, then ads. The first matching source
+schedules, your enabled feeds, then blocked services. The first matching source
 wins and is what the query log reports as the reason. The allow set is the union of
 the global allow list (manual entries plus allow feeds), the group's and the device's
 allow entries and those of any open schedule, so an allow at any level beats a block

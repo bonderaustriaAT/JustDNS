@@ -25,7 +25,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [DNSSEC-Validierung](guides/dnssec.de.md) | Antwort-Signaturen prüfen und manipulierte Antworten abweisen |
 | [Rekursive Auflösung](guides/recursive-dns.de.md) | Ab den Root-Servern selbst auflösen statt an einen Upstream weiterleiten, optional mit Ausweichen |
 | [Phishing-Schutz](guides/phishing.de.md) | Nachahmer-Domains (verwechselbare Zeichen, Punycode) und frisch registrierte Domains erkennen und wahlweise warnen oder blockieren |
-| [Sperr- & Erlauben-Listen](guides/lists.de.md) | Werbung/Schadsoftware blocken, Feeds abonnieren, einzelne Domains erlauben oder sperren |
+| [Sperr- & Erlauben-Listen](guides/lists.de.md) | Blocklisten abonnieren, einzelne Domains erlauben oder sperren |
 | [Blockierte Dienste](guides/blocked-services.de.md) | Ganze Dienste (TikTok, YouTube, …) mit einem Schalter sperren, global oder je Ebene |
 | [Block-Seite](guides/block-page.de.md) | Einem geblockten Gerät eine erklärende Seite über HTTP und HTTPS zeigen statt einer leeren Fehlermeldung |
 | [Freigabe-Anfragen](guides/access-requests.de.md) | Ein geblocktes Gerät kann eine Freigabe anfragen; freigeben pro Gerät, Gruppe oder für alle |
@@ -67,14 +67,13 @@ eine kurze, feste Kette ab:
    fragenden Client gilt. Eine **Freigabe** gewinnt immer über eine **Sperre**.
    Welche Listen und Regeln gelten, hängt vom Client ab (siehe
    [Richtlinien](guides/policies.de.md)); standardmäßig bekommt jeder Client die
-   **globale Standard-Richtlinie** aus [Einstellungen](guides/settings.de.md) und
-   [Listen](guides/lists.de.md). Der [Phishing-Schutz](guides/phishing.de.md) im
+   **globale Standard-Richtlinie** aus [Listen](guides/lists.de.md). Der [Phishing-Schutz](guides/phishing.de.md) im
    Block-Modus lehnt den Namen ebenfalls hier ab.
 3. **Safe Search**: Suchmaschinen werden auf ihre gefilterten Endpunkte gelenkt.
 4. **Cache & Upstream** — alles, was oben nicht beantwortet wurde, wird bei deinen
    Resolvern nachgefragt und die Antwort fürs nächste Mal zwischengespeichert.
 5. **Antwort-Prüfung:** eine aufgelöste Antwort wird doch noch geblockt, wenn ihr
-   CNAME auf einen geblockten Tracker zeigt (CNAME-Cloaking entlarven) oder eine
+   CNAME auf einen Namen aus einer hinterlegten Blockliste zeigt (CNAME-Cloaking entlarven) oder eine
    ihrer Adressen auf einer Response-IP-Liste steht.
 
 Der Cache enthält nur echte Upstream-Antworten, die für alle gleich sind — deshalb

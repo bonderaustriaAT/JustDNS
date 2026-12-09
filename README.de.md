@@ -24,7 +24,7 @@ Router darauf aus, und jede Namensauflösung aller Geräte läuft durch eine Ste
 es abhebt: Es listet nicht nur die geblockten Domains auf, sondern ordnet sie in
 Klartext den **Firmen hinter den Namen** zu (dieser Fernseher hat heute 240-mal Google
 kontaktiert) und zeigt auf einer Offline-Weltkarte, wohin Antworten auflösen.
-Werbung, Tracker und Malware werden geblockt, den Rest beantworten deine
+Deine Blocklisten entscheiden, was geblockt wird, den Rest beantworten deine
 gewählten Upstream-Server über eine verschlüsselte Verbindung, und nichts verlässt deine
 Maschine: keine Konten, keine Cloud.
 
@@ -51,11 +51,11 @@ Maschine: keine Konten, keine Cloud.
   Antworten auflösen. Ein Klick blockt eine Firma überall oder nur für ein
   einzelnes Gerät. Dazu eine **DACH-Trackerliste** (INFOnline/IVW, ÖWA), die
   internationale Listen kaum abdecken.
-- **Blockt Werbung, Tracker und Malware** von Haus aus, mit kuratierten
-  [Hagezi](https://github.com/hagezi/dns-blocklists)-Listen. Schalte die
-  eingebauten Kategorien an oder aus, ergänze jederzeit eigene Block- und Freigabe-
-  Einträge oder Listen-Abos und gib jedem **Gerät oder jeder Gruppe** eigene
-  Regeln obendrauf.
+- **Blockt Werbung, Tracker und Malware** über Blocklisten deiner Wahl, etwa die
+  kuratierten [Hagezi](https://github.com/hagezi/dns-blocklists)-Listen aus dem
+  Katalog. Geblockt wird erst, wenn du eine Liste einschaltest. Ergänze jederzeit
+  eigene Block- und Freigabe-Einträge oder Listen-Abos und gib jedem **Gerät oder
+  jeder Gruppe** eigene Regeln obendrauf.
 - **Blockt schlechte Antworten, nicht nur schlechte Namen.** Eine Response-IP-Liste
   verwirft jede Antwort, die auf eine bekannte Schad-Adresse zeigt (IPv4 und CIDR),
   sodass ein Name mit bösartiger Adresse auch dann gestoppt wird, wenn er selbst auf

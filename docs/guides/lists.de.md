@@ -132,16 +132,12 @@ Eine direkte Schad-IP liegt nicht in diesem Raum und bleibt geblockt, und ein
 bösartiger **Name** hinter so einem CDN wird weiterhin vom normalen Namens-Block
 erfasst.
 
-## Die eingebauten Kategorien
+## Nur hinterlegte Listen blocken
 
-Zwei Block-Mengen stecken fest in JustDNS und werden über einfache Schalter unter
-[Einstellungen](settings.de.md) gesteuert, nicht hier:
-
-- **Werbung & Tracker blocken**
-- **Malware blocken** (Phishing-, Malware- und Betrugs-Domains)
-
-Im [Richtlinien](policies.de.md)-Editor verhalten sie sich wie jede andere Liste und
-erscheinen dort unter ihren eingebauten Namen `Werbung & Tracker` und `Malware`.
+JustDNS bringt keine eingebaute Blockliste mit. Geblockt wird nur, was auf einer
+hier hinterlegten Liste steht: deine eigene Blockliste und aktive Abos. Ohne Liste
+wird alles aufgelöst. Nach der Einrichtung also unter **Fertige Listen** eine
+Blockliste einschalten oder eine eigene per URL hinzufügen.
 
 ## Gut zu wissen
 
@@ -160,8 +156,7 @@ wie `example.com` behandelt; Teil-Wildcards wie `ads.*.com` nicht.
 
 **Auflösungs-Reihenfolge.** Zur Rebuild-Zeit verschmelzen deine manuellen
 Freigabe-Einträge und jeder aktive *Freigabe*-Feed zu einer Freigabe-Menge; deine
-manuellen Block-Einträge und jeder aktive *Block*-Feed werden zu Blockquellen; die
-eingebauten Werbung/Malware-Mengen kommen je nach Schalter hinzu. Die
+manuellen Block-Einträge und jeder aktive *Block*-Feed werden zu Blockquellen. Die
 [Richtlinien-Engine](policies.de.md) prüft dann zuerst die Freigaben (eine Freigabe bricht
 ab), dann die Blockquellen in fester Reihenfolge. Die erste treffende Blockquelle ist
 das, was das [Protokoll](query-log.de.md) als Grund nennt. Ein Response-IP-Block

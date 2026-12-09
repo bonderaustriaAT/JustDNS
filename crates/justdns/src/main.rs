@@ -248,18 +248,8 @@ async fn run() -> ExitCode {
         config_store.query_log_flag(),
     ));
 
-    // The blocking engine loads the compiled-in starter lists once; each
-    // category is gated by a live flag from the config store, so toggling it in
-    // the dashboard takes effect on the next query without a restart.
-    let blocker = Arc::new(Blocker::with_bundled_lists(
-        config_store.block_ads_trackers_flag(),
-        config_store.block_malware_flag(),
-    ));
-    info!(
-        ads = blocker.ads_len(),
-        malware = blocker.malware_len(),
-        "loaded block lists"
-    );
+    // Nur hinterlegte Listen blocken, ohne Liste wird alles aufgelöst.
+    let blocker = Arc::new(Blocker::new());
 
     // The user's own allow/block entries and feed subscriptions live on the data
     // volume. Loading them pushes the merged sets into the blocker at once, from
@@ -651,7 +641,7 @@ async fn run() -> ExitCode {
 
     // Reconfigure the live engine on every settings change: rebuild the router
     // from the new profile/mode/encryption, retune the cache, and rebuild the
-    // per-client policies (the ads/malware flags are part of the global default).
+    // per-client policies (the blocked services are part of the global default).
     // The config store runs this after each save, so the web layer needs no
     // extra wiring.
     {
@@ -2125,7 +2115,7 @@ mod tests {
 
         // A real DNS-policy change still forces the full rebuild.
         let mut policy = base.clone();
-        policy.block_malware = !base.block_malware;
+        policy.blocked_services.push("tiktok".to_owned());
         assert!(!only_non_engine_fields_changed(&base, &policy));
 
         // And a policy change bundled with a backup change is not skippable.

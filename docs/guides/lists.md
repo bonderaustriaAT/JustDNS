@@ -125,16 +125,12 @@ UI; it only matters while a response-IP list is active. A direct-IP threat is no
 in that space and stays blocked, and a malicious **name** fronted by such a CDN is
 still caught by the ordinary name block.
 
-## The built-in categories
+## Only configured lists block
 
-Two block sets ship inside JustDNS and are controlled by simple switches under
-[Settings](settings.md), not here:
-
-- **Block ads & trackers**
-- **Block malware** (phishing, malware and fraud domains)
-
-They behave like any other list in the [policy](policies.md) editor, where they
-appear under their built-in names `Werbung & Tracker` and `Schadsoftware`.
+JustDNS ships no built-in block list. Only what is on a list configured here gets
+blocked: your own block list and enabled subscriptions. Without a list everything
+resolves. After setup, turn on a block list under **Ready-made lists** or add your own
+by URL.
 
 ## Good to know
 
@@ -153,8 +149,7 @@ Full `*.example.com` wildcard syntax is accepted and treated the same as
 
 **Resolution order.** At rebuild time your manual allow entries and every enabled
 *allow* feed merge into one allow set; your manual block entries and every enabled
-*block* feed become block sources; the built-in ads/malware sets are added according
-to their switches. The [policy engine](policies.md) then checks allow first (an allow
+*block* feed become block sources. The [policy engine](policies.md) then checks allow first (an allow
 short-circuits), then block sources in a fixed order. The first matching block source
 is what the [query log](query-log.md) names as the reason. A response-IP block runs
 **after** the answer comes back (from cache or upstream), so a name that passes the

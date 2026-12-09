@@ -42,7 +42,7 @@ Each queue card shows:
 - **When** — how long ago the request was made.
 - **IP address** — the client address it came from.
 - **Blocked by** — *what* stopped the site: the custom list or feed that matched, or
-  the category (*Ads & trackers*, *Malware*, *Custom list*), with the exact matching
+  the category (*Custom list*), with the exact matching
   rule when it differs from the domain.
 - **Reason** — the visitor's note, if they left one.
 

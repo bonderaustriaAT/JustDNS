@@ -47,10 +47,8 @@ export interface Settings extends ServerSettings {
 /// Server defaults, mirroring the Rust `Settings::default`. Shown until the
 /// first load returns. Never written back to the server.
 const SERVER_DEFAULTS: ServerSettings = {
-  blockAdsTrackers: true,
   safeSearch: false,
   uncloakCname: true,
-  blockMalware: true,
   upstreamMode: "racing",
   encryptUpstream: true,
   speedProfile: "balanced",

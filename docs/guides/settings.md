@@ -22,16 +22,13 @@ the upstream resolvers.
   than one JustDNS. Display only; it does not affect filtering. Default: JustDNS.
 - **Time zone for schedules**: the time zone in which [schedule](schedules.md)
   windows are evaluated. Default: UTC.
-- **Block ads & trackers**: turn the built-in ad/tracker block set on or off for the
-  global default.
-- **Block malware**: turn the built-in malware and phishing block set on or off.
 - **Enforce safe search**: force Google, YouTube, Bing and DuckDuckGo to their
   filtered endpoints, network-wide. Off by default.
 - **Uncloak CNAME tracking**: block a query when the name itself is allowed but its
-  CNAME target is a known tracker. Some trackers hide on a first-party-looking
-  subdomain (for example `metrics.shop.com`) whose CNAME points at the tracker, so
-  the queried name is on no block list and slips through; this closes that gap. On by
-  default. It only inspects the records an answer already carries, so it adds no extra
+  CNAME target is on a configured block list (own list or subscription). Some trackers
+  hide on a first-party-looking subdomain (for example `metrics.shop.com`) whose CNAME
+  points at the tracker, so the queried name is on no block list and slips through;
+  this closes that gap. Without a block list nothing happens. On by default. It only inspects the records an answer already carries, so it adds no extra
   lookup.
 - **Answer for blocked domains**: what a blocked name answers with:
   - **Null IP (0.0.0.0)** (`0.0.0.0` / `::`): the default; the device gets a dead
@@ -40,8 +37,8 @@ the upstream resolvers.
 
   Most setups are fine with Null IP; see the technical note for when NXDOMAIN helps.
 
-> For your own block lists and feed subscriptions, see [Lists](lists.md). The ads and
-> malware switches here are the on/off switches for the two built-in categories.
+> Only configured lists block, without a list everything resolves. Your block lists
+> and feed subscriptions are under [Lists](lists.md).
 
 ## Block page
 

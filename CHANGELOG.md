@@ -3,6 +3,18 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Protection: removed the **Block ads & trackers** and **Block malware** switches together with the built-in ads and malware list. Only configured lists block now (own list and subscriptions), without a list everything resolves.
+- **Uncloak CNAME tracking** checks CNAME targets only against configured block lists.
+- Devices and groups: lists `ads` and `malware` no longer in the policy editor, old entries are ignored.
+- Old settings with `blockAdsTrackers` / `blockMalware` still load, the fields drop on the next save.
+- Overview: its own state **is not filtering yet** while no block list is configured, linking to the ready-made lists.
+- The CNAME check no longer blocks a second time during a pause when the name already passed the name check.
+- High availability: older nodes in a mixed cluster receive the removed switches as off, so they stop their built-in lists and the sync checksums match again.
+- API: removed `lists.ads` and `lists.malware` from `GET /api/diag`, metric `justdns_list_entries` without `list="ads"` / `list="malware"`.
+- Docs: README, docs index, lists, settings, policies, blocked services, access requests, query log, metrics.
+
 ## [0.57.5] - 2026-12-08
 
 - Account menu: API token count and language switch no longer stick out on the right of the menu, the menu grows to its widest row, long labels wrap on narrow screens.
