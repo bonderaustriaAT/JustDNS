@@ -189,8 +189,10 @@ curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy
 docker compose up -d
 ```
 
-Dann **http://<dein-host>:8080** öffnen, der Einrichtungs-Assistent übernimmt ab
-hier. Richte das DNS eines Geräts (oder deines Routers) auf die IP des Hosts, um
+Dann **https://<dein-host>:9443** öffnen, der Einrichtungs-Assistent übernimmt ab
+hier. Neuinstallationen liefern das Dashboard über HTTPS aus; das selbstsignierte
+Zertifikat löst einmalig eine Browser-Warnung aus, **http://<dein-host>:8080** leitet
+dorthin um. Richte das DNS eines Geräts (oder deines Routers) auf die IP des Hosts, um
 loszulegen. Öffne den Assistenten direkt aus deinem lokalen Netz: Über einen Reverse
 Proxy wird die Ersteinrichtung abgelehnt, außer du setzt `JUSTDNS_TRUST_PROXY_SETUP=true`.
 
@@ -206,7 +208,7 @@ auf die vorige zurück. Siehe [JustDNS aktualisieren](docs/guides/updates.de.md)
 > One-Click-Update aber nicht verfügbar, weil es das Sidecar braucht:
 >
 > ```bash
-> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
+> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -p 9443:9443/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
 > ```
 
 ### Docker Hub
@@ -217,7 +219,7 @@ demselben Build gespiegelt (identischer Digest), du kannst also aus der Registry
 ziehen, die dir lieber ist. Einzelner Container:
 
 ```bash
-docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
+docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -p 9443:9443/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
 ```
 
 Für das Zwei-Container-Bundle über Docker Hub zeigst du das App-Image in deiner
@@ -261,7 +263,8 @@ wird beim Start über Umgebungsvariablen gesetzt:
 | Variable | Standard | Wirkung |
 |---|---|---|
 | `JUSTDNS_LISTEN` | `0.0.0.0:53` | Adresse/Port, auf dem der DNS-Server lauscht |
-| `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Adresse/Port für Weboberfläche und API |
+| `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Adresse/Port für Weboberfläche und API (leitet auf HTTPS um) |
+| `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard über HTTPS, bei Neuinstallation an |
 | `JUSTDNS_IPV6` | `false` | AAAA-Anfragen (IPv6) beantworten |
 | `JUSTDNS_CACHE_CAPACITY` | `10000` | Maximale Anzahl zwischengespeicherter Antworten |
 | `JUSTDNS_UPSTREAMS` | *(EU-Standard)* | Kommagetrennte Klartext-Upstream-Server (`ip` oder `ip:port`) statt der mitgelieferten, praktisch, um auf einen lokalen Upstream-Server zu zeigen |

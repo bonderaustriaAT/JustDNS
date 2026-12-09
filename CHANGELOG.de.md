@@ -4,6 +4,10 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- README: Schnellstart nennt jetzt `https://<host>:9443` statt `http://<host>:8080`, die Einzelcontainer-Befehle veröffentlichen Port 9443, Variable `JUSTDNS_WEB_HTTPS_LISTEN` ergänzt.
+
 ## [0.57.6] - 2026-12-09
 
 Alles aus den Betas 0.57.6-rc1 bis 0.57.6-rc5 in einer stabilen Version.
