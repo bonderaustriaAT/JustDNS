@@ -3,8 +3,9 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.6-rc4] - 2026-12-09 (Beta)
 
+- Fresh install: the dashboard runs over HTTPS on port 9443 right away, HTTP on 8080 redirects there. Existing installs keep their current setting.
 - Protection: removed the **Block ads & trackers** and **Block malware** switches together with the built-in ads and malware list. Only configured lists block now (own list and subscriptions), without a list everything resolves.
 - **Uncloak CNAME tracking** checks CNAME targets only against configured block lists.
 - Devices and groups: lists `ads` and `malware` no longer in the policy editor, old entries are ignored.
@@ -13,7 +14,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - The CNAME check no longer blocks a second time during a pause when the name already passed the name check.
 - High availability: older nodes in a mixed cluster receive the removed switches as off, so they stop their built-in lists and the sync checksums match again.
 - API: removed `lists.ads` and `lists.malware` from `GET /api/diag`, metric `justdns_list_entries` without `list="ads"` / `list="malware"`.
-- Docs: README, docs index, lists, settings, policies, blocked services, access requests, query log, metrics.
+- Docs: README, docs index, lists, settings, policies, blocked services, access requests, query log, metrics, certificates, setup, Docker.
 
 ## [0.57.5] - 2026-12-08
 
