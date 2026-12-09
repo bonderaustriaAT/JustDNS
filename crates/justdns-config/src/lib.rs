@@ -895,16 +895,12 @@ pub const DEFAULT_BLOCK_TTL_SECS: u32 = 10;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Block known advertising and tracking domains.
-    pub block_ads_trackers: bool,
     /// Redirect big search engines to their safe-search addresses.
     pub safe_search: bool,
     /// Uncloak CNAME-cloaked trackers: inspect the CNAME targets in an upstream
-    /// answer and block the query when a target is on a block list, even if the
-    /// queried first-party name is not. Wired live. On by default.
+    /// answer and block the query when a target is on a configured block list,
+    /// even if the queried first-party name is not. Wired live. On by default.
     pub uncloak_cname: bool,
-    /// Block known phishing and malware domains.
-    pub block_malware: bool,
     /// How the resolver chooses between upstreams.
     pub upstream_mode: UpstreamMode,
     /// Talk to the upstreams over DNS-over-TLS rather than plaintext.
@@ -1028,10 +1024,8 @@ pub struct WebHttps {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            block_ads_trackers: true,
             safe_search: false,
             uncloak_cname: true,
-            block_malware: true,
             upstream_mode: UpstreamMode::Racing,
             encrypt_upstream: true,
             speed_profile: SpeedProfile::Balanced,
@@ -1105,8 +1099,6 @@ struct Inner {
     /// `settings` field on every load and save so a dashboard change takes
     /// effect without a restart.
     ipv6: Arc<AtomicBool>,
-    block_ads_trackers: Arc<AtomicBool>,
-    block_malware: Arc<AtomicBool>,
     safe_search: Arc<AtomicBool>,
     /// True when CNAME-cloaked trackers are uncloaked and blocked. The DNS
     /// pipeline reads it per query, so the switch takes effect without a restart.
@@ -1186,8 +1178,6 @@ impl ConfigStore {
                 path,
                 sealer: sealer.clone(),
                 ipv6: Arc::new(AtomicBool::new(settings.ipv6)),
-                block_ads_trackers: Arc::new(AtomicBool::new(settings.block_ads_trackers)),
-                block_malware: Arc::new(AtomicBool::new(settings.block_malware)),
                 safe_search: Arc::new(AtomicBool::new(settings.safe_search)),
                 uncloak_cname: Arc::new(AtomicBool::new(settings.uncloak_cname)),
                 block_null_ip: Arc::new(AtomicBool::new(matches!(
@@ -1267,12 +1257,6 @@ impl ConfigStore {
     fn apply(&self, settings: Settings) -> Result<(), ConfigError> {
         self.inner.ipv6.store(settings.ipv6, Ordering::Relaxed);
         self.inner
-            .block_ads_trackers
-            .store(settings.block_ads_trackers, Ordering::Relaxed);
-        self.inner
-            .block_malware
-            .store(settings.block_malware, Ordering::Relaxed);
-        self.inner
             .safe_search
             .store(settings.safe_search, Ordering::Relaxed);
         self.inner
@@ -1319,16 +1303,6 @@ impl ConfigStore {
     /// The shared IPv6 flag for the DNS pipeline to read per query.
     pub fn ipv6_flag(&self) -> Arc<AtomicBool> {
         self.inner.ipv6.clone()
-    }
-
-    /// The shared flag gating the advertising/tracking blocker.
-    pub fn block_ads_trackers_flag(&self) -> Arc<AtomicBool> {
-        self.inner.block_ads_trackers.clone()
-    }
-
-    /// The shared flag gating the malware/phishing blocker.
-    pub fn block_malware_flag(&self) -> Arc<AtomicBool> {
-        self.inner.block_malware.clone()
     }
 
     /// The shared flag gating safe search (the DNS pipeline reads it per query).
@@ -1611,25 +1585,13 @@ mod tests {
     fn set_publishes_block_flags_live() {
         let (_dir, path) = temp_path();
         let store = ConfigStore::load(&path, Settings::default(), sealer()).unwrap();
-        let ads = store.block_ads_trackers_flag();
-        let malware = store.block_malware_flag();
         let safe_search = store.safe_search_flag();
-        // Both block categories default to on; safe search defaults off.
-        assert!(ads.load(Ordering::Relaxed));
-        assert!(malware.load(Ordering::Relaxed));
         assert!(!safe_search.load(Ordering::Relaxed));
 
         let mut next = store.get();
-        next.block_ads_trackers = false;
-        next.block_malware = false;
         next.safe_search = true;
         store.set(next).unwrap();
 
-        assert!(!ads.load(Ordering::Relaxed), "ads flag follows the setting");
-        assert!(
-            !malware.load(Ordering::Relaxed),
-            "malware flag follows the setting"
-        );
         assert!(
             safe_search.load(Ordering::Relaxed),
             "safe search flag follows the setting"
@@ -1646,7 +1608,7 @@ mod tests {
         assert!(settings.ipv6);
         // A field absent from the file falls back to the default.
         assert_eq!(settings.log_retention_days, 7);
-        assert!(settings.block_malware);
+        assert!(settings.uncloak_cname);
     }
 
     #[test]

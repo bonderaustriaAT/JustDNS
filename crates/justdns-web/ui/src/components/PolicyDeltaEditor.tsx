@@ -22,12 +22,20 @@ export function serviceObjects(services: Service[]): ListObject[] {
  *  forced off. */
 export type ListState = "inherit" | "on" | "off";
 
+/** Entfernte eingebaute Listen: alte Deltas tragen sie noch, sie wirken nicht mehr. */
+const GONE_LISTS = ["ads", "malware"];
+
+/** Only ids that still exist as list objects count as a change. */
+function liveLists(ids: string[]): string[] {
+  return ids.filter((id) => !GONE_LISTS.includes(id));
+}
+
 /** Whether a delta changes nothing — no list tweaks, no ad-hoc rules and no
- *  watched countries or networks. */
+ *  watched countries or networks. Removed built-in lists do not count. */
 export function isEmptyDelta(delta: PolicyDelta): boolean {
   return (
-    delta.listsAdded.length === 0 &&
-    delta.listsDisabled.length === 0 &&
+    liveLists(delta.listsAdded).length === 0 &&
+    liveLists(delta.listsDisabled).length === 0 &&
     delta.allow.length === 0 &&
     delta.block.length === 0 &&
     (delta.watchCountries?.length ?? 0) === 0 &&
@@ -192,10 +200,8 @@ export function PolicyDeltaEditor({
   onChange: (next: PolicyDelta) => void;
 }) {
   const { t } = useI18n();
-  // Only the two built-in objects (ads, malware) are always present; any further
-  // entry is a block feed the user enabled. With none, point them at where more
-  // lists come from, so an empty-looking editor is not mistaken for a limit.
-  const hasFeeds = lists.some((list) => list.id !== "ads" && list.id !== "malware");
+  // Every entry is a subscription. With none, point at the lists page.
+  const hasFeeds = lists.length > 0;
 
   return (
     <div className={styles.policy}>

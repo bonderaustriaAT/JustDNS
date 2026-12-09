@@ -24,8 +24,6 @@ pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
 /// The sizes of the loaded block/allow sets, by origin.
 pub struct ListSizes {
-    pub ads: u64,
-    pub malware: u64,
     pub allow: u64,
     pub custom: u64,
 }
@@ -228,16 +226,6 @@ pub fn render(snapshot: &Snapshot) -> String {
     );
     let _ = writeln!(
         out,
-        "justdns_list_entries{{list=\"ads\"}} {}",
-        snapshot.lists.ads
-    );
-    let _ = writeln!(
-        out,
-        "justdns_list_entries{{list=\"malware\"}} {}",
-        snapshot.lists.malware
-    );
-    let _ = writeln!(
-        out,
         "justdns_list_entries{{list=\"allow\"}} {}",
         snapshot.lists.allow
     );
@@ -401,8 +389,6 @@ mod tests {
             resolvers,
             cache_entries: 7,
             lists: ListSizes {
-                ads: 41,
-                malware: 2,
                 allow: 1,
                 custom: 0,
             },

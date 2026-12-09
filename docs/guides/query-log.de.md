@@ -177,9 +177,9 @@ Protokolldatei beschädigt und lässt sich beim Start nicht öffnen, wird sie al
 `.wal` daneben) und ein frisches Protokoll gestartet, sodass die Node weiter DNS
 beantwortet; gelöscht wird nichts. Ein „Geblockt“-Eintrag hält die Kategorie und die konkrete Liste oder
 Regel fest, die traf (dieselbe Reihenfolge, die die
-[Richtlinien-Engine](policies.de.md) anwendet: zuerst Freigaben, dann Malware,
-deine eigene Blockliste, Ad-hoc-Blocks von Gruppe und Gerät, deine Feeds, dann
-Werbung — der erste Treffer hat Vorrang). Weil Blocken und Rewriting vor dem Cache
+[Richtlinien-Engine](policies.de.md) anwendet: zuerst Freigaben, dann deine eigene
+Blockliste, Ad-hoc-Blocks von Gruppe und Gerät, deine Feeds, dann geblockte Dienste,
+der erste Treffer hat Vorrang). Weil Blocken und Rewriting vor dem Cache
 passieren, werden diese Quellen getrennt von Cache- und Upstream-Antworten
 protokolliert, sodass das Protokoll genau widerspiegelt, welche Stufe jede Antwort
 erzeugt hat. Das gezeigte Gerät wird aus der Quell-IP des Clients bei der Anzeige über

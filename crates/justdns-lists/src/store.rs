@@ -379,8 +379,7 @@ impl Stamp {
 }
 
 /// One reusable block-list object the per-client policies can switch on or off:
-/// a subscribed feed, resolved to its domain set. Bundled ads/malware are added
-/// by the binary from the filter crate; this covers the user's own feeds.
+/// a subscribed feed, resolved to its domain set.
 ///
 /// The set rides behind an [`Arc`] so one parsed feed is shared by the blocker,
 /// the policy engine and every per-scope policy instead of being copied into
@@ -413,8 +412,8 @@ pub struct BlockFeedEntry {
 
 /// The user-managed building blocks the policy coordinator folds into the global
 /// and per-scope policies: the merged allow set, the user's own manual block set,
-/// and each block feed as a switchable object. Bundled ads/malware and the config
-/// flags are added by the binary, which owns them.
+/// and each block feed as a switchable object. The blocked services are added by
+/// the binary, which owns them.
 ///
 /// The merged sets ride behind [`Arc`]s so handing them to the engine (and to
 /// every per-scope policy on top) is a reference bump, not a copy.
@@ -1761,21 +1760,11 @@ fn write_and_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
-
-    fn flag() -> Arc<AtomicBool> {
-        Arc::new(AtomicBool::new(true))
-    }
 
     /// A store backed by a fresh temp dir, with its own empty blocker.
     fn store() -> (tempfile::TempDir, ListStore, Arc<Blocker>) {
         let dir = tempfile::tempdir().unwrap();
-        let blocker = Arc::new(Blocker::new(
-            DomainSet::from_rules("doubleclick.net\n"),
-            flag(),
-            DomainSet::new(),
-            flag(),
-        ));
+        let blocker = Arc::new(Blocker::new());
         let store = ListStore::load(
             dir.path().join("lists.json"),
             dir.path().join("cache"),
@@ -1799,12 +1788,7 @@ mod tests {
                  "kind":"futurekind","enabled":true}]}"#,
         )
         .unwrap();
-        let blocker = Arc::new(Blocker::new(
-            DomainSet::new(),
-            flag(),
-            DomainSet::new(),
-            flag(),
-        ));
+        let blocker = Arc::new(Blocker::new());
 
         let store = ListStore::load(&path, &cache, blocker.clone()).unwrap();
         assert_eq!(store.view().subscriptions[0].kind, ListKind::Unknown);
@@ -1840,8 +1824,10 @@ mod tests {
     }
 
     #[test]
-    fn allow_entry_overrides_a_bundled_block_live() {
+    fn allow_entry_overrides_an_own_block_live() {
         let (_dir, store, blocker) = store();
+        assert!(!blocker.blocks("doubleclick.net"), "ohne Liste aufgelöst");
+        store.add_block("doubleclick.net", None).unwrap();
         assert!(blocker.blocks("doubleclick.net"), "blocked to start with");
 
         store.add_allow("doubleclick.net", None).unwrap();
@@ -2093,12 +2079,7 @@ mod tests {
         assert!(blocker.blocks("sub.tracker.test"), "covers sub-domains");
 
         // Reload from the same files into a fresh blocker: the entry comes back.
-        let fresh = Arc::new(Blocker::new(
-            DomainSet::new(),
-            flag(),
-            DomainSet::new(),
-            flag(),
-        ));
+        let fresh = Arc::new(Blocker::new());
         let reopened = ListStore::load(
             dir.path().join("lists.json"),
             dir.path().join("cache"),
@@ -2149,12 +2130,7 @@ mod tests {
         );
 
         // Reopen the same file: the note comes back.
-        let fresh = Arc::new(Blocker::new(
-            DomainSet::new(),
-            flag(),
-            DomainSet::new(),
-            flag(),
-        ));
+        let fresh = Arc::new(Blocker::new());
         let reopened = ListStore::load(
             dir.path().join("lists.json"),
             dir.path().join("cache"),
@@ -2204,12 +2180,7 @@ mod tests {
             r#"{"allow":["nas.home"],"block":["ads.test"],"subscriptions":[]}"#,
         )
         .unwrap();
-        let blocker = Arc::new(Blocker::new(
-            DomainSet::new(),
-            flag(),
-            DomainSet::new(),
-            flag(),
-        ));
+        let blocker = Arc::new(Blocker::new());
         let store = ListStore::load(
             dir.path().join("lists.json"),
             dir.path().join("cache"),

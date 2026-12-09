@@ -3,14 +3,8 @@
 
 //! Blocking engine: decide whether a queried name should be refused.
 //!
-//! The engine groups blocked domains by category — advertising/tracking and
-//! malware/phishing — and each category is gated by a live flag so toggling it
-//! in the dashboard takes effect on the next query without a restart, the same
-//! way the pipeline's IPv6 flag works.
-//!
-//! The lists themselves are kept small and compiled in (see `lists/`), so the
-//! blocker works with no network access. A later milestone adds a list updater
-//! that fetches the large community feeds and merges them on top of these.
+//! Geblockt wird nur über hinterlegte Listen (eigene Liste + Abos). Ohne Liste
+//! wird alles aufgelöst.
 
 mod domain;
 mod ip;
@@ -35,36 +29,16 @@ pub use trackers::{
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use arc_swap::ArcSwap;
 use justdns_clients::ClientMatch;
 
-/// The advertising and tracking starter list.
-const ADS_LIST: &str = include_str!("../lists/ads.txt");
-/// The malware and phishing starter list.
-const MALWARE_LIST: &str = include_str!("../lists/malware.txt");
-
-/// The compiled-in advertising/tracking domain set, as a standalone list object
-/// the policy coordinator can switch on per scope. Built fresh on each call.
-pub fn bundled_ads() -> DomainSet {
-    DomainSet::from_rules(ADS_LIST)
-}
-
-/// The compiled-in malware/phishing domain set, as a standalone list object the
-/// policy coordinator can switch on per scope. Built fresh on each call.
-pub fn bundled_malware() -> DomainSet {
-    DomainSet::from_rules(MALWARE_LIST)
-}
-
-/// Which category, if any, caused a name to be blocked.
+/// Welche Kategorie einen Namen geblockt hat. Seit dem Wegfall der eingebauten
+/// Listen bleibt nur die hinterlegte Liste; aeltere Protokolleintraege tragen noch
+/// die Schluessel `ads` und `malware`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockCategory {
-    /// Advertising or tracking.
-    AdsTrackers,
-    /// Malware, phishing or fraud.
-    Malware,
-    /// A domain the user added to their own block list.
+    /// A domain on one of the user's own lists or subscriptions.
     Custom,
 }
 
@@ -72,8 +46,6 @@ impl BlockCategory {
     /// A stable machine key for the category, used by the API.
     pub fn as_str(self) -> &'static str {
         match self {
-            BlockCategory::AdsTrackers => "ads",
-            BlockCategory::Malware => "malware",
             BlockCategory::Custom => "custom",
         }
     }
@@ -87,15 +59,14 @@ pub struct BlockMatch {
     pub category: BlockCategory,
     /// The list entry that matched — the queried name or a parent domain of it.
     pub rule: String,
-    /// For a [`BlockCategory::Custom`] hit, the display name of the exact list
-    /// that matched (the user's own list or a subscribed feed). `None` for the
-    /// bundled ads/malware categories, which already have fixed labels.
+    /// The display name of the exact list that matched: the user's own list or a
+    /// subscribed feed.
     pub list: Option<String>,
 }
 
-/// One named source in a resolved block set: a bundled category (ads/malware),
-/// the user's own manual list, or a single subscribed feed. Sources stay separate
-/// so a block can name the exact list that caught the query and its category.
+/// One named source in a resolved block set: the user's own manual list, an
+/// ad-hoc entry, a subscribed feed or a blocked service. Sources stay separate
+/// so a block can name the exact list that caught the query.
 ///
 /// The set rides behind an [`Arc`] on purpose: the same multi-million-domain
 /// feed is referenced by the blocker, the policy engine and every per-device
@@ -149,54 +120,34 @@ fn first_match<'s, 'n>(
     None
 }
 
-/// The blocking engine. Holds the bundled category lists (each gated by a live
-/// flag) plus the user's own allow and block lists, which can be swapped at
-/// runtime so a dashboard edit takes effect on the next query. The allow list
-/// wins over every block list. Cheap to share: clone the [`Arc`] the binary
-/// wraps it in.
+/// The blocking engine: the user's allow list plus their block sources (own
+/// list and enabled subscriptions), both swappable at runtime so a dashboard
+/// edit takes effect on the next query. The allow list wins over every block
+/// list. Cheap to share: clone the [`Arc`] the binary wraps it in.
 #[derive(Debug)]
 pub struct Blocker {
-    ads: DomainSet,
-    ads_on: Arc<AtomicBool>,
-    malware: DomainSet,
-    malware_on: Arc<AtomicBool>,
     /// The user's allow list: a match here is never blocked, whatever the block
     /// lists say. Replaced wholesale on every edit.
     allow: ArcSwap<DomainSet>,
     /// The user's own block set as an ordered list of named sources — their
-    /// manual list plus each enabled block subscription. Always on (they turned
-    /// them on). The first source that matches is the one a block reports.
+    /// manual list plus each enabled block subscription. The first source that
+    /// matches is the one a block reports.
     custom: ArcSwap<Vec<BlockSource>>,
 }
 
+impl Default for Blocker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Blocker {
-    /// Build a blocker from explicit category sets and live flags, with empty
-    /// user lists. Used by tests and by anything that loads its own lists.
-    pub fn new(
-        ads: DomainSet,
-        ads_on: Arc<AtomicBool>,
-        malware: DomainSet,
-        malware_on: Arc<AtomicBool>,
-    ) -> Self {
+    /// Leerer Blocker: keine Liste, alles wird aufgelöst.
+    pub fn new() -> Self {
         Self {
-            ads,
-            ads_on,
-            malware,
-            malware_on,
             allow: ArcSwap::from_pointee(DomainSet::new()),
             custom: ArcSwap::from_pointee(Vec::new()),
         }
-    }
-
-    /// Build a blocker from the compiled-in starter lists, gated by the given
-    /// live flags (typically taken from the configuration store).
-    pub fn with_bundled_lists(ads_on: Arc<AtomicBool>, malware_on: Arc<AtomicBool>) -> Self {
-        Self::new(
-            DomainSet::from_rules(ADS_LIST),
-            ads_on,
-            DomainSet::from_rules(MALWARE_LIST),
-            malware_on,
-        )
     }
 
     /// Replace the user's allow list. Takes effect on the next query.
@@ -213,73 +164,32 @@ impl Blocker {
     }
 
     /// The category that blocks `name`, or `None` if it is allowed. The allow
-    /// list is checked first and overrides every block list; a bundled category
-    /// whose flag is off never blocks.
+    /// list is checked first and overrides every block list.
     pub fn classify(&self, name: &str) -> Option<BlockCategory> {
         let name = &domain::normalise(name);
         if self.allow.load().blocks_normalised(name) {
             return None;
         }
-        if self.malware_on.load(Ordering::Relaxed) && self.malware.blocks_normalised(name) {
-            return Some(BlockCategory::Malware);
-        }
-        if first_match(&self.custom.load(), name).is_some() {
-            return Some(BlockCategory::Custom);
-        }
-        if self.ads_on.load(Ordering::Relaxed) && self.ads.blocks_normalised(name) {
-            return Some(BlockCategory::AdsTrackers);
-        }
-        None
+        first_match(&self.custom.load(), name).map(|(source, _)| source.category)
     }
 
-    /// Whether `name` is blocked under the current flags and lists.
+    /// Whether `name` is blocked under the current lists.
     pub fn blocks(&self, name: &str) -> bool {
         self.classify(name).is_some()
     }
 
-    /// Explain why `name` would be blocked, *ignoring* the bundled on/off flags,
-    /// so a query already logged as blocked can be explained even if a category
-    /// was since switched off. The allow list still wins, so an allow-listed
-    /// name explains to `None`. Order matches [`classify`]: malware, custom, ads.
-    ///
-    /// [`classify`]: Self::classify
+    /// Explain why `name` would be blocked: the matching source and rule. The
+    /// allow list still wins, so an allow-listed name explains to `None`.
     pub fn explain(&self, name: &str) -> Option<BlockMatch> {
         let name = &domain::normalise(name);
         if self.allow.load().blocks_normalised(name) {
             return None;
         }
-        if let Some(rule) = self.malware.matching_normalised(name) {
-            return Some(BlockMatch {
-                category: BlockCategory::Malware,
-                rule: rule.to_owned(),
-                list: None,
-            });
-        }
-        if let Some((source, rule)) = first_match(&self.custom.load(), name) {
-            return Some(BlockMatch {
-                category: BlockCategory::Custom,
-                rule: rule.to_owned(),
-                list: Some(source.label.clone()),
-            });
-        }
-        if let Some(rule) = self.ads.matching_normalised(name) {
-            return Some(BlockMatch {
-                category: BlockCategory::AdsTrackers,
-                rule: rule.to_owned(),
-                list: None,
-            });
-        }
-        None
-    }
-
-    /// Number of domains in the advertising/tracking list.
-    pub fn ads_len(&self) -> usize {
-        self.ads.len()
-    }
-
-    /// Number of domains in the malware/phishing list.
-    pub fn malware_len(&self) -> usize {
-        self.malware.len()
+        first_match(&self.custom.load(), name).map(|(source, rule)| BlockMatch {
+            category: source.category,
+            rule: rule.to_owned(),
+            list: Some(source.label.clone()),
+        })
     }
 
     /// Number of domains on the user's allow list.
@@ -305,7 +215,7 @@ impl Blocker {
 /// lists with a group's and a device's deltas, so matching on the hot path is a
 /// plain set lookup with no inheritance to walk at query time. The source order
 /// is the search order: the first source that matches is the one a block reports,
-/// and the coordinator orders them malware, custom, ads.
+/// and the coordinator orders them own list, ad-hoc, feeds, services.
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     /// The allow set this scope shares with everyone else — user entries plus
@@ -403,6 +313,24 @@ impl Policy {
         if self.block_all.is_some() {
             return Some(Arc::from(""));
         }
+        self.block_list_source(name)
+    }
+
+    /// Wie [`block_list`], aber ohne Pause-Sperre: fuer Antwort-Pruefungen, deren
+    /// Name die Namenspruefung schon passiert hat. Eine offene Pause hat dort
+    /// bereits entschieden, sonst waere die Anfrage gar nicht aufgeloest worden.
+    ///
+    /// [`block_list`]: Self::block_list
+    pub fn block_list_on_answer(&self, name: &str) -> Option<Arc<str>> {
+        let name = &domain::normalise(name);
+        if self.allows(name) {
+            return None;
+        }
+        self.block_list_source(name)
+    }
+
+    /// Erste treffende Blockquelle, ohne Freigabe- und Pause-Pruefung.
+    fn block_list_source(&self, name: &str) -> Option<Arc<str>> {
         first_match(&self.block_sources, name).map(|(source, _)| Arc::clone(&source.key))
     }
 
@@ -424,10 +352,7 @@ impl Policy {
         first_match(&self.block_sources, name).map(|(source, rule)| BlockMatch {
             category: source.category,
             rule: rule.to_owned(),
-            list: match source.category {
-                BlockCategory::Custom => Some(source.label.clone()),
-                _ => None,
-            },
+            list: Some(source.label.clone()),
         })
     }
 }
@@ -514,6 +439,17 @@ impl PolicyEngine {
         self.resolved.load().policy_for(client).block_list(name)
     }
 
+    /// Wie [`block_list`], aber fuer Pruefungen an der fertigen Antwort, siehe
+    /// [`Policy::block_list_on_answer`].
+    ///
+    /// [`block_list`]: Self::block_list
+    pub fn block_list_on_answer(&self, client: IpAddr, name: &str) -> Option<Arc<str>> {
+        self.resolved
+            .load()
+            .policy_for(client)
+            .block_list_on_answer(name)
+    }
+
     /// Explain why `name` is blocked for `client`, ignoring nothing — the
     /// resolved policy already reflects every active flag and list.
     pub fn explain(&self, client: IpAddr, name: &str) -> Option<BlockMatch> {
@@ -542,94 +478,38 @@ impl Resolved {
 mod tests {
     use super::*;
 
-    fn flag(on: bool) -> Arc<AtomicBool> {
-        Arc::new(AtomicBool::new(on))
-    }
-
-    fn blocker(ads_on: bool, malware_on: bool) -> Blocker {
-        Blocker::new(
-            DomainSet::from_rules("ads.example\n"),
-            flag(ads_on),
-            DomainSet::from_rules("malware.example\n"),
-            flag(malware_on),
-        )
+    fn blocker() -> Blocker {
+        Blocker::new()
     }
 
     #[test]
-    fn blocks_only_enabled_categories() {
-        let b = blocker(true, false);
-        assert_eq!(b.classify("ads.example"), Some(BlockCategory::AdsTrackers));
-        assert_eq!(
-            b.classify("sub.ads.example"),
-            Some(BlockCategory::AdsTrackers)
-        );
-        assert_eq!(b.classify("malware.example"), None, "malware flag is off");
-        assert_eq!(b.classify("allowed.example"), None);
-    }
-
-    #[test]
-    fn flags_take_effect_live() {
-        let ads_on = flag(false);
-        let b = Blocker::new(
-            DomainSet::from_rules("ads.example\n"),
-            ads_on.clone(),
-            DomainSet::new(),
-            flag(false),
-        );
-        assert!(!b.blocks("ads.example"));
-        ads_on.store(true, Ordering::Relaxed);
-        assert!(
-            b.blocks("ads.example"),
-            "flip without rebuilding the blocker"
-        );
-    }
-
-    #[test]
-    fn malware_is_reported_ahead_of_ads() {
-        let b = Blocker::new(
-            DomainSet::from_rules("both.example\n"),
-            flag(true),
-            DomainSet::from_rules("both.example\n"),
-            flag(true),
-        );
-        assert_eq!(b.classify("both.example"), Some(BlockCategory::Malware));
-    }
-
-    #[test]
-    fn bundled_lists_load_and_match() {
-        let b = Blocker::with_bundled_lists(flag(true), flag(true));
-        assert!(b.ads_len() > 10, "ads starter list should be non-trivial");
-        assert!(b.malware_len() >= 1);
-        // A domain from the shipped ads list and a sub-domain of it.
-        assert!(b.blocks("doubleclick.net"));
-        assert!(b.blocks("ad.doubleclick.net"));
-        // An ordinary name is left alone.
-        assert!(!b.blocks("example.com"));
-    }
-
-    #[test]
-    fn disabled_blocker_allows_everything() {
-        let b = Blocker::with_bundled_lists(flag(false), flag(false));
+    fn empty_blocker_allows_everything() {
+        let b = blocker();
         assert!(!b.blocks("doubleclick.net"));
+        assert_eq!(b.explain("doubleclick.net"), None);
     }
 
     #[test]
     fn allow_list_overrides_every_block_list() {
-        let b = Blocker::with_bundled_lists(flag(true), flag(true));
+        let b = blocker();
+        b.set_block_sources(vec![BlockSource {
+            category: BlockCategory::Custom,
+            label: "Feed".into(),
+            key: "".into(),
+            set: Arc::new(DomainSet::from_rules("doubleclick.net\n")),
+        }]);
         assert!(b.blocks("doubleclick.net"), "blocked before allow-listing");
 
         b.set_allow(Arc::new(DomainSet::from_rules("doubleclick.net\n")));
         assert!(!b.blocks("doubleclick.net"), "allow list wins");
         assert!(!b.blocks("ad.doubleclick.net"), "and covers sub-domains");
         assert_eq!(b.classify("doubleclick.net"), None);
-        // explain also respects the allow list.
         assert_eq!(b.explain("doubleclick.net"), None);
     }
 
     #[test]
     fn custom_block_list_is_always_on_and_live() {
-        // Both bundled categories off, so only the custom list can block.
-        let b = blocker(false, false);
+        let b = blocker();
         assert!(!b.blocks("tracker.test"));
 
         b.set_block_sources(vec![BlockSource {
@@ -649,7 +529,7 @@ mod tests {
 
     #[test]
     fn explain_names_the_specific_block_source() {
-        let b = blocker(false, false);
+        let b = blocker();
         b.set_block_sources(vec![
             BlockSource {
                 category: BlockCategory::Custom,
@@ -676,7 +556,7 @@ mod tests {
 
     #[test]
     fn allow_list_beats_custom_block_for_the_same_name() {
-        let b = blocker(false, false);
+        let b = blocker();
         b.set_block_sources(vec![BlockSource {
             category: BlockCategory::Custom,
             label: "Eigene Blockliste".into(),
@@ -685,21 +565,6 @@ mod tests {
         }]);
         b.set_allow(Arc::new(DomainSet::from_rules("intra.test\n")));
         assert!(!b.blocks("intra.test"), "allow wins over custom block");
-    }
-
-    #[test]
-    fn explain_names_the_list_and_rule_regardless_of_flags() {
-        // Both flags off, yet explain still reports why a name is on a list.
-        let b = blocker(false, false);
-        let m = b.explain("sub.ads.example").expect("on the ads list");
-        assert_eq!(m.category, BlockCategory::AdsTrackers);
-        assert_eq!(m.category.as_str(), "ads");
-        assert_eq!(m.rule, "ads.example", "reports the parent rule that hit");
-
-        let m = b.explain("malware.example").expect("on the malware list");
-        assert_eq!(m.category, BlockCategory::Malware);
-
-        assert_eq!(b.explain("allowed.example"), None);
     }
 
     // --- Policy and the client-scoped PolicyEngine ---
@@ -728,13 +593,13 @@ mod tests {
         let guarded = policy(
             "safe.example\n",
             vec![
-                source(BlockCategory::Malware, "Malware", "evil.example\n"),
+                source(BlockCategory::Custom, "Malware", "evil.example\n"),
                 source(BlockCategory::Custom, "Eigene Blockliste", "ads.example\n"),
             ],
         );
         assert_eq!(
             guarded.classify("evil.example"),
-            Some(BlockCategory::Malware)
+            Some(BlockCategory::Custom)
         );
         assert_eq!(
             guarded.classify("x.ads.example"),
@@ -811,12 +676,7 @@ example.org
         assert_eq!(hit.rule, "example.org");
         assert_eq!(hit.list.as_deref(), Some("feed-1"));
 
-        let blocker = Blocker::new(
-            DomainSet::new(),
-            Arc::default(),
-            DomainSet::new(),
-            Arc::default(),
-        );
+        let blocker = Blocker::new();
         blocker.set_block_sources(vec![
             view_source(&index, 2, "feed-2"),
             view_source(&index, 0, "feed-0"),
@@ -885,7 +745,7 @@ example.org
         let p = policy(
             "safe.example\n",
             vec![
-                source(BlockCategory::Malware, "malware", "evil.example\n"),
+                source(BlockCategory::Custom, "malware", "evil.example\n"),
                 source(
                     BlockCategory::Custom,
                     "sub-1",
@@ -917,15 +777,18 @@ example.org
     }
 
     #[test]
-    fn policy_explain_names_the_list_only_for_custom() {
+    fn policy_explain_names_the_matching_list() {
         let policy = policy(
             "",
             vec![
-                source(BlockCategory::Malware, "Malware", "evil.example\n"),
+                source(BlockCategory::Custom, "Eigene Blockliste", "evil.example\n"),
                 source(BlockCategory::Custom, "Hagezi", "ads.feed\n"),
             ],
         );
-        assert_eq!(policy.explain("evil.example").unwrap().list, None);
+        assert_eq!(
+            policy.explain("evil.example").unwrap().list.as_deref(),
+            Some("Eigene Blockliste")
+        );
         assert_eq!(
             policy.explain("x.ads.feed").unwrap().list.as_deref(),
             Some("Hagezi")

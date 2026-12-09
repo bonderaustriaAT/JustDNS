@@ -2842,10 +2842,10 @@ async fn get_audit(
     Json(state.audit.recent(limit))
 }
 
-/// Explain why a name is on a block list: the broad category
-/// (`"ads"`/`"malware"`/`"custom"`), the rule that matched, and — for a custom
-/// block — the display name of the exact list that caught it (the user's own
-/// list or a subscribed feed). Returns `null` when the name is on no list. Used
+/// Explain why a name is on a block list: the broad category (`"custom"`), the
+/// rule that matched, and the display name of the exact list that caught it (the
+/// user's own list or a subscribed feed). Returns `null` when the name is on no
+/// list. Used
 /// by the log's detail view to show why an entry was blocked.
 #[derive(Serialize)]
 struct ClassifyResponse {
@@ -3559,8 +3559,8 @@ struct ClientRow {
 }
 
 /// One entry in the list catalogue the policy editor offers: a switchable block
-/// object, with whether it is on in the global default. Covers the two built-in
-/// objects (`ads`, `malware`) and every block feed subscription.
+/// object, with whether it is on in the global default. Covers every block feed
+/// subscription.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListObjectRow {
@@ -3736,33 +3736,19 @@ fn clients_view(
     let active_window_secs = settings.active_window_secs;
     let cutoff = now_ms() as i64 - i64::from(active_window_secs) * 1000;
 
-    // The list catalogue the policy editor draws from: the two built-in objects
-    // followed by every block feed, each with its global-default state so the UI
-    // can show what an untouched scope inherits. Only the feed metadata is needed
-    // here, so take the cheap catalogue rather than resolving (and parsing) every
-    // feed's domains.
-    let mut list_catalog = vec![
-        ListObjectRow {
-            id: "ads".to_owned(),
-            label: "Werbung & Tracker".to_owned(),
-            global_on: settings.block_ads_trackers,
-        },
-        ListObjectRow {
-            id: "malware".to_owned(),
-            label: "Schadsoftware".to_owned(),
-            global_on: settings.block_malware,
-        },
-    ];
-    list_catalog.extend(
-        lists
-            .block_feed_catalog()
-            .into_iter()
-            .map(|feed| ListObjectRow {
-                id: feed.id,
-                label: feed.label,
-                global_on: feed.enabled,
-            }),
-    );
+    // The list catalogue the policy editor draws from: every block feed with its
+    // global-default state so the UI can show what an untouched scope inherits.
+    // Only the feed metadata is needed here, so take the cheap catalogue rather
+    // than resolving (and parsing) every feed's domains.
+    let list_catalog: Vec<ListObjectRow> = lists
+        .block_feed_catalog()
+        .into_iter()
+        .map(|feed| ListObjectRow {
+            id: feed.id,
+            label: feed.label,
+            global_on: feed.enabled,
+        })
+        .collect();
 
     let mut rows: Vec<ClientRow> = Vec::new();
     // A stored device's row, by target, and a seen unnamed client's row, by the
@@ -5840,7 +5826,19 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
             serde_json::to_value(BlockingPauseSync { until_ms }),
         );
     }
-    put("settings", "settings", serde_json::to_value(settings));
+    // Uebergangsweise: aeltere Nodes kennen die entfernten Schalter noch und wuerden
+    // sonst auf ihren Standard true zurueckfallen (eingebaute Listen blocken weiter,
+    // Blob-Hashes laufen auseinander). Mit false im Blob uebernehmen sie das neue
+    // Verhalten und die Hashes stimmen wieder. Eine Version nach v0.57.6 entfernen.
+    let mut settings_value = serde_json::to_value(settings);
+    if let Ok(serde_json::Value::Object(map)) = &mut settings_value {
+        map.insert(
+            "blockAdsTrackers".to_owned(),
+            serde_json::Value::Bool(false),
+        );
+        map.insert("blockMalware".to_owned(), serde_json::Value::Bool(false));
+    }
+    put("settings", "settings", settings_value);
 
     // The certificate store is shared across the cluster: one entry per stored
     // certificate, keyed by its stable id, carrying the full material (including
@@ -6723,7 +6721,9 @@ fn ha_apply(
                 ca_changed = true;
             }
             Ok(false) => {}
-            Err(error) => warn!(%error, "ha: local CA from the cluster unusable, kept the local one"),
+            Err(error) => {
+                warn!(%error, "ha: local CA from the cluster unusable, kept the local one")
+            }
         }
     }
     for entry in &mut port_entries {
@@ -11710,8 +11710,6 @@ struct FeedsInfo {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListCounts {
-    ads: usize,
-    malware: usize,
     allow: usize,
     custom: usize,
 }
@@ -11761,8 +11759,6 @@ async fn diag(
         },
         cache_entries: cache.len(),
         lists: ListCounts {
-            ads: blocker.ads_len(),
-            malware: blocker.malware_len(),
             allow: blocker.allow_len(),
             custom: blocker.custom_len(),
         },
@@ -11863,8 +11859,6 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response 
         resolvers: &resolvers,
         cache_entries: state.cache.len(),
         lists: metrics::ListSizes {
-            ads: state.blocker.ads_len() as u64,
-            malware: state.blocker.malware_len() as u64,
             allow: state.blocker.allow_len() as u64,
             custom: state.blocker.custom_len() as u64,
         },
@@ -12054,15 +12048,25 @@ mod tests {
         assert!(!open_problem("token.create"));
     }
 
-    /// A blocker with a tiny ads list, for the handler tests.
+    /// Leerer Blocker für die Handler-Tests.
     fn test_blocker() -> Arc<Blocker> {
-        use std::sync::atomic::AtomicBool;
-        Arc::new(Blocker::new(
-            justdns_filter::DomainSet::from_rules("doubleclick.net\n"),
-            Arc::new(AtomicBool::new(true)),
-            justdns_filter::DomainSet::new(),
-            Arc::new(AtomicBool::new(true)),
-        ))
+        Arc::new(Blocker::new())
+    }
+
+    /// doubleclick.net auf die eigene Blockliste.
+    async fn block_doubleclick(app: &Router, cookie: &str) {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/lists/block")
+                    .header("content-type", "application/json")
+                    .header("cookie", cookie)
+                    .body(Body::from(r#"{"domain":"doubleclick.net"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     /// A throwaway config store backed by a unique temp file.
@@ -14818,11 +14822,11 @@ mod tests {
         assert!(result.is_err());
         assert!(node.zones.snapshot().is_empty(), "store already replaced");
         let (after, ledger) = ha_refresh(&node);
-        assert!(after["zone"].contains_key("home.example.com"), "passed through");
         assert!(
-            !ledger["zone/home.example.com"].deleted,
-            "not tombstoned"
+            after["zone"].contains_key("home.example.com"),
+            "passed through"
         );
+        assert!(!ledger["zone/home.example.com"].deleted, "not tombstoned");
     }
 
     #[test]
@@ -15874,21 +15878,46 @@ mod tests {
             body.contains("\"logRetentionDays\":14"),
             "persisted: {body}"
         );
+        // Entfernte Felder aus einer alten UI werden nicht zurueckgegeben.
+        assert!(
+            !body.contains("blockAdsTrackers") && !body.contains("blockMalware"),
+            "entfernte Schalter fallen weg: {body}"
+        );
     }
 
     #[tokio::test]
     async fn classify_reports_the_list_and_rule() {
         let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+        let classify = |name: &'static str| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                body_of(
+                    app.oneshot(
+                        Request::get(format!("/api/classify?name={name}"))
+                            .header("cookie", cookie)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap(),
+                )
+                .await
+            }
+        };
 
-        // A sub-domain of a listed ad domain: reports the category and the rule.
-        let body =
-            body_of(get(store.clone(), "/api/classify?name=ad.doubleclick.net.").await).await;
-        assert!(body.contains("\"list\":\"ads\""), "{body}");
+        // Ohne Liste wird alles aufgelöst.
+        assert_eq!(classify("ad.doubleclick.net.").await, "null");
+
+        block_doubleclick(&app, &cookie).await;
+        // A sub-domain of a listed domain: reports the category and the rule.
+        let body = classify("ad.doubleclick.net.").await;
+        assert!(body.contains("\"list\":\"custom\""), "{body}");
         assert!(body.contains("\"rule\":\"doubleclick.net\""), "{body}");
 
         // A name on no list classifies to null.
-        let body = body_of(get(store, "/api/classify?name=example.com").await).await;
-        assert_eq!(body, "null", "{body}");
+        assert_eq!(classify("example.com").await, "null");
     }
 
     #[tokio::test]
@@ -15912,8 +15941,9 @@ mod tests {
         // One app/state across the calls so the allow edit and the later
         // classify share the one blocker.
         let (app, cookie) = app_and_cookie(store);
+        block_doubleclick(&app, &cookie).await;
 
-        // doubleclick.net is on the test ads list, so it classifies as blocked.
+        // doubleclick.net is on the own block list, so it classifies as blocked.
         let body = body_of(
             app.clone()
                 .oneshot(
@@ -15926,7 +15956,10 @@ mod tests {
                 .unwrap(),
         )
         .await;
-        assert!(body.contains("\"list\":\"ads\""), "blocked first: {body}");
+        assert!(
+            body.contains("\"list\":\"custom\""),
+            "blocked first: {body}"
+        );
 
         // Whitelist it through the API (the log's "Whitelisten" button path).
         let res = app
@@ -16471,8 +16504,8 @@ mod tests {
         let (store, _writer) = Store::in_memory(100).unwrap();
         let (app, cookie) = app_and_cookie(store);
 
-        // The devices view carries the list catalogue, with the two built-in
-        // objects, so the editor knows what a scope can switch.
+        // The devices view carries the list catalogue, so the editor knows what a
+        // scope can switch. Ohne Abo ist er leer.
         let body = body_of(
             app.clone()
                 .oneshot(
@@ -16486,13 +16519,12 @@ mod tests {
         )
         .await;
         assert!(body.contains("\"groups\":[]"), "no groups yet: {body}");
-        assert!(body.contains("\"id\":\"ads\""), "ads in catalogue: {body}");
         assert!(
-            body.contains("\"id\":\"malware\""),
-            "malware in catalogue: {body}"
+            !body.contains("\"id\":\"ads\"") && !body.contains("\"id\":\"malware\""),
+            "keine eingebauten Listen im Katalog: {body}"
         );
 
-        // Create a group that disables the ads object and blocks one domain.
+        // Create a group that disables one list object and blocks one domain.
         let res = app
             .clone()
             .oneshot(
@@ -16500,7 +16532,7 @@ mod tests {
                     .header("content-type", "application/json")
                     .header("cookie", &cookie)
                     .body(Body::from(
-                        r#"{"name":"Kinderzimmer","listsDisabled":["ads"],"block":["spiele.test"]}"#,
+                        r#"{"name":"Kinderzimmer","listsDisabled":["url-feed"],"block":["spiele.test"]}"#,
                     ))
                     .unwrap(),
             )
@@ -16523,7 +16555,7 @@ mod tests {
                     .header("content-type", "application/json")
                     .header("cookie", &cookie)
                     .body(Body::from(format!(
-                        r#"{{"target":"192.168.20.30","name":"Tablet","kind":"tablet","policy":{{"group":"{group_id}","listsAdded":["malware"],"allow":["ok.test"]}}}}"#
+                        r#"{{"target":"192.168.20.30","name":"Tablet","kind":"tablet","policy":{{"group":"{group_id}","listsAdded":["svc:tiktok"],"allow":["ok.test"]}}}}"#
                     )))
                     .unwrap(),
             )
@@ -16537,7 +16569,7 @@ mod tests {
             "device grouped: {body}"
         );
         assert!(
-            body.contains("\"listsAdded\":[\"malware\"]"),
+            body.contains("\"listsAdded\":[\"svc:tiktok\"]"),
             "delta: {body}"
         );
         assert!(
@@ -18696,7 +18728,14 @@ mod tests {
                 .update(|s| s.encrypted_dns.dot_cert_id = Some(used.clone()))
                 .unwrap();
             let app = router(state.clone());
-            let del = |id: &str| json_req(Method::DELETE, &format!("/api/acme/orders/{id}"), &cookie, "");
+            let del = |id: &str| {
+                json_req(
+                    Method::DELETE,
+                    &format!("/api/acme/orders/{id}"),
+                    &cookie,
+                    "",
+                )
+            };
 
             // Certificate still selected by DoT: nothing revoked, nothing removed.
             let res = send(&app, del("used")).await;

@@ -83,15 +83,15 @@ one labelled series:
   {"name":"justdns_cache_entries","title":"Cache entries"},
   {"name":"justdns_active_clients","title":"Active clients"},
   {"name":"justdns_query_duration_avg_ms","title":"Latency avg","unit":"ms"},
-  {"name":"justdns_list_entries","labels":{"list":"ads"},"title":"List: ads"},
-  {"name":"justdns_list_entries","labels":{"list":"malware"},"title":"List: malware"},
+  {"name":"justdns_list_entries","labels":{"list":"custom"},"title":"List: block"},
+  {"name":"justdns_list_entries","labels":{"list":"allow"},"title":"List: allow"},
   {"name":"justdns_listener_up","labels":{"listener":"udp"},"title":"Listener UDP"},
   {"name":"justdns_listener_up","labels":{"listener":"doh"},"title":"Listener DoH"},
   {"name":"justdns_uptime_seconds","title":"Uptime","unit":"s"}
 ]
 ```
 
-Label values you can use: `list` is `ads` / `malware` / `allow` / `custom`;
+Label values you can use: `list` is `allow` / `custom`;
 `listener` is `udp` / `tcp` / `dot` / `doh`. Leave the `labels` lines out for a
 leaner dashboard. Press the monitor's *Test* button to check it: `200` is success,
 `401` means the token (or a stray username) is wrong, and `404` means no token is set
@@ -115,7 +115,7 @@ All names carry a `justdns_` prefix.
 | `justdns_dnssec_verdicts_total{verdict}` | counter | DNSSEC verdicts by outcome (`secure`/`insecure`/`bogus`/`indeterminate`). |
 | `justdns_cache_entries` | gauge | Entries currently in the response cache. |
 | `justdns_active_clients` | gauge | Distinct client addresses among the last 1,000 queries this node answered. |
-| `justdns_list_entries{list}` | gauge | Loaded list entries by origin (`ads`/`malware`/`allow`/`custom`). |
+| `justdns_list_entries{list}` | gauge | Loaded list entries by origin (`allow`/`custom`). |
 | `justdns_listener_up{listener}` | gauge | Whether a listener is serving, `1`/`0` (`udp`/`tcp`/`dot`/`doh`). |
 | `justdns_feed_last_refresh_timestamp_seconds` | gauge | Unix time of the last list refresh (only present once a refresh has run). |
 | `justdns_feed_last_refresh_success` | gauge | Whether the last list refresh succeeded, `1`/`0` (only present once a refresh has run). |

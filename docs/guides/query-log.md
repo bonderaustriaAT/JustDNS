@@ -165,8 +165,8 @@ writer. If the log file is damaged and cannot be opened at start, it is set asid
 `queries.duckdb.corrupt-<ms>` (a Unix time in milliseconds, its `.wal` alongside) and a fresh log is started, so
 the node keeps answering DNS; nothing is deleted. A "blocked" entry records the
 category and the specific list or rule that matched (the same precedence the
-[policy engine](policies.md) applies: allow first, then malware, your own block list,
-group and device ad-hoc blocks, your feeds, then ads — first match wins). Because
+[policy engine](policies.md) applies: allow first, then your own block list,
+group and device ad-hoc blocks, your feeds, then blocked services, first match wins). Because
 blocking and rewriting happen before the cache, those sources are logged distinctly
 from cache and upstream answers, so the log reflects exactly which stage produced each
 answer. The device shown is resolved from the client's source IP at display time via

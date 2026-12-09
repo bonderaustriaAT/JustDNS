@@ -763,6 +763,8 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
     /// targets. Returns `Some(blocked)` when it acted, `None` to leave the answer
     /// untouched. We never resolve further — only the records the upstream already
     /// returned are inspected — so there is no extra lookup and no loop risk.
+    /// Eine offene Pause blockt hier nicht: der Name hat die Namenspruefung schon
+    /// passiert, sonst waere nie aufgeloest worden.
     fn uncloak(&self, query: &Query, response: &mut Message, client: IpAddr) -> Option<Answered> {
         if !self.options.uncloak_cname.load(Ordering::Relaxed) {
             return None;
@@ -778,7 +780,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             .iter()
             .find_map(|record| match &record.data {
                 RData::CNAME(CNAME(target)) => {
-                    engine.block_list(client, &target.to_ascii().to_ascii_lowercase())
+                    engine.block_list_on_answer(client, &target.to_ascii().to_ascii_lowercase())
                 }
                 _ => None,
             })?;
@@ -1332,7 +1334,7 @@ mod tests {
 
     /// A policy engine whose global default blocks `ads.example` for every
     /// client, used by the block tests in place of the old global blocker.
-    fn block_ads_engine() -> Arc<PolicyEngine> {
+    fn own_block_engine() -> Arc<PolicyEngine> {
         use justdns_filter::{BlockCategory, BlockSource, DomainSet, Policy};
         let engine = PolicyEngine::new();
         engine.publish(
@@ -1340,9 +1342,9 @@ mod tests {
                 std::sync::Arc::new(DomainSet::new()),
                 DomainSet::new(),
                 vec![BlockSource {
-                    category: BlockCategory::AdsTrackers,
-                    label: "Werbung & Tracker".into(),
-                    key: "ads".into(),
+                    category: BlockCategory::Custom,
+                    label: "Eigene Blockliste".into(),
+                    key: "own".into(),
                     set: std::sync::Arc::new(DomainSet::from_rules("ads.example\n")),
                 }],
             ),
@@ -2157,7 +2159,7 @@ mod tests {
         let calls = mock.calls.clone();
         let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
         let pipe = Pipeline::new(DnsCache::new(100), router, PipelineOptions::default())
-            .with_policy_engine(block_ads_engine());
+            .with_policy_engine(own_block_engine());
 
         // A blocked name (and a sub-domain of it) is refused without a lookup.
         let blocked = pipe
@@ -2189,7 +2191,7 @@ mod tests {
         // Keep a handle to the shared deadline so the test can arm and clear it.
         let pause_until = options.pause_until.clone();
         let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(block_ads_engine());
+            .with_policy_engine(own_block_engine());
 
         // Not paused: the blocked name is refused before any lookup.
         let blocked = pipe
@@ -2243,7 +2245,7 @@ mod tests {
             ..PipelineOptions::default()
         };
         let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(block_ads_engine());
+            .with_policy_engine(own_block_engine());
         let soa_minimum = |m: &Message| {
             m.authorities.iter().find_map(|r| match &r.data {
                 RData::SOA(soa) => Some((r.ttl, soa.minimum)),
@@ -2294,7 +2296,7 @@ mod tests {
             ..PipelineOptions::default()
         };
         let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(block_ads_engine());
+            .with_policy_engine(own_block_engine());
 
         // A blocked A query is answered with 0.0.0.0, not NXDOMAIN, and never
         // reaches upstream.
@@ -2343,7 +2345,7 @@ mod tests {
         // the pipeline has taken ownership of `options`.
         let block_page = options.block_page.clone();
         let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(block_ads_engine());
+            .with_policy_engine(own_block_engine());
 
         // A blocked A query is answered with the block-page IP, not 0.0.0.0.
         let blocked = pipe
@@ -2404,7 +2406,7 @@ mod tests {
             .block_page
             .store(Some(Arc::new(BlockPageTarget { v4: None, v6: None })));
         let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(block_ads_engine());
+            .with_policy_engine(own_block_engine());
         let blocked = pipe
             .handle(&request("ads.example.", RecordType::A), CLIENT)
             .await;
@@ -2430,7 +2432,7 @@ mod tests {
             },
             options,
         );
-        let pipe = pipe.with_policy_engine(block_ads_engine());
+        let pipe = pipe.with_policy_engine(own_block_engine());
 
         let blocked = pipe
             .handle(&request("shop.example.", RecordType::A), CLIENT)
@@ -2457,7 +2459,7 @@ mod tests {
         );
         let observer = Arc::new(Recording::default());
         let pipe = pipe
-            .with_policy_engine(block_ads_engine())
+            .with_policy_engine(own_block_engine())
             .with_observer(observer.clone());
 
         pipe.handle(&request("ads.example.", RecordType::A), CLIENT)
@@ -2466,9 +2468,9 @@ mod tests {
             .await;
         let seen = observer.seen.lock().unwrap();
         assert_eq!(seen[0].block_stage, Some(BlockStage::NameBlock));
-        assert_eq!(seen[0].block_list.as_deref(), Some("ads"));
+        assert_eq!(seen[0].block_list.as_deref(), Some("own"));
         assert_eq!(seen[1].block_stage, Some(BlockStage::CnameUncloak));
-        assert_eq!(seen[1].block_list.as_deref(), Some("ads"));
+        assert_eq!(seen[1].block_list.as_deref(), Some("own"));
     }
 
     #[tokio::test]
@@ -2481,7 +2483,7 @@ mod tests {
             },
             PipelineOptions::default(),
         );
-        let pipe = pipe.with_policy_engine(block_ads_engine());
+        let pipe = pipe.with_policy_engine(own_block_engine());
 
         let answered = pipe
             .handle(&request("shop.example.", RecordType::A), CLIENT)
@@ -2490,6 +2492,31 @@ mod tests {
         assert!(
             !answered.answers.is_empty(),
             "with uncloaking off the cloaked answer passes through"
+        );
+    }
+
+    #[tokio::test]
+    async fn uncloak_on_without_lists_lets_the_cloaked_answer_through() {
+        // Uncloaking an, aber keine Liste hinterlegt: die Antwort geht durch.
+        let (pipe, _calls) = pipeline(
+            Reply::Cname {
+                target: "tracker.ads.example.",
+                ip: Ipv4Addr::new(93, 184, 216, 34),
+            },
+            PipelineOptions {
+                uncloak_cname: Arc::new(AtomicBool::new(true)),
+                ..Default::default()
+            },
+        );
+        let pipe = pipe.with_policy_engine(Arc::new(PolicyEngine::new()));
+
+        let answered = pipe
+            .handle(&request("shop.example.", RecordType::A), CLIENT)
+            .await;
+        assert_eq!(answered.response_code, ResponseCode::NoError);
+        assert!(
+            !answered.answers.is_empty(),
+            "ohne Liste blockt Uncloaking nicht"
         );
     }
 
@@ -2508,7 +2535,7 @@ mod tests {
             },
             options,
         );
-        let pipe = pipe.with_policy_engine(block_ads_engine());
+        let pipe = pipe.with_policy_engine(own_block_engine());
         let req = request("shop.example.", RecordType::A);
 
         let first = pipe.handle(&req, CLIENT).await;
@@ -2914,7 +2941,7 @@ mod tests {
                 PipelineOptions::default(),
             );
             let pipe = pipe
-                .with_policy_engine(block_ads_engine())
+                .with_policy_engine(own_block_engine())
                 .with_forwarder(fwd);
             let response = pipe
                 .handle(&request("ads.example.", RecordType::A), CLIENT)
@@ -2936,7 +2963,7 @@ mod tests {
                 PipelineOptions::default(),
             );
             let pipe = pipe
-                .with_policy_engine(block_ads_engine())
+                .with_policy_engine(own_block_engine())
                 .with_forwarder(fwd);
             let response = pipe
                 .handle(&request("ads.example.", RecordType::A), CLIENT)

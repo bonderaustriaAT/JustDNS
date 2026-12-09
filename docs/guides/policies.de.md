@@ -11,8 +11,7 @@ Verwaltet wird das alles auf der Seite **Geräte**.
 
 ## Was du je Gerät oder Gruppe einstellen kannst
 
-- **Welche Blocklisten an sind.** Schalte jede eingebaute Kategorie (angezeigt als
-  *Werbung & Tracker* und *Malware*) oder jedes Blocklisten-Abo **an** oder
+- **Welche Blocklisten an sind.** Schalte jedes Blocklisten-Abo **an** oder
   **aus**: nur für diesen Bereich. Auch global ausgeschaltete Abos stehen hier, damit
   du eine Liste nur für einen Bereich einschalten kannst. Freigabe-Feeds und
   IP-Blocklisten gelten immer für alle und erscheinen hier nicht.
@@ -34,15 +33,14 @@ Eine **Freigabe hat immer Vorrang vor einem Block**, überall. Steht ein Name au
 Stell dir drei Ebenen vor, jede baut auf der darüber auf:
 
 ```
-Globale Vorgabe   ← Einstellungen + Listen: gilt für alle
+Globale Vorgabe   ← Listen: gilt für alle
       │  (eine Gruppe ändert nur, was sie will)
    Gruppe          ← z. B. „Kinderzimmer“
       │  (ein Gerät ändert nur, was es will)
    Gerät           ← z. B. „Wohnzimmer-Tablet“
 ```
 
-- Die **globale Vorgabe** ist das, was du unter [Einstellungen](settings.de.md) (die
-  Schalter für Werbung und Malware) und [Listen](lists.de.md) (deine Feed-Abos
+- Die **globale Vorgabe** ist das, was du unter [Listen](lists.de.md) (deine Feed-Abos
   und manuellen Einträge) festlegst.
 - Eine **Gruppe** erbt die globale Vorgabe und ändert nur, was abweicht.
 - Ein **Gerät** erbt seine Gruppe (oder, ohne Gruppe, die globale Vorgabe) und
@@ -84,8 +82,9 @@ Regeln zu geben.
 
 ### Beispiel: lockerere Regeln für ein Notebook
 
-Deine globale Vorgabe blockt Werbung für alle, aber ein Arbeitswerkzeug streikt auf
-deinem Notebook. Bearbeite das Notebook, setze **Werbung & Tracker → Aus**, und trag
+Deine globale Vorgabe blockt Werbung für alle (zum Beispiel über ein Hagezi-Abo), aber
+ein Arbeitswerkzeug streikt auf deinem Notebook. Bearbeite das Notebook, setze dieses
+Abo auf **Aus**, und trag
 die Domain des Werkzeugs zur Sicherheit unter **Immer erlauben** ein. Alle anderen
 Geräte bekommen Werbung weiterhin geblockt.
 
@@ -136,14 +135,14 @@ Regeln, die es von seinem Bereich bekommt.
 gegenüber dem, was er erbt:
 
 - `listsAdded` / `listsDisabled` — Listen-IDs, die gegenüber dem Elternbereich an-
-  oder ausgeschaltet werden. Eine Listen-ID ist die ID eines Blocklisten-Abos, die
-  eingebauten `ads` / `malware` oder ein Dienst als `svc:<id>`.
+  oder ausgeschaltet werden. Eine Listen-ID ist die ID eines Blocklisten-Abos oder
+  ein Dienst als `svc:<id>`. Alte IDs `ads` / `malware` werden ignoriert.
 - `allow` / `block` — einzelne Ad-hoc-Domains.
 - `watchCountries` / `watchAsns`: nur Markierungen im Protokoll, nie Teil der
   Block-Richtlinie.
 
 Zur Rebuild-Zeit (beim Start und nach jeder Änderung an Listen, Gruppen, Geräten,
-Zeitplänen, geblockten Diensten oder den Werbung/Malware-Schaltern) faltet
+Zeitplänen oder geblockten Diensten) faltet
 JustDNS `global → Gruppe → Gerät` und danach die gerade offenen Zeitpläne zu **einer
 fertigen Richtlinie je Gerät** plus einer globalen Richtlinie. Der
 DNS-Hot-Path läuft nie durch den Vererbungsbaum — er macht einen
@@ -153,10 +152,10 @@ messbare Verzögerung.
 
 **Reihenfolge innerhalb einer Richtlinie.** In der aufgelösten Richtlinie gilt:
 zuerst die Freigabe-Menge (eine Freigabe bricht ab, der Name wird aufgelöst), dann
-die Blockquellen in fester Reihenfolge: Malware, deine eigene manuelle
+die Blockquellen in fester Reihenfolge: deine eigene manuelle
 Blockliste, Blocks aus globalen Zeitplänen, Ad-hoc-Blocks der Gruppe, Blocks aus
 Gruppen-Zeitplänen, Ad-hoc-Blocks des Geräts, Blocks aus Geräte-Zeitplänen, deine
-aktiven Feeds, geblockte Dienste, dann Werbung. Die erste treffende Quelle hat Vorrang und
+aktiven Feeds, dann geblockte Dienste. Die erste treffende Quelle hat Vorrang und
 ist das, was das Protokoll als Grund meldet. Die Freigabe-Menge ist die Vereinigung
 aus der globalen Freigabeliste (manuelle Einträge plus Freigabe-Feeds), den
 Freigabe-Einträgen von Gruppe und Gerät und denen jedes offenen Zeitplans, also

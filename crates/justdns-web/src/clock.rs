@@ -603,7 +603,7 @@ const LIST_HITS_MAX: usize = 1_000;
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ListHit {
-    /// List key: subscription id, `ads`, `malware`, `own` or `svc:<id>`.
+    /// List key: subscription id, `own` or `svc:<id>`. Alte Eintraege: `ads`, `malware`.
     list: String,
     count: u64,
 }

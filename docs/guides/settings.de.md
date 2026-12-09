@@ -24,17 +24,14 @@ Upstream-Server.
   Standard: JustDNS.
 - **Zeitzone für Zeitpläne**: die Zeitzone, in der die Fenster der
   [Zeitpläne](schedules.de.md) ausgewertet werden. Standard: UTC.
-- **Werbung & Tracker blocken**: die eingebaute Werbe-/Tracker-Blockmenge für die
-  globale Vorgabe an- oder ausschalten.
-- **Malware blocken**: die eingebaute Blockmenge für Malware und
-  Phishing an- oder ausschalten.
 - **Sichere Suche erzwingen**: Google, YouTube, Bing und DuckDuckGo netzweit auf ihre
   gefilterten Endpunkte zwingen. Standardmäßig aus.
 - **CNAME-Cloaking entlarven**: eine Anfrage blocken, wenn der Name selbst erlaubt
-  ist, sein CNAME-Ziel aber ein bekannter Tracker. Manche Tracker verstecken sich auf
-  einer scheinbar erstpartei-eigenen Subdomain (zum Beispiel `metrics.shop.com`),
-  deren CNAME auf den Tracker zeigt – der angefragte Name steht auf keiner Blockliste
-  und rutscht durch; das schließt diese Lücke. Standardmäßig an. Es prüft nur die
+  ist, sein CNAME-Ziel aber auf einer hinterlegten Blockliste steht (eigene Liste oder
+  Abo). Manche Tracker verstecken sich auf einer scheinbar erstpartei-eigenen
+  Subdomain (zum Beispiel `metrics.shop.com`), deren CNAME auf den Tracker zeigt. Der
+  angefragte Name steht auf keiner Blockliste und rutscht durch, das schließt diese
+  Lücke. Ohne Blockliste passiert nichts. Standardmäßig an. Es prüft nur die
   Records, die eine Antwort ohnehin mitbringt, und verursacht so keine zusätzliche
   Anfrage.
 - **Antwort auf geblockte Domains**: womit ein geblockter Name beantwortet wird:
@@ -45,9 +42,8 @@ Upstream-Server.
   Für die meisten Setups ist Null-IP passend; wann NXDOMAIN hilft, steht im
   technischen Hinweis.
 
-> Für deine eigenen Blocklisten und Feed-Abos siehe [Listen](lists.de.md). Die
-> Schalter für Werbung und Malware hier sind die An/Aus-Schalter der beiden
-> eingebauten Kategorien.
+> Geblockt wird nur über hinterlegte Listen, ohne Liste wird alles aufgelöst. Deine
+> Blocklisten und Feed-Abos stehen unter [Listen](lists.de.md).
 
 ## Blockseite
 

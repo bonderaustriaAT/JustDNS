@@ -83,15 +83,15 @@ eine einzelne gelabelte Reihe auswählt:
   {"name":"justdns_cache_entries","title":"Cache-Einträge"},
   {"name":"justdns_active_clients","title":"Aktive Clients"},
   {"name":"justdns_query_duration_avg_ms","title":"Latenz Ø","unit":"ms"},
-  {"name":"justdns_list_entries","labels":{"list":"ads"},"title":"Liste: Ads"},
-  {"name":"justdns_list_entries","labels":{"list":"malware"},"title":"Liste: Malware"},
+  {"name":"justdns_list_entries","labels":{"list":"custom"},"title":"Liste: Block"},
+  {"name":"justdns_list_entries","labels":{"list":"allow"},"title":"Liste: Freigabe"},
   {"name":"justdns_listener_up","labels":{"listener":"udp"},"title":"Listener UDP"},
   {"name":"justdns_listener_up","labels":{"listener":"doh"},"title":"Listener DoH"},
   {"name":"justdns_uptime_seconds","title":"Uptime","unit":"s"}
 ]
 ```
 
-Mögliche Label-Werte: `list` ist `ads` / `malware` / `allow` / `custom`; `listener` ist
+Mögliche Label-Werte: `list` ist `allow` / `custom`; `listener` ist
 `udp` / `tcp` / `dot` / `doh`. Für ein schlankeres Dashboard lass die `labels`-Zeilen
 weg. Mit dem *Testen*-Knopf des Monitors prüfst du es: `200` ist Erfolg, `401` heißt
 falscher Token (oder ein versehentlicher Benutzername), und `404` heißt, in JustDNS ist
@@ -115,7 +115,7 @@ Alle Namen tragen das Präfix `justdns_`.
 | `justdns_dnssec_verdicts_total{verdict}` | counter | DNSSEC-Ergebnisse nach Art (`secure`/`insecure`/`bogus`/`indeterminate`). |
 | `justdns_cache_entries` | gauge | Aktuell im Antwort-Cache liegende Einträge. |
 | `justdns_active_clients` | gauge | Verschiedene Client-Adressen unter den letzten 1.000 Anfragen, die diese Node beantwortet hat. |
-| `justdns_list_entries{list}` | gauge | Geladene Listeneinträge nach Herkunft (`ads`/`malware`/`allow`/`custom`). |
+| `justdns_list_entries{list}` | gauge | Geladene Listeneinträge nach Herkunft (`allow`/`custom`). |
 | `justdns_listener_up{listener}` | gauge | Ob ein Listener bedient, `1`/`0` (`udp`/`tcp`/`dot`/`doh`). |
 | `justdns_feed_last_refresh_timestamp_seconds` | gauge | Unix-Zeit der letzten Listenaktualisierung (erst vorhanden, wenn eine gelaufen ist). |
 | `justdns_feed_last_refresh_success` | gauge | Ob die letzte Listenaktualisierung gelang, `1`/`0` (erst vorhanden, wenn eine gelaufen ist). |

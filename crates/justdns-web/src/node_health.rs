@@ -197,9 +197,7 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
         qps,
         active_clients,
         cache_entries: state.cache.len(),
-        list_entries: (state.blocker.ads_len()
-            + state.blocker.malware_len()
-            + state.blocker.custom_len()) as u64,
+        list_entries: state.blocker.custom_len() as u64,
         feeds_at: feed.last_refresh,
         feeds_error: feed.last_error.is_some(),
         latest: check.latest,

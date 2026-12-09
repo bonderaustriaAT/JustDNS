@@ -8,9 +8,9 @@
 //! relies on, so the whole thing can be blocked with a single switch instead of
 //! hand-copying domains. This mirrors AdGuard Home's "Blocked Services".
 //!
-//! The catalogue is compiled in (like the bundled ads/malware starter lists), so
-//! it works with no network access. Each service becomes one block source in a
-//! resolved [`Policy`](crate::Policy): the domains match exactly or by sub-domain
+//! The catalogue is compiled in, so it works with no network access. Each service
+//! becomes one block source in a resolved [`Policy`](crate::Policy): the domains
+//! match exactly or by sub-domain
 //! (see [`DomainSet`]), and the user's allow list still wins over them. A service
 //! is referenced as a list object with the id `svc:<id>`, so it toggles through
 //! the very same per-scope mechanism as every other list.
