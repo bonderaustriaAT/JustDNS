@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Dashboard über HTTPS: Die Karte nennt jetzt die Ports für einen eigenen Reverse-Proxy, 8080 für HTTP und 9443 für HTTPS, und sagt ausdrücklich, dass 80 und 443 dem Modul-Webserver gehören. Dazu der Hinweis auf `X-Forwarded-Proto` und auf die Ersteinrichtung hinter einem Proxy.
+
 ## [0.57.10-rc1] - 2026-12-09 (Beta)
 
 - Dashboard über HTTPS gilt im HA-Cluster für alle Nodes: Schalter, Zertifikat und HTTP-Umleitung kommen von der Hauptnode, bisher galt die Einstellung nur je Node und ließ sich auf Followern gar nicht ändern. Die Umleitung greift auf einer Node erst, wenn sie dort einmal über HTTPS geöffnet wurde, ein nicht veröffentlichter Port 9443 sperrt also niemanden aus. Ältere Nodes behalten ihre eigene Einstellung, bis sie aktualisiert sind.

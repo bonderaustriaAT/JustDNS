@@ -256,6 +256,9 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
         />
       </div>
       <p className={styles.hint}>{t("certs.webLead")}</p>
+      <p className={styles.hint}>
+        {t("certs.webProxyHint", { http: tls.webPort, https: tls.webHttpsPort })}
+      </p>
       <div className={styles.webGrid}>
         <label className={styles.field}>
           <span className={styles.fieldLabel}>{t("certs.webCert")}</span>
