@@ -5,6 +5,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Dashboard over HTTPS: the card now names the ports for your own reverse proxy, 8080 for HTTP and 9443 for HTTPS, and says plainly that 80 and 443 belong to the module web server. Plus a note on `X-Forwarded-Proto` and on first-run setup behind a proxy.
 - Joining a cluster over an HTTPS address: nodes no longer check each other's certificate. With the dashboard open over HTTPS the HTTPS address goes in and the join works, instead of failing on the unknown JustDNS CA certificate. `http` addresses are unchanged. This applies to node-to-node connections only; JustACME, lists, notifications and updates keep checking.
 
 ## [0.57.10-rc1] - 2026-12-09 (Beta)

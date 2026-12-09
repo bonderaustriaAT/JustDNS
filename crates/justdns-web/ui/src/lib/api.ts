@@ -1239,6 +1239,8 @@ export interface TlsStatus {
   webHttpsCertId: string;
   webHttpsRedirect: boolean;
   webHttpsPort: number;
+  /** Port des HTTP-Listeners, fuer den Proxy-Hinweis. */
+  webPort: number;
   webHttpsRunning: boolean;
   webHttpsError: string | null;
 }

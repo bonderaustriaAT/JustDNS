@@ -136,6 +136,13 @@ einer Node erst, wenn ihr Dashboard dort einmal über HTTPS geöffnet wurde. So 
 niemanden aus, auch wenn Port 9443 auf einem Follower nicht veröffentlicht ist (siehe
 unten). Ältere Nodes behalten ihre eigene Einstellung, bis sie aktualisiert sind.
 
+**Hinter einem eigenen Reverse-Proxy** leitest du im Proxy auf Port `8080` dieser Node
+weiter (HTTP) oder auf `9443` (HTTPS mit dem Zertifikat dieser Node). Nicht auf 80 oder
+443, dort liegt der [Modul-Webserver](settings.de.md) für JustHome und JustPort. Schickt
+der Proxy `X-Forwarded-Proto: https` mit, leitet JustDNS nicht noch einmal um. Die
+Ersteinrichtung wird durch einen Proxy abgelehnt, bis `JUSTDNS_TRUST_PROXY_SETUP=true`
+gesetzt ist.
+
 **Der Port muss veröffentlicht sein.** *Läuft auf Port 9443* meint den Listener im
 Container; ob der Port von außen erreichbar ist, kann JustDNS nicht sehen. Wer den
 Öffnen-Knopf drückt und „nicht erreichbar" bekommt, hat ihn nicht gemappt. Bei Compose

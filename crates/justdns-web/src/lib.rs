@@ -431,6 +431,8 @@ struct AppState {
     acme: Arc<justacme::AcmeService>,
     /// Dashboard HTTPS listener state.
     web_https: Arc<web_https::WebHttps>,
+    /// Port des HTTP-Listeners, fuer den Proxy-Hinweis in der Oberflaeche.
+    web_port: u16,
     /// Short-lived cache for `/api/stats/clock`.
     clock_cache: clock::ClockCache,
 }
@@ -670,6 +672,7 @@ pub async fn serve(
         connect,
         acme,
         web_https: web_https::WebHttps::new(web_https_addr.port()),
+        web_port: addr.port(),
         clock_cache: clock::ClockCache::default(),
     };
     app_state.web_https.set_marker(
@@ -4248,6 +4251,7 @@ struct TlsStatus {
     web_https_cert_id: String,
     web_https_redirect: bool,
     web_https_port: u16,
+    web_port: u16,
     web_https_running: bool,
     web_https_error: Option<String>,
 }
@@ -4263,6 +4267,7 @@ fn tls_status(state: &AppState) -> TlsStatus {
         web_https_cert_id: web.cert_id.unwrap_or_default(),
         web_https_redirect: web.redirect_http,
         web_https_port: state.web_https.port(),
+        web_port: state.web_port,
         web_https_running: live.running,
         web_https_error: live.error,
         available: state.certs.is_some(),
@@ -12324,6 +12329,7 @@ mod tests {
             connect: test_connect(),
             acme: test_acme(config_for_acme),
             web_https: web_https::WebHttps::new(9443),
+            web_port: 8080,
             clock_cache: clock::ClockCache::default(),
         }
     }
