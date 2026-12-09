@@ -22,6 +22,63 @@ export function markTutorialDone(): void {
   }
 }
 
+/** Whether the rule names clients in the log and overview. */
+export function namesClients(rule: ForwardRuleDraft): boolean {
+  return rule.kind === "network" && rule.namesInLog;
+}
+
+function ipv4(text: string): number | null {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text.trim());
+  if (!parts) return null;
+  const octets = parts.slice(1).map(Number);
+  if (octets.some((octet) => octet > 255)) return null;
+  return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+}
+
+function isPrivateV4(ip: number): boolean {
+  const a = ip >>> 24;
+  const b = (ip >>> 16) & 0xff;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function coversV4(cidr: string, ip: number): boolean {
+  const [base, bits] = cidr.trim().split("/");
+  const start = ipv4(base ?? "");
+  const prefix = Number(bits ?? "32");
+  if (start === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+  const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
+  return ((start & mask) >>> 0) === ((ip & mask) >>> 0);
+}
+
+/** The /24 of a domain rule's first private IPv4 target, offered as a network
+ *  rule for device names; null when no target fits or a network rule already
+ *  covers it. */
+export function suggestedNamesNetwork(
+  targets: ForwardTarget[],
+  rules: Pick<ForwardRuleDraft, "kind" | "network">[],
+): string | null {
+  const address = targets.map((target) => target.address.trim()).find(Boolean);
+  if (!address) return null;
+  const host = address.split(":").length === 2 ? address.slice(0, address.indexOf(":")) : address;
+  const ip = ipv4(host);
+  if (ip === null || !isPrivateV4(ip)) return null;
+  if (rules.some((rule) => rule.kind === "network" && coversV4(rule.network, ip))) return null;
+  return `${ip >>> 24}.${(ip >>> 16) & 0xff}.${(ip >>> 8) & 0xff}.0/24`;
+}
+
+/** The network rule a domain rule brings along for device names. */
+export function namesNetworkRule(domain: ForwardRuleDraft, network: string): ForwardRuleDraft {
+  return {
+    ...blankRule(),
+    kind: "network",
+    network,
+    name: domain.name,
+    targets: domain.targets,
+    filter: domain.filter,
+    namesInLog: true,
+  };
+}
+
 export function blankTarget(protocol: ForwardProtocol = "plain"): ForwardTarget {
   return { protocol, address: "", serverName: "", path: "" };
 }

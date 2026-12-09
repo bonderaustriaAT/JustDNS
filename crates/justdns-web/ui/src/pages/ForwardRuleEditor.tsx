@@ -18,8 +18,10 @@ import {
   blankRule,
   blankTarget,
   cleanRule,
+  namesNetworkRule,
   protocolLabel,
   sameTargets,
+  suggestedNamesNetwork,
   toDraft,
 } from "../lib/forwarding";
 import { useI18n } from "../lib/i18n";
@@ -55,6 +57,7 @@ function validate(rule: ForwardRuleDraft): FieldErrors {
 /** Create or edit one rule. Creating offers templates (default: none). */
 export function ForwardRuleEditor({
   rule,
+  rules,
   devices,
   groups,
   onSaved,
@@ -62,6 +65,8 @@ export function ForwardRuleEditor({
 }: {
   /** Undefined: create a new rule. */
   rule?: ForwardRule;
+  /** All saved rules, to skip the names offer when a network rule exists. */
+  rules: ForwardRule[];
   devices: DeviceOption[];
   groups: Group[];
   onSaved: () => void;
@@ -78,6 +83,7 @@ export function ForwardRuleEditor({
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [withNames, setWithNames] = useState(true);
 
   useEffect(() => {
     if (!creating) return;
@@ -107,6 +113,16 @@ export function ForwardRuleEditor({
       ),
     ];
   }, [template, draft]);
+
+  /** Domain rule with a private target and no network rule for it yet: offer
+   *  one for device names. */
+  const namesNet = useMemo(() => {
+    if (draft.kind !== "domain") return null;
+    if (template?.rules.some((item) => item.kind === "network")) return null;
+    const others = rules.filter((item) => item.id !== rule?.id);
+    return suggestedNamesNetwork(draft.targets, others);
+  }, [draft.kind, draft.targets, template, rules, rule]);
+  const extraNames = namesNet && withNames ? namesNetworkRule(draft, namesNet) : null;
 
   function patch(next: Partial<ForwardRuleDraft>) {
     setDraft((prev) => ({ ...prev, ...next }));
@@ -150,8 +166,10 @@ export function ForwardRuleEditor({
     try {
       if (rule) {
         await api.updateForwardRule(cleanRule({ ...draft, id: rule.id }));
+        created += 1;
+        if (extraNames) await api.createForwardRule(cleanRule(extraNames));
       } else {
-        for (const item of planned) {
+        for (const item of extraNames ? [...planned, extraNames] : planned) {
           await api.createForwardRule(cleanRule(item));
           created += 1;
         }
@@ -162,7 +180,7 @@ export function ForwardRuleEditor({
       setServerError(
         created > 0 ? t("cf.editor.partialSaved", { n: created, error: text }) : text,
       );
-      if (created > 0) {
+      if (created > 0 && !rule) {
         // The first rules exist now: continue with what is left.
         setTemplateKey("");
         setDraft(planned[created]);
@@ -460,6 +478,14 @@ export function ForwardRuleEditor({
                 checked={draft.dnssec}
                 onChange={(dnssec) => patch({ dnssec })}
               />
+              {namesNet ? (
+                <SwitchRow
+                  label={t("cf.editor.withNames")}
+                  hint={t("cf.editor.withNamesHint", { net: namesNet })}
+                  checked={withNames}
+                  onChange={setWithNames}
+                />
+              ) : null}
               {draft.kind === "network" ? (
                 <SwitchRow
                   label={t("cf.editor.namesInLog")}

@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.11-rc1] - 2026-12-09 (Beta)
+
+- Übersicht: *Aktivste Geräte* zeigt für Geräte ohne eigenen Namen den PTR-Namen aus Conditional Forwarding, wie das Protokoll. Bisher stand dort nur die IP.
+- Conditional Forwarding: Regeln, die Gerätenamen liefern, tragen in der Liste das Abzeichen *Namen*.
+- Conditional Forwarding: Eine Domain-Regel mit Ziel-Server im eigenen Netz bietet *Auch Gerätenamen holen* an. Eingeschaltet legt JustDNS beim Speichern zusätzlich die Netz-Regel für das /24-Netz des Servers an. Fehlt, wenn es für das Netz schon eine Netz-Regel gibt.
+
 ## [0.57.10] - 2026-12-09
 
 - Dashboard über HTTPS gilt im HA-Cluster für alle Nodes: Schalter, Zertifikat und HTTP-Umleitung kommen von der Hauptnode, bisher galt die Einstellung nur je Node und ließ sich auf Followern gar nicht ändern. Die Umleitung greift auf einer Node erst, wenn sie dort einmal über HTTPS geöffnet wurde, ein nicht veröffentlichter Port 9443 sperrt also niemanden aus. Ältere Nodes behalten ihre eigene Einstellung, bis sie aktualisiert sind.

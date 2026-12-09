@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.11-rc1] - 2026-12-09 (Beta)
+
+- Overview: *Busiest clients* shows the PTR name from Conditional Forwarding for devices without a name of their own, like the log does. Before, only the IP showed.
+- Conditional Forwarding: rules that provide device names carry the *Names* tag in the list.
+- Conditional Forwarding: a domain rule with a target server in your own network offers *Also fetch device names*. Switched on, saving also creates the network rule for the server's /24 network. Not shown when a network rule already covers it.
+
 ## [0.57.10] - 2026-12-09
 
 - Dashboard over HTTPS applies to every node in an HA cluster: switch, certificate and HTTP redirect come from the main node. Before, the setting was per node and could not be changed on a follower at all. The redirect only applies on a node once it has been opened over HTTPS there, so an unpublished port 9443 locks nobody out. Older nodes keep their own setting until they are updated.

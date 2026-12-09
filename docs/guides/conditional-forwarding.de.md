@@ -77,6 +77,15 @@ gegeben hast, behalten ihren Namen. Abgefragt werden nur private Adressen, die N
 zwischengespeichert (5 Minuten bis 24 Stunden, nicht gefundene Namen 10 Minuten) und nicht
 dauerhaft gespeichert.
 
+Die Namen erscheinen auch in der Übersicht unter **Aktivste Geräte**. Regeln, die Namen
+liefern, tragen in der Liste das Abzeichen **Namen**.
+
+Legst du eine Domain-Regel an (etwa `lan` oder `fritz.box`) und zeigt sie auf einen Server
+im eigenen Netz, bietet der Editor **Auch Gerätenamen holen** an. Eingeschaltet legt
+JustDNS beim Speichern zusätzlich eine Netz-Regel für das /24-Netz dieses Servers an, mit
+demselben Server und **Namen im Log**. Gibt es für das Netz schon eine Netz-Regel, fehlt
+der Schalter. Das Netz kannst du danach in der neuen Regel anpassen.
+
 Weitergeleitete Anfragen erkennst du im Protokoll am Abzeichen **Weitergeleitet · Name**.
 Der Entscheidungs-Trace nennt Regel und Server.
 
