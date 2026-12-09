@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Dashboard über HTTPS gilt im HA-Cluster für alle Nodes: Schalter, Zertifikat und HTTP-Umleitung kommen von der Hauptnode, bisher galt die Einstellung nur je Node und ließ sich auf Followern gar nicht ändern. Die Umleitung greift auf einer Node erst, wenn sie dort einmal über HTTPS geöffnet wurde, ein nicht veröffentlichter Port 9443 sperrt also niemanden aus. Ältere Nodes behalten ihre eigene Einstellung, bis sie aktualisiert sind.
+
 ## [0.57.9] - 2026-12-09
 
 - JustHome: Portale können über HTTPS laufen. Schalter *HTTPS mit lokalem Zertifikat* in den Portal-Einstellungen, Zertifikat von der JustDNS-CA (dieselbe wie bei JustPort), automatisch erneuert. HTTP leitet dann auf HTTPS weiter, CA-Download in den Portal-Einstellungen, Karte zeigt *HTTPS*. Schalter synchronisiert im HA-Cluster, ältere Nodes reichen ihn weiter.

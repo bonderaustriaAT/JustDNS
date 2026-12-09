@@ -129,7 +129,12 @@ umgeleitet.
 Nach einer Anmeldung über HTTPS ist das Sitzungs-Cookie als *Secure* markiert und geht
 nie über reines HTTP; am HTTP-Port meldest du dich dann neu an.
 
-Die Einstellung gilt nur für diese Node, jede Node wählt ihr eigenes Zertifikat.
+Im HA-Cluster gilt die Einstellung für alle Nodes: Du stellst sie auf der Hauptnode ein,
+die Follower übernehmen HTTPS, Zertifikat und Umleitung per Abgleich. Das gewählte
+Zertifikat kommt über den Zertifikatsspeicher auf jede Node. Die Umleitung greift auf
+einer Node erst, wenn ihr Dashboard dort einmal über HTTPS geöffnet wurde. So sperrt sie
+niemanden aus, auch wenn Port 9443 auf einem Follower nicht veröffentlicht ist (siehe
+unten). Ältere Nodes behalten ihre eigene Einstellung, bis sie aktualisiert sind.
 
 **Der Port muss veröffentlicht sein.** *Läuft auf Port 9443* meint den Listener im
 Container; ob der Port von außen erreichbar ist, kann JustDNS nicht sehen. Wer den

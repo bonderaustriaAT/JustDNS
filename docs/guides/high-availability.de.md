@@ -54,8 +54,10 @@ Alles, was du im Dashboard einstellst:
   an der du angemeldet bist.
 - **JustACME**: DNS-Anbieter mit ihren Tokens, Zertifikate, Konto und Kontoschlüssel.
   Bestellt und erneuert wird nur auf der Hauptnode (ohne Hauptnode auf keiner), die Zertifikate kommen über den
-  Zertifikatsspeicher auf die anderen Nodes. Das Dashboard über HTTPS bleibt
-  knotenlokal.
+  Zertifikatsspeicher auf die anderen Nodes.
+- **Dashboard über HTTPS**: Schalter, Zertifikat und HTTP-Umleitung gelten auf allen
+  Nodes, eingestellt auf der Hauptnode. Die Umleitung greift auf einer Node erst, wenn sie
+  dort einmal über HTTPS geöffnet wurde.
 - **Benutzer und Logins** — alle Konten mit Rolle, Passwort und Zwei-Faktor-Anmeldung
   (TOTP-Secret und Wiederherstellungscodes). So gelten dieselben Logins, inklusive
   erzwungener Zwei-Faktor-Anmeldung, auf jedem Knoten. Mit einer Hauptnode folgen die Konten der

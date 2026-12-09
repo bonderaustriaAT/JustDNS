@@ -4,11 +4,14 @@
 //! Dashboard over HTTPS on its own port (default 9443).
 //!
 //! Off until switched on in the settings. The plain listener stays open; an
-//! optional redirect sends browser page loads over. Node-local setting.
+//! optional redirect sends browser page loads over. Synced to every node (HA
+//! collection `webHttps`).
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -37,6 +40,10 @@ const MAX_HANDSHAKES: usize = 64;
 pub struct WebHttps {
     port: u16,
     inner: Mutex<Status>,
+    /// This node was reached over HTTPS once: port published, redirect safe.
+    reachable: AtomicBool,
+    /// Marker file keeping `reachable` across restarts.
+    marker: OnceLock<PathBuf>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -51,7 +58,43 @@ impl WebHttps {
         Arc::new(Self {
             port,
             inner: Mutex::default(),
+            reachable: AtomicBool::new(false),
+            marker: OnceLock::new(),
         })
+    }
+
+    /// Marker file. `known` = redirect on locally: counts only on the first start
+    /// with this check (set by hand then, later it may come from the sync).
+    pub fn set_marker(&self, path: PathBuf, known: bool) {
+        if path.exists() {
+            self.reachable.store(true, Ordering::Relaxed);
+        }
+        let first = path.with_extension("checked");
+        let migrate = known && !first.exists();
+        if let Err(error) = std::fs::write(&first, b"") {
+            warn!(%error, "dashboard HTTPS marker not written");
+        }
+        let _ = self.marker.set(path);
+        if migrate {
+            self.mark_reachable();
+        }
+    }
+
+    /// Reached over HTTPS: remember it.
+    fn mark_reachable(&self) {
+        if self.reachable.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if let Some(path) = self.marker.get()
+            && let Err(error) = std::fs::write(path, b"")
+        {
+            warn!(%error, "dashboard HTTPS marker not written");
+        }
+    }
+
+    /// Reached over HTTPS at least once.
+    pub fn reachable(&self) -> bool {
+        self.reachable.load(Ordering::Relaxed)
     }
 
     pub fn port(&self) -> u16 {
@@ -245,8 +288,9 @@ pub(crate) async fn redirect(
     request: Request,
     next: Next,
 ) -> Response {
-    if !via_https(request.extensions())
-        && let Some(location) = redirect_target(&state, &request)
+    if via_https(request.extensions()) {
+        state.web_https.mark_reachable();
+    } else if let Some(location) = redirect_target(&state, &request)
     {
         // Temporary and uncached: switching off must take effect at once.
         return (
@@ -278,7 +322,12 @@ fn redirect_target(state: &AppState, request: &Request) -> Option<HeaderValue> {
         return None;
     }
     let settings = state.config.get().web_https;
-    if !settings.enabled || !settings.redirect_http || !state.web_https.status().running {
+    // Synced from the primary: only once this node was reached over HTTPS itself.
+    if !settings.enabled
+        || !settings.redirect_http
+        || !state.web_https.status().running
+        || !state.web_https.reachable()
+    {
         return None;
     }
     let host = request.headers().get(header::HOST)?.to_str().ok()?;
@@ -318,6 +367,39 @@ fn https_url(host: &str, port: u16, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirect_needs_https_reached_on_this_node() {
+        let dir = std::env::temp_dir().join(format!(
+            "justdns-webhttps-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("web-https-reachable");
+
+        // Redirect set by hand before the update: kept once.
+        let web = WebHttps::new(9443);
+        web.set_marker(path.clone(), true);
+        assert!(web.reachable() && path.exists());
+        std::fs::remove_file(&path).unwrap();
+
+        // Later starts: a synced redirect alone is no proof.
+        let web = WebHttps::new(9443);
+        web.set_marker(path.clone(), true);
+        assert!(!web.reachable());
+        web.mark_reachable();
+        assert!(web.reachable() && path.exists());
+
+        // Marker survives a restart.
+        let web = WebHttps::new(9443);
+        web.set_marker(path, false);
+        assert!(web.reachable());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn url_swaps_port() {

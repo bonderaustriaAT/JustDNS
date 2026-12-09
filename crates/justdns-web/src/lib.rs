@@ -672,6 +672,10 @@ pub async fn serve(
         web_https: web_https::WebHttps::new(web_https_addr.port()),
         clock_cache: clock::ClockCache::default(),
     };
+    app_state.web_https.set_marker(
+        app_state.update.data_dir().join(WEB_HTTPS_MARKER),
+        app_state.config.get().web_https.redirect_http,
+    );
     app_state.home.spawn_checks();
     justacme::spawn_renewer(app_state.clone());
     justport::spawn_local_ca(app_state.clone());
@@ -4239,7 +4243,7 @@ struct TlsStatus {
     doh_cert_id: String,
     dot_port: u16,
     doh_port: u16,
-    /// Dashboard over HTTPS (node-local).
+    /// Dashboard over HTTPS (same on every node).
     web_https_enabled: bool,
     web_https_cert_id: String,
     web_https_redirect: bool,
@@ -5114,6 +5118,7 @@ async fn restore_backup_inner(
         restored.metrics_token = prev_settings.metrics_token.clone();
     }
     restored.backup_sync = prev_settings.backup_sync.clone();
+    // Kept as set; the primary passes it on through the sync.
     restored.web_https = prev_settings.web_https.clone();
     sanitize_phishing(&mut restored.phishing);
 
@@ -5769,7 +5774,13 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     settings.encrypted_dns.hostname = String::new();
     settings.encrypted_dns.dot_cert_id = None;
     settings.encrypted_dns.doh_cert_id = None;
-    settings.web_https = justdns_config::WebHttps::default();
+    // Dashboard HTTPS: set on the primary, valid on every node. Own entry, the
+    // blob keeps the default (older nodes strip it and keep their own).
+    put(
+        "webHttps",
+        "webHttps",
+        serde_json::to_value(std::mem::take(&mut settings.web_https)),
+    );
     settings.portal.server_ipv4 = String::new();
     settings.portal.server_ipv6 = String::new();
     // Portal HTTPS travels apart: older nodes drop the unknown field and would
@@ -6040,7 +6051,10 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
     }
 }
 
-const HA_KNOWN_COLLECTIONS: [&str; 31] = [
+/// Node reached over HTTPS once (redirect allowed).
+const WEB_HTTPS_MARKER: &str = "web-https-reachable";
+
+const HA_KNOWN_COLLECTIONS: [&str; 32] = [
     "settings",
     "blockPage",
     // Entferntes Feature: nur noch gelistet, damit Eintraege aelterer Nodes nicht
@@ -6062,6 +6076,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 31] = [
     "justportProxy",
     "justportLocalTls",
     "homeLocalTls",
+    "webHttps",
     "localCa",
     "device",
     "group",
@@ -6135,6 +6150,10 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
                     && justport_proxy::normalise(&proxy).is_ok_and(|p| p.as_ref() == Some(&proxy))
             }),
         "justportLocalTls" | "homeLocalTls" => *value == serde_json::json!({ "localTls": true }),
+        "webHttps" => {
+            value.is_object()
+                && serde_json::from_value::<justdns_config::WebHttps>(value.clone()).is_ok()
+        }
         // Unusable root = foreign: passed on, never answered with our own.
         "localCa" => serde_json::from_value::<justdns_dns::local_ca::LocalCaRecord>(value.clone())
             .is_ok_and(|record| justdns_dns::local_ca::validate(&record).is_ok()),
@@ -6829,7 +6848,7 @@ fn ha_apply(
         .and_then(|entities| entities.get("settings"))
         .cloned()
         .or_else(|| {
-            let separate = ["cluster", "blockPage", "homeLocalTls"]
+            let separate = ["cluster", "blockPage", "homeLocalTls", "webHttps"]
                 .iter()
                 .any(|name| collections.contains_key(*name));
             separate
@@ -6866,7 +6885,12 @@ fn ha_apply(
         settings.encrypted_dns.hostname = local.encrypted_dns.hostname;
         settings.encrypted_dns.dot_cert_id = local.encrypted_dns.dot_cert_id;
         settings.encrypted_dns.doh_cert_id = local.encrypted_dns.doh_cert_id;
-        settings.web_https = local.web_https.clone();
+        // Dashboard HTTPS from its own entry; a peer without it keeps this node's.
+        settings.web_https = collections
+            .get("webHttps")
+            .and_then(|c| c.get("webHttps"))
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| local.web_https.clone());
         settings.portal.server_ipv4 = local.portal.server_ipv4.clone();
         settings.portal.server_ipv6 = local.portal.server_ipv6.clone();
         // The module server is also synced as its own entry, with an independent
@@ -19222,6 +19246,55 @@ mod tests {
             assert_eq!(node2.port.local_ca().unwrap().ca_pem(), ca1);
             let _ = std::fs::remove_dir_all(&dir1);
             let _ = std::fs::remove_dir_all(&dir2);
+        }
+
+        #[tokio::test]
+        async fn dashboard_https_syncs_to_every_node() {
+            let (node1, _) = admin_state();
+            node1
+                .config
+                .update(|s| {
+                    s.web_https = justdns_config::WebHttps {
+                        enabled: true,
+                        cert_id: Some("c1".into()),
+                        redirect_http: true,
+                    };
+                })
+                .unwrap();
+            let cols = ha_collections(&node1);
+            assert_eq!(
+                cols["webHttps"]["webHttps"],
+                serde_json::json!({ "enabled": true, "certId": "c1", "redirectHttp": true })
+            );
+            // Blob keeps the default: older nodes compare the same.
+            assert_eq!(
+                cols["settings"]["settings"]["webHttps"],
+                serde_json::to_value(justdns_config::WebHttps::default()).unwrap()
+            );
+            assert!(ha_entity_readable("webHttps", &cols["webHttps"]["webHttps"]));
+            assert!(!ha_entity_readable("webHttps", &serde_json::json!("x")));
+
+            // Follower takes it over.
+            let (node2, _) = admin_state();
+            ha_apply(&node2, &cols).unwrap();
+            let web = node2.config.get().web_https;
+            assert!(web.enabled && web.redirect_http);
+            assert_eq!(web.cert_id.as_deref(), Some("c1"));
+
+            // Switched off on the primary: off everywhere.
+            node1
+                .config
+                .update(|s| s.web_https.enabled = false)
+                .unwrap();
+            ha_apply(&node2, &ha_collections(&node1)).unwrap();
+            assert!(!node2.config.get().web_https.enabled);
+
+            // Peer without the entry (older node): own setting kept.
+            node2.config.update(|s| s.web_https.enabled = true).unwrap();
+            let mut old = ha_collections(&node1);
+            old.remove("webHttps");
+            ha_apply(&node2, &old).unwrap();
+            assert!(node2.config.get().web_https.enabled);
         }
 
         #[tokio::test]
