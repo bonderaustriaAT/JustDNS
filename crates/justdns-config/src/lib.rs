@@ -979,7 +979,8 @@ pub struct Settings {
     pub web_https: WebHttps,
     /// Only answer DNS queries from private/internal IP ranges (RFC 1918,
     /// RFC 4193, loopback, link-local). Public source IPs get REFUSED.
-    /// Off by default so existing setups keep working.
+    /// `false` here so an existing install keeps answering as before; a fresh
+    /// install is seeded with `true` (see the seed in `justdns`'s main).
     #[serde(default)]
     pub private_clients_only: bool,
 }
@@ -1841,6 +1842,42 @@ mod tests {
         assert_eq!(settings.portal.server_ipv6, "fd00::2");
         assert_eq!(settings.portal.cert_id.as_deref(), Some("cert-xyz"));
         assert!(settings.portal.behind_reverse_proxy);
+    }
+
+    #[test]
+    fn an_existing_config_keeps_answering_public_clients() {
+        // Neuinstallationen bekommen den Schalter per Seed auf an. Ein bestehendes
+        // config.json darf davon nie beruehrt werden, sonst faellt ein absichtlich
+        // oeffentlicher Resolver nach einem Update aus.
+        let settings: Settings = serde_json::from_str(r#"{"instanceName":"Alt"}"#).unwrap();
+        assert!(
+            !settings.private_clients_only,
+            "ein Feld, das die Datei nicht kennt, bleibt aus"
+        );
+
+        let (_dir, path) = temp_path();
+        std::fs::write(&path, br#"{"instanceName":"Alt"}"#).unwrap();
+        let seed = Settings {
+            private_clients_only: true,
+            ..Settings::default()
+        };
+        let store = ConfigStore::load(&path, seed, sealer()).unwrap();
+        assert!(
+            !store.get().private_clients_only,
+            "der Seed darf eine vorhandene Datei nicht ueberschreiben"
+        );
+    }
+
+    #[test]
+    fn a_fresh_install_answers_only_private_clients() {
+        // Gegenprobe: ohne Datei greift der Seed.
+        let (_dir, path) = temp_path();
+        let seed = Settings {
+            private_clients_only: true,
+            ..Settings::default()
+        };
+        let store = ConfigStore::load(&path, seed, sealer()).unwrap();
+        assert!(store.get().private_clients_only);
     }
 
     #[test]

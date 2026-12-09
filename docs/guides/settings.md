@@ -126,7 +126,9 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
   enabled, JustDNS only answers queries from private ranges (10.0.0.0/8,
   172.16.0.0/12, 192.168.0.0/16, loopback, link-local, IPv6 ULA). Prevents the
   instance from being abused as an open resolver, which is required in the EU when
-  the DNS port is reachable from the internet. Off by default.
+  the DNS port is reachable from the internet. On for a fresh install. An existing
+  install keeps its own setting, so a deliberately public resolver does not go dark
+  after an update.
 - **IPv6 (AAAA answers)**: whether JustDNS answers AAAA (IPv6) queries. Off by
   default, so devices use IPv4.
 - **Metrics token (Prometheus)**: the token that switches on `GET /metrics`. See
