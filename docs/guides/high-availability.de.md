@@ -116,6 +116,11 @@ Dann auf **jedem** Knoten:
    Adresse vorausgefüllt, über die du die Seite aufgerufen hast. Sie wird im Cluster
    bekannt gemacht, damit sich neu hinzukommende Knoten mit diesem vermaschen können;
    ohne sie kann dieser Knoten zwar von anderen ziehen, bleibt neuen aber unsichtbar.
+   **`http` und `https` gehen beide.** Hast du das Dashboard über HTTPS offen, steht
+   hier die HTTPS-Adresse, und der Beitritt funktioniert trotzdem: Knoten prüfen
+   untereinander das Zertifikat nicht, denn ein Zertifikat aus der JustDNS-CA kennt
+   kein öffentlicher Wurzelspeicher. Der Schutz hängt hier nicht am Zertifikat,
+   sondern am gemeinsamen Schlüssel, unter dem jede Nutzlast versiegelt ist.
 5. **Tritt dem Cluster bei** (Schritt 4) — trage die Adresse **irgendeines** Knotens
    ein, der bereits im Cluster ist (z. B. `http://192.168.20.6:8080`). JustDNS prüft die
    Verbindung mit dem gemeinsamen Schlüssel und vermascht sich bei Erfolg mit diesem

@@ -105,7 +105,11 @@ Then, on **every** node:
    reach it at (e.g. `http://192.168.20.5:8080`). It is prefilled from the address
    you opened the page at. This is advertised across the cluster so newly joining
    nodes can mesh back to this one; without it, this node can pull from others but
-   stays invisible to new joiners.
+   stays invisible to new joiners. **Both `http` and `https` work.** If you have the
+   dashboard open over HTTPS, the HTTPS address goes in here and joining still works:
+   nodes do not check each other's certificate, because no public root store knows a
+   certificate from the JustDNS CA. What protects the sync is not the certificate but
+   the shared key every payload is sealed under.
 5. **Join the cluster** (step 4) — enter the address of **any one** node already in
    the cluster (e.g. `http://192.168.20.6:8080`). JustDNS checks the connection with
    the shared key and, on success, meshes with that node — then discovers and
