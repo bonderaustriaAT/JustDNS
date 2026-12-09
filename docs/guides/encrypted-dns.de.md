@@ -31,9 +31,13 @@ Einstellungsseite den **Expertenmodus** einschalten), in der Gruppe *Deine Gerä
    erreichen, etwa `dns.fritz.box` oder `dns.home`. Dieser Name steht im
    Zertifikat und muss exakt der Name sein, den die Geräte ansprechen. Ohne
    Hostnamen lassen sich DoT und DoH nicht einschalten.
-2. **Hostnamen auf JustDNS zeigen lassen** — im Netzwerk. Am einfachsten über
-   einen [DNS-Rewrite](rewrites.de.md), der diesen Namen mit der IP-Adresse von
-   JustDNS beantwortet; manche Router erlauben auch einen lokalen Hostnamen-Eintrag.
+2. **Hostnamen auf JustDNS zeigen lassen** — im Netzwerk. Trag den Namen am besten
+   **im Router** ein (lokaler Hostnamen-Eintrag), nicht in JustDNS selbst. Ein
+   [DNS-Rewrite](rewrites.de.md) in JustDNS tut es zwar auch, hat aber einen Haken:
+   Ein Gerät muss den Namen auflösen, **bevor** es verschlüsselt verbinden kann, und
+   fragt dafür seinen bisherigen Klartext-Resolver. Beantwortet JustDNS den Namen
+   selbst, hängt der verschlüsselte Zugang an der unverschlüsselten Auflösung durch
+   dieselbe Instanz. Im Router liegt der Eintrag unabhängig davon.
 3. **Je Endpunkt ein Zertifikat wählen** (siehe unten). Ein geänderter Hostname
    stellt ein vorhandenes Zertifikat nicht neu aus: Erzeuge auf der Seite
    Zertifikate eines für den neuen Namen. Bei einem aus der JustDNS-CA die **CA
@@ -92,6 +96,28 @@ CA-Installation nötig; bei einem aus der JustDNS-CA zuerst der CA vertrauen.
 **Systemweites DoH (Windows 11, macOS):** akzeptieren eine DoH-URL in den
 Netzwerkeinstellungen oder über ein Konfigurationsprofil. Bei einem Zertifikat aus der
 JustDNS-CA muss das System zuerst der CA vertrauen.
+
+## DoH ganz ohne Namensauflösung
+
+DoT verlangt immer einen Hostnamen: Android nimmt im Feld *Privates DNS* keine
+IP-Adresse an, und das Protokoll kennt keine Bootstrap-Adresse. Ein Gerät muss den
+Namen also einmal unverschlüsselt auflösen, bevor es verschlüsselt verbinden kann.
+
+Bei **DoH** lässt sich das umgehen. Auf der Seite [Zertifikate](certificates.de.md)
+kannst du neben Namen auch **IP-Adressen** in ein Zertifikat eintragen. Erzeuge eines
+mit der LAN-Adresse von JustDNS, wähle es als Zertifikat für DoH, und der Endpunkt
+funktioniert direkt über die IP:
+
+```
+https://192.168.20.2:8443/dns-query
+```
+
+Damit entfällt jede Namensauflösung und damit jede Abhängigkeit von Port 53. Firefox
+und Chrome nehmen so eine URL an. Die JustDNS-CA muss weiterhin auf dem Gerät
+installiert sein.
+
+Wechselt die IP von JustDNS, gilt das Zertifikat nicht mehr: Vergib der Instanz eine
+feste Adresse, bevor du diesen Weg nimmst.
 
 ---
 
