@@ -6,7 +6,7 @@ import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
 import { api, apiErrorText, type ForwardRule, type Group } from "../lib/api";
-import { markTutorialDone, protocolLabel, tutorialDone } from "../lib/forwarding";
+import { markTutorialDone, namesClients, protocolLabel, tutorialDone } from "../lib/forwarding";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
 import { useSettings } from "../state/settings";
@@ -291,6 +291,11 @@ export function ConditionalForwarding() {
                           </span>
                         )}
                         {rule.dnssec ? <span className={styles.tag}>DNSSEC</span> : null}
+                        {namesClients(rule) ? (
+                          <span className={styles.tag} title={t("cf.opt.namesHint")}>
+                            {t("cf.opt.names")}
+                          </span>
+                        ) : null}
                       </div>
                     </td>
                     <td className={styles.actionsCell}>
@@ -350,6 +355,7 @@ export function ConditionalForwarding() {
       {editing && canEdit ? (
         <ForwardRuleEditor
           rule={editing.mode === "edit" ? editing.rule : undefined}
+          rules={rules ?? []}
           devices={devices}
           groups={groups}
           onClose={() => setEditing(null)}

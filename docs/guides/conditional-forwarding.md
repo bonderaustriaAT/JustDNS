@@ -73,6 +73,15 @@ after the IP, with a small **PTR** marker. Devices you have named yourself keep 
 Only private addresses are looked up; names are cached (5 minutes to 24 hours, names not
 found for 10 minutes) and never stored permanently.
 
+The names also show in the overview under **Busiest clients**. Rules that provide names
+carry the **Names** tag in the list.
+
+When you create a domain rule (such as `lan` or `fritz.box`) that points to a server in your
+own network, the editor offers **Also fetch device names**. Switched on, saving also creates
+a network rule for that server's /24 network, with the same server and **Names in the
+log**. When a network rule already covers it, the switch is not shown. You can adjust the
+network in the new rule afterwards.
+
 Forwarded queries carry the **Forwarded · name** tag in the log. The decision trace names
 the rule and the server.
 

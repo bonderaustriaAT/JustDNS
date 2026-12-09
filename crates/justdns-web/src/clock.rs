@@ -448,11 +448,12 @@ pub(crate) async fn stats_range(
         .top_clients
         .into_iter()
         .map(|tally| TopClient {
-            name: tally
-                .client
-                .parse()
-                .ok()
-                .and_then(|ip| resolver.name_for(ip).map(str::to_owned)),
+            name: tally.client.parse().ok().and_then(|ip| {
+                resolver
+                    .name_for(ip)
+                    .map(str::to_owned)
+                    .or_else(|| state.forwarder.ptr_name(ip))
+            }),
             client: tally.client,
             count: tally.count,
             blocked: tally.blocked,

@@ -9930,8 +9930,8 @@ async fn stats(State(store): State<Store>) -> Json<StatsResponse> {
 const TOP_CLIENTS: usize = 5;
 
 /// A busiest-client entry with the device name resolved, so the overview can
-/// show "Living room TV" rather than a bare address. `name` is absent when no
-/// device matches the address.
+/// show "Living room TV" rather than a bare address. `name` falls back to the
+/// forwarding PTR name and is absent when neither knows the address.
 #[derive(Serialize)]
 struct NamedClientCount {
     client: String,
@@ -9960,6 +9960,7 @@ struct DayStatsResponse {
 async fn stats_day(
     State(store): State<Store>,
     State(clients): State<ClientStore>,
+    State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
 ) -> Json<DayStatsResponse> {
     let day = store.day_stats();
     let resolver = ClientResolver::new(clients.view());
@@ -9967,7 +9968,10 @@ async fn stats_day(
         .top_clients(TOP_CLIENTS)
         .into_iter()
         .map(|entry| NamedClientCount {
-            name: resolver.name_for(entry.client).map(str::to_owned),
+            name: resolver
+                .name_for(entry.client)
+                .map(str::to_owned)
+                .or_else(|| forwarder.ptr_name(entry.client)),
             client: entry.client.to_string(),
             count: entry.count,
         })
