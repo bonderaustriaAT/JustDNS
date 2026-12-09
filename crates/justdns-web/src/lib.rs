@@ -11203,46 +11203,68 @@ async fn queries(
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty())
-        .map(str::to_lowercase);
-    let country = params.country.as_deref();
+        .map(str::to_owned);
+    let country = params.country.as_deref().map(str::to_owned);
     let has_geo_filter = country.is_some() || params.asn.is_some();
+    let asn = params.asn;
 
-    // Any web-layer filter (a needle spanning the device name, or a geo facet the
-    // store does not know) means scanning the hot ring and filtering here, newest
-    // first, up to the limit. With no such filter the store's own tail is enough.
-    let events = if needle.is_some() || has_geo_filter {
-        store
-            .recent(QUERY_SCAN_LIMIT)
-            .into_iter()
-            .filter(|event| match &needle {
-                Some(needle) => {
-                    event.name.to_lowercase().contains(needle)
-                        || event.client.to_string().contains(needle)
-                        || resolver
-                            .name_for(event.client)
-                            .is_some_and(|name| name.to_lowercase().contains(needle))
-                }
-                None => true,
-            })
-            .filter(|event| event_matches_geo(&geo, event, country, params.asn))
-            .take(limit)
-            .collect()
+    // Read from DuckDB so the live feed includes queries answered by every
+    // node in the cluster, not only this node's in-memory ring.  Geo and
+    // device-name filters still run in the web layer because DuckDB does not
+    // know about them; when they are active we over-fetch and trim here.
+    let scan_limit = if has_geo_filter || needle.is_some() {
+        QUERY_SCAN_LIMIT
     } else {
-        store.recent(limit)
+        limit
     };
+    let filter = QueryFilter {
+        before: None,
+        start_ms: None,
+        end_ms: None,
+        sources: Vec::new(),
+        record_type: None,
+        response_code: None,
+        resolver: None,
+        origin: None,
+        clients: None,
+        needle: if !has_geo_filter { needle.clone() } else { None },
+        phishing: None,
+        limit: scan_limit,
+    };
+    let store_for_read = store.clone();
+    let rows =
+        match tokio::task::spawn_blocking(move || store_for_read.history(&filter)).await {
+            Ok(Ok((rows, _))) => rows,
+            _ => Vec::new(),
+        };
 
-    let named = events
+    let needle_lc = needle.map(|n| n.to_lowercase());
+    let named = rows
         .into_iter()
-        .map(|event| {
-            let networks = geo_networks(&geo, &event.addresses);
-            let watched = watcher.watched(event.client, &networks);
-            let device_name = resolver.name_for(event.client).map(str::to_owned);
+        .filter(|row| match &needle_lc {
+            Some(n) if has_geo_filter => {
+                row.event.name.to_lowercase().contains(n)
+                    || row.event.client.to_string().contains(n)
+                    || resolver
+                        .name_for(row.event.client)
+                        .is_some_and(|name| name.to_lowercase().contains(n))
+            }
+            _ => true,
+        })
+        .filter(|row| {
+            event_matches_geo(&geo, &row.event, country.as_deref(), asn)
+        })
+        .take(limit)
+        .map(|row| {
+            let networks = geo_networks(&geo, &row.event.addresses);
+            let watched = watcher.watched(row.event.client, &networks);
+            let device_name = resolver.name_for(row.event.client).map(str::to_owned);
             NamedQueryEvent {
-                ptr_name: ptr_name_for(&forwarder, &device_name, event.client),
+                ptr_name: ptr_name_for(&forwarder, &device_name, row.event.client),
                 device_name,
                 watched,
-                event,
-                origin: String::new(),
+                event: row.event,
+                origin: row.origin,
                 networks,
             }
         })
@@ -15790,6 +15812,7 @@ mod tests {
                 QuerySource::Upstream,
             ));
         }
+        store.flush_blocking();
 
         let response = get(store, "/api/queries?limit=2").await;
         let body = body_of(response).await;
@@ -15809,6 +15832,7 @@ mod tests {
             "shop.other",
             QuerySource::Cache,
         ));
+        store.flush_blocking();
 
         // Match on the queried name, case-insensitively.
         let body = body_of(get(store.clone(), "/api/queries?q=NEWS").await).await;
