@@ -112,6 +112,9 @@ pub struct PipelineOptions {
     /// CDN allowlist, which is always active and not user-editable. `None` (the
     /// default) means no override, so every block hit stands.
     pub ip_allow: Option<Arc<IpBlocker>>,
+    /// Only answer queries from private/internal IPs (RFC 1918, RFC 4193,
+    /// loopback, link-local). Public source IPs get REFUSED.
+    pub private_clients_only: Arc<AtomicBool>,
 }
 
 /// The address the custom block page is reached at, per family. A blocked `A`
@@ -143,6 +146,7 @@ impl PipelineOptions {
             drain_until: Arc::new(AtomicU64::new(0)),
             ip_block: None,
             ip_allow: None,
+            private_clients_only: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -324,6 +328,23 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 
         // An IPv4-mapped IPv6 peer (dual-stack socket) is the IPv4 client.
         let client = client.to_canonical();
+
+        // Public clients refused when the guard is on.
+        if self.options.private_clients_only.load(Ordering::Relaxed)
+            && !is_private_ip(client)
+        {
+            let mut refused = Message::query();
+            refused.metadata.id = request.id;
+            refused.metadata.message_type = MessageType::Response;
+            refused.metadata.op_code = request.op_code;
+            refused.metadata.recursion_desired = request.recursion_desired;
+            refused.metadata.recursion_available = false;
+            refused.metadata.response_code = ResponseCode::Refused;
+            if let Some(q) = request.queries.first().cloned() {
+                refused.add_query(q);
+            }
+            return refused;
+        }
 
         let mut response = Message::query();
         response.metadata.id = request.id;
@@ -1206,6 +1227,30 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 /// Wall-clock milliseconds since the Unix epoch, for the blocking-pause
 /// deadline. A clock before the epoch (never, in practice) reads as 0, which
 /// simply makes an armed pause look already expired — fail-safe towards blocking.
+/// RFC 1918, RFC 4193, loopback and link-local ranges.
+fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()          // 127.0.0.0/8
+            || v4.is_private()        // 10/8, 172.16/12, 192.168/16
+            || v4.is_link_local()     // 169.254/16
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()          // ::1
+            || is_ula(v6)             // fc00::/7
+            || is_link_local_v6(v6)   // fe80::/10
+        }
+    }
+}
+
+fn is_ula(v6: std::net::Ipv6Addr) -> bool {
+    (v6.segments()[0] & 0xfe00) == 0xfc00
+}
+
+fn is_link_local_v6(v6: std::net::Ipv6Addr) -> bool {
+    (v6.segments()[0] & 0xffc0) == 0xfe80
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3561,5 +3606,62 @@ mod tests {
                 assert_eq!(answer.response_code, ResponseCode::NXDomain, "{source:?}");
             }
         }
+    }
+
+    #[test]
+    fn is_private_ip_covers_all_ranges() {
+        use super::is_private_ip;
+        // Private IPv4
+        assert!(is_private_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
+        assert!(is_private_ip(IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1))));
+        assert!(is_private_ip(IpAddr::V4(Ipv4Addr::new(172, 31, 255, 254))));
+        assert!(is_private_ip(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))));
+        assert!(is_private_ip(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert!(is_private_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1))));
+        // Public IPv4
+        assert!(!is_private_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
+        assert!(!is_private_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+        // IPv6
+        assert!(is_private_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+        assert!(is_private_ip("fd12::1".parse().unwrap()));
+        assert!(is_private_ip("fe80::1".parse().unwrap()));
+        assert!(!is_private_ip("2001:db8::1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn private_clients_only_refuses_public_ip() {
+        let options = PipelineOptions::default();
+        options.private_clients_only.store(true, Ordering::Relaxed);
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            options,
+        );
+        let public_client = IpAddr::V4(Ipv4Addr::new(85, 10, 20, 30));
+        let answer = pipe.handle(&request("example.com.", RecordType::A), public_client).await;
+        assert_eq!(answer.response_code, ResponseCode::Refused);
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "no upstream lookup");
+    }
+
+    #[tokio::test]
+    async fn private_clients_only_allows_lan_ip() {
+        let options = PipelineOptions::default();
+        options.private_clients_only.store(true, Ordering::Relaxed);
+        let (pipe, _calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            options,
+        );
+        let answer = pipe.handle(&request("example.com.", RecordType::A), CLIENT).await;
+        assert_ne!(answer.response_code, ResponseCode::Refused);
+    }
+
+    #[tokio::test]
+    async fn private_clients_only_off_allows_public() {
+        let (pipe, _calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let public_client = IpAddr::V4(Ipv4Addr::new(85, 10, 20, 30));
+        let answer = pipe.handle(&request("example.com.", RecordType::A), public_client).await;
+        assert_ne!(answer.response_code, ResponseCode::Refused);
     }
 }

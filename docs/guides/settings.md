@@ -111,6 +111,11 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
 
 *Expert mode.*
 
+- **Private networks only**: refuse DNS queries from public IP addresses. When
+  enabled, JustDNS only answers queries from private ranges (10.0.0.0/8,
+  172.16.0.0/12, 192.168.0.0/16, loopback, link-local, IPv6 ULA). Prevents the
+  instance from being abused as an open resolver, which is required in the EU when
+  the DNS port is reachable from the internet. Off by default.
 - **IPv6 (AAAA answers)**: whether JustDNS answers AAAA (IPv6) queries. Off by
   default, so devices use IPv4.
 - **Metrics token (Prometheus)**: the token that switches on `GET /metrics`. See
