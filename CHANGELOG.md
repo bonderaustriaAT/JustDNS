@@ -3,6 +3,10 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.6-rc5] - 2026-12-09 (Beta)
+
+- Settings > Network: new **Private networks only** switch. When enabled, JustDNS only answers queries from private IP ranges (RFC 1918, RFC 4193, loopback, link-local), public source IPs get REFUSED. Prevents abuse as an open resolver.
+
 ## [0.57.6-rc4] - 2026-12-09 (Beta)
 
 - Fresh install: the dashboard runs over HTTPS on port 9443 right away, HTTP on 8080 redirects there. Existing installs keep their current setting.

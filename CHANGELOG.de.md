@@ -4,6 +4,10 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.6-rc5] - 2026-12-09 (Beta)
+
+- Einstellungen > Netzwerk: neuer Schalter **Nur private Netzwerke**. Aktiviert beantwortet JustDNS nur Anfragen aus privaten IP-Bereichen (RFC 1918, RFC 4193, Loopback, Link-Local), öffentliche Quell-IPs bekommen REFUSED. Verhindert Missbrauch als offener Resolver.
+
 ## [0.57.6-rc4] - 2026-12-09 (Beta)
 
 - Neuinstallation: Dashboard läuft gleich über HTTPS auf Port 9443, HTTP auf 8080 leitet dorthin um. Bestehende Installationen bleiben, wie sie eingestellt sind.
