@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.10-rc1] - 2026-12-09 (Beta)
+
 - Dashboard over HTTPS applies to every node in an HA cluster: switch, certificate and HTTP redirect come from the main node. Before, the setting was per node and could not be changed on a follower at all. The redirect only applies on a node once it has been opened over HTTPS there, so an unpublished port 9443 locks nobody out. Older nodes keep their own setting until they are updated.
 
 ## [0.57.9] - 2026-12-09
