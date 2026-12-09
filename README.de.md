@@ -5,11 +5,9 @@
 **Sieh, welche Firmen deine Geräte kontaktieren, und blocke sie. Selbst gehostetes DNS, ohne Cloud.**
 
 <p align="center">
-  <a href="https://demo.justdns.justfuture.at"><img src="https://img.shields.io/badge/Live_Demo-demo.justdns.justfuture.at-2ea043?style=for-the-badge" alt="Live-Demo von JustDNS"></a>
   <a href="https://www.justdns.justfuture.at"><img src="https://img.shields.io/badge/Website-www.justdns.justfuture.at-0e1a1a?style=for-the-badge&labelColor=3fd69a" alt="Website von JustDNS"></a>
   <a href="https://discord.gg/nbGQkjyz8B"><img src="https://img.shields.io/badge/Discord-Zur_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="JustDNS auf Discord"></a>
 </p>
-<p align="center"><em>Schau dir fast alles direkt im Browser an. Ohne Installation, ohne Einrichtung.</em></p>
 
 [![Release](https://img.shields.io/github/v/tag/bonderaustriaAT/JustDNS?label=release&sort=semver&color=2ea043)](https://github.com/bonderaustriaAT/JustDNS/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/bonderaustriaAT/JustDNS/image.yml?event=push&label=build)](https://github.com/bonderaustriaAT/JustDNS/actions/workflows/image.yml)
