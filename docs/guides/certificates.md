@@ -117,8 +117,14 @@ switching it off takes effect right away. Behind a reverse proxy that sends
 After a login over HTTPS the session cookie is marked *Secure* and is never sent over
 plain HTTP; on the HTTP port you then log in again.
 
-The setting applies to this node only; each node picks its own certificate. In the Docker
-container the port has to be published (`-p 9443:9443/tcp`).
+The setting applies to this node only; each node picks its own certificate.
+
+**The port has to be published.** *Running on port 9443* refers to the listener inside
+the container; whether the port is reachable from outside is something JustDNS cannot
+see. If the Open button leads to "not reachable", the port is not mapped. With Compose
+`"9443:9443/tcp"` belongs under `ports`, for a single container `-p 9443:9443/tcp`; a
+running container cannot gain a port afterwards, it has to be recreated. A Compose
+install that updates through the dashboard gets the port added on the next update.
 
 ## Downloading the CA
 
