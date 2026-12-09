@@ -194,6 +194,11 @@ async fn run() -> ExitCode {
     // pipeline reads per query.
     let seed = Settings {
         ipv6: config.ipv6_enabled,
+        web_https: justdns_config::WebHttps {
+            enabled: true,
+            redirect_http: true,
+            ..Default::default()
+        },
         ..Settings::default()
     };
     // The at-rest key seals the secret files (accounts, config) on disk. It lives

@@ -71,6 +71,17 @@ administrator. After the restore the other accounts from the backup apply with t
 passwords. The account from step 2 keeps the password and second factor you just set, even
 if the backup has an account with the same name.
 
+## Dashboard over HTTPS
+
+New installs serve the dashboard over HTTPS on port `9443` out of the box, with the
+HTTP port `8080` redirecting to it. The self-signed Standard certificate causes a
+browser warning on the first visit — accept it once to continue. To remove the warning
+permanently, upload a trusted certificate or set one up with
+[JustACME](justacme.md) on the [Certificates](certificates.md) page.
+
+If you prefer plain HTTP, switch off HTTPS and the redirect under
+**System → Certificates → Dashboard over HTTPS**.
+
 ## What next
 
 - Point a device's DNS at JustDNS and watch the [Overview](overview.md) come alive.
