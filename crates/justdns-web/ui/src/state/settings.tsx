@@ -69,6 +69,7 @@ const SERVER_DEFAULTS: ServerSettings = {
   metricsToken: "",
   modules: DEFAULT_MODULES,
   privateClientsOnly: false,
+  listenIpv6: false,
 };
 
 const EXPERT_KEY = "justdns.expertMode";

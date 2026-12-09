@@ -94,6 +94,10 @@ pub struct Config {
     /// Where generated summary reports are stored (a single JSON file on `/data`).
     pub reports_path: PathBuf,
     pub upstreams: UpstreamConfig,
+    /// Whether any `JUSTDNS_*_LISTEN` env var was set, pinning the bind
+    /// addresses to the explicit values. When false, `apply_dual_stack` may
+    /// swap the defaults from `0.0.0.0` to `[::]`.
+    pub listen_overridden: bool,
     /// Whether `JUSTDNS_UPSTREAMS` was set, pinning the resolver pool to those
     /// addresses. When true the speed profile only tunes the cache and leaves
     /// the explicitly configured upstreams alone (used by local/test setups);
@@ -137,6 +141,11 @@ pub enum ConfigError {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
+        let listen_env_set = read_var("JUSTDNS_LISTEN")?.is_some()
+            || read_var("JUSTDNS_WEB_LISTEN")?.is_some()
+            || read_var("JUSTDNS_DOT_LISTEN")?.is_some()
+            || read_var("JUSTDNS_DOH_LISTEN")?.is_some();
+
         let listen = parse_var("JUSTDNS_LISTEN", DEFAULT_LISTEN.parse().unwrap(), |value| {
             value.parse().map_err(|source| ConfigError::BadAddress {
                 var: "JUSTDNS_LISTEN",
@@ -337,6 +346,7 @@ impl Config {
             listen,
             web_listen,
             web_https_listen,
+            listen_overridden: listen_env_set,
             ipv6_enabled,
             dnssec_enabled,
             cache_capacity,
@@ -367,6 +377,30 @@ impl Config {
             portal_http_listen,
             portal_https_listen,
         })
+    }
+
+    /// Switch every default-valued listener from `0.0.0.0` to `[::]`
+    /// (dual-stack) so IPv6-only clients can reach the node. Only touches
+    /// addresses that were not explicitly set through environment variables.
+    pub fn apply_dual_stack(&mut self) {
+        if self.listen_overridden {
+            return;
+        }
+        fn to_v6(addr: &mut SocketAddr) {
+            if addr.ip() == std::net::Ipv4Addr::UNSPECIFIED {
+                *addr = SocketAddr::new(
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+                    addr.port(),
+                );
+            }
+        }
+        to_v6(&mut self.listen);
+        to_v6(&mut self.web_listen);
+        to_v6(&mut self.web_https_listen);
+        to_v6(&mut self.dot_listen);
+        to_v6(&mut self.doh_listen);
+        to_v6(&mut self.portal_http_listen);
+        to_v6(&mut self.portal_https_listen);
     }
 }
 

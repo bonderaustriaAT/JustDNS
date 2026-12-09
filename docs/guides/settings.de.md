@@ -138,6 +138,10 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
   wenn der DNS-Port aus dem Internet erreichbar ist. Bei einer Neuinstallation an.
   Eine bestehende Installation behält ihre Einstellung, ein absichtlich öffentlicher
   Resolver fällt durch ein Update also nicht aus.
+- **IPv6 empfangen**: bindet alle Listener auf `[::]` (Dual-Stack) statt
+  `0.0.0.0`, sodass reine IPv6-Geräte JustDNS direkt erreichen. Der Container
+  muss über IPv6 erreichbar sein (z. B. `network_mode: host`). Neustart nötig.
+  Explizite `JUSTDNS_*_LISTEN`-Umgebungsvariablen haben Vorrang.
 - **IPv6 (AAAA-Antworten)**: ob JustDNS AAAA-(IPv6-)Anfragen beantwortet.
   Standardmäßig aus, Geräte nutzen dann IPv4.
 - **Metrics-Token (Prometheus)**: das Token, das `GET /metrics` einschaltet. Siehe

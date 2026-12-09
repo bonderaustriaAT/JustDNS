@@ -986,6 +986,11 @@ pub struct Settings {
     /// install is seeded with `true` (see the seed in `justdns`'s main).
     #[serde(default)]
     pub private_clients_only: bool,
+    /// Bind all listeners on the dual-stack wildcard `[::]` instead of the
+    /// IPv4-only `0.0.0.0`. IPv6-only devices in the network can then reach
+    /// JustDNS directly. Requires a container restart.
+    #[serde(default)]
+    pub listen_ipv6: bool,
 }
 
 /// Dashboard over HTTPS on its own port. Off by default; the HTTP port stays.
@@ -1036,6 +1041,7 @@ impl Default for Settings {
             home: Home::default(),
             web_https: WebHttps::default(),
             private_clients_only: false,
+            listen_ipv6: false,
         }
     }
 }

@@ -129,6 +129,11 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
   the DNS port is reachable from the internet. On for a fresh install. An existing
   install keeps its own setting, so a deliberately public resolver does not go dark
   after an update.
+- **Listen on IPv6**: binds every listener on `[::]` (dual-stack) instead of
+  `0.0.0.0`, so IPv6-only devices on the network can reach JustDNS directly.
+  The container must be reachable over IPv6 (e.g. `network_mode: host`).
+  Restart required. Explicit `JUSTDNS_*_LISTEN` environment variables take
+  precedence.
 - **IPv6 (AAAA answers)**: whether JustDNS answers AAAA (IPv6) queries. Off by
   default, so devices use IPv4.
 - **Metrics token (Prometheus)**: the token that switches on `GET /metrics`. See

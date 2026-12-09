@@ -3205,7 +3205,7 @@ export function Settings() {
                           )) ||
                         (category.id === "verschluesselung" && pendingKeys.has("encryptUpstream")) ||
                         (category.id === "cache" && pendingKeys.has("blockTtlSecs")) ||
-                        (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken") || pendingKeys.has("privateClientsOnly"))) ||
+                        (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken") || pendingKeys.has("privateClientsOnly") || pendingKeys.has("listenIpv6"))) ||
                         (category.id === "protokoll" &&
                           ["queryLog", "logRetentionDays", "activeWindowSecs"].some((k) => pendingKeys.has(k as SettingsKey)));
                       return (
@@ -3521,6 +3521,18 @@ export function Settings() {
                             label={t("settings.privateClientsLabel")}
                             checked={s.privateClientsOnly ?? false}
                             onChange={(v) => update("privateClientsOnly", v)}
+                          />
+                        }
+                      />
+                      <Row
+                        label={t("settings.listenIpv6Label")}
+                        description={t("settings.listenIpv6Desc")}
+                        details={t("settings.listenIpv6Details")}
+                        control={
+                          <Toggle
+                            label={t("settings.listenIpv6Label")}
+                            checked={s.listenIpv6 ?? false}
+                            onChange={(v) => update("listenIpv6", v)}
                           />
                         }
                       />

@@ -145,7 +145,7 @@ async fn run() -> ExitCode {
     justdns_web::support::mark_running(&version);
     let mut run_guard = RunGuard { clean: false };
 
-    let config = match Config::from_env() {
+    let mut config = match Config::from_env() {
         Ok(config) => config,
         Err(error) => {
             error!(%error, "invalid configuration");
@@ -229,6 +229,14 @@ async fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    // Dual-stack: when the user turned IPv6 listening on in the UI and no
+    // explicit JUSTDNS_*_LISTEN env var overrides the defaults, rebind every
+    // listener on [::] so IPv6-only clients can reach the node.
+    if config_store.get().listen_ipv6 {
+        config.apply_dual_stack();
+        info!("IPv6 listen enabled — binding on dual-stack [::]");
+    }
 
     // The account list lives next to the config. On first run it is empty, and
     // the web UI's setup screen creates the single administrator; logins are

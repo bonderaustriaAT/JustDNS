@@ -208,6 +208,8 @@ export interface ServerSettings {
   modules?: ModulesSettings;
   /// Only answer queries from private/internal IPs. Public sources get REFUSED.
   privateClientsOnly?: boolean;
+  /// Bind listeners on [::] (dual-stack) instead of 0.0.0.0. Restart needed.
+  listenIpv6?: boolean;
 }
 
 /** Warn only (mark the query) or block it outright, chosen per category. Matches
