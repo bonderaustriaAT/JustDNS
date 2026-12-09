@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -1624,7 +1624,7 @@ impl Ha {
         let auth = self
             .peer_auth_header()
             .ok_or_else(|| "no sync key set".to_owned())?;
-        let response = ureq::get(url)
+        let response = peer_agent().get(url)
             .config()
             .timeout_global(Some(PEER_TIMEOUT))
             .build()
@@ -1655,7 +1655,8 @@ impl Ha {
             .ok_or_else(|| "no sync key set".to_owned())?;
         let url = endpoint(peer_url, "api/ha/depart");
         let body = serde_json::json!({ "nodeId": node_id, "atMs": at_ms }).to_string();
-        ureq::post(&url)
+        peer_agent()
+            .post(&url)
             .config()
             .timeout_global(Some(PEER_TIMEOUT))
             .build()
@@ -1682,7 +1683,8 @@ impl Ha {
             .seal_for_peer(&plaintext)
             .ok_or_else(|| "no sync key set".to_owned())?;
         let url = endpoint(peer_url, path);
-        let mut response = ureq::post(&url)
+        let mut response = peer_agent()
+            .post(&url)
             .config()
             .timeout_global(Some(PEER_TIMEOUT))
             .http_status_as_error(false)
@@ -1743,7 +1745,8 @@ impl Ha {
             return PeerGet::Transport("no sync key set".to_owned());
         };
         let url = endpoint(peer_url, path);
-        let response = match ureq::get(&url)
+        let response = match peer_agent()
+            .get(&url)
             .config()
             .timeout_global(Some(PEER_TIMEOUT))
             .http_status_as_error(false)
@@ -1966,6 +1969,31 @@ fn now_ms() -> u64 {
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
 }
+
+/// Agent fuer Peer-Verbindungen. Die Zertifikatspruefung ist hier aus: eine Node
+/// wirbt ihre eigene Adresse, und die zeigt je nach Einrichtung auf den
+/// HTTPS-Port mit einem Zertifikat aus der JustDNS-CA, das kein oeffentlicher
+/// Wurzelspeicher kennt. Der Schutz des Sync haengt nicht am TLS: jede Nutzlast
+/// ist in beide Richtungen unter dem Cluster-Schluessel versiegelt, und der
+/// X-Ha-Auth-Kopf ist ein versiegeltes Paket, das nach PEER_AUTH_MAX_SKEW_MS
+/// verfaellt. Eine Adresse mit http bleibt davon unberuehrt.
+///
+/// Gilt ausschliesslich fuer diesen Agent. Jeder andere ureq-Aufruf im Projekt
+/// (JustACME, Listen, Benachrichtigungen, Updates) prueft weiter.
+fn peer_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::config::Config::builder()
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .disable_verification(true)
+                    .build(),
+            )
+            .build()
+            .into()
+    })
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -2491,6 +2519,24 @@ mod tests {
                 ..Default::default()
             },
         )
+    }
+
+    #[test]
+    fn the_peer_agent_skips_certificate_checks_but_nothing_else_does() {
+        // Eine Node wirbt ihre eigene Adresse; zeigt die auf den HTTPS-Port, traegt
+        // sie meist ein Zertifikat aus der JustDNS-CA. Der Sync schuetzt sich ueber
+        // die Versiegelung, nicht ueber TLS, also darf die Pruefung hier aus sein.
+        assert!(
+            peer_agent().config().tls_config().disable_verification(),
+            "Peer-Verbindungen pruefen das Zertifikat nicht"
+        );
+        // Und nur hier: der Standard bleibt unangetastet, sonst wuerden JustACME,
+        // Listen, Benachrichtigungen und Updates die Pruefung mit verlieren.
+        let default: ureq::Agent = ureq::config::Config::builder().build().into();
+        assert!(
+            !default.config().tls_config().disable_verification(),
+            "der ureq-Standard prueft weiter"
+        );
     }
 
     #[test]

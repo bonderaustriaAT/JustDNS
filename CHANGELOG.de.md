@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Cluster-Beitritt über eine HTTPS-Adresse: Knoten prüfen untereinander das Zertifikat nicht mehr. Wer das Dashboard über HTTPS offen hat, trägt die HTTPS-Adresse ein und der Beitritt läuft, statt am unbekannten Zertifikat der JustDNS-CA zu scheitern. `http`-Adressen bleiben unverändert. Gilt nur für Verbindungen zwischen Knoten; JustACME, Listen, Benachrichtigungen und Updates prüfen weiter.
+
 ## [0.57.10-rc1] - 2026-12-09 (Beta)
 
 - Dashboard über HTTPS gilt im HA-Cluster für alle Nodes: Schalter, Zertifikat und HTTP-Umleitung kommen von der Hauptnode, bisher galt die Einstellung nur je Node und ließ sich auf Followern gar nicht ändern. Die Umleitung greift auf einer Node erst, wenn sie dort einmal über HTTPS geöffnet wurde, ein nicht veröffentlichter Port 9443 sperrt also niemanden aus. Ältere Nodes behalten ihre eigene Einstellung, bis sie aktualisiert sind.
