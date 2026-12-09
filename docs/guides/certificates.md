@@ -4,7 +4,7 @@
 
 Several JustDNS features serve TLS: the encrypted client endpoints
 [DoT and DoH](encrypted-dns.md) and the HTTPS side of the
-[block page](block-page.md). Rather than each one carrying its own certificate,
+module web server. Rather than each one carrying its own certificate,
 JustDNS keeps a single **certificate store** — a named catalogue you manage in one
 place and then **pick from** wherever a certificate is needed, with no repeat
 upload.
@@ -21,7 +21,7 @@ Each entry has a **name** you choose, a **type**, and the facts read from the
 certificate itself, its subject, the names it is valid for, its expiry (*Valid
 until*, with an *expires soon* badge in the last 30 days and *expired* after), and a
 SHA-256 fingerprint. The **Used by** column shows which features currently select
-it (DoT, DoH, the block page or the dashboard over HTTPS while they are switched on,
+it (DoT, DoH, the module web server or the dashboard over HTTPS while they are switched on,
 plus JustACME while it manages the certificate), so you can see at a glance
 what a change would affect.
 
@@ -34,7 +34,7 @@ Three types:
   [encrypted-DNS guide](encrypted-dns.md)). Like the JustPort certificates it is valid
   for the public maximum of the day (200 days now, 100 days from 2027-03-15, 47 days
   from 2029-03-15). JustDNS renews it on its own when a third of the lifetime is
-  left and keeps name, id, hostname and IP addresses, so DoT, DoH and the block page
+  left and keeps name, id, hostname and IP addresses, so DoT, DoH and the module web server
   pick up the new certificate without a restart. Issuing and renewing happens on the
   main node, the other nodes receive the certificates through the cluster sync.
 - **Uploaded** — a certificate chain and private key you supplied, for example
@@ -79,7 +79,7 @@ because the new chain brings its own issuer, so *Download CA* disappears for it.
 ## Deleting a certificate
 
 **Delete** removes a certificate from the store for good. A certificate that a
-feature still selects **cannot be deleted**: reassign DoT, DoH, the block page and the
+feature still selects **cannot be deleted**: reassign DoT, DoH, the module web server and the
 dashboard over HTTPS to another certificate first, then delete. This includes the store default that an
 empty selection falls back to. A certificate JustACME manages is removed on the
 JustACME page. The store always keeps at least one certificate.
@@ -134,7 +134,7 @@ it — those devices trust it through the issuer you uploaded.
 When you update from a version with a CA limited to `.justdns`, JustDNS replaces it
 once on the main node with a new JustDNS CA (journal entry) and reissues all
 JustDNS CA certificates from it. Install the new CA once on your devices; until
-then JustPort short names and DoT, DoH and the block page with generated
+then JustPort short names and DoT, DoH and the module web server with generated
 certificates show a warning. Uploaded and JustACME certificates are not touched.
 
 ---
@@ -169,7 +169,7 @@ is rebound and no connection is dropped.**
 
 **Selection and the wire.** A feature stores the chosen **id**, not the material.
 DoT and DoH keep theirs in the encrypted-DNS settings (`dotCertId` / `dohCertId`);
-the block page keeps `certId`. An empty / absent selection means "the store
+the module web server keeps `certId`. An empty / absent selection means "the store
 default", so a feature always has a certificate even if the one it named was
 deleted.
 
@@ -178,7 +178,7 @@ deleted.
 node is carried to every other node — including its **private key** — so a store id
 names the same certificate everywhere. (The key material travels only over the
 cluster's own authenticated sync, never to a client.) Because the ids match, the
-**block page's** certificate selection is shared too. The **DoT/DoH** selections
+**module web server's** certificate selection is shared too. The **DoT/DoH** selections
 stay **node-local**, though: each node answers on its own hostname, so each picks
 the certificate issued for *its* name. Deleting a certificate on one node removes
 it cluster-wide on the next sync.

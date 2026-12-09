@@ -155,6 +155,6 @@ def drop_if_same($key; $img):
        then "Docker API below 1.44: the MAC address of extra macvlan networks cannot be kept" else empty end),
       ($eps2[] | select(.lan and (($n[.name].v4 // false) | not)) | "network \(.name) has no configured subnet, its address cannot be fixed"),
       (if ($anon | length) > 0 then "anonymous volumes carried over: \($anon | join(", "))" else empty end),
-      (if $add_ports then "block page ports 80/443 added" else empty end)
+      (if $add_ports then "module web server ports 80/443 added" else empty end)
     ])
   }

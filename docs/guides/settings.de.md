@@ -45,11 +45,21 @@ Upstream-Server.
 > Geblockt wird nur über hinterlegte Listen, ohne Liste wird alles aufgelöst. Deine
 > Blocklisten und Feed-Abos stehen unter [Listen](lists.de.md).
 
-## Blockseite
+## Modul-Webserver
 
-**Blockseite anzeigen** zeigt einem geblockten Gerät eine erklärende Seite statt
-eines leeren Fehlers, mit **Modus**, **Überschrift** und **Text**. Siehe
-[Blockseite](block-page.de.md).
+Der gemeinsame Webserver auf Port 80 und 443, über den [JustHome](justhome.de.md) seine
+Seiten und [JustPort](justport.de.md) seinen Reverse-Proxy ausliefert.
+
+- **IPv4 dieser Node** und **IPv6 dieser Node**: die Adresse, mit der diese Node ihre
+  Modul-Namen beantwortet. Wird beim Einrichten selbst erkannt; eintragen musst du sie
+  nur, wenn die Node mehrere Netzwerkkarten hat oder hinter Docker liegt.
+- **Hinter eigenem Reverse-Proxy**: diese Node liefert dann nur HTTP aus und vertraut den
+  Headern `X-Forwarded-Host` und `X-Forwarded-For`. Nur einschalten, wenn wirklich ein
+  Proxy davor steht.
+- **Zertifikat**: welches Zertifikat aus dem [Speicher](certificates.de.md) auf Port 443
+  ausgeliefert wird. Ohne Auswahl nimmt JustDNS das Standard-Zertifikat.
+
+Im Cluster bleibt die Adresse je Node lokal, die Zertifikatsauswahl wird geteilt.
 
 ## Backup & Wiederherstellung
 
@@ -136,8 +146,8 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
 *Expertenmodus.*
 
 - **TTL geblockter Antworten**: wie lange Geräte eine Block-Antwort zwischenspeichern,
-  Vorgabe 10 Sekunden, erlaubt 0 bis 3600. Gilt für 0.0.0.0 bzw. ::, die IP der
-  Blockseite, NXDOMAIN und leere Antworten (NODATA). Leere Antworten und NXDOMAIN
+  Vorgabe 10 Sekunden, erlaubt 0 bis 3600. Gilt für 0.0.0.0 bzw. ::, NXDOMAIN und
+  leere Antworten (NODATA). Leere Antworten und NXDOMAIN
   tragen einen SOA-Eintrag mit diesem Wert als Minimum, damit auch sie nicht länger
   gecacht werden. Kurz heißt: Eine Freigabe oder Pause greift auf den Geräten fast
   sofort.

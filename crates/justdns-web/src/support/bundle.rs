@@ -692,8 +692,8 @@ fn secret_values(state: &AppState, settings: &justdns_config::Settings) -> Vec<S
 fn keep_addresses(state: &AppState, settings: &justdns_config::Settings) -> HashSet<IpAddr> {
     let mut keep = HashSet::new();
     for raw in [
-        &settings.block_page.server_ipv4,
-        &settings.block_page.server_ipv6,
+        &settings.portal.server_ipv4,
+        &settings.portal.server_ipv6,
     ] {
         if let Ok(ip) = raw.trim().parse() {
             keep.insert(ip);

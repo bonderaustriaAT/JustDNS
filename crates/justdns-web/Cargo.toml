@@ -13,7 +13,6 @@ justdns-rewrite = { path = "../justdns-rewrite" }
 justdns-zone = { path = "../justdns-zone" }
 axum = { version = "0.8.4", features = ["ws"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
-justdns-access = { path = "../justdns-access" }
 justdns-acme = { path = "../justdns-acme" }
 justdns-audit = { path = "../justdns-audit" }
 justdns-auth = { path = "../justdns-auth" }

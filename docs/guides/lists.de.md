@@ -49,7 +49,7 @@ und `||example.com^$important` ohne `@@` ist ein Block, keine Freigabe.
 Freigaben, die nur für ein Gerät oder eine Gruppe gelten, stehen in derselben Karte
 unter **Nur für einzelne Geräte oder Gruppen**, mit dem Namen des Geräts bzw. der
 Gruppe. Über das ✕ entfernst du sie direkt dort. Solche Freigaben entstehen etwa in
-der Seitenanalyse mit **Nur {Gerät}**, im Protokoll oder über Zugangsanfragen.
+der Seitenanalyse mit **Nur {Gerät}** oder im Protokoll.
 
 ### 2. Immer blocken
 
@@ -104,8 +104,8 @@ Die Listen oben greifen alle auf den **Namen**, der nachgefragt wird. Eine
 **Response-IP-Liste** greift stattdessen auf die **Adresse, auf die eine Antwort
 auflöst**. Liefert ein Upstream-Server eine Antwort, prüft JustDNS jede IPv4-Adresse darin
 gegen die Liste; bei einem Treffer wird die **ganze Antwort verworfen** und das Gerät
-bekommt dieselbe Block-Antwort wie bei einem geblockten Namen (Blockseiten-IP, sonst
-Null-IP, sonst NXDOMAIN). Das erwischt einen bösartigen Host auch dann, wenn seine
+bekommt dieselbe Block-Antwort wie bei einem geblockten Namen (Null-IP, sonst
+NXDOMAIN). Das erwischt einen bösartigen Host auch dann, wenn seine
 Domain auf keiner Blockliste steht, und eine wechselnde Domain, die immer auf dieselbe
 Schad-Adresse zeigt.
 

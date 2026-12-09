@@ -53,7 +53,7 @@ Sechs Ereignisse, jedes einzeln ein- oder ausschaltbar:
 - **Zertifikat läuft bald ab** — ein gespeichertes TLS-[Zertifikat](certificates.de.md)
   liegt innerhalb seiner **Vorwarnzeit** vor dem Ablauf (**Vorwarnzeit (Tage)**,
   standardmäßig 14) oder ist schon abgelaufen. Der Anstoß, rechtzeitig zu erneuern, bevor
-  DoT, DoH oder die [Blockseite](block-page.de.md) ein abgelaufenes Zertifikat ausliefern.
+  DoT, DoH oder der Modul-Webserver ein abgelaufenes Zertifikat ausliefern.
   Standardmäßig an.
 - **Geräte-Traffic-Spike** — ein einzelnes Gerät wird in kurzer Zeit ungewöhnlich oft
   geblockt. Ein Gerät, das plötzlich Hunderte geblockte Anfragen macht, ist ein klassisches

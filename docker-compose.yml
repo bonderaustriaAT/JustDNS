@@ -32,9 +32,9 @@ services:
       - "53:53/udp"
       - "53:53/tcp"
       - "8080:8080/tcp"
-      # Custom block page (off until enabled in the dashboard). Needed so a
-      # blocked domain — or your own block-page hostname — actually reaches the
-      # page instead of a refused connection. Tip: `network_mode: host` makes
+      # Module web server (JustHome pages, JustPort reverse proxy). Runs as soon
+      # as JustHome has a portal or JustPort a web page name, so these ports are
+      # needed for devices to reach those names. Tip: `network_mode: host` makes
       # these (and the LAN-IP detection) simplest, at the cost of container
       # network isolation.
       - "80:80/tcp"

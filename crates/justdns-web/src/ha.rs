@@ -784,8 +784,8 @@ impl Ha {
 
     /// This node's own advertised cluster address (e.g. `http://192.168.20.5:8080`),
     /// if one has been set. The host part is this node's real LAN address, which the
-    /// block page uses to point blocked names at the right node without the admin
-    /// having to type the IP by hand.
+    /// module web server uses as its own address without the admin having to type
+    /// the IP by hand.
     pub fn self_url(&self) -> Option<String> {
         self.state
             .read()

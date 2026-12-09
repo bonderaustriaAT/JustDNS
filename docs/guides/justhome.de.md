@@ -62,8 +62,8 @@ Adresse gleich. Ältere Adressen wie `home.lan` stellt das Update von selbst auf
 um.
 
 JustDNS beantwortet die Adresse mit **seiner eigenen IP** und liefert die Seite selbst
-aus, auf Port 80 (HTTP) und 443 (HTTPS). Das ist derselbe Dienst wie bei der
-[Blockseite](block-page.de.md); es startet kein zusätzlicher Webserver. Die eigene IP
+aus, auf Port 80 (HTTP) und 443 (HTTPS). Das ist derselbe Dienst wie beim
+Modul-Webserver; es startet kein zusätzlicher Webserver. Die eigene IP
 erkennt JustDNS automatisch.
 
 - Die Geräte müssen JustDNS als DNS-Server nutzen, sonst kennen sie die Adresse nicht.
@@ -76,7 +76,7 @@ erkennt JustDNS automatisch.
   suchen manche Browser nach dem Wort, statt die Seite zu öffnen.
 - Für Namen wie `home.justdns` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
   einfach `http://home.justdns`. Wer ein eigenes Zertifikat hat (zum Beispiel
-  `*.home.example.at`), wählt es bei der Blockseite aus; dann klappt auch HTTPS ohne
+  `*.home.example.at`), wählt es beim Modul-Webserver aus; dann klappt auch HTTPS ohne
   Warnung.
 
 ## Im HA-Cluster
@@ -131,7 +131,7 @@ sobald der Schalter an ist.
 | Problem | Lösung |
 |---|---|
 | `home.justdns` lädt nicht | Mit `http://` davor eingetippt? Nutzt das Gerät JustDNS als DNS? Ist Port 80 im Container nach außen freigegeben? Zeigt die JustHome-Seite oben eine Warnung? |
-| Statt dem Portal kommt die Blockseite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
+| Statt dem Portal kommt eine Fehlerseite | Der Name ist auf einer Blockliste oder als Rewrite vergeben. Prüfe die Warnung beim Portal. |
 | Login klappt nicht | Ist der Benutzer beim Portal erlaubt? Konten mit Zwei-Faktor-Anmeldung brauchen den Code. Nach zu vielen Fehlversuchen kurz warten. |
 | Status-Ringe bleiben gestrichelt | Die erste Prüfung läuft bis zu einer Minute nach dem Einschalten. |
 | Alles „offline“, obwohl die Dienste im Browser gehen | JustDNS selbst erreicht die Dienste nicht (anderes Netz, Firewall, Docker-Netz). Erreichbarkeit unter **Hintergrund und Stil** für die Seite ausschalten. |

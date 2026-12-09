@@ -76,7 +76,7 @@ auf Privatsphäre bedachtes Produkt.
 
 **Wo es greift.** Die Header-Schicht umhüllt den gesamten Dashboard-Router (die Daten-API,
 die Auth-Endpunkte und die eingebettete Oberfläche). Die DNS-Listener und die optionale
-Blockseite, die anderswo ausgeliefert werden, berührt sie nicht.
+Modul-Webserver, der anderswo ausgeliefert wird, berührt sie nicht.
 
 **Der `Secure`-Schalter fürs Cookie.** Das Sitzungs-Cookie ist bewusst standardmäßig *nicht*
 als `Secure` markiert: Über einfaches HTTP – der übliche Weg zu einem Dashboard im Heimnetz –

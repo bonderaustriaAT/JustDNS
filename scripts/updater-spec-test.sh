@@ -185,7 +185,7 @@ R=$(spec "$C11" "$IMG" "$N1" true true)
 check "11 host port 80 not taken twice" "$R" '(.create.HostConfig.PortBindings | has("80/tcp") | not) and (.create.HostConfig.PortBindings | has("443/tcp"))'
 C11b=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"8080/tcp": [{HostPort: "80"}], "8443/tcp": [{HostPort: "443"}]}')
 R=$(spec "$C11b" "$IMG" "$N1" true true)
-check "11b nothing added: no note" "$R" '(.notes | any(startswith("block page ports")) | not)'
+check "11b nothing added: no note" "$R" '(.notes | any(startswith("module web server ports")) | not)'
 
 # --- 12: Label mit Image-Schluessel, eigener Wert bleibt --------------------------
 C12=$(printf '%s' "$C1" | jq '.Config.Labels["org.opencontainers.image.version"] = "custom"')

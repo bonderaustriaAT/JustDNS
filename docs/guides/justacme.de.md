@@ -9,7 +9,7 @@ weg. Dafür muss JustDNS nicht aus dem Internet erreichbar sein, und auch Wildca
 `*.home.example.com` funktionieren.
 
 Die geholten Zertifikate landen im [Zertifikatsspeicher](certificates.de.md). Dort wählst du sie
-wie jedes andere Zertifikat für DoT, DoH, die Blockseite oder das Dashboard über HTTPS aus.
+wie jedes andere Zertifikat für DoT, DoH, den Modul-Webserver oder das Dashboard über HTTPS aus.
 
 ## Einschalten
 
@@ -100,7 +100,7 @@ zone "example.com" {
    Schritte live.
 3. Klappt das, das Zertifikat bearbeiten und auf **Let's Encrypt** umstellen. JustACME holt dann
    gleich das echte Zertifikat.
-4. Unter **Zertifikate** das neue Zertifikat für DoT, DoH, die Blockseite oder das
+4. Unter **Zertifikate** das neue Zertifikat für DoT, DoH, den Modul-Webserver oder das
    [Dashboard über HTTPS](certificates.de.md#dashboard-über-https) wählen.
 
 ### ZeroSSL
@@ -219,7 +219,7 @@ löschen** entfernt es trotzdem, das Zertifikat bleibt dann bei der CA bis zum A
 Das Audit-Log vermerkt `revoked`, `not revoked` oder `expired`.
 
 Solange JustACME ein Zertifikat verwaltet, lässt es sich unter Zertifikate nicht löschen;
-entferne es hier. Wird das Zertifikat noch von DoT, DoH, Blockseite oder Dashboard genutzt,
+entferne es hier. Wird das Zertifikat noch von DoT, DoH, Modul-Webserver oder Dashboard genutzt,
 lässt es sich nicht entfernen, weise dort zuerst ein anderes zu.
 
 Ein Zertifikat, das noch mit einem Rewrite oder Zoneneintrag verknüpft ist, lässt sich hier

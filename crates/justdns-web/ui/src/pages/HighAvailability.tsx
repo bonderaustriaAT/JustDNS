@@ -888,7 +888,7 @@ function Cluster({
 /** Per-node management, shown on every node card (this node and each peer): the
  *  primary badge or a "make primary / take over" action, a node-settings editor
  *  for the fields that never sync (name, DoT/DoH hostname, certificate ids,
- *  block-page IPs), and a remote-update trigger. Editing and updating are only
+ *  module server addresses), and a remote-update trigger. Editing and updating are only
  *  offered from the managing node; designating a primary is always offered so a
  *  surviving node can take over a dead one. */
 function NodeManage({
@@ -1032,8 +1032,8 @@ function NodeManage({
         <form className={styles.nodeForm} onSubmit={saveConfig}>
           {field("instanceName", t("ha.node.name"))}
           {field("hostname", t("ha.node.hostname"), "dns.example.org")}
-          {field("blockPageIpv4", t("ha.node.blockIpv4"), "10.0.0.2")}
-          {field("blockPageIpv6", t("ha.node.blockIpv6"))}
+          {field("serverIpv4", t("ha.node.serverIpv4"), "10.0.0.2")}
+          {field("serverIpv6", t("ha.node.serverIpv6"))}
           {field("dotCertId", t("ha.node.dotCert"))}
           {field("dohCertId", t("ha.node.dohCert"))}
           <div className={styles.nodeFormActions}>

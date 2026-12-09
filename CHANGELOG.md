@@ -3,6 +3,25 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.6] - 2026-12-09
+
+Everything from the betas 0.57.6-rc1 to 0.57.6-rc5 in one stable release.
+
+- **Removed the custom block page**: setting, modes, server and page are gone. A blocked name is answered with the null IP or NXDOMAIN again, as set under *Answer for blocked domains*. Access requests go with it, page and queue included.
+- The shared web server on ports 80 and 443 stays and is now the **module web server**: JustHome serves its pages there, JustPort its reverse proxy. It runs as soon as a portal or a web page name is configured.
+- New settings category **Module web server**: this node's address, the certificate for port 443 and the switch for your own reverse proxy. These fields used to sit under *Block page*; existing values are kept.
+- **Protection tidied up**: the *Block ads & trackers* and *Block malware* switches are gone, along with the built-in lists. Only configured lists block now (your own list and subscriptions), without a list everything resolves. The overview says *not filtering yet* while no block list is configured, and links the ready-made lists.
+- **Uncloak CNAME** only checks CNAME targets against configured block lists, and no longer blocks a second time during a pause.
+- **New installs run over HTTPS right away**: dashboard on port 9443, HTTP on 8080 redirects there. Existing installs keep their settings.
+- Settings > Network: new switch **Private networks only**. When on, JustDNS only answers queries from private IP ranges (RFC 1918, RFC 4193, loopback, link-local), public source IPs get REFUSED. Stops abuse as an open resolver.
+- New **MCP server** (read-only access to the JustDNS API over stdio), with a note on the account page and search via Ctrl+K.
+- High availability: tombstones of removed nodes no longer show up under `/api/nodes`. Older nodes in a mixed cluster are served the dropped switches as off, so the sync checksums match again.
+- Old settings still load: `blockAdsTrackers`, `blockMalware` and `blockPage` drop on the next save, address, certificate and reverse-proxy switch are kept.
+- API: removed `/api/access-requests`; `lists.ads` and `lists.malware` gone from `GET /api/diag`, metric `justdns_list_entries` without those two lists; `/api/node-config` names the fields `serverIpv4` and `serverIpv6` (old names still accepted); certificate usage reports `portal`.
+- Environment variables `JUSTDNS_PORTAL_HTTP_LISTEN` and `JUSTDNS_PORTAL_HTTPS_LISTEN`; the old names still work. `JUSTDNS_ACCESS_PATH` is gone.
+- System & diagnostics: area `blockpage` is now `portal`, existing entries stay readable.
+- Docs: removed the block-page and access-request guides, new MCP guide, every other guide and the READMEs updated.
+
 ## [0.57.6-rc5] - 2026-12-09 (Beta)
 
 - Settings > Network: new **Private networks only** switch. When enabled, JustDNS only answers queries from private IP ranges (RFC 1918, RFC 4193, loopback, link-local), public source IPs get REFUSED. Prevents abuse as an open resolver.

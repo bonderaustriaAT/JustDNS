@@ -88,7 +88,7 @@ Maschine: keine Konten, keine Cloud.
 - **Gehärtet für den echten Betrieb.** DNSSEC-Validierung, Benutzerkonten mit
   **Rollen und Zwei-Faktor-Anmeldung (TOTP)** und jedes Geheimnis (Passwort-Hashes,
   TOTP-Schlüssel, Wiederherstellungscodes) **verschlüsselt gespeichert**. Ein
-  benannter TLS-Zertifikatsspeicher bedient Dashboard, Blockseite und
+  benannter TLS-Zertifikatsspeicher bedient Dashboard, Modul-Webserver und
   verschlüsseltes DNS.
 - **Geführte Einrichtung.** Ein Assistent beim ersten Start führt durch
   Administratorkonto, Upstream-Server und Aufbewahrung. Oberfläche auf **Deutsch und

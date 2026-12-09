@@ -72,7 +72,7 @@ from talking to Google at all — a worthwhile follow-up for a privacy-minded pr
 
 **Where it is applied.** The header layer wraps the whole dashboard router (the data API,
 the auth endpoints and the embedded UI). It does not touch the DNS listeners or the
-optional block page, which are served elsewhere.
+optional module web server, which are served elsewhere.
 
 **The `Secure` cookie switch.** The session cookie is deliberately *not* marked `Secure` by
 default: over plain HTTP — the usual way to reach a LAN dashboard — a browser silently

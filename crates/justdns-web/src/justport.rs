@@ -4,12 +4,12 @@
 //! JustPort: short names for home services, `kino.justdns` instead of
 //! `192.168.20.40:8096`.
 //!
-//! * Web service: the name resolves to this node, the block-page listener
+//! * Web service: the name resolves to this node, the module web listener
 //!   answers with a 302 to the target plus path and query. HTTPS for the name
 //!   is refused before any certificate, so an HTTPS-first browser falls back
 //!   to HTTP. With a certificate the entry also has an own domain
 //!   (`kino.example.com`): answered locally like the short name, HTTPS on the
-//!   block-page port 443 with that certificate (SNI per name).
+//!   module web port 443 with that certificate (SNI per name).
 //! * Minecraft: the name resolves to the target IP, the port comes by SRV
 //!   (`_minecraft._tcp.<name>`).
 //! * Other: the name resolves to the target IP, the port stays.
@@ -31,7 +31,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::AuditEntry;
 use justdns_config::ConfigStore;
-use justdns_dns::blockpage::{
+use justdns_dns::portal::{
     Gate, GateRequest, PROXY_OWN_PATH, PortalHandler, PortalRequest, PortalResponse,
 };
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
@@ -905,12 +905,6 @@ impl PortService {
                         .any(|p| p.host == *public)
                 {
                     return Err(bad("this own domain is already used by another module"));
-                }
-                let landing = self.config.get().block_page.redirect_url.clone();
-                if justdns_dns::blockpage::Landing::parse(&landing)
-                    .is_some_and(|l| l.host == *public)
-                {
-                    return Err(bad("this own domain is the block page address"));
                 }
             }
         }

@@ -56,9 +56,9 @@ while without deleting it.
 ## Web pages: how the redirect works
 
 1. The browser asks for `kino.justdns`, JustDNS answers with its own IP.
-2. The browser connects on port 80. This is the same service as the
-   [block page](block-page.md) and JustHome, no extra web server starts. It also runs when the
-   block page is off, as soon as there is at least one web page name.
+2. The browser connects on port 80. This is the same service as the module web server
+   and JustHome, no extra web server starts. It runs as soon as there is at least one
+   web page name.
 3. JustDNS answers with `302` to the target, path and query are kept:
    `kino.justdns/web/index.html?x=1` leads to `http://192.168.20.40:8096/web/index.html?x=1`.
 
@@ -100,8 +100,8 @@ What happens then:
 - JustDNS answers the domain itself with this node's IP, like the short address. The query
   never goes to an upstream, a [DNS rewrite](rewrites.md) of your own is not needed, JustDNS
   sets the name up internally.
-- The browser connects on port 443, the same port as the block page. JustDNS picks the
-  certificate by the name in the TLS handshake (SNI), the block page keeps its own
+- The browser connects on port 443, the same port as JustHome. JustDNS picks the
+  certificate by the name in the TLS handshake (SNI), the other names keep their own
   certificate.
 - JustDNS works as a reverse proxy for the domain: it fetches the page from the target and
   passes it on instead of redirecting the browser. The address bar stays
@@ -122,7 +122,7 @@ What happens then:
   node reaches the target through the proxy, also from a guest VLAN or, with port forwarding,
   from the internet. The target itself does not need to be reachable for that. Limit access
   under **Who may enter** or put a **Sign-in** in front.
-- The redirect to HTTPS names no port. The block page HTTPS port must therefore be 443, also
+- The redirect to HTTPS names no port. The module web server HTTPS port must therefore be 443, also
   with Docker port mappings.
 - If another reverse proxy in front of JustDNS ends TLS, it must send `X-Forwarded-Proto:
   https`, otherwise the domain keeps redirecting to HTTPS.

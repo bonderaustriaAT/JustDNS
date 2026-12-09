@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/justdns-access",
     "crates/justdns-acme",
     "crates/justdns-audit",
     "crates/justdns-auth",

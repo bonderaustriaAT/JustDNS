@@ -40,15 +40,11 @@ Alles, was du im Dashboard einstellst:
 - **Rewrites** — DNS-Rewrites und die Adressobjekte, auf die sie verweisen.
 - **Geräte und Gruppen** — benannte Geräte, ihre Gruppen und die Richtlinien je Ebene.
 - **Zeitpläne** — die wiederkehrenden Zeitfenster.
-- **Zugangsanfragen**: Anfragen, die auf der Blockseite irgendeines Knotens
-  gestellt werden, damit die Hauptnode die Warteschlange aller Knoten sieht. Eine auf
-  einem Follower gestellte Anfrage erreicht die Hauptnode, und Freigeben oder Verwerfen
-  dort räumt sie überall ab.
 - **Zertifikate** — der ganze [Zertifikatsspeicher](certificates.de.md),
   **inklusive der privaten Schlüssel**, sodass ein Zertifikat, das du auf einem Knoten
   anlegst, hochlädst oder erneuerst, auf allen vorhanden ist (sein Schlüssel reist nur
   über diese authentifizierte Knoten-zu-Knoten-Synchronisierung, nie zu einem Gerät). Die
-  Zertifikatsauswahl der Blockseite wird mitgeteilt; die DoT/DoH-Auswahl bleibt
+  Zertifikatsauswahl des Modul-Webservers wird mitgeteilt; die DoT/DoH-Auswahl bleibt
   knotenlokal, weil jeder Knoten seinen eigenen Hostnamen bedient.
 - **JustConnect**: Ordner, Verbindungen, Rechte, vertraute Host-Keys sowie die
   gespeicherten SSH-Schlüssel und Passwörter, damit eine Verbindung von jeder Node aus
@@ -95,8 +91,8 @@ Alles, was du im Dashboard einstellst:
 
 Bewusst **nicht** synchronisiert wird alles Knotenlokale — die Knoten-ID, die eigene
 Adresse und der Anzeigename dieses Knotens, sein DoT/DoH-**Hostname** samt
-Zertifikatsauswahl, die **Blockseiten-Server-IP** (jeder Knoten zeigt geblockte
-Namen auf sich selbst), die Mesh-Mitgliedschaft, **Login-Sitzungen** (du meldest dich
+Zertifikatsauswahl, die **Server-IP des Modul-Webservers** (jeder Knoten ist unter
+seiner eigenen erreichbar), die Mesh-Mitgliedschaft, **Login-Sitzungen** (du meldest dich
 an jedem Knoten separat an) und der Betriebszustand. Die Hochverfügbarkeit auf einem
 Knoten abzuschalten schaltet sie darum nie auch auf den anderen ab.
 
@@ -266,8 +262,8 @@ Entfernen die Festlegung löscht.
 
 Jeder Knoten hat zudem ein paar Einstellungen, die *nie* synchronisieren, weil sie pro
 Knoten verschieden sein müssen: Anzeigename, DoT/DoH-Hostname, welches gespeicherte
-Zertifikat er zeigt und seine Blockseiten-Adresse (jeder Knoten zeigt geblockte Namen auf
-sich selbst). Von der Seite Hochverfügbarkeit der Hauptnode aus setzt du diese auf
+Zertifikat er zeigt und seine Server-Adresse (jeder Knoten ist unter seiner eigenen
+erreichbar). Von der Seite Hochverfügbarkeit der Hauptnode aus setzt du diese auf
 **jeder** Node: Öffne die Karte der Node, bearbeite **Node-Einstellungen** und speichere.
 Ebenso löst du dort mit **Node aktualisieren** ein Ein-Klick-Update auf jeder Node aus (sie
 sichert sich zuerst, verschlüsselt mit dem eingegebenen Passwort), sodass du dich nie auf
@@ -396,10 +392,9 @@ eigene Kopie oder die eines anderen Followers hat nie Vorrang, und synchronisier
 anderen Follower, behält er, was er hat. Genau das hindert einen veralteten Knoten
 daran, eine Einstellung (einen Schutzschalter, das Privacy-Modul, die Festlegung der
 Hauptnode selbst) clusterweit zu löschen, nur weil er etwas anderes mit neuerem Stempel
-speichert. Zwei Dinge werden weiterhin von der Follower-Seite zusammengeführt:
-Zugangsanfragen von der Blockseite eines Followers (Last-Writer-Wins in beide
-Richtungen) und auf einem Follower verbrauchte Wiederherstellungscodes (ist die Code-Liste
-einer Seite eine echte Teilmenge der anderen, hat die kleinere Vorrang). Danach stellt jeder
+speichert. Eines wird weiterhin von der Follower-Seite zusammengeführt: auf einem
+Follower verbrauchte Wiederherstellungscodes (ist die Code-Liste einer Seite eine echte
+Teilmenge der anderen, hat die kleinere Vorrang). Danach stellt jeder
 Knoten seine eigenen Identitätsfelder wieder her, das Spiegeln benennt also nie einen
 Knoten um und zeigt seine Zertifikate nie woanders hin.
 
@@ -596,7 +591,7 @@ peer; check NTP/time sync on both") statt eines Authentifizierungsfehlers.
 **Einstellungen mergen als eine Einheit.** Ohne Hauptnode ist das gesamte
 Einstellungsobjekt ein einzelner Ledger-Eintrag; werden also *zwei verschiedene*
 Einstellungen fast gleichzeitig auf zwei Knoten geändert, verliert der ältere Gesamtstand
-beide. Die Blockseite und die Festlegung der Hauptnode reisen als eigene Einträge, ein
+beide. Der Modul-Webserver und die Festlegung der Hauptnode reisen als eigene Einträge, ein
 unabhängiges Speichern von Einstellungen kann sie also nicht umkippen. Für einen Cluster
 im Heim- oder Kleinbüro-Einsatz ist das ein vertretbarer Kompromiss; mit einer Hauptnode
 stellt sich die Frage nicht, weil nur die Hauptnode bearbeitet.

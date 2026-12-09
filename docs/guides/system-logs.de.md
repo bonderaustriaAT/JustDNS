@@ -45,7 +45,7 @@ ausgeschaltetem Anonymisieren. Das Erstellen ist nur für Admins und steht im
 ### Aktuelle Probleme
 
 Darunter zeigt **Aktuelle Probleme** alles, was in den letzten 24 Stunden schiefging
-und noch nicht wieder in Ordnung ist, zum Beispiel ein Port, den die Blockseite nicht
+und noch nicht wieder in Ordnung ist, zum Beispiel ein Port, den der Modul-Webserver nicht
 belegen kann, ein ausgefallener Upstream-Server oder ein fehlgeschlagener Listen-Abgleich.
 Ist das Problem behoben, verschwindet die Zeile von selbst. Jede Zeile lässt sich
 kopieren. "Keine offenen Probleme" heißt: alles in Ordnung.

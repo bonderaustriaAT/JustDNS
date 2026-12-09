@@ -24,13 +24,14 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post, put};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use base64::Engine as _;
-use justdns_access::{AccessRequest, AccessStore};
 use justdns_audit::{AuditEntry, AuditStore};
 use justdns_auth::{AuthError, Role, SessionState, SessionStore, User, UserStore};
 use justdns_clients::{
     ClientError, ClientResolver, ClientStore, Device, DeviceKind, Group, PolicyDelta, parse_target,
 };
-use justdns_config::{BackupProtocol, BackupSync, BlockPage, Cluster, ConfigStore, Settings};
+use justdns_config::{
+    BackupProtocol, BackupSync, Cluster, ConfigStore, PortalServer, Settings,
+};
 use justdns_dns::cache::DnsCache;
 use justdns_dns::cert_store::{CertInfo, CertKind, CertRecord, CertStore};
 use justdns_filter::Blocker;
@@ -309,7 +310,7 @@ impl LoginThrottle {
 #[folder = "ui/dist/"]
 struct Assets;
 
-/// A closure the binary supplies to rebuild the live DoT/DoH and block-page TLS
+/// A closure the binary supplies to rebuild the live DoT/DoH and module web TLS
 /// configs after a certificate is renewed or regenerated, so the change is
 /// served without a restart.
 type CertReload = Arc<dyn Fn() + Send + Sync>;
@@ -327,9 +328,6 @@ struct AppState {
     rewrites: RewriteStore,
     clients: ClientStore,
     schedules: ScheduleStore,
-    /// The pending "ask to unblock this page" queue, filled by the block page and
-    /// worked off by the admin dashboard.
-    access: AccessStore,
     cache: DnsCache,
     /// Live-Upstream-Pool (Bootstrap beim Upstream-Test).
     upstreams: justdns_dns::router::SharedRouter,
@@ -358,11 +356,11 @@ struct AppState {
     /// is commonly served over plain HTTP on a LAN; set for installs that put
     /// HTTPS in front (a certificate of their own or a reverse proxy).
     cookie_secure: bool,
-    /// The shared certificate store backing DoT/DoH and the block page. `None`
+    /// The shared certificate store backing DoT/DoH and the module web server. `None`
     /// when TLS could not be prepared at startup, in which case the `/api/certs`
     /// and `/api/tls` endpoints report it as unavailable rather than failing.
     certs: Option<Arc<CertStore>>,
-    /// Rebuilds the live DoT/DoH and block-page TLS configs from the current
+    /// Rebuilds the live DoT/DoH and module web TLS configs from the current
     /// selections, so a renewed or regenerated certificate is served at once.
     /// Supplied by the binary; `None` in tests and when TLS is unavailable.
     cert_reload: Option<CertReload>,
@@ -565,7 +563,6 @@ pub async fn serve(
     rewrites: RewriteStore,
     clients: ClientStore,
     schedules: ScheduleStore,
-    access: AccessStore,
     cache: DnsCache,
     users: UserStore,
     sessions: SessionStore,
@@ -632,7 +629,6 @@ pub async fn serve(
         rewrites,
         clients,
         schedules,
-        access,
         cache,
         upstreams: resolver.clone(),
         privacy_cache: Arc::default(),
@@ -697,10 +693,10 @@ pub async fn serve(
         app_state.config.clone(),
     );
 
-    // Fill the block-page server IP from this node's own cluster address when the
+    // Fill the module server IP from this node's own cluster address when the
     // admin left it blank, so a blocked name points at the right node without
     // anyone typing the IP by hand. Node-local and idempotent (see the function).
-    autofill_block_page_ips(&app_state);
+    autofill_portal_ips(&app_state);
 
     // The HA sync loop pulls each peer's snapshot, merges it and applies the
     // result — on its own blocking thread, like the update checker. It is gated on
@@ -1115,15 +1111,6 @@ fn router(state: AppState) -> Router {
                 .put(edit_schedule)
                 .delete(remove_schedule),
         )
-        .route("/api/access-requests", get(list_access_requests))
-        .route(
-            "/api/access-requests/{id}/release",
-            post(release_access_request),
-        )
-        .route(
-            "/api/access-requests/{id}/reject",
-            post(reject_access_request),
-        )
         .route("/api/notifications/test", post(notifications_test))
         .route("/api/tls", get(get_tls).put(put_tls))
         .route("/api/tls/profile/ios", get(download_ios_profile))
@@ -1231,7 +1218,7 @@ fn router(state: AppState) -> Router {
         // Designate (or take over as) the primary managing node.
         .route("/api/ha/primary", post(ha_set_primary))
         // Read or set a node's own identity fields (name, DoT/DoH hostname,
-        // certificate selection, block-page IPs) from the managing node — for the
+        // certificate selection, module server addresses) from the managing node — for the
         // local node directly, or a peer over the key-authed channel.
         .route(
             "/api/ha/nodes/{node_id}/config",
@@ -1354,7 +1341,6 @@ fn required_role(method: &Method, path: &str) -> Role {
         || path.starts_with("/api/certs")
         || path == "/api/acme"
         || path.starts_with("/api/acme/")
-        || path.starts_with("/api/access-requests")
         || path.starts_with("/api/notifications")
         || path.starts_with("/api/support")
         || path == "/api/cluster/health"
@@ -1747,7 +1733,7 @@ fn audit_area(action: &str) -> Option<justdns_journal::Area> {
     Some(match head {
         "login" | "logout" | "mfa" | "account" | "user" | "setup" | "token" => Area::Auth,
         "settings" | "services" | "logs" | "blocking" => Area::Settings,
-        "access" | "forwarding" | "clients" | "groups" | "aliases" => Area::Devices,
+        "forwarding" | "clients" | "groups" | "aliases" => Area::Devices,
         "schedules" => Area::Schedules,
         "rewrites" => Area::Policy,
         "lists" => Area::Lists,
@@ -4509,7 +4495,7 @@ fn xml_escape(s: &str) -> String {
 struct CertListItem {
     #[serde(flatten)]
     info: CertInfo,
-    /// Feature ids that select this certificate: `dot`, `doh`, `blockPage`.
+    /// Feature ids that select this certificate: `dot`, `doh`, `portal`.
     used_by: Vec<String>,
 }
 
@@ -4562,8 +4548,8 @@ fn cert_usage(settings: &Settings, id: &str, default_id: Option<&str>) -> Vec<St
     if selects(&settings.encrypted_dns.doh_cert_id) {
         used.push("doh".to_owned());
     }
-    if settings.block_page.enabled && selects(&settings.block_page.cert_id) {
-        used.push("blockPage".to_owned());
+    if selects(&settings.portal.cert_id) {
+        used.push("portal".to_owned());
     }
     if settings.web_https.enabled && selects(&settings.web_https.cert_id) {
         used.push("webUi".to_owned());
@@ -5668,23 +5654,22 @@ fn build_backup(state: &AppState) -> Result<Backup, String> {
     })
 }
 
-/// Fill the block-page server IP(s) from this node's own cluster address when the
+/// Fill the module server IP(s) from this node's own cluster address when the
 /// admin has not set one.
 ///
-/// A blocked name is pointed at the block page by its `server_ipv4` (and
-/// `server_ipv6`); inside a container the node cannot discover its own LAN address,
-/// so a cluster that enables the block page everywhere would leave a second node
-/// with a blank IP — and a blank IP used to answer `0.0.0.0` (`ERR_ADDRESS_INVALID`
-/// in a browser). This derives the IP from the node's own advertised HA address
+/// A module name is answered with `server_ipv4` (and `server_ipv6`); inside a
+/// container the node cannot discover its own LAN address, so a cluster running
+/// JustHome everywhere would leave a second node with a blank IP — and a blank IP
+/// answers `0.0.0.0` (`ERR_ADDRESS_INVALID` in a browser). This derives the IP
+/// from the node's own advertised HA address
 /// (`self_url`, e.g. `http://192.168.20.5:8080`), which is its real LAN address.
 ///
 /// It is node-local (each node fills its own IP from its own address; the field is
 /// never synced) and conservative: it only fills a **blank** field, never overrides
-/// a value the admin typed, only acts while the block page is on, and only when the
-/// advertised host parses as an IP (a hostname is left for the admin). It persists
-/// through the normal config path, so the binary rebuilds the block-page target and
-/// the UI shows the filled value.
-fn autofill_block_page_ips(state: &AppState) {
+/// a value the admin typed, only acts while a module needs the address, and only
+/// when the advertised host parses as an IP (a hostname is left for the admin). It
+/// persists through the normal config path, so the UI shows the filled value.
+fn autofill_portal_ips(state: &AppState) {
     let Some(url) = state.ha.self_url() else {
         return;
     };
@@ -5702,37 +5687,37 @@ fn autofill_block_page_ips(state: &AppState) {
     let modules = state.config.get().modules;
     let home_on =
         (state.home.available() && modules.just_home.enabled) || modules.just_port.enabled;
-    let fill = |block_page: &mut justdns_config::BlockPage| -> bool {
-        if !block_page.enabled && !home_on {
+    let fill = |portal: &mut PortalServer| -> bool {
+        if !home_on {
             return false;
         }
         match ip {
-            std::net::IpAddr::V4(_) if block_page.server_ipv4.trim().is_empty() => {
-                block_page.server_ipv4 = ip.to_string();
+            std::net::IpAddr::V4(_) if portal.server_ipv4.trim().is_empty() => {
+                portal.server_ipv4 = ip.to_string();
                 true
             }
-            std::net::IpAddr::V6(_) if block_page.server_ipv6.trim().is_empty() => {
-                block_page.server_ipv6 = ip.to_string();
+            std::net::IpAddr::V6(_) if portal.server_ipv6.trim().is_empty() => {
+                portal.server_ipv6 = ip.to_string();
                 true
             }
             _ => false,
         }
     };
     // Cheap pre-check, so a no-op never takes the write lock or saves.
-    if !fill(&mut state.config.get().block_page) {
+    if !fill(&mut state.config.get().portal) {
         return;
     }
     let mut changed = false;
     let result = state.config.update(|settings| {
-        changed = fill(&mut settings.block_page);
+        changed = fill(&mut settings.portal);
     });
     match result {
         Ok(()) if !changed => {}
         Ok(()) => {
-            tracing::info!(%ip, "filled the block-page server IP from the cluster address")
+            tracing::info!(%ip, "filled the module server IP from the cluster address")
         }
         Err(error) => {
-            tracing::warn!(%error, "could not fill the block-page server IP from the cluster address")
+            tracing::warn!(%error, "could not fill the module server IP from the cluster address")
         }
     }
 }
@@ -5772,37 +5757,41 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     };
 
     // instance_name, the DoT/DoH hostname, the DoT/DoH certificate selections and
-    // the block-page server address are node identity, not shared config: blank
+    // the module server address are node identity, not shared config: blank
     // them before they enter the synced snapshot so a node's own display name,
     // certificate host, DoT/DoH certificate ids (each node picks a cert matching
-    // its own hostname) and block-page IP (each node points blocked names at
-    // itself) never travel to — or overwrite — the peer. The block page's enable
-    // flag, title, message, redirect URL and its chosen certificate id are shared;
-    // the certificate store itself is synced below, so the id names the same cert
-    // on every node.
+    // its own hostname) and module server address (each node is reached at its own)
+    // never travel to — or overwrite — the peer. The module server's chosen
+    // certificate id and its reverse-proxy flag are shared; the certificate store
+    // itself is synced below, so the id names the same cert on every node.
     let mut settings = state.config.get();
     settings.instance_name = String::new();
     settings.encrypted_dns.hostname = String::new();
     settings.encrypted_dns.dot_cert_id = None;
     settings.encrypted_dns.doh_cert_id = None;
     settings.web_https = justdns_config::WebHttps::default();
-    settings.block_page.server_ipv4 = String::new();
-    settings.block_page.server_ipv6 = String::new();
-    // The block page also travels as its OWN collection entry, with its own
+    settings.portal.server_ipv4 = String::new();
+    settings.portal.server_ipv6 = String::new();
+    // The module server also travels as its OWN collection entry, with its own
     // last-writer-wins timestamp. It stays inside the settings blob too, so an older
     // peer that only reads the blob still sees it; but a peer that understands the
     // separate entry applies that one (see `ha_apply`), so changing any *other*
-    // setting on one node can never flip the block page on another through the shared
-    // blob's single timestamp. This is what keeps the block-page listeners from being
-    // switched off cluster-wide by an unrelated settings save.
+    // setting on one node can never flip it on another through the shared blob's
+    // single timestamp. This is what keeps the listeners from being switched off
+    // cluster-wide by an unrelated settings save.
+    // Der Eintrag heisst weiter "blockPage": der Name ist nur eine Collection-Id,
+    // und ein aelterer Node liest genau diesen. Ein zweiter Eintrag unter dem neuen
+    // Namen wuerde ein alter Node als fremde Collection unveraendert zurueckschicken
+    // und damit seine eigenen Aenderungen ueberstimmen. Umbenannt wird eine Version
+    // nachdem der alte Name weg ist.
     put(
         "blockPage",
         "blockPage",
-        serde_json::to_value(&settings.block_page),
+        serde_json::to_value(&settings.portal),
     );
     // The cluster's primary (managing) node designation also travels as its OWN
     // collection entry, with its own last-writer-wins timestamp, for the same
-    // reason as the block page: it stays inside the settings blob too (an older
+    // reason as the module server: it stays inside the settings blob too (an older
     // peer still reads it there), but a peer that understands the separate entry
     // applies that one (see `ha_apply`). Changing any *other* setting on one node
     // therefore can never clear the chosen primary on another through the shared
@@ -5934,11 +5923,6 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
             serde_json::to_value(schedule),
         );
     }
-    // Pending access requests are shared so the admin sees every node's queue; a
-    // release or dismissal on one node tombstones the entry across the cluster.
-    for req in state.access.snapshot() {
-        put("accessRequest", &req.id.clone(), serde_json::to_value(req));
-    }
     // Tokens sync on their own (key `user/id`): revoke = tombstone, and the user
     // record stays as older builds write it.
     for mut user in state.users.snapshot() {
@@ -6048,6 +6032,9 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
 const HA_KNOWN_COLLECTIONS: [&str; 30] = [
     "settings",
     "blockPage",
+    // Entferntes Feature: nur noch gelistet, damit Eintraege aelterer Nodes nicht
+    // als fremde Collection dauerhaft im Cluster mitreisen.
+    "accessRequest",
     "cluster",
     "blockingPause",
     "cert",
@@ -6067,7 +6054,6 @@ const HA_KNOWN_COLLECTIONS: [&str; 30] = [
     "device",
     "group",
     "schedule",
-    "accessRequest",
     "user",
     "apiToken",
     "connectFolder",
@@ -6102,7 +6088,8 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
     }
     match collection {
         "settings" => ok::<Settings>(value),
-        "blockPage" => ok::<BlockPage>(value),
+        "blockPage" => ok::<PortalServer>(value),
+        "accessRequest" => true,
         "cluster" => ok::<Cluster>(value),
         "blockingPause" => ok::<BlockingPauseSync>(value),
         "cert" => ok::<CertRecord>(value),
@@ -6142,7 +6129,6 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "device" => ok::<Device>(value),
         "group" => ok::<Group>(value),
         "schedule" => ok::<Schedule>(value),
-        "accessRequest" => ok::<AccessRequest>(value),
         "user" => ok::<User>(value),
         "apiToken" => ok::<TokenSync>(value),
         "connectFolder" => ok::<justdns_connect::Folder>(value),
@@ -6500,10 +6486,11 @@ fn merge_config(local: &ha::SyncSnapshot, remote: &ha::SyncSnapshot) -> ha::Merg
 }
 
 /// Collections written on whichever node a client happens to reach, not through
-/// the (follower-gated) admin API: access requests raised on a node's block page.
-/// Mirroring would drop a follower's request, so these merge last-writer-wins in
-/// both directions even under a main node.
-const NODE_SIDE_COLLECTIONS: [&str; 1] = ["accessRequest"];
+/// the (follower-gated) admin API. Mirroring would drop a follower's entry, so
+/// these merge last-writer-wins in both directions even under a main node. None
+/// at present, kept so a node-side collection can be added back without
+/// reworking the merge.
+const NODE_SIDE_COLLECTIONS: [&str; 0] = [];
 
 /// Recovery codes used on any node stay used. A login on a follower removes a code
 /// from that node's copy; the account itself keeps following the main node, but
@@ -6758,12 +6745,6 @@ fn ha_apply(
         .replace(schedules)
         .map_err(|error| error.to_string())?;
 
-    let access: Vec<AccessRequest> = ha_collect(collections, "accessRequest")?;
-    state
-        .access
-        .replace(access)
-        .map_err(|error| error.to_string())?;
-
     let lists = UserLists {
         allow: ha_collect::<ListEntry>(collections, "allow")?,
         block: ha_collect::<ListEntry>(collections, "block")?,
@@ -6802,7 +6783,7 @@ fn ha_apply(
     }
 
     // Apply the shared certificate store before the settings, so a certificate id
-    // a setting (e.g. the block page) names already exists. Skipped when this node
+    // a setting (e.g. the module web server) names already exists. Skipped when this node
     // has no store.
     if let Some(store) = &state.certs {
         let certs: Vec<CertRecord> = ha_collect(collections, "cert")?;
@@ -6817,7 +6798,7 @@ fn ha_apply(
         store
             .replace_from_records(&certs)
             .map_err(|error| error.to_string())?;
-        // DoT/DoH and block page serve the synced material too.
+        // DoT/DoH and the module web server serve the synced material too.
         match &state.cert_reload {
             Some(reload) if prints(store) != before => reload(),
             _ => state.port.reload_certs(),
@@ -6829,8 +6810,8 @@ fn ha_apply(
     }
 
     // When the settings blob itself was not readable (a newer release's field), the
-    // separately synced block page and main node entries still apply on top of the
-    // local settings, so this node keeps following a main node change.
+    // separately synced module server and main node entries still apply on top of
+    // the local settings, so this node keeps following a main node change.
     let settings_value = collections
         .get("settings")
         .and_then(|entities| entities.get("settings"))
@@ -6847,7 +6828,16 @@ fn ha_apply(
         // Felder, die ein aelterer Peer nicht kennt, behalten den lokalen Wert.
         let value = match (serde_json::to_value(state.config.get()), value) {
             (Ok(serde_json::Value::Object(mut merged)), serde_json::Value::Object(incoming)) => {
+                let legacy_only = !incoming.contains_key("portal");
                 merged.extend(incoming);
+                // Ein aelterer Peer schickt den alten Namen. Beide Namen zugleich
+                // sind fuer serde ein doppeltes Feld, also den alten nur dann
+                // uebernehmen, wenn der Peer den neuen nicht geschickt hat.
+                if let Some(legacy) = merged.remove("blockPage")
+                    && legacy_only
+                {
+                    merged.insert("portal".to_owned(), legacy);
+                }
                 serde_json::Value::Object(merged)
             }
             (_, value) => value,
@@ -6857,33 +6847,34 @@ fn ha_apply(
         // Restore the node-local identity fields the snapshot blanks, so a merge
         // never renames this node, re-mints its certificate, repoints its DoT/DoH
         // certificate selections (each node picks a cert for its own hostname), or
-        // changes its block-page address (each node points blocked names at
-        // itself). The block page's chosen certificate id is shared and kept.
+        // changes the address it is reached at. The chosen certificate id is shared
+        // and kept.
         let local = state.config.get();
         settings.instance_name = local.instance_name;
         settings.encrypted_dns.hostname = local.encrypted_dns.hostname;
         settings.encrypted_dns.dot_cert_id = local.encrypted_dns.dot_cert_id;
         settings.encrypted_dns.doh_cert_id = local.encrypted_dns.doh_cert_id;
         settings.web_https = local.web_https.clone();
-        settings.block_page.server_ipv4 = local.block_page.server_ipv4.clone();
-        settings.block_page.server_ipv6 = local.block_page.server_ipv6.clone();
-        // The block page is also synced as its own entry, with an independent
+        settings.portal.server_ipv4 = local.portal.server_ipv4.clone();
+        settings.portal.server_ipv6 = local.portal.server_ipv6.clone();
+        // The module server is also synced as its own entry, with an independent
         // timestamp, so an unrelated settings change on a peer cannot flip it off.
-        // Prefer that entry when present; a peer old enough to carry the block page
-        // only inside the settings blob falls through to the value deserialised
-        // above. Its own server IPs stay node-local either way.
-        if let Some(block_page_value) = collections
+        // Prefer that entry when present (under the old name too, for a peer that
+        // only knows that one); a peer old enough to carry it only inside the
+        // settings blob falls through to the value deserialised above. Its own
+        // server IPs stay node-local either way.
+        if let Some(portal_value) = collections
             .get("blockPage")
             .and_then(|entities| entities.get("blockPage"))
         {
-            let mut block_page: BlockPage = serde_json::from_value(block_page_value.clone())
+            let mut portal: PortalServer = serde_json::from_value(portal_value.clone())
                 .map_err(|error| error.to_string())?;
-            block_page.server_ipv4 = local.block_page.server_ipv4;
-            block_page.server_ipv6 = local.block_page.server_ipv6;
-            settings.block_page = block_page;
+            portal.server_ipv4 = local.portal.server_ipv4;
+            portal.server_ipv6 = local.portal.server_ipv6;
+            settings.portal = portal;
         }
         // The cluster primary designation travels as its own entry with an
-        // independent timestamp (like the block page), so an unrelated settings
+        // independent timestamp (like the module server), so an unrelated settings
         // change on a peer cannot clear the chosen primary through the shared
         // blob. Prefer that entry when present; an older peer that only carries the
         // designation inside the settings blob falls through to the value
@@ -7637,17 +7628,25 @@ const HA_UPDATE_BACKUP_FILE: &str = "justdns-pre-update-backup.json";
 
 /// A node's own identity fields — the per-node settings that deliberately never
 /// sync (each node needs its own name, DoT/DoH hostname, certificate selection and
-/// block-page address). This is the unit the primary reads and sets to manage a
+/// module server address). This is the unit the primary reads and sets to manage a
 /// node remotely. A PUT replaces all of them, so there is no "leave unchanged"
 /// ambiguity; a certificate id is empty when none is selected.
 #[derive(Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 struct NodeConfig {
     instance_name: String,
     hostname: String,
     dot_cert_id: String,
     doh_cert_id: String,
+    #[serde(alias = "blockPageIpv4")]
+    server_ipv4: String,
+    #[serde(alias = "blockPageIpv6")]
+    server_ipv6: String,
+    /// Uebergangsweise mitgeschickt, damit ein aelterer Peer die Adresse findet.
+    /// Beim Lesen ungenutzt, der Alias oben nimmt den alten Namen auf.
+    #[serde(skip_deserializing)]
     block_page_ipv4: String,
+    #[serde(skip_deserializing)]
     block_page_ipv6: String,
 }
 
@@ -7659,8 +7658,10 @@ fn read_node_config(state: &AppState) -> NodeConfig {
         hostname: settings.encrypted_dns.hostname,
         dot_cert_id: settings.encrypted_dns.dot_cert_id.unwrap_or_default(),
         doh_cert_id: settings.encrypted_dns.doh_cert_id.unwrap_or_default(),
-        block_page_ipv4: settings.block_page.server_ipv4,
-        block_page_ipv6: settings.block_page.server_ipv6,
+        block_page_ipv4: settings.portal.server_ipv4.clone(),
+        block_page_ipv6: settings.portal.server_ipv6.clone(),
+        server_ipv4: settings.portal.server_ipv4,
+        server_ipv6: settings.portal.server_ipv6,
     }
 }
 
@@ -7668,7 +7669,7 @@ fn read_node_config(state: &AppState) -> NodeConfig {
 /// untouched. A blank instance name is ignored (a node always keeps a name); empty
 /// certificate ids clear the selection. The fields are validated first — a bad IP or
 /// an unknown certificate id is rejected with 400, so a typo on the primary can never
-/// push this node into an unservable DoT/DoH or block-page configuration.
+/// push this node into an unservable DoT/DoH or module web configuration.
 fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (StatusCode, String)> {
     let bad = |message: String| (StatusCode::BAD_REQUEST, message);
     let non_empty = |value: &str| {
@@ -7676,7 +7677,7 @@ fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (Statu
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
 
-    // Block-page addresses must parse as the matching IP version when set.
+    // Module server addresses must parse as the matching IP version when set.
     let parse_ip = |value: &str, field: &str, want_v4: bool| -> Result<(), (StatusCode, String)> {
         let trimmed = value.trim();
         if trimmed.is_empty() {
@@ -7688,8 +7689,8 @@ fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (Statu
             _ => Err(bad(format!("{field} is not a valid IP address"))),
         }
     };
-    parse_ip(&config.block_page_ipv4, "block page IPv4 address", true)?;
-    parse_ip(&config.block_page_ipv6, "block page IPv6 address", false)?;
+    parse_ip(&config.server_ipv4, "server IPv4 address", true)?;
+    parse_ip(&config.server_ipv6, "server IPv6 address", false)?;
 
     // Certificate selections must name a certificate that exists in the store.
     let dot_cert_id = non_empty(&config.dot_cert_id);
@@ -7716,8 +7717,8 @@ fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (Statu
     settings.encrypted_dns.hostname = config.hostname.trim().to_owned();
     settings.encrypted_dns.dot_cert_id = dot_cert_id;
     settings.encrypted_dns.doh_cert_id = doh_cert_id;
-    settings.block_page.server_ipv4 = config.block_page_ipv4.trim().to_owned();
-    settings.block_page.server_ipv6 = config.block_page_ipv6.trim().to_owned();
+    settings.portal.server_ipv4 = config.server_ipv4.trim().to_owned();
+    settings.portal.server_ipv6 = config.server_ipv6.trim().to_owned();
     state
         .config
         .set(settings)
@@ -9070,9 +9071,9 @@ async fn ha_set_address(
         &state,
         AuditEntry::success(&identity.username, "ha.address"),
     );
-    // Now that this node knows its own address, fill a blank block-page server IP
+    // Now that this node knows its own address, fill a blank module server IP
     // from it so blocked names point at this node without the admin typing the IP.
-    autofill_block_page_ips(&state);
+    autofill_portal_ips(&state);
     StatusCode::NO_CONTENT
 }
 
@@ -9664,7 +9665,15 @@ async fn put_settings(
                 failure = Some("settings could not be read".to_owned());
                 return;
             };
+            let legacy_only = !changes.contains_key("portal");
             merged.extend(changes);
+            // Ein alter Client schickt den alten Namen. Beide Namen zugleich sind
+            // fuer serde ein doppeltes Feld, der ganze PUT wuerde scheitern.
+            if let Some(legacy) = merged.remove("blockPage")
+                && legacy_only
+            {
+                merged.insert("portal".to_owned(), legacy);
+            }
             match serde_json::from_value::<Settings>(serde_json::Value::Object(merged)) {
                 Ok(_) if failure.is_some() => {}
                 Ok(settings) if justdns_schedule::validate_tz(&settings.timezone).is_err() => {
@@ -9692,92 +9701,10 @@ async fn put_settings(
         entry = entry.detail(audit_fields(&changed));
     }
     record(&state, entry);
-    // If the admin just turned the block page on without a server IP, fill it from
-    // this node's own cluster address so blocked names resolve to the right node.
-    autofill_block_page_ips(&state);
+    // A module server without a server IP: fill it from this node's own cluster
+    // address, so module names resolve to the right node.
+    autofill_portal_ips(&state);
     Ok(Json(state.config.get()))
-}
-
-/// The pending "ask to unblock this page" queue, newest first (admin only).
-async fn list_access_requests(State(state): State<AppState>) -> Json<Vec<AccessRequest>> {
-    Json(state.access.view())
-}
-
-/// How far a release reaches: just the device that asked, its whole group, or
-/// everyone.
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum ReleaseScope {
-    Device,
-    Group,
-    All,
-}
-
-#[derive(Deserialize)]
-struct ReleaseRequest {
-    scope: ReleaseScope,
-}
-
-/// Release a requested domain at the chosen scope (an allow always wins over a
-/// block, so it resolves normally again), then drop the request from the queue.
-/// Audited.
-async fn release_access_request(
-    State(state): State<AppState>,
-    identity: Identity,
-    Path(id): Path<String>,
-    Json(body): Json<ReleaseRequest>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    let Some(req) = state.access.get(&id) else {
-        return Err((StatusCode::NOT_FOUND, "no such access request".to_owned()));
-    };
-    // Nur ein echter Hostname, keine URL oder Adblock-Syntax aus der Anfrage.
-    let domain = justdns_filter::parse_rule(&req.domain).ok_or_else(|| {
-        (
-            StatusCode::BAD_REQUEST,
-            format!("invalid domain in request: {}", req.domain),
-        )
-    })?;
-    match body.scope {
-        ReleaseScope::All => {
-            state
-                .lists
-                .add_allow(&domain, None)
-                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-        }
-        ReleaseScope::Device => {
-            release_for_device(&state, &req, &domain)
-                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
-        }
-        ReleaseScope::Group => {
-            release_for_group(&state, &req, &domain)
-                .map_err(|error| (StatusCode::CONFLICT, error))?;
-        }
-    }
-    // The acted-on allow is the lasting record; drop the queue entry (ignoring a
-    // double-release race where it is already gone).
-    let _ = state.access.remove(&id);
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "access.release"),
-    );
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Dismiss a request without releasing anything. Audited.
-async fn reject_access_request(
-    State(state): State<AppState>,
-    identity: Identity,
-    Path(id): Path<String>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    state
-        .access
-        .remove(&id)
-        .map_err(|_| (StatusCode::NOT_FOUND, "no such access request".to_owned()))?;
-    record(
-        &state,
-        AuditEntry::success(&identity.username, "access.reject"),
-    );
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Send a test notification with the current settings, so the admin can confirm
@@ -9824,21 +9751,6 @@ async fn notifications_test(
             Err((StatusCode::BAD_REQUEST, error))
         }
     }
-}
-
-/// Add `domain` to the allow delta of the device that asked (resolved live from the
-/// request's client address), merging it into the device's existing policy so
-/// nothing else is lost. An address with no named device gets a device entry of its
-/// own, scoped to that single IP.
-fn release_for_device(state: &AppState, req: &AccessRequest, domain: &str) -> Result<(), String> {
-    let client: std::net::IpAddr = req.client_ip.parse().map_err(|_| {
-        format!(
-            "the request has no usable client address: {}",
-            req.client_ip
-        )
-    })?;
-    allow_on_device(&state.clients, client, domain).map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 /// Merge `domain` into the allow delta of the device `client` resolves to, or
@@ -9933,42 +9845,6 @@ async fn remove_client_allow(
             format!("{domain} is not allowed there"),
         ))
     }
-}
-
-/// Add `domain` to the allow delta of the group the asking device belongs to,
-/// merging into the group's existing policy. Errors when the device (or its group)
-/// can no longer be resolved, so the admin can fall back to a device or global
-/// release.
-fn release_for_group(state: &AppState, req: &AccessRequest, domain: &str) -> Result<(), String> {
-    let client: std::net::IpAddr = req.client_ip.parse().map_err(|_| {
-        format!(
-            "the request has no usable client address: {}",
-            req.client_ip
-        )
-    })?;
-    let resolver = ClientResolver::new(state.clients.snapshot());
-    let group_id = resolver
-        .resolve(client)
-        .and_then(|device| device.group.clone())
-        .ok_or_else(|| {
-            "this device is not in a group, release for the device or for everyone instead"
-                .to_owned()
-        })?;
-    let group = state
-        .clients
-        .groups()
-        .into_iter()
-        .find(|group| group.id == group_id)
-        .ok_or_else(|| "the device's group no longer exists".to_owned())?;
-    let mut policy = group.policy.clone();
-    if !policy.allow.iter().any(|existing| existing == domain) {
-        policy.allow.push(domain.to_owned());
-    }
-    state
-        .clients
-        .edit_group(&group.id, &group.name, policy)
-        .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 /// Totals for the dashboard.
@@ -12355,7 +12231,6 @@ mod tests {
             rewrites,
             clients: test_clients(),
             schedules: test_schedules(),
-            access: test_access(),
             cache: DnsCache::new(100),
             upstreams: justdns_dns::router::SharedRouter::new(
                 justdns_dns::router::Router::from_config(
@@ -12443,18 +12318,6 @@ mod tests {
         )
     }
 
-    /// A throwaway access-request store backed by a unique temp file.
-    fn test_access() -> AccessStore {
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "justdns-web-access-{}-{}.json",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        AccessStore::load(&path).unwrap()
-    }
-
-    /// A throwaway report store backed by a unique temp file.
     fn test_reports() -> ReportStore {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!(
@@ -13836,7 +13699,7 @@ mod tests {
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
                 .body(Body::from(
-                    r#"{"instanceName":"Keller-Node","hostname":"dns2.example.org","dotCertId":"","dohCertId":"","blockPageIpv4":"10.0.0.9","blockPageIpv6":""}"#,
+                    r#"{"instanceName":"Keller-Node","hostname":"dns2.example.org","dotCertId":"","dohCertId":"","serverIpv4":"10.0.0.9","serverIpv6":""}"#,
                 ))
                 .unwrap(),
         )
@@ -13847,7 +13710,7 @@ mod tests {
         let settings = state.config.get();
         assert_eq!(settings.instance_name, "Keller-Node");
         assert_eq!(settings.encrypted_dns.hostname, "dns2.example.org");
-        assert_eq!(settings.block_page.server_ipv4, "10.0.0.9");
+        assert_eq!(settings.portal.server_ipv4, "10.0.0.9");
 
         // And reading them back through the endpoint matches.
         let body = body_of(
@@ -13862,11 +13725,11 @@ mod tests {
         )
         .await;
         assert!(body.contains("\"hostname\":\"dns2.example.org\""), "{body}");
-        assert!(body.contains("\"blockPageIpv4\":\"10.0.0.9\""), "{body}");
+        assert!(body.contains("\"serverIpv4\":\"10.0.0.9\""), "{body}");
     }
 
     #[tokio::test]
-    async fn node_config_rejects_an_invalid_block_page_ip() {
+    async fn node_config_rejects_an_invalid_server_ip() {
         let (store, _writer) = Store::in_memory(100).unwrap();
         let state = test_state(store);
         state.users.create_admin("admin", "hunter2hunter2").unwrap();
@@ -13880,7 +13743,7 @@ mod tests {
                 .header("content-type", "application/json")
                 .header("cookie", &cookie)
                 .body(Body::from(
-                    r#"{"instanceName":"Keller-Node","hostname":"","dotCertId":"","dohCertId":"","blockPageIpv4":"not-an-ip","blockPageIpv6":""}"#,
+                    r#"{"instanceName":"Keller-Node","hostname":"","dotCertId":"","dohCertId":"","serverIpv4":"not-an-ip","serverIpv6":""}"#,
                 ))
                 .unwrap(),
         )
@@ -14362,101 +14225,160 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ha_shares_block_page_address_but_keeps_server_ip_local() {
-        // Node 1 configures the block page: the shared fields (enable, mode and the
-        // landing "Block-page address") plus its own node-local server IP.
+    async fn ha_shares_the_module_certificate_but_keeps_the_server_ip_local() {
+        // Node 1 configures the module web server: the shared fields (certificate and
+        // reverse-proxy flag) plus its own node-local server IP.
         let (store1, _w1) = Store::in_memory(100).unwrap();
         let node1 = test_state(store1);
         let mut s1 = node1.config.get();
-        s1.block_page.enabled = true;
-        s1.block_page.redirect_url = "https://block.justfuture.at".into();
-        s1.block_page.behind_reverse_proxy = true;
-        s1.block_page.title = "Gesperrt".into();
-        s1.block_page.server_ipv4 = "192.168.20.5".into();
+        s1.portal.behind_reverse_proxy = true;
+        s1.portal.cert_id = Some("cert-xyz".into());
+        s1.portal.server_ipv4 = "192.168.20.5".into();
         node1.config.set(s1).unwrap();
 
-        // The synced snapshot carries the address, mode, enable flag and title, but
-        // blanks the node-local server IP.
+        // The synced snapshot carries the certificate and the flag, but blanks the
+        // node-local server IP.
         let collections = ha_collections(&node1);
         let settings = collections
             .get("settings")
             .and_then(|m| m.get("settings"))
             .expect("a settings entry");
-        assert_eq!(
-            settings["blockPage"]["redirectUrl"],
-            "https://block.justfuture.at"
-        );
-        assert_eq!(settings["blockPage"]["behindReverseProxy"], true);
-        assert_eq!(settings["blockPage"]["enabled"], true);
-        assert_eq!(settings["blockPage"]["title"], "Gesperrt");
-        assert_eq!(settings["blockPage"]["serverIpv4"], "");
+        assert_eq!(settings["portal"]["behindReverseProxy"], true);
+        assert_eq!(settings["portal"]["certId"], "cert-xyz");
+        assert_eq!(settings["portal"]["serverIpv4"], "");
 
         // Node 2 has its own server IP. Applying node 1's snapshot adopts the shared
-        // address, mode, flag and title, but keeps its own server IP — each node
-        // points blocked names at itself.
+        // certificate and flag, but keeps its own address — each node is reached at
+        // its own.
         let (store2, _w2) = Store::in_memory(100).unwrap();
         let node2 = test_state(store2);
         let mut s2 = node2.config.get();
-        s2.block_page.server_ipv4 = "192.168.20.25".into();
+        s2.portal.server_ipv4 = "192.168.20.25".into();
         node2.config.set(s2).unwrap();
         ha_apply(&node2, &collections).unwrap();
         let got = node2.config.get();
-        assert_eq!(got.block_page.redirect_url, "https://block.justfuture.at");
-        assert!(got.block_page.behind_reverse_proxy);
-        assert!(got.block_page.enabled);
-        assert_eq!(got.block_page.title, "Gesperrt");
-        assert_eq!(got.block_page.server_ipv4, "192.168.20.25");
+        assert!(got.portal.behind_reverse_proxy);
+        assert_eq!(got.portal.cert_id.as_deref(), Some("cert-xyz"));
+        assert_eq!(got.portal.server_ipv4, "192.168.20.25");
     }
 
     #[tokio::test]
-    async fn ha_block_page_survives_unrelated_settings_change_on_peer() {
-        // The block page travels as its own collection entry with an independent
+    async fn ha_module_server_survives_unrelated_settings_change_on_peer() {
+        // The module server travels as its own collection entry with an independent
         // timestamp. A peer that changed some *other* setting (so its settings blob
-        // is newer and carries the block page turned off there) must not switch this
-        // node's block page off: `ha_apply` applies the separate "blockPage" entry.
+        // is newer and carries a different certificate there) must not repoint this
+        // node: `ha_apply` applies the separate entry.
         let (store, _w) = Store::in_memory(100).unwrap();
         let node = test_state(store);
         let mut local = node.config.get();
-        local.block_page.enabled = true;
-        local.block_page.server_ipv4 = "192.168.20.25".into();
+        local.portal.cert_id = Some("cert-xyz".into());
+        local.portal.server_ipv4 = "192.168.20.25".into();
         node.config.set(local).unwrap();
 
-        // An incoming snapshot whose settings blob disagrees (block page off) but
-        // whose own "blockPage" entry keeps it on — the shape a peer produces after
-        // an unrelated settings save while the block page is enabled cluster-wide.
+        // An incoming snapshot whose settings blob disagrees but whose own separate
+        // entry keeps the selection — the shape a peer produces after an unrelated
+        // settings save.
         let mut collections = ha_collections(&node);
         collections
             .get_mut("settings")
             .and_then(|m| m.get_mut("settings"))
-            .map(|value| value["blockPage"]["enabled"] = serde_json::Value::Bool(false))
+            .map(|value| value["portal"]["certId"] = serde_json::Value::Null)
             .expect("a settings entry");
 
         ha_apply(&node, &collections).unwrap();
         let got = node.config.get();
-        assert!(
-            got.block_page.enabled,
-            "the separate block-page entry must win over the settings blob"
+        assert_eq!(
+            got.portal.cert_id.as_deref(),
+            Some("cert-xyz"),
+            "the separate entry must win over the settings blob"
         );
-        assert_eq!(got.block_page.server_ipv4, "192.168.20.25");
+        assert_eq!(got.portal.server_ipv4, "192.168.20.25");
     }
 
     #[tokio::test]
-    async fn ha_block_page_falls_back_to_settings_blob_for_old_peer() {
-        // A peer too old to emit a separate "blockPage" entry carries the block page
-        // only inside its settings blob. `ha_apply` must still adopt it from there.
+    async fn ha_module_server_comes_from_an_old_peers_settings_blob() {
+        // Ein Peer, der alt genug ist, den Wert NUR im Settings-Blob zu fuehren
+        // (kein eigener Eintrag): Zertifikat und Proxy-Schalter muessen von dort
+        // kommen, die eigene Adresse bleibt lokal.
         let (store, _w) = Store::in_memory(100).unwrap();
         let node = test_state(store);
+        let mut local = node.config.get();
+        local.portal.server_ipv4 = "192.168.20.25".into();
+        node.config.set(local).unwrap();
 
         let mut collections = ha_collections(&node);
         collections.remove("blockPage");
         collections
             .get_mut("settings")
             .and_then(|m| m.get_mut("settings"))
-            .map(|value| value["blockPage"]["enabled"] = serde_json::Value::Bool(true))
+            .map(|value| {
+                let settings = value.as_object_mut().expect("a settings object");
+                settings.remove("portal");
+                settings.insert(
+                    "blockPage".to_owned(),
+                    serde_json::json!({
+                        "enabled": true,
+                        "serverIpv4": "10.9.9.9",
+                        "certId": "cert-blob",
+                        "behindReverseProxy": true
+                    }),
+                );
+            })
             .expect("a settings entry");
 
         ha_apply(&node, &collections).unwrap();
-        assert!(node.config.get().block_page.enabled);
+        let got = node.config.get();
+        assert_eq!(got.portal.cert_id.as_deref(), Some("cert-blob"));
+        assert!(got.portal.behind_reverse_proxy);
+        assert_eq!(got.portal.server_ipv4, "192.168.20.25");
+    }
+
+    #[tokio::test]
+    async fn ha_module_server_comes_from_an_old_peers_block_page_entry() {
+        // Ein aelterer Peer kennt nur "blockPage": Zertifikat und Proxy-Schalter
+        // muessen daraus uebernommen werden, die eigene Adresse bleibt lokal.
+        let (store, _w) = Store::in_memory(100).unwrap();
+        let node = test_state(store);
+        let mut local = node.config.get();
+        local.portal.server_ipv4 = "192.168.20.25".into();
+        node.config.set(local).unwrap();
+
+        let mut collections = ha_collections(&node);
+        collections
+            .get_mut("settings")
+            .and_then(|m| m.get_mut("settings"))
+            .map(|value| {
+                let settings = value.as_object_mut().expect("a settings object");
+                settings.remove("portal");
+                settings.insert(
+                    "blockPage".to_owned(),
+                    serde_json::json!({
+                        "enabled": true,
+                        "serverIpv4": "10.9.9.9",
+                        "certId": "cert-old",
+                        "behindReverseProxy": true,
+                        "title": "Gesperrt"
+                    }),
+                );
+            })
+            .expect("a settings entry");
+        if let Some(entities) = collections.get_mut("blockPage") {
+            for entry in entities.values_mut() {
+                *entry = serde_json::json!({
+                    "certId": "cert-old",
+                    "behindReverseProxy": true
+                });
+            }
+        }
+
+        ha_apply(&node, &collections).unwrap();
+        let got = node.config.get();
+        assert_eq!(got.portal.cert_id.as_deref(), Some("cert-old"));
+        assert!(got.portal.behind_reverse_proxy);
+        assert_eq!(
+            got.portal.server_ipv4, "192.168.20.25",
+            "die eigene Adresse bleibt node-lokal"
+        );
     }
 
     #[tokio::test]
@@ -15019,7 +14941,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn follower_side_writes_survive_the_mirror() {
+    async fn consumed_recovery_codes_survive_the_mirror() {
         let (store_a, _wa) = Store::in_memory(100).unwrap();
         let primary = test_state(store_a);
         primary
@@ -15047,18 +14969,10 @@ mod tests {
         with_codes(&mut cols_a, &["h1", "h2", "h3"]);
         let mut cols_b = ha_collections(&follower);
         with_codes(&mut cols_b, &["h1", "h3"]); // h2 used on the follower
-        cols_b.entry("accessRequest".into()).or_default().insert(
-            "req1".into(),
-            serde_json::json!({"id": "req1", "domain": "x.example", "clientIp": "10.0.0.7"}),
-        );
         let snap_a = snap_at("a", &cols_a, 100);
         let snap_b = snap_at("b", &cols_b, 900);
 
         let on_follower = merge_config(&snap_b, &snap_a);
-        assert!(
-            on_follower.collections["accessRequest"].contains_key("req1"),
-            "an access request raised on the follower is kept"
-        );
         let admin = &on_follower.collections["user"]["admin"];
         assert_eq!(
             admin["password_hash"], cols_a["user"]["admin"]["password_hash"],
@@ -15070,10 +14984,6 @@ mod tests {
             "a recovery code used on the follower stays used"
         );
         let on_primary = merge_config(&snap_a, &snap_b);
-        assert!(
-            on_primary.collections["accessRequest"].contains_key("req1"),
-            "and it reaches the primary"
-        );
         assert_eq!(
             on_primary.collections["user"]["admin"]["mfa"]["recovery"],
             serde_json::json!(["h1", "h3"]),
@@ -18623,7 +18533,7 @@ mod tests {
 
     mod justport_api {
         use super::*;
-        use justdns_dns::blockpage::{PortalHandler, PortalRequest};
+        use justdns_dns::portal::{PortalHandler, PortalRequest};
 
         fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
             Request::builder()
@@ -18644,7 +18554,7 @@ mod tests {
                 .config
                 .update(|s| {
                     s.modules.just_port.enabled = true;
-                    s.block_page.server_ipv4 = "192.168.1.5".into();
+                    s.portal.server_ipv4 = "192.168.1.5".into();
                 })
                 .unwrap();
             state.port.refresh();
@@ -18837,7 +18747,7 @@ mod tests {
 
         #[tokio::test]
         async fn proxy_gate_checks_access_and_login() {
-            use justdns_dns::blockpage::{Gate, GateRequest};
+            use justdns_dns::portal::{Gate, GateRequest};
             use justport_proxy::{AuthMode, ProxySettings};
             let (state, _) = admin_state();
             let (state, store, dir) = with_certs(state);
@@ -19052,19 +18962,6 @@ mod tests {
             .await;
             assert_eq!(res.status(), StatusCode::OK);
             assert_eq!(state.port.snapshot().len(), before);
-            // Block page landing host refused.
-            state
-                .config
-                .update(|s| s.block_page.redirect_url = "https://bp.example.com/x".into())
-                .unwrap();
-            let res = send(
-                &app,
-                post(format!(
-                    r#"{{"name":"e","kind":"web","target":"1.2.3.4:80","publicName":"bp.example.com","certId":"{id}"}}"#
-                )),
-            )
-            .await;
-            assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
             let res = send(
                 &app,
                 json_req(
@@ -19602,7 +19499,7 @@ mod tests {
 
     mod home_api {
         use super::*;
-        use justdns_dns::blockpage::{PortalHandler, PortalRequest};
+        use justdns_dns::portal::{PortalHandler, PortalRequest};
 
         fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
             Request::builder()
@@ -19903,7 +19800,7 @@ mod tests {
                 .config
                 .update(|s| {
                     s.modules.just_home.enabled = true;
-                    s.block_page.server_ipv4 = "192.168.1.5".to_owned();
+                    s.portal.server_ipv4 = "192.168.1.5".to_owned();
                 })
                 .unwrap();
             assert!(home.refresh(&state.config.get()));

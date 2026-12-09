@@ -21,7 +21,7 @@ const SOON_DAYS = 30;
 const USED_BY_LABEL: Record<string, MessageKey> = {
   dot: "certs.usedDot",
   doh: "certs.usedDoh",
-  blockPage: "certs.usedBlockPage",
+  portal: "certs.usedPortal",
   webUi: "certs.usedWebUi",
   acme: "certs.usedAcme",
   rewrite: "certs.usedRewrite",

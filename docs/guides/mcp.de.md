@@ -146,6 +146,5 @@ Den MCP Connector findest du auch per **Strg+K** (bzw. Cmd+K) in der Suchleiste.
 | `get_update_status` | Verfügbare Updates (Admin) |
 | `get_integration` | Aktivierte Module |
 | `get_support_status` | Erkannte Probleme und Warnungen (Admin) |
-| `get_access_requests` | Ausstehende Client-Zugriffsanfragen (Admin) |
 
 Tools mit **(Admin)** brauchen einen Admin-Token, alle anderen funktionieren mit Viewer.

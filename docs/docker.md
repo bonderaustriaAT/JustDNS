@@ -67,8 +67,9 @@ Always mount both volumes:
 
 The dashboard HTTPS port `9443` is active on new installs by default. The optional
 features need their ports published too: `-p 853:853/tcp` (DoT),
-`-p 8443:8443/tcp` (DoH) and `-p 80:80/tcp -p 443:443/tcp` (block page). They stay
-off until switched on in the dashboard.
+`-p 8443:8443/tcp` (DoH) and `-p 80:80/tcp -p 443:443/tcp` (module web server). DoT and
+DoH stay off until switched on in the dashboard; the module web server runs as soon as
+JustHome has a portal or JustPort a web page name.
 
 On a Proxmox LXC the container host often already runs a resolver on port 53
 (`systemd-resolved`). Either stop it, or map JustDNS to a spare port for
@@ -103,8 +104,8 @@ in the working directory.
 | `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, used when switched on under Certificates. The HTTP port stays open. |
 | `JUSTDNS_DOT_LISTEN` | `0.0.0.0:853` | DNS-over-TLS listener, used when DoT is switched on in the dashboard. |
 | `JUSTDNS_DOH_LISTEN` | `0.0.0.0:8443` | DNS-over-HTTPS listener, used when DoH is switched on in the dashboard. |
-| `JUSTDNS_BLOCKPAGE_HTTP_LISTEN` | `0.0.0.0:80` | Block page over HTTP, used when the block page is on. |
-| `JUSTDNS_BLOCKPAGE_HTTPS_LISTEN` | `0.0.0.0:443` | Block page over HTTPS, used when the block page is on. |
+| `JUSTDNS_PORTAL_HTTP_LISTEN` | `0.0.0.0:80` | Module web server (JustHome, JustPort) over HTTP. The old name `JUSTDNS_BLOCKPAGE_HTTP_LISTEN` still works. |
+| `JUSTDNS_PORTAL_HTTPS_LISTEN` | `0.0.0.0:443` | Module web server over HTTPS. The old name `JUSTDNS_BLOCKPAGE_HTTPS_LISTEN` still works. |
 
 ### DNS
 
@@ -134,7 +135,6 @@ in the working directory.
 | `JUSTDNS_SCHEDULES_PATH` | `/data/schedules.json` | Schedules. |
 | `JUSTDNS_AUDIT_PATH` | `/data/audit.log` | Security audit log. |
 | `JUSTDNS_REPORTS_PATH` | `/data/reports.json` | Generated reports. |
-| `JUSTDNS_ACCESS_PATH` | `/data/access-requests.json` | Pending unblock requests from the block page. |
 | `JUSTDNS_TLS_DIR` | `/data/tls` | TLS material of older releases, migrated once into the certificate store. |
 | `JUSTDNS_CERTS_DIR` | `/data/certs` | Certificate store. |
 | `JUSTDNS_LOCAL_CA_DIR` | `/data/local-ca` | JustDNS CA (one per cluster) and the certificates for `.justdns` names (JustPort); the certificate store's generated certificates are issued from it. |

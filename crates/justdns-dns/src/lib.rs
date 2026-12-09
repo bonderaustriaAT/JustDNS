@@ -3,7 +3,7 @@
 
 //! Forwarding resolver: upstream selection, caching and DNS message handling.
 
-pub mod blockpage;
+pub mod portal;
 pub mod cache;
 pub mod cert_store;
 pub mod local_ca;

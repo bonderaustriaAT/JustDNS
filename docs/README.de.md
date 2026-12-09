@@ -27,8 +27,6 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Phishing-Schutz](guides/phishing.de.md) | Nachahmer-Domains (verwechselbare Zeichen, Punycode) und frisch registrierte Domains erkennen und wahlweise warnen oder blockieren |
 | [Sperr- & Erlauben-Listen](guides/lists.de.md) | Blocklisten abonnieren, einzelne Domains erlauben oder sperren |
 | [Blockierte Dienste](guides/blocked-services.de.md) | Ganze Dienste (TikTok, YouTube, …) mit einem Schalter sperren, global oder je Ebene |
-| [Block-Seite](guides/block-page.de.md) | Einem geblockten Gerät eine erklärende Seite über HTTP und HTTPS zeigen statt einer leeren Fehlermeldung |
-| [Freigabe-Anfragen](guides/access-requests.de.md) | Ein geblocktes Gerät kann eine Freigabe anfragen; freigeben pro Gerät, Gruppe oder für alle |
 | [Conditional Forwarding](guides/conditional-forwarding.de.md) | Zonen und Netze an eigene DNS-Server weiterleiten (Router, Firma, Tailscale), mit Namen im Protokoll |
 | [JustHome](guides/justhome.de.md) | Startseiten fürs Heimnetz mit eigener Adresse, direkt auf der Seite gestaltet, Dock, Login und Erreichbarkeit |
 | [JustPort](guides/justport.de.md) | Kurze Namen wie kino.justdns statt IP und Port: Weiterleitung für Webseiten, SRV für Minecraft |
@@ -40,7 +38,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Zeitpläne](guides/schedules.de.md) | Filterung nach wiederkehrendem Wochenplan pausieren oder verschärfen |
 | [DNS-Rewrites & Adress-Objekte](guides/rewrites.de.md) | Eigene Namen aus festen Adressen beantworten |
 | [Verschlüsseltes Client-DNS (DoT & DoH)](guides/encrypted-dns.de.md) | Geräte erreichen JustDNS per DNS-over-TLS und DNS-over-HTTPS |
-| [Zertifikate](guides/certificates.de.md) | Der benannte TLS-Zertifikatsspeicher, aus dem DoT, DoH und die Block-Seite schöpfen |
+| [Zertifikate](guides/certificates.de.md) | Der benannte TLS-Zertifikatsspeicher, aus dem DoT, DoH und der Modul-Webserver schöpfen |
 | [Einstellungen](guides/settings.de.md) | Resolver, Tempo, Block-Antwort, Safe Search, Protokollierung und mehr |
 | [Benutzer, Rollen & Zwei-Faktor](guides/users-roles-mfa.de.md) | Konten anlegen, festlegen, was jeder ändern darf, Anmeldungen per MFA absichern und API-Tokens für Integrationen erstellen |
 | [Browser-Härtung](guides/browser-hardening.de.md) | Die HTTP-Sicherheits-Header, die das Dashboard sendet, standardmäßig aktiv |

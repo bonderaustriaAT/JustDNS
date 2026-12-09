@@ -40,10 +40,21 @@ the upstream resolvers.
 > Only configured lists block, without a list everything resolves. Your block lists
 > and feed subscriptions are under [Lists](lists.md).
 
-## Block page
+## Module web server
 
-**Show block page** lets a blocked device see an explaining page instead of an empty
-error, with a **Mode**, a **Heading** and a **Message**. See [Block page](block-page.md).
+The shared web server on ports 80 and 443 that [JustHome](justhome.md) serves its pages
+on and [JustPort](justport.md) its reverse proxy.
+
+- **This node's IPv4** and **This node's IPv6**: the address this node answers its module
+  names with. Detected during setup; you only need to enter it when the node has several
+  network cards or sits behind Docker.
+- **Behind your own reverse proxy**: this node then serves plain HTTP and trusts the
+  `X-Forwarded-Host` and `X-Forwarded-For` headers. Only switch it on with a proxy
+  actually in front.
+- **Certificate**: which certificate from the [store](certificates.md) is served on port
+  443. With no selection JustDNS uses the default certificate.
+
+In a cluster the address stays node-local, the certificate selection is shared.
 
 ## Backup & restore
 
@@ -126,8 +137,8 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
 *Expert mode.*
 
 - **TTL of blocked answers**: how long devices cache a block answer, default 10
-  seconds, allowed 0 to 3600. Applies to 0.0.0.0 or ::, the block page IP, NXDOMAIN
-  and empty answers (NODATA). Empty answers and NXDOMAIN carry a SOA record with this
+  seconds, allowed 0 to 3600. Applies to 0.0.0.0 or ::, NXDOMAIN and empty answers
+  (NODATA). Empty answers and NXDOMAIN carry a SOA record with this
   value as its minimum, so they are not cached longer either. Short means an allow or
   pause takes effect on devices almost at once.
 - **Clear DNS cache**: drop every cached answer now, so the next lookup for each

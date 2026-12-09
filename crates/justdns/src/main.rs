@@ -18,17 +18,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use arc_swap::ArcSwapOption;
-use justdns_access::{AccessRequest, AccessStore};
 use justdns_audit::AuditStore;
 use justdns_auth::{DEFAULT_SESSION_TTL, SessionStore, UserStore};
-use justdns_clients::{ClientResolver, ClientStore};
+use justdns_clients::ClientStore;
 use justdns_config::{ConfigStore, CustomTransport, CustomUpstream, Settings, SpeedProfile};
 use justdns_dns::cache::{CacheTuning, DnsCache};
 use justdns_dns::cert_store::CertStore;
 use justdns_dns::forward::Forwarder;
 use justdns_dns::observer::QueryObserver;
-use justdns_dns::pipeline::{BlockPageTarget, Pipeline, PipelineOptions};
+use justdns_dns::pipeline::{Pipeline, PipelineOptions};
 use justdns_dns::router::{Router, SharedRouter, lookup_ips};
 use justdns_dns::server::Server;
 use justdns_dns::tls::TlsManager;
@@ -42,13 +40,13 @@ use justdns_schedule::ScheduleStore;
 use justdns_secret::Sealer;
 use justdns_store::Store;
 use justdns_web::{LogBuffer, LogLevelControl, RingLayer, RuntimeStatus, liveness};
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 use crate::config::Config;
-use crate::endpoints::{BlockPageSupervisor, EndpointSupervisor};
+use crate::endpoints::{EndpointSupervisor, PortalSupervisor};
 use crate::observer::StoreObserver;
 
 /// How many recent queries the dashboard's hot view keeps in memory.
@@ -62,7 +60,7 @@ const DEFAULT_SYSLOG_DIR: &str = "logs";
 /// Default hours of diagnostic log kept (one file per hour).
 const DEFAULT_SYSLOG_RETENTION: usize = 24;
 /// File log level: debug for JustDNS, per-connection paths stay at info.
-const FILE_LOG_SPEC: &str = "info,justdns=debug,justdns_web=debug,justdns_lists=debug,justdns_store=debug,justdns_journal=debug,justdns_dns=debug,justdns_dns::server=info,justdns_dns::doh=info,justdns_dns::blockpage=info";
+const FILE_LOG_SPEC: &str = "info,justdns=debug,justdns_web=debug,justdns_lists=debug,justdns_store=debug,justdns_journal=debug,justdns_dns=debug,justdns_dns::server=info,justdns_dns::doh=info,justdns_dns::portal=info";
 
 /// How often the subscribed external feeds are re-downloaded in the background.
 const FEED_REFRESH_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -328,18 +326,6 @@ async fn run() -> ExitCode {
     };
     info!(audit = audit.len(), "loaded audit log");
 
-    // The block page's pending "ask to unblock this" queue lives on the data
-    // volume so it survives restarts. It feeds the dashboard queue and the web
-    // layer; the block-page listeners write into it through the sink below.
-    let access = match AccessStore::load(&config.access_path) {
-        Ok(access) => access,
-        Err(error) => {
-            error!(%error, "cannot load the access-request queue");
-            return ExitCode::FAILURE;
-        }
-    };
-    info!(access = access.count(), "loaded access-request queue");
-
     // The client-scoped policy engine the DNS pipeline consults. The coordinator
     // folds the global lists, the groups, the devices and the schedules open right
     // now into one resolved policy per device plus a global default, and
@@ -454,10 +440,6 @@ async fn run() -> ExitCode {
     // web layer's "clear cache" action (the handle is cheap to clone).
     let cache_tuning = justdns_dns::cache::shared_tuning(cache_tuning_for(settings.speed_profile));
     let cache = DnsCache::with_tuning(config.cache_capacity, cache_tuning.clone());
-    // The block-page redirect target is shared between the pipeline (which reads
-    // it per blocked query) and the block-page supervisor (which sets it from the
-    // settings). Empty until the block page is turned on.
-    let block_page_target = Arc::new(ArcSwapOption::<BlockPageTarget>::empty());
     let pipeline = Pipeline::new(
         cache.clone(),
         Arc::new(shared_router.clone()),
@@ -466,7 +448,6 @@ async fn run() -> ExitCode {
             safe_search: config_store.safe_search_flag(),
             uncloak_cname: config_store.uncloak_cname_flag(),
             block_null_ip: config_store.block_null_ip_flag(),
-            block_page: block_page_target.clone(),
             block_ttl: config_store.block_ttl_value(),
             dnssec_validate: dnssec_validate.clone(),
             pause_until: config_store.blocking_pause_flag(),
@@ -489,7 +470,7 @@ async fn run() -> ExitCode {
     // and carry on without the encrypted endpoints rather than failing to boot.
     // The supervisor brings the listeners up to match the settings and keeps
     // them in step on every later change (folded into the on_change below).
-    // The shared certificate store backs DoT/DoH and the block page. It seeds a
+    // The shared certificate store backs DoT/DoH and the module web server. It seeds a
     // default self-signed certificate on first start, importing the single-cert
     // era's material from `tls_dir` when present.
     let certs = match CertStore::load_or_init(
@@ -505,10 +486,10 @@ async fn run() -> ExitCode {
             Some(store)
         }
         Err(error) => {
-            error!(%error, dir = %config.certs_dir.display(), "cannot prepare the certificate store; DoT/DoH and the block page disabled");
+            error!(%error, dir = %config.certs_dir.display(), "cannot prepare the certificate store; DoT/DoH and the module web server disabled");
             justdns_journal::fail(justdns_journal::Area::Tls, "cert-store")
                 .detail(format!(
-                    "{} at {}: DoT/DoH, block page and JustHome portals are off",
+                    "{} at {}: DoT/DoH and the module web server are off",
                     error,
                     config.certs_dir.display()
                 ))
@@ -547,16 +528,7 @@ async fn run() -> ExitCode {
             status.clone(),
         )
     });
-    // The block page lets a visitor ask for a blocked site to be released; each ask
-    // is enriched and recorded into the access queue through this sink, which the
-    // serving tasks hold.
-    let access_sink: justdns_dns::blockpage::SharedSink = Some(Arc::new(AccessSink {
-        engine: policy_engine.clone(),
-        clients: clients.clone(),
-        access: access.clone(),
-    }));
-    // JustHome portals: own hostnames, served by the block-page web server
-    // ahead of the block page.
+    // JustHome portals: own hostnames, served by the module web server.
     let home = justdns_web::home::HomeService::new(
         config_store.clone(),
         users.clone(),
@@ -609,37 +581,35 @@ async fn run() -> ExitCode {
         }
         Err(error) => warn!(%error, "local CA store unavailable"),
     }
-    let portal: justdns_dns::blockpage::SharedPortal =
-        Some(Arc::new(justdns_dns::blockpage::PortalChain::new(vec![
+    let portal: justdns_dns::portal::SharedPortal =
+        Some(Arc::new(justdns_dns::portal::PortalChain::new(vec![
             home.clone(),
             port.clone(),
         ])));
-    // The block-page web server. Like DoT/DoH it is optional and supervised; it
-    // also owns the pipeline's redirect target so a blocked name points at it.
-    let block_page = certs.clone().map(|store| {
-        BlockPageSupervisor::new(
+    // The module web server JustHome and JustPort are reached at. Like DoT/DoH it
+    // is optional and supervised.
+    let portal_server = certs.clone().map(|store| {
+        PortalSupervisor::new(
             store,
-            block_page_target.clone(),
-            access_sink.clone(),
             portal.clone(),
-            config.blockpage_http_listen,
-            config.blockpage_https_listen,
-            &settings.block_page,
+            config.portal_http_listen,
+            config.portal_https_listen,
+            &settings.portal,
             home.active() || port.active(),
         )
     });
     // An entry change can start or stop the web listener.
     {
-        let block_page = block_page.clone();
+        let portal_server = portal_server.clone();
         let home = home.clone();
         let weak = Arc::downgrade(&port);
         let config_store = config_store.clone();
         port.set_on_change(Box::new(move || {
-            let (Some(block_page), Some(port)) = (&block_page, weak.upgrade()) else {
+            let (Some(portal_server), Some(port)) = (&portal_server, weak.upgrade()) else {
                 return;
             };
-            block_page.apply(
-                &config_store.get().block_page,
+            portal_server.apply(
+                &config_store.get().portal,
                 home.active() || port.active(),
             );
         }));
@@ -654,7 +624,7 @@ async fn run() -> ExitCode {
         let router = shared_router.clone();
         let tuning = cache_tuning.clone();
         let supervisor = supervisor.clone();
-        let block_page = block_page.clone();
+        let portal_server = portal_server.clone();
         let home = home.clone();
         let port = port.clone();
         let zones = zones.clone();
@@ -672,9 +642,9 @@ async fn run() -> ExitCode {
         let last_settings = std::sync::Mutex::new(settings.clone());
         config_store.on_change(move |settings| {
             // Cheap and idempotent, so applied on every save regardless of the
-            // rebuild gate below: the encrypted-DNS listeners and the block page
-            // (and the DoT/DoH status flags) are driven by their own supervisors, not the
-            // DNS policy engine. apply() is a no-op when the listener/cert/page
+            // rebuild gate below: the encrypted-DNS listeners and the module web
+            // server (and the DoT/DoH status flags) are driven by their own supervisors,
+            // not the DNS policy engine. apply() is a no-op when the listener/cert
             // state is already current, so keeping them out of the heavy-rebuild
             // path lets a DoT/DoH toggle or a certificate switch take effect without
             // re-materializing the enabled feeds (millions of domains) for nothing.
@@ -683,8 +653,8 @@ async fn run() -> ExitCode {
             }
             let portals_active = home.refresh(settings) | port.refresh();
             zones.refresh();
-            if let Some(block_page) = &block_page {
-                block_page.apply(&settings.block_page, portals_active);
+            if let Some(portal_server) = &portal_server {
+                portal_server.apply(&settings.portal, portals_active);
             }
             publish_forwarding(&forwarder, settings, &forward_clients);
 
@@ -692,7 +662,7 @@ async fn run() -> ExitCode {
             // rebuilds below re-materialize the enabled feeds (millions of domains)
             // from disk, so running them for a save that touches only a non-engine
             // field (backup target/status, webhook, metrics token, module toggle,
-            // encrypted-DNS or block-page settings) spikes memory for nothing —
+            // encrypted-DNS or portal settings) spikes memory for nothing —
             // enough to OOM a memory-tight node. Skip the whole rebuild unless a
             // field the live DNS engine actually reads changed.
             {
@@ -767,13 +737,13 @@ async fn run() -> ExitCode {
     }
 
     // After the web layer mutates the certificate store (a renewal or a
-    // regenerate), rebuild the live DoT/DoH and block-page TLS configs so the
+    // regenerate), rebuild the live DoT/DoH and module web TLS configs so the
     // changed certificate is served without a restart.
-    let cert_reload: Option<Arc<dyn Fn() + Send + Sync>> = match (&tls, &block_page) {
+    let cert_reload: Option<Arc<dyn Fn() + Send + Sync>> = match (&tls, &portal_server) {
         (None, None) => None,
-        (tls, block_page) => {
+        (tls, portal_server) => {
             let tls = tls.clone();
-            let block_page = block_page.clone();
+            let portal_server = portal_server.clone();
             let port = port.clone();
             Some(Arc::new(move || {
                 port.reload_certs();
@@ -784,8 +754,8 @@ async fn run() -> ExitCode {
                     }
                     liveness::global().set_error("tls", result.err().map(|e| e.to_string()));
                 }
-                if let Some(block_page) = &block_page {
-                    block_page.reload_cert();
+                if let Some(portal_server) = &portal_server {
+                    portal_server.reload_cert();
                 }
             }))
         }
@@ -808,7 +778,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), access.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone(), acme.clone(), config.web_https_listen) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone(), acme.clone(), config.web_https_listen) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;
@@ -849,68 +819,6 @@ fn early_data_dir() -> PathBuf {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Records a visitor's "ask to unblock this" from the block page into the access
-/// queue. Shared with the block-page listeners through the [`AccessRequestSink`]
-/// trait. It re-checks that the domain really is blocked for the asking client, so
-/// the public endpoint cannot be used to plant arbitrary entries, and enriches the
-/// ask with the device, group and the list/category that blocked it.
-struct AccessSink {
-    engine: Arc<PolicyEngine>,
-    clients: ClientStore,
-    access: AccessStore,
-}
-
-impl justdns_dns::blockpage::AccessRequestSink for AccessSink {
-    fn request_access(&self, client: IpAddr, domain: &str, reason: Option<&str>) -> bool {
-        // Only accept asks for names genuinely blocked for this client; an allow
-        // already wins, so a released name explains to `None` and is refused.
-        let Some(block) = self.engine.explain(client, domain) else {
-            return false;
-        };
-        let resolver = ClientResolver::new(self.clients.snapshot());
-        let (device, group) = match resolver.resolve(client) {
-            Some(dev) => {
-                let group_name = dev.group.as_deref().and_then(|id| {
-                    self.clients
-                        .groups()
-                        .into_iter()
-                        .find(|g| g.id == id)
-                        .map(|g| g.name)
-                });
-                (Some(dev.name.clone()), group_name)
-            }
-            None => (None, None),
-        };
-        let created_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|since| since.as_millis() as i64)
-            .unwrap_or(0);
-        let request = AccessRequest {
-            id: String::new(),
-            domain: domain.to_owned(),
-            client_ip: client.to_string(),
-            device,
-            group,
-            block_category: Some(block.category.as_str().to_owned()),
-            block_list: block.list.clone(),
-            block_rule: Some(block.rule.clone()),
-            reason: reason.map(str::to_owned),
-            created_ms,
-        };
-        match self.access.record(request) {
-            Ok(_) => true,
-            Err(justdns_access::AccessError::RateLimited) => {
-                debug!(%domain, "access request rate limited");
-                false
-            }
-            Err(error) => {
-                error!(%error, %domain, "could not record the access request");
-                false
-            }
-        }
-    }
 }
 
 /// What a queued rebuild must redo. Requests OR together while one waits.
@@ -985,8 +893,8 @@ fn spawn_startup_report(
         "web": config.web_listen.to_string(),
         "dot": config.dot_listen.to_string(),
         "doh": config.doh_listen.to_string(),
-        "blockpageHttp": config.blockpage_http_listen.to_string(),
-        "blockpageHttps": config.blockpage_https_listen.to_string(),
+        "portalHttp": config.portal_http_listen.to_string(),
+        "portalHttps": config.portal_https_listen.to_string(),
     });
     let data_dir = data_dir.to_path_buf();
     let spawned = std::thread::Builder::new()
@@ -1001,7 +909,6 @@ fn spawn_startup_report(
                 "dataDir": data_dir.display().to_string(),
                 "dataFreeBytes": free_bytes(&data_dir),
                 "modules": {
-                    "blockPage": settings.block_page.enabled,
                     "dot": settings.encrypted_dns.dot_enabled,
                     "doh": settings.encrypted_dns.doh_enabled,
                 },
@@ -1171,12 +1078,12 @@ fn only_non_engine_fields_changed(prev: &Settings, next: &Settings) -> bool {
     // before this check), not the DNS policy engine, so a module toggle or a chaff
     // intensity change must not force the heavy rebuild either.
     probe.modules = next.modules.clone();
-    // The encrypted-DNS listeners and the block page are reconciled by their own
-    // supervisors (applied before this check), not by the DNS policy engine, so a
-    // DoT/DoH toggle, certificate switch, hostname or block-page edit must not force
-    // the heavy feed rebuild either.
+    // The encrypted-DNS listeners and the module web server are reconciled by their
+    // own supervisors (applied before this check), not by the DNS policy engine, so a
+    // DoT/DoH toggle, certificate switch or hostname edit must not force the heavy
+    // feed rebuild either.
     probe.encrypted_dns = next.encrypted_dns.clone();
-    probe.block_page = next.block_page.clone();
+    probe.portal = next.portal.clone();
     // Forwarding rules are published on their own (cheap table swap).
     probe.forwarding = next.forwarding.clone();
     &probe == next

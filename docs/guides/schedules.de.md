@@ -158,8 +158,7 @@ also ohne Neustart.
 geleert sind und deren „Alles blocken"-Flag gesetzt ist, beschriftet mit dem Namen
 des Zeitplans. Die Klassifizierung prüft trotzdem zuerst die Freigabeliste, sodass
 immer erlaubte Namen auch während einer Pause auflösen; alles andere wird mit deiner
-konfigurierten Blockantwort beantwortet (standardmäßig die Null-IP, oder NXDOMAIN,
-oder die [Blockseite](block-page.de.md), wenn sie an ist).
+konfigurierten Blockantwort beantwortet (standardmäßig die Null-IP, oder NXDOMAIN).
 
 **Persistenz.** Zeitpläne liegen in `schedules.json` auf dem `/data`-Volume. Jedes
 neue Feld hat einen Standardwert, eine ältere Datei lädt also unverändert und eine

@@ -59,7 +59,7 @@ title, such as `family.justdns`. You can change the part before `.justdns` under
 addresses like `home.lan` move to `.justdns` on their own with the update.
 
 JustDNS answers the address with **its own IP** and serves the page itself on port 80
-(HTTP) and 443 (HTTPS). That is the same service as the [block page](block-page.md); no
+(HTTP) and 443 (HTTPS). That is the same service as the module web server; no
 extra web server starts. JustDNS detects its own IP automatically.
 
 - Devices have to use JustDNS as their DNS server, otherwise they do not know the
@@ -73,7 +73,7 @@ extra web server starts. JustDNS detects its own IP automatically.
   browsers search for the word instead of opening the page.
 - Names like `home.justdns` cannot get a public certificate. In the home network just use
   `http://home.justdns`. If you have your own certificate (for example `*.home.example.com`),
-  select it for the block page; HTTPS then works without a warning too.
+  select it for the module web server; HTTPS then works without a warning too.
 
 ## In an HA cluster
 
@@ -123,7 +123,7 @@ apply again once the switch is on.
 | Problem | Fix |
 |---|---|
 | `home.justdns` does not load | Typed with `http://` in front? Does the device use JustDNS for DNS? Is port 80 of the container published? Does the JustHome page show a warning at the top? |
-| The block page shows instead of the portal | The name is on a block list or taken by a rewrite. Check the warning on the portal. |
+| An error page shows instead of the portal | The name is on a block list or taken by a rewrite. Check the warning on the portal. |
 | Sign-in fails | Is the user allowed on this portal? Accounts with two-factor sign-in need the code. After too many failed tries, wait a moment. |
 | Status rings stay dashed | The first check runs up to a minute after switching on. |
 | Everything "offline" although the services open in the browser | JustDNS itself cannot reach them (other network, firewall, Docker network). Turn reachability off for the page under **Background and style**. |

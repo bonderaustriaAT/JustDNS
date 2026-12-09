@@ -47,7 +47,7 @@ Rules with narrowing options (`$client=`, `$dnstype=`) are skipped, and
 Allows that only apply to one device or group show up in the same card under
 **Only for single devices or groups**, with the device or group name. Remove them right
 there with the ✕. They come from the page analysis via **Only {device}**, from the log, or
-from access requests.
+from the query log.
 
 ### 2. Always block
 
@@ -100,7 +100,7 @@ The lists above all match on the **name** being looked up. A **response-IP list*
 matches on the **address an answer resolves to** instead. When a resolver returns an
 answer, JustDNS checks every IPv4 address in it against the list; on any hit the
 **whole answer is refused** and the client gets the same block response as a blocked
-name (block-page IP, else null IP, else NXDOMAIN). This catches a malicious host even
+name (null IP, else NXDOMAIN). This catches a malicious host even
 when its domain is on no block list, and a changing domain that always points at the
 same bad address.
 

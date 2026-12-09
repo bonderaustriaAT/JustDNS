@@ -4,6 +4,25 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.6] - 2026-12-09
+
+Alles aus den Betas 0.57.6-rc1 bis 0.57.6-rc5 in einer stabilen Version.
+
+- **Eigene Blockseite entfernt**: Einstellung, Modi, Server und Seite sind weg. Ein geblockter Name wird wieder mit Null-IP oder NXDOMAIN beantwortet, wie unter *Antwort auf geblockte Domains* eingestellt. Die Zugangsanfragen fallen mit weg, samt Seite und Warteschlange.
+- Der gemeinsame Webserver auf Port 80 und 443 bleibt und heißt jetzt **Modul-Webserver**: JustHome liefert dort seine Seiten aus, JustPort seinen Reverse-Proxy. Er läuft, sobald ein Portal oder ein Webseiten-Name eingetragen ist.
+- Neue Einstellungs-Kategorie **Modul-Webserver**: Adresse dieser Node, Zertifikat für Port 443 und der Schalter für einen eigenen Reverse-Proxy. Vorher lagen diese Felder unter *Blockseite*; bestehende Werte bleiben erhalten.
+- **Schutz aufgeräumt**: Schalter *Werbung & Tracker blocken* und *Malware blocken* entfernt, samt eingebauter Listen. Geblockt wird nur noch über hinterlegte Listen (eigene Liste und Abos), ohne Liste wird alles aufgelöst. Die Übersicht sagt *filtert noch nicht*, solange keine Blockliste hinterlegt ist, und verlinkt die fertigen Listen.
+- **CNAME-Cloaking entlarven** prüft CNAME-Ziele nur noch gegen hinterlegte Blocklisten und blockt während einer Pause nicht noch einmal.
+- **Neuinstallation läuft gleich über HTTPS**: Dashboard auf Port 9443, HTTP auf 8080 leitet dorthin um. Bestehende Installationen bleiben, wie sie eingestellt sind.
+- Einstellungen > Netzwerk: neuer Schalter **Nur private Netzwerke**. Aktiviert beantwortet JustDNS nur Anfragen aus privaten IP-Bereichen (RFC 1918, RFC 4193, Loopback, Link-Local), öffentliche Quell-IPs bekommen REFUSED. Verhindert Missbrauch als offener Resolver.
+- Neuer **MCP-Server** (lesender Zugriff auf die JustDNS-API über stdio), mit Hinweis auf der Konto-Seite und Suche per Strg+K.
+- Hochverfügbarkeit: Tombstones entfernter Nodes erscheinen nicht mehr unter `/api/nodes`. Ältere Nodes im gemischten Cluster bekommen die entfallenen Schalter als aus geliefert, damit die Abgleich-Prüfsummen wieder stimmen.
+- Alte Einstellungen laden weiter: `blockAdsTrackers`, `blockMalware` und `blockPage` entfallen beim nächsten Speichern, Adresse, Zertifikat und Reverse-Proxy-Schalter bleiben erhalten.
+- API: `/api/access-requests` entfernt; `lists.ads` und `lists.malware` aus `GET /api/diag`, Metrik `justdns_list_entries` ohne diese beiden Listen; `/api/node-config` nennt die Felder `serverIpv4` und `serverIpv6` (alte Namen werden weiter angenommen); Zertifikats-Verwendung meldet `portal`.
+- Umgebungsvariablen `JUSTDNS_PORTAL_HTTP_LISTEN` und `JUSTDNS_PORTAL_HTTPS_LISTEN`; die alten Namen gelten weiter. `JUSTDNS_ACCESS_PATH` entfällt.
+- System & Diagnose: Bereich `blockpage` heißt jetzt `portal`, bestehende Einträge bleiben lesbar.
+- Doku: Anleitungen zu Blockseite und Zugangsanfragen entfernt, neuer MCP-Guide, alle übrigen Anleitungen und READMEs angepasst.
+
 ## [0.57.6-rc5] - 2026-12-09 (Beta)
 
 - Einstellungen > Netzwerk: neuer Schalter **Nur private Netzwerke**. Aktiviert beantwortet JustDNS nur Anfragen aus privaten IP-Bereichen (RFC 1918, RFC 4193, Loopback, Link-Local), öffentliche Quell-IPs bekommen REFUSED. Verhindert Missbrauch als offener Resolver.

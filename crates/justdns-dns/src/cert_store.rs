@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A named store of server TLS certificates, shared by the DoT, DoH and block-page
+//! A named store of server TLS certificates, shared by the DoT, DoH and portal
 //! endpoints.
 //!
 //! Each certificate has a stable id, a human name and a kind (minted by JustDNS or
@@ -11,7 +11,7 @@
 //!
 //! The low-level material helpers (minting a self-signed chain, parsing PEM,
 //! building a [`rustls::ServerConfig`]) live here and are reused by
-//! [`crate::tls::TlsManager`] and the block page server.
+//! [`crate::tls::TlsManager`] and the module web server.
 
 use std::io;
 use std::net::IpAddr;
@@ -38,7 +38,7 @@ pub const ALPN_DOT: &[&[u8]] = &[b"dot"];
 /// ALPN protocol ids advertised on the DoH listener; `h2` first so HTTP/2 is
 /// preferred (RFC 8484 recommends it).
 pub const ALPN_DOH: &[&[u8]] = &[b"h2", b"http/1.1"];
-/// ALPN protocol ids for the HTTPS block page (a plain web server).
+/// ALPN protocol ids for the HTTPS module pages (a plain web server).
 pub const ALPN_HTTPS: &[&[u8]] = &[b"h2", b"http/1.1"];
 
 /// File name of the leaf certificate chain (leaf first, CA appended for the

@@ -804,7 +804,7 @@ restore_tag() {
   fi
 }
 
-# Marker: block page ports broke an update once, never add them again.
+# Marker: module web server ports broke an update once, never add them again.
 NO_PORTS_MARKER="$UPDATE_DIR/no-blockpage-ports"
 
 # Our own override, recognised by its marker line.
@@ -829,10 +829,11 @@ write_override() {
   grep -Eq '(^|[^0-9])(80:80|443:443)([^0-9]|$)' "$COMPOSE_FILE" 2>/dev/null && return 0
   [ -f "$OVERRIDE_FILE" ] && return 0
   cat > "$OVERRIDE_FILE" 2>/dev/null <<EOF || true
-# justdns-blockpage-ports: added automatically by justdns-updater so the custom
-# block page is reachable on ports 80/443 after an update, with nothing for you
-# to do. Delete this file and recreate the service if you do not use the block
-# page (or if ports 80/443 are needed by something else on this host).
+# justdns-blockpage-ports: added automatically by justdns-updater so the module
+# web server (JustHome pages, JustPort reverse proxy) is reachable on ports
+# 80/443 after an update, with nothing for you to do. Delete this file and
+# recreate the service if you use neither module (or if ports 80/443 are needed
+# by something else on this host).
 services:
   $SERVICE:
     ports:
@@ -897,7 +898,7 @@ preflight() {
       if [ "$(jq -r '.HostConfig.AutoRemove // false' "$WORK/old.json")" = true ]; then
         echo "the container was started with --rm and would be deleted when stopped; start it without --rm" >> "$WORK/problems"
       fi
-      jq -r '.notes[]' "$WORK/pf-spec.json" | grep -v '^block page ports' >> "$WORK/warnings" || true
+      jq -r '.notes[]' "$WORK/pf-spec.json" | grep -v '^module web server ports' >> "$WORK/warnings" || true
       for suffix in "$OLD_SUFFIX" "$NEW_SUFFIX"; do
         if api GET "/containers/$(enc "$pf_container$suffix")/json"; then
           if [ "$(jq -r '.State.Running' "$RESP")" = true ]; then
@@ -1019,7 +1020,7 @@ process_request() {
     return 0
   fi
   ports_added=false
-  jq -e '.notes | any(startswith("block page ports"))' "$WORK/spec.json" >/dev/null && ports_added=true
+  jq -e '.notes | any(startswith("module web server ports"))' "$WORK/spec.json" >/dev/null && ports_added=true
   jq -r '.notes[]' "$WORK/spec.json" | sed 's/^/note: /' || true
 
   write_status recreating "recreating $SERVICE" "$version"
@@ -1028,7 +1029,7 @@ process_request() {
 
   # Start mit 80/443 aus diesem Lauf gescheitert (Port belegt): ohne, dann nie wieder.
   if [ "$rc" = 2 ] && [ "$ports_added" = true ] && [ "$SWAP_STEP" = start ]; then
-    echo "start with block page ports failed ($SWAP_ERR), retrying without them"
+    echo "start with module web server ports failed ($SWAP_ERR), retrying without them"
     if build_spec "$sid" "$IMAGE:$version" false "$WORK/spec.json"; then
       rc=0
       clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?

@@ -9,7 +9,7 @@ does not have to be reachable from the internet for this, and wildcards like
 `*.home.example.com` work too.
 
 The certificates land in the [certificate store](certificates.md). There you pick them like any
-other certificate for DoT, DoH, the block page or the dashboard over HTTPS.
+other certificate for DoT, DoH, the module web server or the dashboard over HTTPS.
 
 ## Switching it on
 
@@ -98,7 +98,7 @@ zone "example.com" {
 2. **Add certificate**, pick **Staging** as CA first and save. The table shows the steps live.
 3. Once that works, edit the certificate and switch to **Let's Encrypt**. JustACME fetches the
    real certificate right away.
-4. Under **Certificates** pick the new certificate for DoT, DoH, the block page or the
+4. Under **Certificates** pick the new certificate for DoT, DoH, the module web server or the
    [dashboard over HTTPS](certificates.md#dashboard-over-https).
 
 ### ZeroSSL
@@ -212,7 +212,7 @@ removes it anyway, the certificate then stays valid at the CA until it expires. 
 notes `revoked`, `not revoked` or `expired`.
 
 While JustACME manages a certificate it cannot be deleted under Certificates; remove it here.
-While DoT, DoH, the block page or the dashboard still use the certificate it cannot be removed,
+While DoT, DoH, the module web server or the dashboard still use the certificate it cannot be removed,
 assign another one there first.
 
 A certificate still linked to a rewrite or zone entry cannot be removed here. JustDNS names the

@@ -17,7 +17,7 @@ Jedes Konto hat eine von drei Rollen, von der mächtigsten zur eingeschränktest
 
 | Rolle | Darf |
 | --- | --- |
-| **Administrator** | Alles: Benutzer und Audit-Log, Einstellungen, TLS und Zertifikate, Backups, Updates, Hochverfügbarkeit, Berichte, Benachrichtigungen, Zugangsanfragen, Dienste blocken, die Schutz-Pause und System & Diagnose, plus alles darunter. |
+| **Administrator** | Alles: Benutzer und Audit-Log, Einstellungen, TLS und Zertifikate, Backups, Updates, Hochverfügbarkeit, Berichte, Benachrichtigungen, Dienste blocken, die Schutz-Pause und System & Diagnose, plus alles darunter. |
 | **Bearbeiter** | Filterinhalte ändern: Block- und Freigabelisten, DNS-Rewrites, Geräte, Gruppen, Zeitpläne und Cache leeren. Keiner der Administrator-Bereiche. |
 | **Betrachter** | Nur lesen. Sieht Übersicht, Protokoll und die Inhaltsseiten, ändert nichts. Die Administrator-Seiten sind ausgeblendet. |
 
