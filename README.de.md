@@ -334,6 +334,9 @@ Fragen, Ideen oder Lust zu sehen, was andere damit machen? Komm auf unseren
 [Discord](https://discord.gg/nbGQkjyz8B). Der Link steht auch in der Fußzeile des
 Dashboards und auf der Anmeldeseite.
 
+Ihr könnt uns bei Fragen oder Anregungen auch gerne eine Mail senden an
+[justdns@justfuture.at](mailto:justdns@justfuture.at).
+
 ## Mitstreiter gesucht
 
 JustDNS ist ein junges Projekt und wir freuen uns ehrlich über jede Hilfe. Ob
