@@ -3519,7 +3519,7 @@ export function Settings() {
                         control={
                           <Toggle
                             label={t("settings.privateClientsLabel")}
-                            checked={s.privateClientsOnly}
+                            checked={s.privateClientsOnly ?? false}
                             onChange={(v) => update("privateClientsOnly", v)}
                           />
                         }
