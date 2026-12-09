@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.8] - 2026-12-09
+
 - Dashboard über HTTPS: Die Karte sagt jetzt, dass Port 9443 veröffentlicht sein muss, wenn der Listener läuft, die Seite aber nicht über HTTPS geöffnet ist. *Läuft auf Port 9443* meint den Container, nicht die Erreichbarkeit von außen.
 - Updater ergänzt beim Update auch Port 9443, bisher nur 80 und 443. Wer vor der Einführung installiert hat, bekommt das Dashboard über HTTPS damit ohne Handarbeit erreichbar. Bei belegtem Port startet der Container wie bisher ohne die Ports. Die eigene `docker-compose.yml` wird nie geschrieben, in der Override-Datei nur angehängt, und eine von Hand ergänzte Override-Datei bleibt unangetastet.
 

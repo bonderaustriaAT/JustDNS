@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.8] - 2026-12-09
+
 - Dashboard over HTTPS: the card now says that port 9443 has to be published, shown when the listener runs but the page was not opened over HTTPS. *Running on port 9443* refers to the container, not to reachability from outside.
 - The updater now also adds port 9443, previously only 80 and 443. Anyone who installed before it existed gets the dashboard over HTTPS reachable with no manual work. If the port is taken the container starts without the ports, as before. Your own `docker-compose.yml` is never written, the override file is only appended to, and an override you edited by hand is left alone.
 
