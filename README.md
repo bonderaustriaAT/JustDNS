@@ -322,6 +322,9 @@ Questions, ideas or just want to see what others run? Join us on
 [Discord](https://discord.gg/nbGQkjyz8B). The link is also in the footer of the
 dashboard and on the login page.
 
+You can also send questions or suggestions by mail to
+[justdns@justfuture.at](mailto:justdns@justfuture.at).
+
 ## Help wanted
 
 JustDNS is a young project and we'd genuinely love a hand. Whether it's fixing a
