@@ -49,7 +49,10 @@ Everything you set in the dashboard:
   node you are signed in to.
 - **JustACME**: DNS providers with their tokens, certificates, account and account keys.
   Only the primary orders and renews (without a primary no node does); the certificates reach the other nodes through the
-  certificate store. The dashboard over HTTPS stays node-local.
+  certificate store.
+- **Dashboard over HTTPS**: switch, certificate and HTTP redirect apply on every node, set
+  on the main node. The redirect only applies on a node once it has been opened over HTTPS
+  there.
 - **Users and logins** — every account with its role, password and second factor
   (TOTP secret and recovery codes). The same logins, enforced MFA included, apply on
   every node. With a main node, accounts follow the main node: change a password or

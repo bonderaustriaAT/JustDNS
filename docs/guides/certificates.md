@@ -117,7 +117,12 @@ switching it off takes effect right away. Behind a reverse proxy that sends
 After a login over HTTPS the session cookie is marked *Secure* and is never sent over
 plain HTTP; on the HTTP port you then log in again.
 
-The setting applies to this node only; each node picks its own certificate.
+In an HA cluster the setting applies to every node: you set it on the main node and the
+followers take over HTTPS, certificate and redirect through the sync. The chosen
+certificate reaches every node through the certificate store. On each node the redirect
+only applies once that node's dashboard has been opened over HTTPS there. So it never locks
+anyone out, even when port 9443 is not published on a follower (see below). Older nodes
+keep their own setting until they are updated.
 
 **The port has to be published.** *Running on port 9443* refers to the listener inside
 the container; whether the port is reachable from outside is something JustDNS cannot
