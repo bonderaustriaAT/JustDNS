@@ -101,7 +101,7 @@ in the working directory.
 | --- | --- | --- |
 | `JUSTDNS_LISTEN` | `0.0.0.0:53` | DNS address and port to listen on. |
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address and port for the web UI and API. |
-| `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, used when switched on under Certificates. The HTTP port stays open. |
+| `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, on for new installs. The HTTP port stays open and redirects here. |
 | `JUSTDNS_DOT_LISTEN` | `0.0.0.0:853` | DNS-over-TLS listener, used when DoT is switched on in the dashboard. |
 | `JUSTDNS_DOH_LISTEN` | `0.0.0.0:8443` | DNS-over-HTTPS listener, used when DoH is switched on in the dashboard. |
 | `JUSTDNS_PORTAL_HTTP_LISTEN` | `0.0.0.0:80` | Module web server (JustHome, JustPort) over HTTP. The old name `JUSTDNS_BLOCKPAGE_HTTP_LISTEN` still works. |
