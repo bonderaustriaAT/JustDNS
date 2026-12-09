@@ -728,6 +728,7 @@ function payload() {
   var p = JSON.parse(JSON.stringify(portal));
   p.sections = byPos(state.groups).map(function (g) { return { id: g.id, title: g.title, layout: g.layout, entries: g.items.filter(function (id) { return ITEMS[id]; }).map(function (id) { var it = ITEMS[id]; return { id: it.id, title: it.title, url: it.url, description: it.description || '', icon: it.icon, check: !!it.check, size: it.size }; }) }; });
   p.dock = state.dock.slice(); p.style = style;
+  delete p.localTls;
   return p;
 }
 function save() {

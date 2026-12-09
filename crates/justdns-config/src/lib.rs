@@ -621,6 +621,9 @@ pub struct HomePortal {
     /// Entry ids shown in the dock, in order (at most 6).
     pub dock: Vec<String>,
     pub style: HomeStyle,
+    /// HTTPS with a leaf from the JustDNS CA; HTTP then redirects.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local_tls: bool,
 }
 
 /// Look of a portal page.

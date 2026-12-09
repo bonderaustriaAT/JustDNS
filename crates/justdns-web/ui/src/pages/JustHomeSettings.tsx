@@ -3,7 +3,8 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
-import { api, apiErrorText, type HomePortal, type HomeView } from "../lib/api";
+import { Toggle } from "../components/Toggle";
+import { api, apiErrorText, type HomePortal, type HomeView, type LocalCaView } from "../lib/api";
 import {
   cleanLabel,
   designerUrl,
@@ -43,6 +44,7 @@ export function JustHomeSettings() {
   const [showProblems, setShowProblems] = useState(false);
   const [confirm, setConfirm] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [localCa, setLocalCa] = useState<LocalCaView | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -59,8 +61,9 @@ export function JustHomeSettings() {
           setNotFound(true);
           return;
         }
-        setDraft(portal);
-        setSaved(JSON.stringify(portal));
+        const loaded = { ...portal, localTls: portal.localTls === true };
+        setDraft(loaded);
+        setSaved(JSON.stringify(loaded));
         setLoadError(null);
       })
       .catch(() => {
@@ -68,6 +71,18 @@ export function JustHomeSettings() {
       });
     return () => controller.abort();
   }, [id]);
+
+  // CA state: once on load and after each save (leaf issued then).
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .localCa(controller.signal)
+      .then(setLocalCa)
+      .catch(() => {
+        if (!controller.signal.aborted) setLocalCa(null);
+      });
+    return () => controller.abort();
+  }, [id, saved]);
 
   const dirty = draft !== null && JSON.stringify(draft) !== saved;
   const problems = useMemo(() => (draft ? validatePortal(draft).portal : {}), [draft]);
@@ -102,7 +117,10 @@ export function JustHomeSettings() {
   }
 
   const portal = draft;
-  const address = portalUrl(portal.host);
+  const savedTls = saved !== "" && (JSON.parse(saved) as HomePortal).localTls === true;
+  const address = portalUrl(portal.host, savedTls);
+  const leaf = localCa?.leaves.find((item) => item.host === portal.host);
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
   const conflict = view.hostConflicts.includes(portal.host);
 
   function change(patch: Partial<HomePortal>) {
@@ -119,7 +137,8 @@ export function JustHomeSettings() {
     setSaving(true);
     setMessage(null);
     try {
-      const result = await api.updateHomePortal(toWire({ ...portal, name: portal.name.trim() }));
+      const sent = await api.updateHomePortal(toWire({ ...portal, name: portal.name.trim() }));
+      const result = { ...sent, localTls: sent.localTls === true };
       setDraft(result);
       setSaved(JSON.stringify(result));
       setShowProblems(false);
@@ -248,6 +267,55 @@ export function JustHomeSettings() {
             onChange={(access) => change({ access })}
           />
         </div>
+        {localCa?.available || portal.localTls ? (
+          <div className={styles.formField}>
+            <span className={styles.tlsRow}>
+              <span className={styles.fieldLabel}>
+                {t("home.tls.toggle")}
+                <InfoHint label={t("home.tls.toggle")} text={t("home.tls.info")} />
+              </span>
+              <Toggle
+                checked={portal.localTls === true}
+                onChange={(localTls) => change({ localTls })}
+                label={t("home.tls.toggle")}
+                disabled={!canWrite}
+                describedBy={`${portal.id}-tls-hint`}
+              />
+            </span>
+            <span className={styles.fieldHint} id={`${portal.id}-tls-hint`}>
+              {!portal.localTls
+                ? t("home.tls.off")
+                : localCa?.broken
+                  ? t("home.tls.broken")
+                  : !savedTls
+                    ? t("home.tls.pending")
+                    : leaf
+                      ? t("home.tls.active", { date: date.format(new Date(leaf.notAfterMs)) })
+                      : t("home.tls.noLeaf")}
+            </span>
+            {portal.localTls && localCa?.ca ? (
+              <>
+                <span className={styles.tlsActions}>
+                  <a className={styles.ghostButton} data-compact href="/api/justport/local-ca/justdns-ca.crt" download>
+                    {t("home.tls.download")}
+                  </a>
+                  <span className={styles.fieldHint}>{t("home.tls.trust")}</span>
+                </span>
+                <details className={styles.tlsInstall}>
+                  <summary>{t("port.ca.install")}</summary>
+                  <ul>
+                    <li>{t("port.ca.install.windows")}</li>
+                    <li>{t("port.ca.install.mac")}</li>
+                    <li>{t("port.ca.install.ios")}</li>
+                    <li>{t("port.ca.install.android")}</li>
+                    <li>{t("port.ca.install.linux")}</li>
+                    <li>{t("port.ca.install.firefox")}</li>
+                  </ul>
+                </details>
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {portal.access === "login" ? (
           <UserPicker
             users={portal.users}
