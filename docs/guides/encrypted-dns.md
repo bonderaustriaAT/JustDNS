@@ -91,6 +91,24 @@ needed; with one from the JustDNS CA, trust the CA first.
 settings or via a configuration profile. With a certificate from the JustDNS CA the system must
 trust the CA first.
 
+**With two nodes ([high availability](high-availability.md)).** Firefox and Chrome take
+exactly **one** DoH URL and do not fall back to a second one: if that node is down, the
+browser either fails or drops back to the system resolver, depending on its setting.
+For a real fallback, set DoH at the system level instead. On Windows 11 enter both node
+IPs as DNS servers (Settings → Network & internet → your adapter → DNS server
+assignment → Edit) and give **each** IP its own DoH template, for example
+`https://dns1.home.example:8443/dns-query` and `https://dns2.home.example:8443/dns-query`.
+Windows then moves to the second server when the first does not answer. Each node
+needs its own hostname and a certificate that covers it.
+
+**Not behind a reverse proxy.** Point clients straight at JustDNS on port 8443, not
+through Nginx Proxy Manager, Traefik, Caddy or similar. JustDNS ends TLS itself and,
+for DoH, never trusts `X-Forwarded-For`. Behind a proxy every query would come from the
+proxy's address: per-device and per-group rules would no longer match, and the query
+log would show the proxy instead of the device. For a trusted certificate, use
+[JustACME](justacme.md) or a certificate from the [Certificates](certificates.md) page
+instead.
+
 ## DoH without any name resolution
 
 DoT always needs a hostname: Android does not accept an IP address in its *Private
