@@ -812,8 +812,19 @@ own_override() {
   [ -f "$OVERRIDE_FILE" ] && head -n 1 "$OVERRIDE_FILE" 2>/dev/null | grep -q '^# justdns-blockpage-ports:'
 }
 
-# Ports 80/443 sollen veroeffentlicht werden: nur bei Compose-Install, ohne
-# Marker, nicht bei network_mode host. Netzart prueft die Spec.
+# Unser Override, so wie wir es geschrieben haben: Marker plus ausschliesslich
+# Kommentare, services, der Dienst, ports und Port-Eintraege. Steht noch etwas
+# anderes drin, hat jemand von Hand ergaenzt und wir fassen die Datei nicht an.
+override_plain() {
+  own_override || return 1
+  grep -qvE '^(#.*|services:|  [A-Za-z0-9._-]+:|    ports:|      - ".*"|)$' "$OVERRIDE_FILE" 2>/dev/null && return 1
+  # Genau ein Dienst: ein zweiter waere von Hand dazugekommen.
+  [ "$(grep -cE '^  [A-Za-z0-9._-]+:$' "$OVERRIDE_FILE" 2>/dev/null)" = 1 ] || return 1
+  return 0
+}
+
+# Ports 80/443 und 9443 sollen veroeffentlicht werden: nur bei Compose-Install,
+# ohne Marker, nicht bei network_mode host. Netzart prueft die Spec.
 want_ports() {
   has_compose || return 1
   [ -f "$NO_PORTS_MARKER" ] && return 1
@@ -823,23 +834,37 @@ want_ports() {
 
 # Compose-Datei an den Klon angleichen, damit ein spaeteres `docker compose up`
 # die Ports behaelt. Nur wenn Basisdatei 80/443 nicht schon hat, kein fremdes
-# Override existiert.
+# Override existiert. 9443 faehrt mit, sonst ist das Dashboard ueber HTTPS nach
+# einem `docker compose up` wieder zu.
 write_override() {
   has_compose || return 0
-  grep -Eq '(^|[^0-9])(80:80|443:443)([^0-9]|$)' "$COMPOSE_FILE" 2>/dev/null && return 0
-  [ -f "$OVERRIDE_FILE" ] && return 0
-  cat > "$OVERRIDE_FILE" 2>/dev/null <<EOF || true
+  # Ein fremdes oder von Hand ergaenztes Override bleibt unveraendert.
+  [ -f "$OVERRIDE_FILE" ] && ! override_plain && return 0
+  # Fehlt nur, was weder in der Compose-Datei noch schon im Override steht.
+  ov_missing=''
+  for ov_port in 80 443 9443; do
+    ov_pat='(^|[^0-9])'"$ov_port:$ov_port"'([^0-9]|$)'
+    grep -Eq "$ov_pat" "$COMPOSE_FILE" 2>/dev/null && continue
+    [ -f "$OVERRIDE_FILE" ] && grep -Eq "$ov_pat" "$OVERRIDE_FILE" 2>/dev/null && continue
+    ov_missing="$ov_missing $ov_port"
+  done
+  [ -z "$ov_missing" ] && return 0
+  if [ ! -f "$OVERRIDE_FILE" ]; then
+    cat > "$OVERRIDE_FILE" 2>/dev/null <<EOF || return 0
 # justdns-blockpage-ports: added automatically by justdns-updater so the module
-# web server (JustHome pages, JustPort reverse proxy) is reachable on ports
-# 80/443 after an update, with nothing for you to do. Delete this file and
-# recreate the service if you use neither module (or if ports 80/443 are needed
-# by something else on this host).
+# web server (JustHome pages, JustPort reverse proxy) on 80/443 and the
+# dashboard over HTTPS on 9443 stay reachable after an update, with nothing for
+# you to do. Delete this file and recreate the service if you need none of them
+# (or if those ports are needed by something else on this host).
 services:
   $SERVICE:
     ports:
-      - "80:80/tcp"
-      - "443:443/tcp"
 EOF
+  fi
+  # Nur anhaengen: was jemand selbst eingetragen hat, bleibt stehen.
+  for ov_port in $ov_missing; do
+    printf '      - "%s:%s/tcp"\n' "$ov_port" "$ov_port" >> "$OVERRIDE_FILE" 2>/dev/null || true
+  done
 }
 
 # prune_repo <repo> <laufender Tag> [Vorgaenger]: laufendes Image + Vorgaenger
@@ -1027,7 +1052,7 @@ process_request() {
   rc=0
   clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
 
-  # Start mit 80/443 aus diesem Lauf gescheitert (Port belegt): ohne, dann nie wieder.
+  # Start mit den Ports aus diesem Lauf gescheitert (belegt): ohne, dann nie wieder.
   if [ "$rc" = 2 ] && [ "$ports_added" = true ] && [ "$SWAP_STEP" = start ]; then
     echo "start with module web server ports failed ($SWAP_ERR), retrying without them"
     if build_spec "$sid" "$IMAGE:$version" false "$WORK/spec.json"; then
@@ -1035,7 +1060,7 @@ process_request() {
       clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
       if [ "$rc" = 0 ]; then
         : | put_file "$NO_PORTS_MARKER" || true
-        own_override && rm -f "$OVERRIDE_FILE"
+        override_plain && rm -f "$OVERRIDE_FILE"
         ports_added=false
       fi
     fi
@@ -1045,7 +1070,7 @@ process_request() {
     0)
       [ "$ports_added" = true ] && write_override
       # Compose-Install ohne Ports auf macvlan/ipvlan: eigenes Override weg.
-      [ "$ports" = true ] && [ "$ports_added" = false ] && own_override && rm -f "$OVERRIDE_FILE"
+      [ "$ports" = true ] && [ "$ports_added" = false ] && override_plain && rm -f "$OVERRIDE_FILE"
       update_done "$version" "$prev_tag" "$ips_before"
       self_update "$version"
       ;;

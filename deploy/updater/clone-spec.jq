@@ -10,7 +10,7 @@
 #   $n       Netze: {"<name>": {"driver": "...", "v4": bool, "v6": bool}}
 #   $image   neue Image-Referenz
 #   $modern  true ab API 1.44 (alle Netze beim Create, MAC je Netz)
-#   $ports   true: 80/443 veroeffentlichen, falls noch nicht
+#   $ports   true: 80/443 und 9443 veroeffentlichen, falls noch nicht
 #
 # Ausgabe:
 #   {create: <Body fuer POST /containers/create>,
@@ -83,7 +83,7 @@ def drop_if_same($key; $img):
       else . end)
   ) as $hc1
 
-# --- Ports fuer die Blockseite (nur wenn gewuenscht und Netz es erlaubt) ------
+# --- Ports fuer Modul-Webserver und Dashboard-HTTPS (wenn Netz es erlaubt) ---
 | ($mode == "host" or $mode == "none" or ($mode | startswith("container:"))) as $no_eps
 | ([$nets | keys[] | ($n[.].driver // "unknown")] | all(. == "macvlan" or . == "ipvlan" or . == "host" or . == "null")) as $lan_only
 | (($nets | length) > 0) as $has_nets
@@ -93,11 +93,12 @@ def drop_if_same($key; $img):
 | (if $add_ports then
      ($hc1 | .PortBindings = ((.PortBindings // {})
         | (if has("80/tcp") or any($host_ports[]; . == "80") then . else .["80/tcp"] = [{"HostIp": "", "HostPort": "80"}] end)
-        | (if has("443/tcp") or any($host_ports[]; . == "443") then . else .["443/tcp"] = [{"HostIp": "", "HostPort": "443"}] end)))
+        | (if has("443/tcp") or any($host_ports[]; . == "443") then . else .["443/tcp"] = [{"HostIp": "", "HostPort": "443"}] end)
+        | (if has("9443/tcp") or any($host_ports[]; . == "9443") then . else .["9443/tcp"] = [{"HostIp": "", "HostPort": "9443"}] end)))
    else $hc1 end) as $hc
 | ($add_ports and ((($hc.PortBindings // {}) | keys) != ((($hc1.PortBindings // {}) | keys)))) as $add_ports
 | (if $add_ports then
-     ($cfg2 | .ExposedPorts = ((.ExposedPorts // {}) + {"80/tcp": {}, "443/tcp": {}}))
+     ($cfg2 | .ExposedPorts = ((.ExposedPorts // {}) + {"80/tcp": {}, "443/tcp": {}, "9443/tcp": {}}))
    else $cfg2 end) as $cfg3
 
 # --- Netze: IP/MAC auf macvlan/ipvlan festschreiben ---------------------------
@@ -155,6 +156,6 @@ def drop_if_same($key; $img):
        then "Docker API below 1.44: the MAC address of extra macvlan networks cannot be kept" else empty end),
       ($eps2[] | select(.lan and (($n[.name].v4 // false) | not)) | "network \(.name) has no configured subnet, its address cannot be fixed"),
       (if ($anon | length) > 0 then "anonymous volumes carried over: \($anon | join(", "))" else empty end),
-      (if $add_ports then "module web server ports 80/443 added" else empty end)
+      (if $add_ports then "module web server ports 80/443/9443 added" else empty end)
     ])
   }

@@ -129,8 +129,15 @@ umgeleitet.
 Nach einer Anmeldung über HTTPS ist das Sitzungs-Cookie als *Secure* markiert und geht
 nie über reines HTTP; am HTTP-Port meldest du dich dann neu an.
 
-Die Einstellung gilt nur für diese Node, jede Node wählt ihr eigenes Zertifikat. Im
-Docker-Container muss der Port veröffentlicht sein (`-p 9443:9443/tcp`).
+Die Einstellung gilt nur für diese Node, jede Node wählt ihr eigenes Zertifikat.
+
+**Der Port muss veröffentlicht sein.** *Läuft auf Port 9443* meint den Listener im
+Container; ob der Port von außen erreichbar ist, kann JustDNS nicht sehen. Wer den
+Öffnen-Knopf drückt und „nicht erreichbar" bekommt, hat ihn nicht gemappt. Bei Compose
+gehört `"9443:9443/tcp"` unter `ports`, beim Einzelcontainer `-p 9443:9443/tcp`; ein
+laufender Container lässt sich nicht nachträglich um einen Port erweitern, er muss neu
+angelegt werden. Eine Compose-Installation, die über das Dashboard aktualisiert,
+bekommt den Port beim nächsten Update von selbst dazu.
 
 ## CA herunterladen
 
