@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Docs: encrypted DNS and high availability explain DoH with two nodes (browsers take one URL, fallback via Windows 11 per-server templates), why DoH does not belong behind a reverse proxy, and one proxy entry per node for the dashboard.
+
 ## [0.57.7] - 2026-12-09
 
 - Private networks only is on for a fresh install: JustDNS refuses queries from public IP addresses out of the box. Existing installs keep their own setting, so a deliberately public resolver does not go dark after an update.

@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Doku: Verschlüsseltes DNS und Hochverfügbarkeit erklären DoH mit zwei Nodes (Browser nehmen eine URL, Ausweichen über DoH-Vorlage je Server unter Windows 11), warum DoH nicht hinter einen Reverse Proxy gehört, und einen Proxy-Eintrag je Node fürs Dashboard.
+
 ## [0.57.7] - 2026-12-09
 
 - Nur private Netzwerke bei einer Neuinstallation an: JustDNS weist Anfragen von öffentlichen IP-Adressen ab Werk mit REFUSED ab. Bestehende Installationen behalten ihre Einstellung, ein absichtlich öffentlicher Resolver fällt durch ein Update nicht aus.

@@ -368,6 +368,19 @@ Knoten nutzen können. Zwei gängige Wege:
   eine schwebende IP immer auf einen lebenden Knoten zeigt. Mehr bewegliche Teile,
   aber die Geräte sehen nur eine Adresse.
 
+**Verschlüsseltes DNS (DoT/DoH) mit zwei Nodes.** Gib jeder Node ihren eigenen
+Hostnamen, etwa `dns1.home.example` und `dns2.home.example`. Die Zertifikate werden im
+Cluster synchronisiert, Hostname und Zertifikatsauswahl bleiben je Node. Browser nehmen
+nur eine DoH-URL und weichen nicht aus; wie du unter Windows 11 echtes Ausweichen
+bekommst, steht unter [Verschlüsseltes Client-DNS](encrypted-dns.de.md). DoH nicht
+hinter einen Reverse Proxy stellen.
+
+**Dashboard hinter einem Reverse Proxy.** Jede Node hat ihr eigenes Dashboard, lege
+also je Node einen Proxy-Eintrag an (`dns1…` → Node 1, `dns2…` → Node 2). Im Alltag
+verwaltest du fast alles auf der Hauptnode, die Einstellungen kommen per Abgleich zu den
+Followern. Den Eintrag für einen Follower brauchst du, um ihn direkt zu erreichen, etwa
+wenn die Hauptnode gerade weg ist.
+
 ## Warum es kein automatisches Failover gibt
 
 Automatisches Failover — ein Knoten erklärt den anderen für tot und reißt dessen

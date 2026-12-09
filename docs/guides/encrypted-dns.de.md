@@ -97,6 +97,25 @@ CA-Installation nötig; bei einem aus der JustDNS-CA zuerst der CA vertrauen.
 Netzwerkeinstellungen oder über ein Konfigurationsprofil. Bei einem Zertifikat aus der
 JustDNS-CA muss das System zuerst der CA vertrauen.
 
+**Mit zwei Nodes ([Hochverfügbarkeit](high-availability.de.md)).** Firefox und Chrome
+nehmen genau **eine** DoH-URL und weichen nicht auf eine zweite aus: Ist diese Node weg,
+scheitert der Browser oder fällt je nach Einstellung auf den System-Resolver zurück.
+Für echtes Ausweichen DoH lieber systemweit einrichten. Unter Windows 11 beide
+Node-IPs als DNS-Server eintragen (Einstellungen → Netzwerk und Internet → dein
+Adapter → DNS-Serverzuweisung → Bearbeiten) und **jeder** IP ihre eigene DoH-Vorlage
+geben, etwa `https://dns1.home.example:8443/dns-query` und
+`https://dns2.home.example:8443/dns-query`. Windows wechselt dann auf den zweiten
+Server, wenn der erste nicht antwortet. Jede Node braucht dafür ihren eigenen
+Hostnamen und ein Zertifikat, das ihn abdeckt.
+
+**Nicht hinter einen Reverse Proxy.** Geräte direkt auf JustDNS an Port 8443 zeigen
+lassen, nicht über Nginx Proxy Manager, Traefik, Caddy oder Ähnliches. JustDNS beendet
+TLS selbst und vertraut bei DoH nie `X-Forwarded-For`. Hinter einem Proxy käme jede
+Anfrage von dessen Adresse: Geräte- und Gruppenregeln griffen nicht mehr, und im
+Protokoll stünde der Proxy statt des Geräts. Für ein vertrauenswürdiges Zertifikat
+stattdessen [JustACME](justacme.de.md) oder ein Zertifikat von der Seite
+[Zertifikate](certificates.de.md) nehmen.
+
 ## DoH ganz ohne Namensauflösung
 
 DoT verlangt immer einen Hostnamen: Android nimmt im Feld *Privates DNS* keine

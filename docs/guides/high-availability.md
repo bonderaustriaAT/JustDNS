@@ -332,6 +332,18 @@ Because JustDNS does not move traffic for you, your clients should be able to us
   one floating IP always points at a live node. More moving parts, but clients only
   ever see one address.
 
+**Encrypted DNS (DoT/DoH) with two nodes.** Give each node its own hostname, for
+example `dns1.home.example` and `dns2.home.example`. Certificates sync across the
+cluster, the hostname and certificate choice stay per node. Browsers take only one DoH
+URL and do not fall back; how to get a real fallback on Windows 11 is in
+[Encrypted client DNS](encrypted-dns.md). Do not put DoH behind a reverse proxy.
+
+**Dashboard behind a reverse proxy.** Every node has its own dashboard, so create one
+proxy entry per node (`dns1…` → node 1, `dns2…` → node 2). Day to day you manage
+almost everything on the main node, settings reach the followers through the sync. The
+entry for a follower is there so you can still reach it directly, for example while
+the main node is down.
+
 ## Why there is no automatic failover
 
 Automatic failover — one node deciding the other is dead and seizing its address —
