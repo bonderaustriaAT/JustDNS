@@ -463,6 +463,19 @@ pub(crate) async fn test_rule(
     };
     let mut rule = rule;
     bootstrap_targets(&state.upstreams, &mut rule.targets).await;
+    // SSRF guard: non-admins must not reach private/loopback targets.
+    if !identity.role.at_least(justdns_auth::Role::Admin) {
+        for target in &rule.targets {
+            if let Ok(spec) = forward::parse_target_spec(target) {
+                if justdns_lists::is_ssrf_target(spec.upstream.address) {
+                    return error(
+                        StatusCode::FORBIDDEN,
+                        "target address is not allowed for non-admin users",
+                    );
+                }
+            }
+        }
+    }
     let live = state.forwarder.table();
     match forward::test_rule(
         &rule,

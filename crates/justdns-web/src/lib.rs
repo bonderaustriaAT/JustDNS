@@ -144,7 +144,7 @@ const MAX_PASSWORD_BYTES: usize = 1024;
 /// snapshot, which from HA Stage B carries every password hash and TOTP secret,
 /// so it must not be guessable. A pinned env key is the operator's own call and
 /// is not checked here.
-const MIN_SYNC_KEY_LEN: usize = 16;
+const MIN_SYNC_KEY_LEN: usize = 32;
 
 /// The single bucket key for the peer-auth failure throttle. The peer API has no
 /// per-user identity before the token is verified, so wrong-token attempts share
@@ -1217,6 +1217,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/status", get(ha_status))
         .route("/api/ha/enable", post(ha_enable))
         .route("/api/ha/key", put(ha_set_key))
+        .route("/api/ha/key/generate", post(ha_generate_key))
         .route("/api/ha/key/reveal", post(ha_reveal_key))
         .route("/api/ha/address", put(ha_set_address))
         .route("/api/ha/peers", post(ha_connect).delete(ha_disconnect))
@@ -1857,6 +1858,7 @@ fn mfa_issuer(state: &AppState) -> String {
 fn begin_enrollment(
     state: &AppState,
     username: &str,
+    session_id: Option<&str>,
 ) -> Result<MfaSetupPayload, (StatusCode, String)> {
     let secret = justdns_auth::mfa::generate_secret();
     let otpauth_uri =
@@ -1865,7 +1867,7 @@ fn begin_enrollment(
     let recovery_codes = justdns_auth::mfa::generate_recovery_codes();
     state
         .users
-        .begin_mfa(username, &secret, &recovery_codes)
+        .begin_mfa(username, &secret, &recovery_codes, session_id)
         .map_err(auth_error)?;
     Ok(MfaSetupPayload {
         secret,
@@ -2283,11 +2285,19 @@ async fn auth_enroll_begin(
     let Some((username, SessionState::PendingEnroll)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending enrolment".into()));
     };
-    // Hashing the fresh recovery codes is Argon2 work: run it on the blocking
-    // pool like every other secret computation on the login path.
+    // M13: reject if the user already has confirmed MFA — a stale PendingEnroll
+    // session must not overwrite an active factor.
+    if state.users.mfa_enabled(&username) {
+        return Err((
+            StatusCode::CONFLICT,
+            "MFA is already active, use the account endpoint to re-enrol".into(),
+        ));
+    }
+    let token = cookie_token(&jar);
     let for_task = state.clone();
     let name = username.clone();
-    let payload = blocking(move || begin_enrollment(&for_task, &name)).await??;
+    let payload =
+        blocking(move || begin_enrollment(&for_task, &name, token.as_deref())).await??;
     Ok(Json(payload))
 }
 
@@ -2301,9 +2311,10 @@ async fn auth_enroll_confirm(
     let Some((username, SessionState::PendingEnroll)) = current_pending(&state, &jar) else {
         return Err((StatusCode::UNAUTHORIZED, "no pending enrolment".into()));
     };
+    let token = cookie_token(&jar).expect("pending session had a cookie");
     if !state
         .users
-        .confirm_enrollment(&username, body.code.trim())
+        .confirm_enrollment(&username, body.code.trim(), Some(&token))
         .map_err(auth_error)?
     {
         record(
@@ -2312,7 +2323,9 @@ async fn auth_enroll_confirm(
         );
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
-    let token = cookie_token(&jar).expect("pending session had a cookie");
+    // M13: invalidate all other sessions + tokens on MFA activation.
+    state.sessions.remove_user_except(&username, &token);
+    let _ = state.users.clear_tokens(&username);
     state.sessions.promote(&token);
     record(
         &state,
@@ -2468,7 +2481,7 @@ async fn reauthenticate(
             let code_ok = mfa_on
                 && code
                     .as_deref()
-                    .is_some_and(|c| state.users.verify_totp(username, c));
+                    .is_some_and(|c| state.users.verify_second_factor(username, c));
             code_ok || verify_password_gated(state, username, password).await?
         }
         ReauthNeeds::PasswordAndCode => {
@@ -2477,7 +2490,7 @@ async fn reauthenticate(
                 && (!mfa_on
                     || code
                         .as_deref()
-                        .is_some_and(|c| state.users.verify_totp(username, c)))
+                        .is_some_and(|c| state.users.verify_second_factor(username, c)))
         }
     };
     if ok {
@@ -2530,9 +2543,11 @@ struct MfaBeginBody {
 async fn account_mfa_begin(
     State(state): State<AppState>,
     identity: Identity,
+    jar: CookieJar,
     body: axum::body::Bytes,
 ) -> Result<Json<MfaSetupPayload>, (StatusCode, String)> {
     if state.users.mfa_enabled(&identity.username) {
+        // H4: re-enrolment requires both password and current TOTP/recovery code.
         let body: MfaBeginBody = if body.iter().all(u8::is_ascii_whitespace) {
             MfaBeginBody::default()
         } else {
@@ -2544,7 +2559,7 @@ async fn account_mfa_begin(
             &identity.username,
             body.password,
             body.code,
-            ReauthNeeds::PasswordOrCode,
+            ReauthNeeds::PasswordAndCode,
         )
         .await
         {
@@ -2555,9 +2570,11 @@ async fn account_mfa_begin(
             return Err(error);
         }
     }
+    let token = cookie_token(&jar);
     let for_task = state.clone();
     let name = identity.username.clone();
-    let payload = blocking(move || begin_enrollment(&for_task, &name)).await??;
+    let payload =
+        blocking(move || begin_enrollment(&for_task, &name, token.as_deref())).await??;
     Ok(Json(payload))
 }
 
@@ -2565,15 +2582,22 @@ async fn account_mfa_begin(
 async fn account_mfa_confirm(
     State(state): State<AppState>,
     identity: Identity,
+    jar: CookieJar,
     Json(body): Json<CodeBody>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    let token = cookie_token(&jar).unwrap_or_default();
     if !state
         .users
-        .confirm_enrollment(&identity.username, body.code.trim())
+        .confirm_enrollment(&identity.username, body.code.trim(), Some(&token))
         .map_err(auth_error)?
     {
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     }
+    // M12: invalidate all other sessions and revoke all API tokens.
+    state
+        .sessions
+        .remove_user_except(&identity.username, &token);
+    let _ = state.users.clear_tokens(&identity.username);
     record(
         &state,
         AuditEntry::success(&identity.username, "mfa.enable").target(&identity.username),
@@ -2588,14 +2612,22 @@ struct PasswordBody {
     password: String,
 }
 
+/// Body for disabling MFA: password + current TOTP or recovery code.
+#[derive(Deserialize)]
+struct MfaDisableBody {
+    password: String,
+    #[serde(default)]
+    code: Option<String>,
+}
+
 /// Turn one's own MFA off, unless it is required for the account. Other
 /// sessions of the account are ended (the current one is kept); the password
-/// check runs on the blocking pool.
+/// and a current TOTP or recovery code are both required.
 async fn account_mfa_disable(
     State(state): State<AppState>,
     identity: Identity,
     jar: CookieJar,
-    Json(body): Json<PasswordBody>,
+    Json(body): Json<MfaDisableBody>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     if effective_require_mfa(&state, &identity.username) {
         return Err((
@@ -2603,12 +2635,21 @@ async fn account_mfa_disable(
             "MFA is required for your account and cannot be turned off".into(),
         ));
     }
-    let users = state.users.clone();
-    let username = identity.username.clone();
-    let password = body.password.clone();
-    let verified = blocking(move || users.verify_password(&username, &password)).await?;
-    if !verified {
-        return Err((StatusCode::UNAUTHORIZED, "password is incorrect".into()));
+    // M12: require password AND current TOTP/recovery code.
+    if let Err(error) = reauthenticate(
+        &state,
+        &identity.username,
+        Some(body.password),
+        body.code,
+        ReauthNeeds::PasswordAndCode,
+    )
+    .await
+    {
+        record(
+            &state,
+            AuditEntry::failure(&identity.username, "mfa.disable").target(&identity.username),
+        );
+        return Err(error);
     }
     state
         .users
@@ -2750,6 +2791,8 @@ async fn reset_user_password(
     .await??;
     state.sessions.remove_user(&username);
     state.port.end_sessions(&username);
+    // M11: revoke all API tokens — a password reset must not leave old tokens.
+    let _ = state.users.clear_tokens(&username);
     record(
         &state,
         AuditEntry::success(&identity.username, "user.password").target(&username),
@@ -2794,6 +2837,8 @@ async fn reset_user_mfa(
     state.users.clear_mfa(&username).map_err(auth_error)?;
     state.sessions.remove_user(&username);
     state.port.end_sessions(&username);
+    // M11: revoke all API tokens — MFA reset must not leave old tokens.
+    let _ = state.users.clear_tokens(&username);
     record(
         &state,
         AuditEntry::success(&identity.username, "user.mfaReset").target(&username),
@@ -2872,6 +2917,25 @@ async fn classify(
 }
 
 /// Translate a list-store error into an HTTP status and message.
+fn subscription_url_is_private(url: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("").to_owned()
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h).to_owned()
+    };
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return justdns_lists::is_ssrf_target(ip);
+    }
+    match (host.as_str(), 0u16).to_socket_addrs() {
+        Ok(addrs) => addrs.map(|a| a.ip()).any(justdns_lists::is_ssrf_target),
+        Err(_) => false,
+    }
+}
+
 fn list_error(error: ListError) -> (StatusCode, String) {
     let status = match &error {
         ListError::InvalidDomain(_) | ListError::InvalidUrl(_) => StatusCode::BAD_REQUEST,
@@ -3239,8 +3303,18 @@ fn fetch_feed_in_background(lists: &ListStore, id: String) {
 
 async fn add_subscription(
     State(lists): State<ListStore>,
+    identity: Identity,
     Json(body): Json<SubscriptionBody>,
 ) -> Result<Json<ListsView>, (StatusCode, String)> {
+    if !identity.role.at_least(justdns_auth::Role::Admin)
+        && subscription_url_is_private(&body.url)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "subscription URL targets a private/loopback address; admin rights required"
+                .to_owned(),
+        ));
+    }
     let id = lists
         .add_subscription(&body.name, &body.url, body.kind)
         .map_err(list_error)?;
@@ -7268,7 +7342,12 @@ fn ha_broadcast_depart(state: &AppState, node_id: &str, at_ms: u64, peers: &[ha:
 /// the request must carry a valid sealed `X-Ha-Auth` token — proof that the caller
 /// holds the shared key, without the key ever travelling. Returns the caller's
 /// authenticated identity, or the error response to send.
-fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAuth, StatusCode> {
+pub(crate) fn ha_peer_authorize(
+    state: &AppState,
+    headers: &HeaderMap,
+    method: &str,
+    path: &str,
+) -> Result<ha::PeerAuth, StatusCode> {
     if !state.ha.peer_api_open() {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -7276,10 +7355,7 @@ fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAu
         .get("x-ha-auth")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    // Verify first: a genuine peer holds the key and is never refused here, so the
-    // throttle below can only ever bite wrong-token attempts — real sync can never
-    // be locked out by an attacker flooding guesses.
-    match state.ha.verify_peer_auth(token) {
+    match state.ha.verify_peer_auth(token, method, path) {
         Some(caller) => {
             state.peer_auth_throttle.clear(HA_PEER_THROTTLE_KEY);
             Ok(caller)
@@ -7299,6 +7375,24 @@ fn ha_peer_authorize(state: &AppState, headers: &HeaderMap) -> Result<ha::PeerAu
             state.peer_auth_throttle.note_failure(HA_PEER_THROTTLE_KEY);
             Err(StatusCode::UNAUTHORIZED)
         }
+    }
+}
+
+/// Verify that the authenticated peer is the designated primary. Management
+/// operations (node-config push, remote update, drain) must only be accepted
+/// from the primary, not from an arbitrary key holder.
+pub(crate) fn require_caller_is_primary(
+    state: &AppState,
+    caller: &ha::PeerAuth,
+) -> Result<(), (StatusCode, String)> {
+    let role = cluster_role(state);
+    match &role.primary_node_id {
+        Some(primary) if *primary == caller.node_id => Ok(()),
+        Some(_) => Err((
+            StatusCode::FORBIDDEN,
+            "only the primary node may issue this request".to_owned(),
+        )),
+        None => Ok(()),
     }
 }
 
@@ -7374,7 +7468,7 @@ async fn ha_hello(
     ClientAddr(ip): ClientAddr,
     headers: HeaderMap,
 ) -> Response {
-    let caller = match ha_peer_authorize(&state, &headers) {
+    let caller = match ha_peer_authorize(&state, &headers, "GET", "/api/ha/hello") {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
@@ -7409,7 +7503,7 @@ async fn ha_snapshot(
     ClientAddr(ip): ClientAddr,
     headers: HeaderMap,
 ) -> Response {
-    let caller = match ha_peer_authorize(&state, &headers) {
+    let caller = match ha_peer_authorize(&state, &headers, "GET", "/api/ha/snapshot") {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
@@ -7484,7 +7578,7 @@ async fn ha_depart(
     headers: HeaderMap,
     Json(request): Json<HaDepartRequest>,
 ) -> Response {
-    if let Err(deny) = ha_peer_authorize(&state, &headers) {
+    if let Err(deny) = ha_peer_authorize(&state, &headers, "POST", "/api/ha/depart") {
         return deny.into_response();
     }
     let at_ms = if request.at_ms == 0 {
@@ -7532,7 +7626,7 @@ async fn ha_queries(
     headers: HeaderMap,
     Query(params): Query<HaQueriesParams>,
 ) -> Response {
-    let caller = match ha_peer_authorize(&state, &headers) {
+    let caller = match ha_peer_authorize(&state, &headers, "GET", "/api/ha/queries") {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
@@ -7910,7 +8004,7 @@ async fn ha_node_update(
 /// Key-authed peer side: return this node's identity fields, sealed under the
 /// shared key, so the managing node can display them. (`GET /api/ha/node-config`.)
 async fn ha_node_config_local(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(deny) = ha_peer_authorize(&state, &headers) {
+    if let Err(deny) = ha_peer_authorize(&state, &headers, "GET", "/api/ha/node-config") {
         return deny.into_response();
     }
     ha_sealed(&state, &read_node_config(&state))
@@ -7923,10 +8017,13 @@ async fn ha_node_config_apply(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let caller = match ha_peer_authorize(&state, &headers) {
+    let caller = match ha_peer_authorize(&state, &headers, "POST", "/api/ha/node-config") {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
+    if let Err((code, msg)) = require_caller_is_primary(&state, &caller) {
+        return (code, msg).into_response();
+    }
     let Some(plaintext) = state.ha.open_from_peer(&body) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -7956,10 +8053,13 @@ async fn ha_remote_update(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let caller = match ha_peer_authorize(&state, &headers) {
+    let caller = match ha_peer_authorize(&state, &headers, "POST", "/api/ha/update") {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
+    if let Err((code, msg)) = require_caller_is_primary(&state, &caller) {
+        return (code, msg).into_response();
+    }
     let Some(plaintext) = state.ha.open_from_peer(&body) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -8060,7 +8160,7 @@ async fn ha_update_check(
     headers: HeaderMap,
     Query(query): Query<UpdateCheckQuery>,
 ) -> Response {
-    if let Err(deny) = ha_peer_authorize(&state, &headers) {
+    if let Err(deny) = ha_peer_authorize(&state, &headers, "GET", "/api/ha/update-check") {
         return deny.into_response();
     }
     if !update::is_valid_release(&query.target) || !check_token_ok(&query.token) {
@@ -8952,6 +9052,14 @@ async fn ha_enable(
     StatusCode::NO_CONTENT
 }
 
+/// Generate a cryptographically random sync key (44 chars, base64url, 256 bits).
+async fn ha_generate_key() -> Json<serde_json::Value> {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).expect("system RNG is available");
+    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
+    Json(serde_json::json!({ "key": key }))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HaKeyRequest {
@@ -8979,11 +9087,29 @@ async fn ha_set_key(
     // empty value — is still allowed).
     if let Some(key) = request.key.as_deref() {
         let trimmed = key.trim();
-        if !trimmed.is_empty() && trimmed.chars().count() < MIN_SYNC_KEY_LEN {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                format!("the sync key must be at least {MIN_SYNC_KEY_LEN} characters"),
-            ));
+        if !trimmed.is_empty() {
+            if trimmed.chars().count() < MIN_SYNC_KEY_LEN {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("the sync key must be at least {MIN_SYNC_KEY_LEN} characters"),
+                ));
+            }
+            let has_upper = trimmed.chars().any(|c| c.is_ascii_uppercase());
+            let has_lower = trimmed.chars().any(|c| c.is_ascii_lowercase());
+            let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+            let has_special = trimmed.chars().any(|c| !c.is_ascii_alphanumeric());
+            let classes = [has_upper, has_lower, has_digit, has_special]
+                .iter()
+                .filter(|&&v| v)
+                .count();
+            if classes < 2 {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "the sync key must contain at least two character classes \
+                     (uppercase, lowercase, digits, special)"
+                        .to_owned(),
+                ));
+            }
         }
     }
     let has_key = request
@@ -14084,7 +14210,7 @@ mod tests {
         node1.users.create_admin("admin", "hunter2hunter2").unwrap();
         let secret = justdns_auth::mfa::generate_secret();
         let codes = justdns_auth::mfa::generate_recovery_codes();
-        node1.users.begin_mfa("admin", &secret, &codes).unwrap();
+        node1.users.begin_mfa("admin", &secret, &codes, None).unwrap();
         node1.users.confirm_mfa("admin").unwrap();
 
         // The admin, its TOTP secret and all, is emitted as a `user` entry.
@@ -14140,7 +14266,7 @@ mod tests {
             .unwrap();
         let secret = justdns_auth::mfa::generate_secret();
         let codes = justdns_auth::mfa::generate_recovery_codes();
-        node_a.users.begin_mfa("admin", &secret, &codes).unwrap();
+        node_a.users.begin_mfa("admin", &secret, &codes, None).unwrap();
         node_a.users.confirm_mfa("admin").unwrap();
 
         let (store_b, _wb) = Store::in_memory(100).unwrap();
@@ -17842,7 +17968,7 @@ mod tests {
         // Enrol MFA out of band, keeping the recovery codes the test will use.
         let secret = justdns_auth::mfa::generate_secret();
         let codes = justdns_auth::mfa::generate_recovery_codes();
-        state.users.begin_mfa("admin", &secret, &codes).unwrap();
+        state.users.begin_mfa("admin", &secret, &codes, None).unwrap();
         state.users.confirm_mfa("admin").unwrap();
         let app = router(state);
 
@@ -18135,7 +18261,7 @@ mod tests {
         state.users.create_admin("admin", "hunter2hunter2").unwrap();
         let secret = justdns_auth::mfa::generate_secret();
         let codes = justdns_auth::mfa::generate_recovery_codes();
-        state.users.begin_mfa("admin", &secret, &codes).unwrap();
+        state.users.begin_mfa("admin", &secret, &codes, None).unwrap();
         state.users.confirm_mfa("admin").unwrap();
         let cookie = cookie_for(&state, "admin");
         let users = state.users.clone();
@@ -18149,7 +18275,22 @@ mod tests {
         };
         let res = send(&app, begin("")).await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        // H4: password alone no longer suffices — a TOTP/recovery code is required too.
         let res = send(&app, begin(r#"{"password":"hunter2hunter2"}"#)).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let body = format!(
+            r#"{{"password":"hunter2hunter2","code":"{}"}}"#,
+            codes[1]
+        );
+        let res = send(
+            &app,
+            Request::post("/api/account/mfa/begin")
+                .header("content-type", "application/json")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         // The confirmed factor is still in force.
         assert!(users.mfa_enabled("admin"));
@@ -20713,7 +20854,7 @@ mod tests {
             let (_, host) = shared_host(&app, &admin, "[]").await;
             let secret = justdns_auth::mfa::generate_secret();
             let codes = justdns_auth::mfa::generate_recovery_codes();
-            state.users.begin_mfa("admin", &secret, &codes).unwrap();
+            state.users.begin_mfa("admin", &secret, &codes, None).unwrap();
             state.users.confirm_mfa("admin").unwrap();
             state
                 .config

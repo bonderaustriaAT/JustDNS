@@ -537,10 +537,13 @@ pub(crate) async fn peer_drain(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let caller = match crate::ha_peer_authorize(&state, &headers) {
+    let caller = match crate::ha_peer_authorize(&state, &headers, "POST", "/api/ha/drain") {
         Ok(caller) => caller,
         Err(deny) => return deny.into_response(),
     };
+    if let Err((code, msg)) = crate::require_caller_is_primary(&state, &caller) {
+        return (code, msg).into_response();
+    }
     let Some(plaintext) = state.ha.open_from_peer(&body) else {
         return (StatusCode::BAD_REQUEST, "payload did not authenticate").into_response();
     };

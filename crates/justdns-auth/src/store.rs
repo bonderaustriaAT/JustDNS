@@ -60,6 +60,9 @@ pub struct Mfa {
     /// force until this one is confirmed. Absent in files written before it existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<PendingMfa>,
+    /// The session that started the initial (unconfirmed) enrolment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_session: Option<String>,
 }
 
 /// A new TOTP secret plus recovery-code hashes, not yet confirmed.
@@ -68,6 +71,10 @@ pub struct PendingMfa {
     pub secret: String,
     #[serde(default)]
     pub recovery: Vec<String>,
+    /// The session token that started this enrolment; only that session may
+    /// confirm it, so a second device cannot hijack a re-enrolment in progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_session: Option<String>,
 }
 
 /// A single account. The hash is a PHC string (algorithm, parameters and salt
@@ -481,6 +488,18 @@ impl UserStore {
         Ok(ApiTokenInfo::of(&removed))
     }
 
+    /// Revoke all tokens of `username` (password or MFA reset).
+    pub fn clear_tokens(&self, username: &str) -> Result<(), AuthError> {
+        let mut users = self.write();
+        find_mut(&mut users, username)?.tokens.clear();
+        self.persist(&users)
+    }
+
+    /// Verify a TOTP code or recovery code against the user's active MFA.
+    pub fn verify_second_factor(&self, username: &str, code: &str) -> bool {
+        self.verify_totp(username, code) || self.consume_recovery(username, code)
+    }
+
     /// Resolve a bearer token. Checks every stored hash in constant time per
     /// entry; the effective role is capped by the owner's current role.
     pub fn authenticate_token(&self, secret: &str) -> Option<TokenAuth> {
@@ -555,8 +574,10 @@ impl UserStore {
         username: &str,
         secret: &str,
         recovery_plaintext: &[String],
+        session_id: Option<&str>,
     ) -> Result<(), AuthError> {
         let recovery = hash_recovery(recovery_plaintext)?;
+        let bound = session_id.map(str::to_owned);
         let mut users = self.write();
         let user = find_mut(&mut users, username)?;
         match user.mfa.as_mut() {
@@ -564,6 +585,7 @@ impl UserStore {
                 active.pending = Some(PendingMfa {
                     secret: secret.to_owned(),
                     recovery,
+                    bound_session: bound,
                 });
             }
             _ => {
@@ -573,6 +595,7 @@ impl UserStore {
                     recovery,
                     last_step: None,
                     pending: None,
+                    bound_session: bound,
                 });
             }
         }
@@ -602,13 +625,27 @@ impl UserStore {
     /// Confirm the enrolment in progress with a code from the NEW secret: the
     /// pending re-enrolment if there is one, else the unconfirmed first secret.
     /// `Ok(false)` for a wrong or replayed code; an error when nothing waits.
-    pub fn confirm_enrollment(&self, username: &str, code: &str) -> Result<bool, AuthError> {
+    /// When `session_id` is `Some`, the bound session must match — a different
+    /// session cannot hijack a re-enrolment started elsewhere.
+    pub fn confirm_enrollment(
+        &self,
+        username: &str,
+        code: &str,
+        session_id: Option<&str>,
+    ) -> Result<bool, AuthError> {
         let mut users = self.write();
         let user = find_mut(&mut users, username)?;
         let Some(m) = user.mfa.as_mut() else {
             return Err(AuthError::Invalid("no enrolment to confirm".into()));
         };
         if let Some(pending) = m.pending.as_ref() {
+            if let (Some(sid), Some(bound)) = (session_id, &pending.bound_session) {
+                if sid != bound {
+                    return Err(AuthError::Invalid(
+                        "enrolment must be confirmed by the session that started it".into(),
+                    ));
+                }
+            }
             let Some(step) = mfa::verify_totp_step(&pending.secret, code) else {
                 return Ok(false);
             };
@@ -618,6 +655,13 @@ impl UserStore {
             m.last_step = Some(step);
             m.confirmed = true;
         } else if !m.confirmed {
+            if let (Some(sid), Some(bound)) = (session_id, &m.bound_session) {
+                if sid != bound {
+                    return Err(AuthError::Invalid(
+                        "enrolment must be confirmed by the session that started it".into(),
+                    ));
+                }
+            }
             let Some(step) = mfa::verify_totp_step(&m.secret, code) else {
                 return Ok(false);
             };
@@ -629,6 +673,7 @@ impl UserStore {
         } else {
             return Err(AuthError::Invalid("no enrolment to confirm".into()));
         }
+        m.bound_session = None;
         self.persist(&users)?;
         Ok(true)
     }
@@ -1047,7 +1092,7 @@ mod tests {
         store.create_admin("admin", "hunter2hunter2").unwrap();
         let secret = mfa::generate_secret();
         let codes = mfa::generate_recovery_codes();
-        store.begin_mfa("admin", &secret, &codes).unwrap();
+        store.begin_mfa("admin", &secret, &codes, None).unwrap();
         assert!(!store.mfa_enabled("admin"), "unconfirmed yet");
         store.confirm_mfa("admin").unwrap();
         assert!(store.mfa_enabled("admin"));
@@ -1069,7 +1114,7 @@ mod tests {
         store.create_admin("admin", "hunter2hunter2").unwrap();
         let secret = mfa::generate_secret();
         let codes = mfa::generate_recovery_codes();
-        store.begin_mfa("admin", &secret, &codes).unwrap();
+        store.begin_mfa("admin", &secret, &codes, None).unwrap();
         store.confirm_mfa("admin").unwrap();
 
         let code = mfa::current_code(&secret);
@@ -1095,7 +1140,7 @@ mod tests {
         node.create_admin("admin", "hunter2hunter2").unwrap();
         let secret = mfa::generate_secret();
         let codes = mfa::generate_recovery_codes();
-        node.begin_mfa("admin", &secret, &codes).unwrap();
+        node.begin_mfa("admin", &secret, &codes, None).unwrap();
         node.confirm_mfa("admin").unwrap();
 
         let snap = node.snapshot();
@@ -1238,17 +1283,17 @@ mod tests {
         store.create_admin("admin", "hunter2hunter2").unwrap();
         let old = mfa::generate_secret();
         let codes = mfa::generate_recovery_codes();
-        store.begin_mfa("admin", &old, &codes).unwrap();
+        store.begin_mfa("admin", &old, &codes, None).unwrap();
         assert!(
             store
-                .confirm_enrollment("admin", &mfa::current_code(&old))
+                .confirm_enrollment("admin", &mfa::current_code(&old), None)
                 .unwrap()
         );
 
         // A second begin does not replace the confirmed factor.
         let new = mfa::generate_secret();
         let new_codes = mfa::generate_recovery_codes();
-        store.begin_mfa("admin", &new, &new_codes).unwrap();
+        store.begin_mfa("admin", &new, &new_codes, None).unwrap();
         assert!(store.mfa_enabled("admin"));
         assert!(
             store.consume_recovery("admin", &codes[0]),
@@ -1261,13 +1306,13 @@ mod tests {
         // A code of the old secret cannot confirm the new one.
         assert!(
             !store
-                .confirm_enrollment("admin", &mfa::current_code(&old))
+                .confirm_enrollment("admin", &mfa::current_code(&old), None)
                 .unwrap()
                 || old == new
         );
         assert!(
             store
-                .confirm_enrollment("admin", &mfa::current_code(&new))
+                .confirm_enrollment("admin", &mfa::current_code(&new), None)
                 .unwrap()
         );
         assert!(store.consume_recovery("admin", &new_codes[1]));

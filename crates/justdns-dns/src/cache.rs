@@ -257,6 +257,23 @@ impl Expiry<CacheKey, CachedEntry> for TtlExpiry {
     }
 }
 
+/// Max records per cached RRset; oversized answers are truncated before caching.
+const MAX_RRSET_RECORDS: usize = 32;
+/// Default memory budget (bytes). `max_capacity` with a weigher is a weight budget.
+const DEFAULT_MEMORY_BUDGET: u64 = 64 * 1024 * 1024;
+/// Base overhead per cache entry (key + metadata + Arc + HashMap slot).
+const ENTRY_OVERHEAD: u32 = 192;
+/// Estimated bytes per DNS record (name + rdata + overhead).
+const RECORD_WEIGHT: u32 = 128;
+
+fn weigh_entry(_key: &CacheKey, value: &CachedEntry) -> u32 {
+    let records = match &value.kind {
+        EntryKind::Positive(records, _) => records.len() as u32,
+        EntryKind::Negative(_) => 0,
+    };
+    ENTRY_OVERHEAD + records * RECORD_WEIGHT
+}
+
 /// The response cache. Cloning shares the one underlying store (`moka` keeps it
 /// behind an `Arc`), so the DNS pipeline and the web layer's "clear cache"
 /// action can hold their own handles to the same cache.
@@ -280,10 +297,20 @@ impl DnsCache {
 
     /// A cache driven by a shared, swappable [`CacheTuning`], so the config
     /// layer can retune it live when the speed profile changes.
+    /// `max_capacity` is a byte budget when >= 1 000 000; a smaller value is
+    /// treated as an entry count (backwards compat) and converted.
     pub fn with_tuning(max_capacity: u64, tuning: SharedTuning) -> Self {
+        let budget = if max_capacity == 0 {
+            DEFAULT_MEMORY_BUDGET
+        } else if max_capacity < 1_000_000 {
+            max_capacity * u64::from(ENTRY_OVERHEAD + 2 * RECORD_WEIGHT)
+        } else {
+            max_capacity
+        };
         Self {
             inner: Cache::builder()
-                .max_capacity(max_capacity)
+                .max_capacity(budget)
+                .weigher(weigh_entry)
                 .expire_after(TtlExpiry)
                 .build(),
             tuning,
@@ -291,10 +318,15 @@ impl DnsCache {
     }
 
     /// Store `entry`. A zero TTL means "do not cache", so it is never stored
-    /// (and so never served stale either).
-    pub async fn insert(&self, key: CacheKey, entry: CachedEntry) {
+    /// (and so never served stale either). Oversized RRsets are truncated.
+    pub async fn insert(&self, key: CacheKey, mut entry: CachedEntry) {
         if entry.ttl.is_zero() {
             return;
+        }
+        if let EntryKind::Positive(ref mut records, _) = entry.kind {
+            if records.len() > MAX_RRSET_RECORDS {
+                records.truncate(MAX_RRSET_RECORDS);
+            }
         }
         self.inner.insert(key, entry).await;
     }
