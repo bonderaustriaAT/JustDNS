@@ -124,6 +124,12 @@ only applies once that node's dashboard has been opened over HTTPS there. So it 
 anyone out, even when port 9443 is not published on a follower (see below). Older nodes
 keep their own setting until they are updated.
 
+**Behind your own reverse proxy** forward to port `8080` of this node (HTTP) or to
+`9443` (HTTPS with this node's certificate). Not to 80 or 443, that is the
+[module web server](settings.md) for JustHome and JustPort. If the proxy sends
+`X-Forwarded-Proto: https`, JustDNS does not redirect again. First-run setup is refused
+through a proxy until `JUSTDNS_TRUST_PROXY_SETUP=true` is set.
+
 **The port has to be published.** *Running on port 9443* refers to the listener inside
 the container; whether the port is reachable from outside is something JustDNS cannot
 see. If the Open button leads to "not reachable", the port is not mapped. With Compose

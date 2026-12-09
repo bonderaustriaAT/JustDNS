@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Dashboard over HTTPS: the card now names the ports for your own reverse proxy, 8080 for HTTP and 9443 for HTTPS, and says plainly that 80 and 443 belong to the module web server. Plus a note on `X-Forwarded-Proto` and on first-run setup behind a proxy.
+
 ## [0.57.10-rc1] - 2026-12-09 (Beta)
 
 - Dashboard over HTTPS applies to every node in an HA cluster: switch, certificate and HTTP redirect come from the main node. Before, the setting was per node and could not be changed on a follower at all. The redirect only applies on a node once it has been opened over HTTPS there, so an unpublished port 9443 locks nobody out. Older nodes keep their own setting until they are updated.
