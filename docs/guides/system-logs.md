@@ -44,7 +44,7 @@ off. Creating a bundle is admin only and recorded in the
 ### Current problems
 
 Below, **Current problems** shows everything that went wrong in the last 24 hours and
-is not fixed yet, for example a port the block page cannot bind, an upstream that is
+is not fixed yet, for example a port the module web server cannot bind, an upstream that is
 down or a failed list refresh. Once the problem is fixed, the row disappears by
 itself. Every row can be copied. "No open problems" means: all fine.
 

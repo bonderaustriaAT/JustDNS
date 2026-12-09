@@ -3,8 +3,8 @@
 *Eine englische Fassung dieser Anleitung findest du in [certificates.md](certificates.md).*
 
 Mehrere JustDNS-Funktionen liefern TLS aus: die verschlüsselten Client-Endpunkte
-[DoT und DoH](encrypted-dns.de.md) und die HTTPS-Seite der
-[Blockseite](block-page.de.md). Statt dass jede ihr eigenes Zertifikat mitträgt,
+[DoT und DoH](encrypted-dns.de.md) und die HTTPS-Seite des
+Modul-Webservers. Statt dass jede ihr eigenes Zertifikat mitträgt,
 hält JustDNS einen zentralen **Zertifikatsspeicher** — einen benannten Katalog, den
 du an einer Stelle verwaltest und dann überall dort **auswählst**, wo ein
 Zertifikat gebraucht wird, ohne erneuten Upload.
@@ -21,7 +21,7 @@ Jeder Eintrag hat einen **Namen**, den du vergibst, einen **Typ** und die aus de
 Zertifikat selbst gelesenen Fakten — Betreff, die Namen, für die es gilt, das
 Ablaufdatum (*Gültig bis*, mit dem Abzeichen *läuft bald ab* in den letzten 30 Tagen
 und *abgelaufen* danach) und einen SHA-256-Fingerabdruck. Die Spalte **Genutzt von**
-zeigt, welche Funktionen es gerade auswählen (DoT, DoH, die Blockseite oder das
+zeigt, welche Funktionen es gerade auswählen (DoT, DoH, den Modul-Webserver oder das
 Dashboard über HTTPS, solange sie eingeschaltet sind, dazu JustACME, solange es das
 Zertifikat verwaltet), damit du auf einen Blick siehst, was eine Änderung beträfe.
 
@@ -35,7 +35,7 @@ Drei Typen:
   JustPort-Zertifikate gilt es so lange, wie es öffentlich maximal erlaubt ist (jetzt
   200 Tage, ab 2027-03-15 100 Tage, ab 2029-03-15 47 Tage). JustDNS erneuert es
   selbst, wenn noch ein Drittel der Laufzeit übrig ist, und behält Name, Id,
-  Hostnamen und IP-Adressen, sodass DoT, DoH und die Blockseite das neue Zertifikat
+  Hostnamen und IP-Adressen, sodass DoT, DoH und der Modul-Webserver das neue Zertifikat
   ohne Neustart übernehmen. Ausstellen und Erneuern passiert auf der Hauptnode, die
   anderen Nodes erhalten die Zertifikate über die Cluster-Synchronisation.
 - **Hochgeladen** — eine Zertifikatskette und ein privater Schlüssel, die du
@@ -89,7 +89,7 @@ verschwindet dann für ihn.
 
 **Löschen** entfernt ein Zertifikat endgültig aus dem Speicher. Ein Zertifikat, das
 eine Funktion noch auswählt, **lässt sich nicht löschen**: Weise DoT, DoH, die
-Blockseite und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
+Modul-Webserver und das Dashboard über HTTPS zuerst einem anderen Zertifikat zu, dann löschen. Das gilt auch für den
 Speicher-Standard, auf den eine leere Auswahl zurückfällt. Ein Zertifikat, das
 JustACME verwaltet, entfernst du auf der Seite JustACME. Der Speicher behält
 immer mindestens ein Zertifikat.
@@ -148,7 +148,7 @@ Aktualisierst du von einer Version mit einer auf `.justdns` beschränkten CA, er
 JustDNS sie einmalig auf der Hauptnode durch eine neue JustDNS-CA (Eintrag im
 Journal) und stellt alle JustDNS-CA-Zertifikate daraus neu aus. Installiere die neue
 CA einmal auf deinen Geräten; bis dahin zeigen JustPort-Kurznamen sowie DoT, DoH und
-die Blockseite mit erzeugten Zertifikaten eine Warnung. Hochgeladene und
+der Modul-Webserver mit erzeugten Zertifikaten eine Warnung. Hochgeladene und
 JustACME-Zertifikate bleiben unberührt.
 
 ---
@@ -185,7 +185,7 @@ atomar; **kein Listener wird neu gebunden und keine Verbindung abgerissen.**
 
 **Auswahl und Draht.** Eine Funktion speichert die gewählte **Id**, nicht das
 Material. DoT und DoH halten ihre in den Encrypted-DNS-Einstellungen (`dotCertId` /
-`dohCertId`), die Blockseite hält `certId`. Eine leere / fehlende Auswahl bedeutet
+`dohCertId`), der Modul-Webserver hält `certId`. Eine leere / fehlende Auswahl bedeutet
 „Speicher-Standard", sodass eine Funktion immer ein Zertifikat hat, selbst wenn das
 benannte gelöscht wurde.
 
@@ -195,7 +195,7 @@ anlegst, hochlädst oder erneuerst, wird auf jeden anderen Knoten übertragen �
 **inklusive privatem Schlüssel** —, sodass eine Speicher-Id überall dasselbe
 Zertifikat meint. (Das Schlüsselmaterial reist nur über den eigenen,
 authentifizierten Cluster-Sync, nie zu einem Client.) Weil die Ids übereinstimmen,
-ist auch die Zertifikatsauswahl der **Blockseite** geteilt. Die **DoT/DoH**-Auswahl
+ist auch die Zertifikatsauswahl des **Modul-Webservers** geteilt. Die **DoT/DoH**-Auswahl
 bleibt dagegen **knotenlokal**: Jeder Knoten antwortet unter seinem eigenen
 Hostnamen und wählt daher das auf *seinen* Namen ausgestellte Zertifikat. Löscht du
 ein Zertifikat auf einem Knoten, verschwindet es bei der nächsten Synchronisierung clusterweit.

@@ -24,8 +24,7 @@ The phases run roughly from near-term to long-term.
   response time) and the top 5 client IPs with their share of queries — shown on
   the overview rather than a separate page.
 - [x] **Configurable block response.** Choose what a blocked name returns — a null
-  IP (`0.0.0.0` / `::`, now the default) or NXDOMAIN. The optional block page
-  shipped later, in Phase 4.
+  IP (`0.0.0.0` / `::`, now the default) or NXDOMAIN.
 - [x] **Backup & restore.** Export the whole configuration — settings, lists,
   subscriptions and rewrites — to a single file and import it back. This also lays
   the groundwork for syncing two servers later (Phase 6).
@@ -79,10 +78,10 @@ The phases run roughly from near-term to long-term.
 - [x] **Named certificate store.** A central catalogue of TLS certificates under
   **System → Certificates**: generate self-signed ones or upload your own, name
   them, renew them in place after a validity check, and select them for DoT, DoH
-  and the block page from a dropdown — no repeat upload.
-- [x] **Custom block page.** Serve an explanatory page for a blocked name over HTTP
-  and HTTPS (with a stored certificate), instead of the silent null-IP answer. The
-  long-promised block page from Phase 1.
+  and the module web server from a dropdown — no repeat upload.
+- [-] **Custom block page.** Shipped in Phase 4, removed again later: a blocked name is
+  answered with the null IP or NXDOMAIN. The shared web server on ports 80 and 443 stayed
+  and now carries JustHome and JustPort.
 - [x] **DNSSEC validation.** Validate the signatures on upstream answers against the
   root trust anchors and refuse a tampered or badly signed reply (SERVFAIL) instead
   of returning forged data. A DNSSEC page shows the per-lookup verdict (secure,
@@ -159,7 +158,7 @@ The phases run roughly from near-term to long-term.
   is edited — and every other node becomes a read-only follower that applies what the
   primary syncs, shows where to manage, and refuses changes (its dashboard still opens for
   debugging). From the primary you set each node's own non-syncing fields (name, DoT/DoH
-  hostname, certificate choice, block-page address), trigger a one-click update on any
+  hostname, certificate choice, module server address), trigger a one-click update on any
   node, and update the whole cluster in order (each follower first, confirmed healthy on the
   new version, then the primary last) — all without logging into it. Any node can take over
   as main if the primary is gone.

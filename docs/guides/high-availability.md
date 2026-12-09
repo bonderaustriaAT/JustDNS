@@ -37,13 +37,10 @@ Everything you set in the dashboard:
 - **Rewrites** — DNS rewrites and the reusable address objects they reference.
 - **Devices and groups** — named clients, their groups and per-scope policies.
 - **Schedules** — the recurring time windows.
-- **Access requests**: unblock requests raised on any node's block page, so the
-  main node sees every node's queue. A request raised on a follower reaches the main
-  node, and releasing or dismissing it there clears it everywhere.
 - **Certificates** — the whole [certificate store](certificates.md), **including the
   private keys**, so a certificate you add, upload or renew on one node is present on
   all of them (its key travels only over this authenticated node-to-node sync, never
-  to a client). The block page's certificate selection rides along; the DoT/DoH
+  to a client). The module web server's certificate selection rides along; the DoT/DoH
   selections stay node-local, since each node serves its own hostname.
 - **JustConnect**: folders, connections, rights, trusted host keys and the stored SSH
   keys and passwords, so a connection works the same from every node. Keys and
@@ -84,7 +81,7 @@ Everything you set in the dashboard:
 
 What is **not** synced, on purpose: anything node-local — the node id, this node's
 own address and display name, its DoT/DoH **hostname** and certificate selections,
-the **block-page server IP** (each node points blocked names at itself), the mesh
+the **module web server IP** (each node is reached at its own), the mesh
 membership, **login sessions** (you sign in on each node separately), and
 operational state. Turning HA off on one node therefore never switches it off on the
 others.
@@ -239,7 +236,7 @@ this mode when the main node is removed, because removing it clears the designat
 
 Each node also has a handful of settings that *never* sync, because they must differ per
 node: its display name, its DoT/DoH hostname, which stored certificate it presents, and
-its block-page address (each node points blocked names at itself). From the main node's
+its server address (each node is reached at its own). From the main node's
 High availability page you can set these on **any** node: open that node's card,
 edit **Node settings**, and save. You can also trigger a one-click update on any node
 from there with **Update node** (it backs itself up first, encrypted with the password
@@ -357,10 +354,9 @@ the main node's snapshot and mirrors its configuration and ledger wholesale; it 
 lets its own or another follower's copy win, and when it syncs with another follower it
 keeps what it has. That is what stops an out-of-date node from clearing a setting (a
 protection toggle, the privacy module, the main node designation itself) cluster-wide
-just by saving something else with a newer stamp. Two things still merge from the
-follower side: access requests raised on a follower's block page (last-writer-wins in
-both directions), and recovery codes consumed on a follower (when one side's code list
-is a strict subset of the other, the smaller list wins). Each node then restores its
+just by saving something else with a newer stamp. One thing still merges from the
+follower side: recovery codes consumed on a follower (when one side's code list is a
+strict subset of the other, the smaller list wins). Each node then restores its
 own identity fields, so mirroring never renames a node or repoints its certificates.
 
 **Without a main node, the model is last-writer-wins with tombstones.** Each node keeps
@@ -531,7 +527,7 @@ authentication error.
 
 **Settings merge as one unit.** Without a main node, the whole settings object is a
 single ledger entry, so if two *different* settings are changed on two nodes at almost
-the same moment, the older overall snapshot loses both. The block page and the main node
+the same moment, the older overall snapshot loses both. The module web server and the main node
 designation travel as entries of their own, so an unrelated settings save cannot flip
 them. For a home or small-office cluster that is an acceptable trade; with a main node
 the question does not arise, because only the main node edits.

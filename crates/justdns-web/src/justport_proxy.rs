@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use justdns_audit::AuditEntry;
 use justdns_auth::{Role, SessionStore};
 use justdns_clients::{ClientMatch, ClientResolver, ClientStore};
-use justdns_dns::blockpage::{Gate, GateRequest, PROXY_OWN_PATH, PortalRequest, PortalResponse};
+use justdns_dns::portal::{Gate, GateRequest, PROXY_OWN_PATH, PortalRequest, PortalResponse};
 use justdns_dns::proxy::{self, Admit, HeaderRule, ProxyOptions};
 use serde::{Deserialize, Serialize};
 

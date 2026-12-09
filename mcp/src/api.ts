@@ -171,10 +171,6 @@ export class JustDnsApi {
   async supportStatus() { return this.get('/api/support/status'); }
   async supportJournal() { return this.get('/api/support/journal'); }
 
-  // --- Access Requests ---
-
-  async accessRequests() { return this.get('/api/access-requests'); }
-
   // --- Account ---
 
   async account() { return this.get('/api/account'); }

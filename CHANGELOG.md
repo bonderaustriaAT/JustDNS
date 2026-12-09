@@ -3,6 +3,21 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Removed the custom block page: setting, modes, server and page are gone. A blocked name is answered with the null IP or NXDOMAIN again, as set under *Answer for blocked domains*.
+- Removed access requests: without the block page there is no way to raise one. Page, queue and `access-requests.json` are gone.
+- The web server on ports 80 and 443 stays and is now the module web server: JustHome serves its page there, JustPort its reverse proxy. It runs as soon as a portal or a web page name is configured; an enabled block page used to keep it open too.
+- New settings category **Module web server**: this node’s address, the certificate for port 443 and the switch for your own reverse proxy. These three fields used to sit under *Block page*.
+- Old settings carry over: server addresses, certificate selection and the reverse-proxy switch are kept, the block-page fields drop on the next save.
+- High availability: older nodes in a mixed cluster switch their block page off and keep certificate and proxy switch. The sync entry keeps the old name until then.
+- API: removed `/api/access-requests`, `/api/node-config` now names the fields `serverIpv4` and `serverIpv6` (the old names are still accepted), certificate usage reports `portal` instead of `blockPage`. A `PUT /api/settings` with the old field name `blockPage` is still accepted.
+- Environment variables `JUSTDNS_PORTAL_HTTP_LISTEN` and `JUSTDNS_PORTAL_HTTPS_LISTEN`; the old names still work. `JUSTDNS_ACCESS_PATH` is gone.
+- MCP: removed the `get_access_requests` tool.
+- High availability: access requests are no longer synced across the cluster; only recovery codes consumed on a follower still merge from the follower side.
+- System & diagnostics: area `blockpage` is now `portal`, existing entries stay readable.
+- Docs: removed the block-page and access-request guides, updated the references in README, docs index, certificates, high availability, JustHome, JustPort, settings, lists, schedules, notifications, system logs, browser hardening, JustACME, MCP, Docker and roles.
+
 ## [0.57.6-rc4] - 2026-12-09 (Beta)
 
 - Fresh install: the dashboard runs over HTTPS on port 9443 right away, HTTP on 8080 redirects there. Existing installs keep their current setting.

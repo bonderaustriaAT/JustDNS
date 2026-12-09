@@ -224,7 +224,7 @@ function createServer(): McpServer {
   // ── Settings ──
 
   server.registerTool('get_settings', {
-    description: 'Current JustDNS configuration: upstream DNS, filtering mode, log retention, block page, schedule, etc.',
+    description: 'Current JustDNS configuration: upstream DNS, filtering mode, log retention, module web server, schedule, etc.',
   }, async () => {
     try { return json(await api.settings()); }
     catch (e) { return err(e); }
@@ -416,15 +416,6 @@ function createServer(): McpServer {
     description: 'Support diagnostics: detected problems, health checks, warnings. Requires admin token.',
   }, async () => {
     try { return json(await api.supportStatus()); }
-    catch (e) { return err(e); }
-  });
-
-  // ── Access Requests ──
-
-  server.registerTool('get_access_requests', {
-    description: 'Pending access requests from clients that tried to reach blocked domains. Requires admin token.',
-  }, async () => {
-    try { return json(await api.accessRequests()); }
     catch (e) { return err(e); }
   });
 

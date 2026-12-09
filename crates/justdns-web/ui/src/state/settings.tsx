@@ -11,11 +11,10 @@ import {
 
 import {
   api,
-  DEFAULT_BLOCK_PAGE,
   DEFAULT_MODULES,
   DEFAULT_NOTIFICATIONS,
+  DEFAULT_PORTAL,
   DEFAULT_REPORT_SETTINGS,
-  type BlockPageSettings,
   type BlockResponse,
   type CustomTransport,
   type CustomUpstream,
@@ -27,7 +26,6 @@ import {
 } from "../lib/api";
 
 export type {
-  BlockPageSettings,
   BlockResponse,
   CustomTransport,
   CustomUpstream,
@@ -66,7 +64,7 @@ const SERVER_DEFAULTS: ServerSettings = {
   timezone: "UTC",
   requireMfa: false,
   reports: DEFAULT_REPORT_SETTINGS,
-  blockPage: DEFAULT_BLOCK_PAGE,
+  portal: DEFAULT_PORTAL,
   notifications: DEFAULT_NOTIFICATIONS,
   metricsToken: "",
   modules: DEFAULT_MODULES,

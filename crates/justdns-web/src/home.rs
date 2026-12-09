@@ -4,9 +4,9 @@
 //! JustHome: homelab start pages ("portals") served by this node.
 //!
 //! Each portal answers on its own hostname. The name resolves to this node via
-//! a managed rewrite (see [`Rewriter::set_managed`]), and the block-page web
-//! server hands every request for a claimed host to [`HomeService`] before the
-//! block page sees it. Portals live in [`Settings::home`], so they sync across
+//! a managed rewrite (see [`Rewriter::set_managed`]), and the module web
+//! server hands every request for a claimed host to [`HomeService`] before any
+//! other handler sees it. Portals live in [`Settings::home`], so they sync across
 //! an HA cluster with the settings. Beta builds only.
 
 use std::collections::{HashMap, HashSet};
@@ -26,7 +26,7 @@ use justdns_config::{
     ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomeLayout, HomePortal, HomeSection, HomeStyle,
     Settings,
 };
-use justdns_dns::blockpage::{PortalHandler, PortalRequest, PortalResponse};
+use justdns_dns::portal::{PortalHandler, PortalRequest, PortalResponse};
 use justdns_rewrite::Rewriter;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info};
@@ -696,7 +696,7 @@ pub struct HomeService {
     status: Mutex<HashMap<String, EntryStatus>>,
     /// Runs the checks at once after a change instead of waiting a full round.
     wake: tokio::sync::Notify,
-    /// The shared HTTP listener (port 80, also the block page) is up.
+    /// The shared HTTP listener (port 80 of the module web server) is up.
     web_up: std::sync::atomic::AtomicBool,
     /// This node's LAN address, found without any input (see [`detect_lan_ipv4`]).
     detected: RwLock<Option<std::net::Ipv4Addr>>,
@@ -950,8 +950,8 @@ impl HomeService {
 
 fn server_ips(settings: &Settings) -> Vec<IpAddr> {
     [
-        &settings.block_page.server_ipv4,
-        &settings.block_page.server_ipv6,
+        &settings.portal.server_ipv4,
+        &settings.portal.server_ipv6,
     ]
     .iter()
     .filter_map(|value| value.trim().parse::<IpAddr>().ok())
@@ -1848,7 +1848,7 @@ pub(crate) fn view(state: &AppState) -> HomeView {
         available: true,
         enabled: settings.modules.just_home.enabled,
         server_ipv4: home.effective_ipv4(&settings),
-        server_ipv6: settings.block_page.server_ipv6.clone(),
+        server_ipv6: settings.portal.server_ipv6.clone(),
         listening: home.web_up.load(std::sync::atomic::Ordering::Relaxed),
         portals: settings.home.portals,
         host_conflicts,
@@ -1867,7 +1867,7 @@ pub(crate) async fn get_home(
 /// With no server address set, take the one the dashboard was opened with and
 /// keep it, so nobody has to type an IP.
 fn learn_address(state: &AppState, headers: &axum::http::HeaderMap) {
-    if !state.home.available() || !state.config.get().block_page.server_ipv4.trim().is_empty() {
+    if !state.home.available() || !state.config.get().portal.server_ipv4.trim().is_empty() {
         return;
     }
     let Some(ip) = headers
@@ -1878,8 +1878,8 @@ fn learn_address(state: &AppState, headers: &axum::http::HeaderMap) {
         return;
     };
     let result = state.config.update(|settings| {
-        if settings.block_page.server_ipv4.trim().is_empty() {
-            settings.block_page.server_ipv4 = ip.to_string();
+        if settings.portal.server_ipv4.trim().is_empty() {
+            settings.portal.server_ipv4 = ip.to_string();
         }
     });
     if result.is_ok() {
@@ -1914,8 +1914,8 @@ pub(crate) async fn put_server(
         return unprocessable("invalid IPv6 address");
     }
     let result = state.config.update(|settings| {
-        settings.block_page.server_ipv4 = v4.clone();
-        settings.block_page.server_ipv6 = v6.clone();
+        settings.portal.server_ipv4 = v4.clone();
+        settings.portal.server_ipv6 = v6.clone();
     });
     if let Err(e) = result {
         return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());

@@ -36,14 +36,13 @@ const DEFAULT_CLIENTS_PATH: &str = "clients.json";
 const DEFAULT_SCHEDULES_PATH: &str = "schedules.json";
 const DEFAULT_AUDIT_PATH: &str = "audit.log";
 const DEFAULT_REPORTS_PATH: &str = "reports.json";
-const DEFAULT_ACCESS_PATH: &str = "access-requests.json";
 const DEFAULT_DOT_LISTEN: &str = "0.0.0.0:853";
 const DEFAULT_DOH_LISTEN: &str = "0.0.0.0:8443";
 const DEFAULT_TLS_DIR: &str = "tls";
 const DEFAULT_CERTS_DIR: &str = "certs";
 const DEFAULT_LOCAL_CA_DIR: &str = "local-ca";
-const DEFAULT_BLOCKPAGE_HTTP_LISTEN: &str = "0.0.0.0:80";
-const DEFAULT_BLOCKPAGE_HTTPS_LISTEN: &str = "0.0.0.0:443";
+const DEFAULT_PORTAL_HTTP_LISTEN: &str = "0.0.0.0:80";
+const DEFAULT_PORTAL_HTTPS_LISTEN: &str = "0.0.0.0:443";
 const DEFAULT_WEB_HTTPS_LISTEN: &str = "0.0.0.0:9443";
 
 #[derive(Debug)]
@@ -94,8 +93,6 @@ pub struct Config {
     pub audit_path: PathBuf,
     /// Where generated summary reports are stored (a single JSON file on `/data`).
     pub reports_path: PathBuf,
-    /// Where the block page's pending "ask to unblock this" queue is stored.
-    pub access_path: PathBuf,
     pub upstreams: UpstreamConfig,
     /// Whether `JUSTDNS_UPSTREAMS` was set, pinning the resolver pool to those
     /// addresses. When true the speed profile only tunes the cache and leaves
@@ -114,10 +111,10 @@ pub struct Config {
     pub certs_dir: PathBuf,
     /// Local CA for HTTPS on `.justdns` names, with its leaves.
     pub local_ca_dir: PathBuf,
-    /// Where the custom block page serves plain HTTP when enabled.
-    pub blockpage_http_listen: SocketAddr,
-    /// Where the custom block page serves HTTPS when enabled.
-    pub blockpage_https_listen: SocketAddr,
+    /// Where the module web server (JustHome, JustPort) serves plain HTTP.
+    pub portal_http_listen: SocketAddr,
+    /// Where the module web server serves HTTPS.
+    pub portal_https_listen: SocketAddr,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -267,12 +264,6 @@ impl Config {
             data_dir.as_deref(),
         );
 
-        let access_path = data_path(
-            read_var("JUSTDNS_ACCESS_PATH")?,
-            DEFAULT_ACCESS_PATH,
-            data_dir.as_deref(),
-        );
-
         let (upstreams, upstreams_overridden) = match read_var("JUSTDNS_UPSTREAMS")? {
             Some(raw) => (parse_upstreams(&raw)?, true),
             None => (UpstreamConfig::eu_defaults(), false),
@@ -317,15 +308,12 @@ impl Config {
             data_dir.as_deref(),
         );
 
-        let blockpage_http_listen = parse_var(
+        // JUSTDNS_BLOCKPAGE_* bleibt als alter Name gueltig, damit bestehende
+        // Compose-Dateien weiterlaufen.
+        let portal_http_listen = parse_listen(
+            "JUSTDNS_PORTAL_HTTP_LISTEN",
             "JUSTDNS_BLOCKPAGE_HTTP_LISTEN",
-            DEFAULT_BLOCKPAGE_HTTP_LISTEN.parse().unwrap(),
-            |value| {
-                value.parse().map_err(|source| ConfigError::BadAddress {
-                    var: "JUSTDNS_BLOCKPAGE_HTTP_LISTEN",
-                    source,
-                })
-            },
+            DEFAULT_PORTAL_HTTP_LISTEN,
         )?;
 
         let web_https_listen = parse_var(
@@ -339,15 +327,10 @@ impl Config {
             },
         )?;
 
-        let blockpage_https_listen = parse_var(
+        let portal_https_listen = parse_listen(
+            "JUSTDNS_PORTAL_HTTPS_LISTEN",
             "JUSTDNS_BLOCKPAGE_HTTPS_LISTEN",
-            DEFAULT_BLOCKPAGE_HTTPS_LISTEN.parse().unwrap(),
-            |value| {
-                value.parse().map_err(|source| ConfigError::BadAddress {
-                    var: "JUSTDNS_BLOCKPAGE_HTTPS_LISTEN",
-                    source,
-                })
-            },
+            DEFAULT_PORTAL_HTTPS_LISTEN,
         )?;
 
         Ok(Self {
@@ -374,7 +357,6 @@ impl Config {
             schedules_path,
             audit_path,
             reports_path,
-            access_path,
             upstreams,
             upstreams_overridden,
             dot_listen,
@@ -382,8 +364,8 @@ impl Config {
             tls_dir,
             certs_dir,
             local_ca_dir,
-            blockpage_http_listen,
-            blockpage_https_listen,
+            portal_http_listen,
+            portal_https_listen,
         })
     }
 }
@@ -475,6 +457,25 @@ fn read_var(var: &'static str) -> Result<Option<String>, ConfigError> {
         Err(VarError::NotPresent) => Ok(None),
         Err(VarError::NotUnicode(_)) => Err(ConfigError::NotUnicode { var }),
     }
+}
+
+/// Eine Listen-Adresse aus `var`, sonst dem alten Namen `legacy`, sonst `default`.
+fn parse_listen(
+    var: &'static str,
+    legacy: &'static str,
+    default: &str,
+) -> Result<SocketAddr, ConfigError> {
+    for name in [var, legacy] {
+        // Leer gesetzt heisst "nicht gesetzt", sonst kuerzt eine leere Zeile aus
+        // einer Compose-Vorlage die Kette ab und bricht den Start.
+        if let Some(value) = read_var(name)?.filter(|value| !value.trim().is_empty()) {
+            return value
+                .trim()
+                .parse()
+                .map_err(|source| ConfigError::BadAddress { var: name, source });
+        }
+    }
+    Ok(default.parse().expect("the built-in default parses"))
 }
 
 fn parse_var<T>(

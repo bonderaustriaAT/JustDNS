@@ -65,8 +65,8 @@ pub struct LoopInfo {
 /// Journal area of a liveness component.
 fn area_of(name: &str) -> justdns_journal::Area {
     use justdns_journal::Area;
-    if name.starts_with("blockpage") {
-        Area::Blockpage
+    if name.starts_with("portal") {
+        Area::Portal
     } else if name == "tls" {
         Area::Tls
     } else if name.contains("rebuild") {

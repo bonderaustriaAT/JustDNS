@@ -189,8 +189,8 @@ export interface ServerSettings {
   requireMfa: boolean;
   /// Scheduled-report cadence. Both off by default; see `ReportSettings`.
   reports: ReportSettings;
-  /// The custom block page. Off by default; see `BlockPageSettings`.
-  blockPage: BlockPageSettings;
+  /// The module web server on ports 80 and 443 (JustHome, JustPort).
+  portal: PortalSettings;
   /// Active notifications (webhook alerts). Off by default; see
   /// `NotificationSettings`.
   notifications: NotificationSettings;
@@ -782,7 +782,7 @@ export interface HomeView {
   enabled: boolean;
   serverIpv4: string;
   serverIpv6: string;
-  /** The shared port 80 listener (block page and portals) is up. */
+  /** The shared port 80 listener of the module web server is up. */
   listening: boolean;
   portals: HomePortal[];
   /** Portal hosts shadowed by a manual DNS rewrite. */
@@ -897,6 +897,26 @@ export function apiErrorText(error: unknown): string | null {
 /** Default module set, mirroring the Rust `Modules::default`: Privacy off, a
  *  gentle base chaff rate ready for when it is enabled. Backfills an older
  *  server that does not send the field. */
+/** The module web server on ports 80 and 443, shared by JustHome and JustPort.
+ *  Matches the Rust `PortalServer`. */
+export interface PortalSettings {
+  /** This node's LAN IPv4 the module names answer with. */
+  serverIpv4: string;
+  /** This node's LAN IPv6, empty when unused. */
+  serverIpv6: string;
+  /** Certificate from the store used for HTTPS on port 443; null picks the default. */
+  certId: string | null;
+  /** Serve plain HTTP only and trust `X-Forwarded-*` from your own reverse proxy. */
+  behindReverseProxy: boolean;
+}
+
+export const DEFAULT_PORTAL: PortalSettings = {
+  serverIpv4: "",
+  serverIpv6: "",
+  certId: null,
+  behindReverseProxy: false,
+};
+
 export const DEFAULT_MODULES: ModulesSettings = {
   privacy: { enabled: false, chaffIntensity: 15 },
 };
@@ -1165,7 +1185,7 @@ export interface NetworkReport {
 export type CertKind = "auto" | "uploaded" | "acme";
 
 /// A stored certificate's derived facts, matching the Rust `CertInfo`. Every
-/// field is always present. The feature selectors (DoT/DoH/block page) reference
+/// field is always present. The feature selectors (DoT/DoH/portal) reference
 /// a certificate by `id`.
 export interface CertInfo {
   /** Stable id the feature settings store to select this certificate. */
@@ -1190,32 +1210,10 @@ export interface CertInfo {
 }
 
 /// A stored certificate plus which features currently select it, matching the
-/// Rust `CertListItem`. `usedBy` holds feature ids: `dot`, `doh`, `blockPage`.
+/// Rust `CertListItem`. `usedBy` holds feature ids: `dot`, `doh`, `portal`.
 export interface CertListItem extends CertInfo {
   usedBy: string[];
 }
-
-/// One visitor's "ask to unblock this page", matching the Rust `AccessRequest`
-/// (camelCase). Only `id`, `domain`, `clientIp` and `createdMs` are always
-/// present; the rest can be absent when the device/group or block reason could
-/// not be resolved, so every optional field is defaulted in the UI.
-export interface AccessRequest {
-  id: string;
-  domain: string;
-  clientIp: string;
-  device?: string;
-  group?: string;
-  /// `"ads"`, `"malware"` or `"custom"` — the UI turns the slug into a label.
-  blockCategory?: string;
-  blockList?: string;
-  blockRule?: string;
-  reason?: string;
-  createdMs: number;
-}
-
-/// How far a release reaches: just the device that asked, its whole group, or
-/// everyone (the global allow list).
-export type ReleaseScope = "device" | "group" | "all";
 
 /// State of the encrypted client-DNS endpoints (DoT on 853, DoH on `/dns-query`).
 /// Matches the Rust `TlsStatus`; every field is always present so the UI never
@@ -1255,46 +1253,6 @@ export interface TlsSettings {
   webHttpsCertId?: string;
   webHttpsRedirect?: boolean;
 }
-
-/// The custom block page's settings, matching the Rust `BlockPage`. When
-/// `enabled`, blocked names resolve to `serverIpv4`/`serverIpv6` (empty = fall
-/// back to the null IP / NXDOMAIN) and the HTTPS listener presents the stored
-/// certificate `certId` selects (`null` = the store default).
-export interface BlockPageSettings {
-  enabled: boolean;
-  serverIpv4: string;
-  serverIpv6: string;
-  certId: string | null;
-  /// The landing URL for *hosted mode* (e.g. `https://justdns.justfuture.at/blockpage`).
-  /// When set, a blocked domain that reaches the server is redirected here (HTTP
-  /// 302) with the blocked host appended as `?d=`, and a request to this URL's
-  /// own host is served the rendered page — so JustDNS hosts the page on a real
-  /// hostname with a valid certificate. Empty = local mode (serve the built-in
-  /// page in place). Optional + defaulted so an older server is backfilled.
-  redirectUrl?: string;
-  /// Run the block page behind a standalone reverse proxy (NGINX Proxy Manager,
-  /// Traefik, …) that terminates TLS and forwards plain HTTP. When `true`, JustDNS
-  /// serves HTTP only (no certificate of its own) and trusts the proxy's
-  /// `X-Forwarded-Host` header to identify the landing host. Optional + defaulted
-  /// so an older server is backfilled.
-  behindReverseProxy?: boolean;
-  title: string;
-  message: string;
-}
-
-/// Default block-page settings, mirroring the Rust `BlockPage::default`: off,
-/// no server IPs, store-default certificate, with the shipped German wording.
-/// Used to backfill an older server that does not yet send the field.
-export const DEFAULT_BLOCK_PAGE: BlockPageSettings = {
-  enabled: false,
-  serverIpv4: "",
-  serverIpv6: "",
-  certId: null,
-  redirectUrl: "",
-  behindReverseProxy: false,
-  title: "Diese Seite ist gesperrt",
-  message: "Der Zugriff auf diese Domain wurde durch JustDNS blockiert.",
-};
 
 /// Which shape a notification webhook payload takes, matching the Rust
 /// `WebhookFormat` (lowercase on the wire).
@@ -2455,8 +2413,8 @@ export interface NodeConfig {
   hostname: string;
   dotCertId: string;
   dohCertId: string;
-  blockPageIpv4: string;
-  blockPageIpv6: string;
+  serverIpv4: string;
+  serverIpv6: string;
 }
 
 /** The peer handshake result returned by a successful connect. */
@@ -3327,7 +3285,7 @@ export const api = {
    *  clears the designation (every node writable again). */
   haSetPrimary: (nodeId: string) => sendJson<void>("POST", "/api/ha/primary", { nodeId }),
   /** Read a node's own identity fields (name, hostname, certificate selection,
-   *  block-page IPs) — the local node directly, or a peer over the HA channel. */
+   *  module server addresses) — the local node directly, or a peer over the HA channel. */
   haNodeConfig: (nodeId: string, signal?: AbortSignal) =>
     getJson<NodeConfig>(`/api/ha/nodes/${encodeURIComponent(nodeId)}/config`, signal),
   /** Set a node's own identity fields from the managing node. */
@@ -3357,15 +3315,4 @@ export const api = {
       code ? { password, code } : { password },
       { noAuthBounce: true },
     ),
-
-  // --- Access requests (admin only) ---
-  /** The pending "ask to unblock this page" queue, newest first. */
-  accessRequests: (signal?: AbortSignal) =>
-    getJson<AccessRequest[]>("/api/access-requests", signal),
-  /** Release a requested domain at the chosen scope and drop it from the queue. */
-  releaseAccessRequest: (id: string, scope: ReleaseScope) =>
-    sendJson<void>("POST", `/api/access-requests/${encodeURIComponent(id)}/release`, { scope }),
-  /** Dismiss a request without releasing anything. */
-  rejectAccessRequest: (id: string) =>
-    sendJson<void>("POST", `/api/access-requests/${encodeURIComponent(id)}/reject`),
 };

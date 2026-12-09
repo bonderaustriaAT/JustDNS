@@ -28,6 +28,7 @@ import {
   type CertListItem,
   type ForwardTarget,
   type ModulesSettings,
+  type PortalSettings,
   type TlsSettings,
   type TlsStatus,
 } from "../lib/api";
@@ -41,7 +42,6 @@ import { holdAppUpdate } from "../lib/swUpdate";
 import { useAuth } from "../state/auth";
 import {
   useSettings,
-  type BlockPageSettings,
   type BlockResponse,
   type CustomTransport,
   type CustomUpstream,
@@ -1654,7 +1654,7 @@ function CustomUpstreamsEditor() {
 /** The block-response choices: null IP (0.0.0.0 / ::) or NXDOMAIN. */
 const BLOCK_RESPONSES: BlockResponse[] = ["null-ip", "nx-domain"];
 
-/** Load the certificate catalogue once, for the DoT/DoH and block-page
+/** Load the certificate catalogue once, for the DoT/DoH and module web
  *  selectors. Returns `null` while loading, `[]` when the store is unavailable
  *  (so the caller can show a notice), or the list. */
 function useCertList(): CertListItem[] | null {
@@ -1952,269 +1952,97 @@ function EncryptedDnsSection() {
   );
 }
 
-/* ---------- Block page ---------- */
+/* ---------- Module web server ---------- */
 
-/** The host a landing URL points at, for the setup hints. Empty when the URL is
- *  blank or unparseable. Accepts a URL with or without a scheme. */
-function landingHostOf(url: string): string {
-  const raw = url.trim();
-  if (raw === "") return "";
-  try {
-    return new URL(raw.includes("://") ? raw : `https://${raw}`).host;
-  } catch {
-    return "";
-  }
-}
-
-/** The custom block-page section. A single mode choice drives everything:
- *  "hosted" redirects blocked domains to the operator's own hostname, "proxy"
- *  goes through a reverse proxy, "local" serves the built-in page on this box. */
-function BlockPageSection() {
+/** The shared listener on ports 80 and 443: this node's address, its certificate
+ *  and the switch for an own reverse proxy in front of it. */
+function PortalSection() {
   const { t } = useI18n();
   const { settings, update } = useDraftSettings();
   const certs = useCertList();
-  const bp = settings.blockPage;
+  const portal = settings.portal;
 
-  // A successful fetch always returns at least the store default, so an empty
-  // list means the certificate store could not be prepared.
-  const storeUnavailable = certs !== null && certs.length === 0;
-
-  // Mode derived from the settings: proxy flag wins, then a landing URL means
-  // hosted, otherwise local. The typed URL survives a switch to local.
-  type BpMode = "hosted" | "proxy" | "local";
-  const [mode, setMode] = useState<BpMode>(
-    bp.behindReverseProxy ? "proxy" : (bp.redirectUrl ?? "") !== "" ? "hosted" : "local",
-  );
-  const [draftUrl, setDraftUrl] = useState(bp.redirectUrl ?? "");
-
-  function set<K extends keyof BlockPageSettings>(key: K, value: BlockPageSettings[K]) {
-    update("blockPage", { ...bp, [key]: value });
+  function set<K extends keyof PortalSettings>(key: K, value: PortalSettings[K]) {
+    update("portal", { ...portal, [key]: value });
   }
-  function chooseMode(next: BpMode) {
-    setMode(next);
-    update("blockPage", {
-      ...bp,
-      redirectUrl: next === "local" ? "" : draftUrl,
-      behindReverseProxy: next === "proxy",
-    });
-  }
-  function changeUrl(value: string) {
-    setDraftUrl(value);
-    set("redirectUrl", value);
-  }
-
-  const host = landingHostOf(draftUrl);
-  const ipMissing = bp.serverIpv4.trim() === "";
-  const ipTarget = bp.serverIpv4.trim() || t("settings.blockPage.yourNodeIp");
-
-  const urlRow = (descKey: MessageKey, detailsKey: MessageKey) => (
-    <Row
-      label={t("settings.blockPage.urlLabel")}
-      description={t(descKey)}
-      details={t(detailsKey)}
-      control={
-        <input
-          className={styles.input}
-          data-mono
-          type="text"
-          inputMode="url"
-          aria-label={t("settings.blockPage.urlLabel")}
-          value={draftUrl}
-          placeholder="https://justdns.justfuture.at/blockpage"
-          spellCheck={false}
-          onChange={(e) => changeUrl(e.target.value.trim())}
-        />
-      }
-    />
-  );
-  const certRow = (detailsKey: MessageKey) => (
-    <Row
-      label={t("settings.blockPage.certLabel")}
-      description={t("settings.blockPage.certDesc")}
-      details={t(detailsKey)}
-      control={
-        certs ? (
-          <CertSelect
-            value={bp.certId ?? ""}
-            certs={certs}
-            ariaLabel={t("settings.blockPage.certLabel")}
-            onChange={(id) => set("certId", id === "" ? null : id)}
-          />
-        ) : null
-      }
-    />
-  );
 
   return (
     <>
-      <Group>
+      <Group title={t("settings.hz.grp.address")}>
         <Card>
           <Row
-            label={t("settings.blockPage.enabledLabel")}
-            description={t("settings.blockPage.enabledDesc")}
-            details={t("settings.blockPage.enabledDetails")}
+            label={t("settings.portal.ipv4Label")}
+            description={t("settings.portal.ipv4Desc")}
+            details={t("settings.portal.ipv4Details")}
             control={
-              <Toggle
-                label={t("settings.blockPage.enabledLabel")}
-                checked={bp.enabled}
-                onChange={(v) => set("enabled", v)}
+              <input
+                className={styles.input}
+                data-mono
+                type="text"
+                aria-label={t("settings.portal.ipv4Label")}
+                value={portal.serverIpv4}
+                placeholder="192.168.20.2"
+                spellCheck={false}
+                onChange={(e) => set("serverIpv4", e.target.value.trim())}
+              />
+            }
+          />
+          <Row
+            label={t("settings.portal.ipv6Label")}
+            description={t("settings.portal.ipv6Desc")}
+            details={t("settings.portal.ipv6Details")}
+            control={
+              <input
+                className={styles.input}
+                data-mono
+                type="text"
+                aria-label={t("settings.portal.ipv6Label")}
+                value={portal.serverIpv6}
+                placeholder="fd00::2"
+                spellCheck={false}
+                onChange={(e) => set("serverIpv6", e.target.value.trim())}
               />
             }
           />
         </Card>
       </Group>
 
-      {bp.enabled ? (
-        storeUnavailable ? (
-          <Note tone="warn">{t("settings.blockPage.unavailable")}</Note>
-        ) : (
-          <>
-            <Group title={t("settings.blockPage.modeLabel")} description={t("settings.blockPage.modeDesc")}>
-              <Choice<BpMode>
-                label={t("settings.blockPage.modeLabel")}
-                value={mode}
-                onChange={chooseMode}
-                options={[
-                  { value: "proxy", title: t("settings.blockPage.modeProxy") },
-                  { value: "hosted", title: t("settings.blockPage.modeHosted") },
-                  { value: "local", title: t("settings.blockPage.modeLocal") },
-                ]}
+      <Group title={t("settings.portal.grp.tls")}>
+        <Card>
+          <Row
+            label={t("settings.portal.proxyLabel")}
+            description={t("settings.portal.proxyDesc")}
+            details={t("settings.portal.proxyDetails")}
+            control={
+              <Toggle
+                label={t("settings.portal.proxyLabel")}
+                checked={portal.behindReverseProxy}
+                onChange={(v) => set("behindReverseProxy", v)}
               />
-            </Group>
-
-            <Group title={t("settings.hz.grp.address")}>
-              <Card>
-                {mode === "hosted"
-                  ? urlRow("settings.blockPage.urlDesc", "settings.blockPage.urlDetails")
-                  : mode === "proxy"
-                    ? urlRow("settings.blockPage.proxyUrlDesc", "settings.blockPage.proxyUrlDetails")
-                    : null}
-                <Row
-                  label={t("settings.blockPage.ipv4Label")}
-                  description={t("settings.blockPage.ipv4Desc")}
-                  details={t("settings.blockPage.ipv4Details")}
-                  control={
-                    <input
-                      className={styles.input}
-                      data-mono
-                      type="text"
-                      inputMode="numeric"
-                      aria-label={t("settings.blockPage.ipv4Label")}
-                      aria-invalid={ipMissing || undefined}
-                      value={bp.serverIpv4}
-                      placeholder="192.168.20.2"
-                      spellCheck={false}
-                      onChange={(e) => set("serverIpv4", e.target.value.trim())}
-                    />
-                  }
-                />
-                {ipMissing ? <Note tone="error">{t("settings.blockPage.ipRequired")}</Note> : null}
-                <Row
-                  label={t("settings.blockPage.ipv6Label")}
-                  description={t("settings.blockPage.ipv6Desc")}
-                  details={t("settings.blockPage.ipv6Details")}
-                  control={
-                    <input
-                      className={styles.input}
-                      data-mono
-                      type="text"
-                      aria-label={t("settings.blockPage.ipv6Label")}
-                      value={bp.serverIpv6}
-                      placeholder="fd00::2"
-                      spellCheck={false}
-                      onChange={(e) => set("serverIpv6", e.target.value.trim())}
-                    />
-                  }
-                />
-                {mode === "hosted"
-                  ? certRow("settings.blockPage.certHostedDetails")
-                  : mode === "local"
-                    ? certRow("settings.blockPage.certLocalDetails")
-                    : null}
-                {mode === "proxy" ? <Note>{t("settings.blockPage.proxyNodeNote")}</Note> : null}
-                <Note>
-                  {t(mode === "proxy" ? "settings.blockPage.proxyPortsHint" : "settings.blockPage.portsHint")}
-                </Note>
-              </Card>
-            </Group>
-
-            {host !== "" && mode !== "local" ? (
-              <Group title={t("settings.hz.grp.setup")}>
-                <div className={styles.steps}>
-                  {mode === "hosted" ? (
-                    <ol>
-                      <li>
-                        {t("settings.blockPage.hostedRewriteHint")}{" "}
-                        <code>
-                          {host} → {ipTarget}
-                        </code>
-                      </li>
-                      <li>
-                        {t("settings.blockPage.hostedCertHint")} <code>{host}</code>
-                      </li>
-                    </ol>
-                  ) : (
-                    <>
-                      <p>{t("settings.blockPage.proxyNpmIntro")}</p>
-                      <ul>
-                        <li>
-                          {t("settings.blockPage.proxyNpmDomain")} <code>{host}</code>
-                        </li>
-                        <li>
-                          {t("settings.blockPage.proxyNpmForward")} <code>http://{ipTarget}:80</code>
-                        </li>
-                        <li>{t("settings.blockPage.proxyNpmHeader")}</li>
-                        <li>{t("settings.blockPage.proxyNpmSsl")}</li>
-                      </ul>
-                    </>
-                  )}
-                </div>
-              </Group>
-            ) : null}
-
-            <Group title={t("settings.hz.grp.pageText")}>
-              <Card>
-                <Row
-                  label={t("settings.blockPage.titleLabel")}
-                  description={t("settings.blockPage.titleDesc")}
-                  control={
-                    <input
-                      className={styles.input}
-                      type="text"
-                      aria-label={t("settings.blockPage.titleLabel")}
-                      value={bp.title}
-                      onChange={(e) => set("title", e.target.value)}
-                    />
-                  }
-                />
-                <Row
-                  wide
-                  label={t("settings.blockPage.messageLabel")}
-                  description={t("settings.blockPage.messageDesc")}
-                  control={
-                    <textarea
-                      className={styles.textarea}
-                      aria-label={t("settings.blockPage.messageLabel")}
-                      value={bp.message}
-                      rows={3}
-                      onChange={(e) => set("message", e.target.value)}
-                    />
-                  }
-                />
-                <Note>
-                  {t(
-                    mode === "hosted"
-                      ? "settings.blockPage.hostedHttpsNote"
-                      : mode === "proxy"
-                        ? "settings.blockPage.proxyHttpsNote"
-                        : "settings.blockPage.localHttpsNote",
-                  )}
-                </Note>
-              </Card>
-            </Group>
-          </>
-        )
-      ) : null}
+            }
+          />
+          {portal.behindReverseProxy ? (
+            <Note>{t("settings.portal.proxyNote")}</Note>
+          ) : (
+            <Row
+              label={t("settings.portal.certLabel")}
+              description={t("settings.portal.certDesc")}
+              details={t("settings.portal.certDetails")}
+              control={
+                certs ? (
+                  <CertSelect
+                    value={portal.certId ?? ""}
+                    certs={certs}
+                    ariaLabel={t("settings.portal.certLabel")}
+                    onChange={(id) => set("certId", id === "" ? null : id)}
+                  />
+                ) : null
+              }
+            />
+          )}
+          <Note>{t("settings.portal.portsHint")}</Note>
+        </Card>
+      </Group>
     </>
   );
 }
@@ -3247,12 +3075,7 @@ export function Settings() {
   const categories = useMemo<CategoryMeta[]>(() => {
     const base: CategoryMeta[] = [
       { id: "schutz", titleKey: "settings.cat.schutz", group: "allgemein", keywordKey: "settings.cat.schutz.kw" },
-      {
-        id: "blockseite",
-        titleKey: "settings.cat.blockseite",
-        group: "allgemein",
-        keywordKey: "settings.cat.blockseite.kw",
-      },
+      { id: "portal", titleKey: "settings.cat.portal", group: "allgemein", keywordKey: "settings.cat.portal.kw" },
       // Backup and alerts stay visible outside expert mode: headline actions.
       {
         id: "sicherung",
@@ -3367,7 +3190,7 @@ export function Settings() {
                           ["instanceName", "timezone", "safeSearch", "uncloakCname", "blockResponse"].some((k) =>
                             pendingKeys.has(k as SettingsKey),
                           )) ||
-                        (category.id === "blockseite" && pendingKeys.has("blockPage")) ||
+                        (category.id === "portal" && pendingKeys.has("portal")) ||
                         (category.id === "benachrichtigungen" && pendingKeys.has("notifications")) ||
                         (category.id === "upstream" &&
                           [
@@ -3513,16 +3336,6 @@ export function Settings() {
                       }))}
                     />
                   </Group>
-                </Category>
-              )}
-
-              {active === "blockseite" && (
-                <Category
-                  id="blockseite"
-                  title={t("settings.cat.blockseite")}
-                  description={t("settings.blockPage.desc")}
-                >
-                  <BlockPageSection />
                 </Category>
               )}
 
@@ -3686,6 +3499,12 @@ export function Settings() {
                       ) : null}
                     </Card>
                   </Group>
+                </Category>
+              )}
+
+              {active === "portal" && (
+                <Category id="portal" title={t("settings.cat.portal")} description={t("settings.portal.desc")}>
+                  <PortalSection />
                 </Category>
               )}
 

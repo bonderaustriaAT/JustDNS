@@ -94,7 +94,6 @@ In a cluster, always point the MCP at the **primary node**. The MCP server works
 | `get_update_status` | Available updates |
 | `get_integration` | Enabled modules overview |
 | `get_support_status` | Detected problems and warnings |
-| `get_access_requests` | Pending client access requests |
 
 ## Requirements
 

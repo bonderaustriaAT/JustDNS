@@ -4,6 +4,21 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Eigene Blockseite entfernt: Einstellung, Modi, Server und Seite sind weg. Ein geblockter Name wird wieder mit Null-IP oder NXDOMAIN beantwortet, wie unter *Antwort auf geblockte Domains* eingestellt.
+- Zugangsanfragen entfernt: ohne Blockseite gibt es keinen Weg, eine zu stellen. Seite, Warteschlange und `access-requests.json` fallen weg.
+- Der Webserver auf Port 80 und 443 bleibt und heißt jetzt Modul-Webserver: JustHome liefert dort seine Seite aus, JustPort seinen Reverse-Proxy. Er läuft, sobald ein Portal oder ein Webseiten-Name eingetragen ist; vorher hielt ihn auch eine eingeschaltete Blockseite offen.
+- Neue Einstellungs-Kategorie **Modul-Webserver**: Adresse dieser Node, Zertifikat für Port 443 und der Schalter für einen eigenen Reverse-Proxy. Vorher lagen diese drei Felder unter *Blockseite*.
+- Alte Einstellungen werden übernommen: Server-Adressen, Zertifikatsauswahl und Reverse-Proxy-Schalter bleiben erhalten, die Blockseiten-Felder fallen beim nächsten Speichern weg.
+- Hochverfügbarkeit: ältere Nodes im gemischten Cluster schalten ihre Blockseite ab und behalten Zertifikat und Proxy-Schalter. Der Abgleich-Eintrag behält bis dahin den alten Namen.
+- API: `/api/access-requests` entfernt, `/api/node-config` nennt die Felder jetzt `serverIpv4` und `serverIpv6` (die alten Namen werden weiter angenommen), Zertifikats-Verwendung meldet `portal` statt `blockPage`. Ein `PUT /api/settings` mit dem alten Feldnamen `blockPage` wird weiter angenommen.
+- Umgebungsvariablen `JUSTDNS_PORTAL_HTTP_LISTEN` und `JUSTDNS_PORTAL_HTTPS_LISTEN`; die alten Namen gelten weiter. `JUSTDNS_ACCESS_PATH` entfällt.
+- MCP: Werkzeug `get_access_requests` entfernt.
+- Hochverfügbarkeit: Zugangsanfragen werden nicht mehr im Cluster abgeglichen; nur noch verbrauchte Wiederherstellungscodes werden von der Follower-Seite zusammengeführt.
+- System & Diagnose: Bereich `blockpage` heißt jetzt `portal`, bestehende Einträge bleiben lesbar.
+- Doku: Anleitungen zu Blockseite und Zugangsanfragen entfernt, Verweise in README, Doku-Übersicht, Zertifikate, Hochverfügbarkeit, JustHome, JustPort, Einstellungen, Listen, Zeitpläne, Benachrichtigungen, System & Diagnose, Browser-Härtung, JustACME, MCP, Docker und Rollen angepasst.
+
 ## [0.57.6-rc4] - 2026-12-09 (Beta)
 
 - Neuinstallation: Dashboard läuft gleich über HTTPS auf Port 9443, HTTP auf 8080 leitet dorthin um. Bestehende Installationen bleiben, wie sie eingestellt sind.

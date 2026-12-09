@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use arc_swap::ArcSwapOption;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 use hickory_proto::ProtoError;
@@ -71,12 +70,6 @@ pub struct PipelineOptions {
     /// store flips it live. Defaults to `false` here (NXDOMAIN); the product
     /// default of null-IP is set by the config layer and wired in by the binary.
     pub block_null_ip: Arc<AtomicBool>,
-    /// Where a blocked name points when the custom block page is on: the IP the
-    /// block-page web server listens on, so the browser connects to it and sees
-    /// the explanation page instead of a dead connection. Empty (the common case)
-    /// means the block page is off and `block_null_ip` decides the answer. A
-    /// shared, swappable slot so the binary can flip it live from the settings.
-    pub block_page: Arc<ArcSwapOption<BlockPageTarget>>,
     /// TTL (Sekunden) jeder Block-Antwort, live; gekappt auf [`MAX_BLOCK_TTL`].
     pub block_ttl: Arc<AtomicU32>,
     /// Whether DNSSEC validation is on. The validating is done entirely by the
@@ -114,29 +107,15 @@ pub struct PipelineOptions {
     pub ip_allow: Option<Arc<IpBlocker>>,
 }
 
-/// The address the custom block page is reached at, per family. A blocked `A`
-/// query is answered with [`v4`](Self::v4) and a blocked `AAAA` with
-/// [`v6`](Self::v6); a family with no address falls back to the null IP so the
-/// connection still fails fast rather than leaking to a real host.
-#[derive(Clone, Debug)]
-pub struct BlockPageTarget {
-    /// The IPv4 the block-page server listens on, if any.
-    pub v4: Option<Ipv4Addr>,
-    /// The IPv6 the block-page server listens on, if any.
-    pub v6: Option<Ipv6Addr>,
-}
-
 impl PipelineOptions {
     /// Build options with a fresh IPv6 flag set to `enabled`, safe search off,
-    /// blocked names answered with NXDOMAIN, the block page off, and DNSSEC
-    /// validation off.
+    /// blocked names answered with NXDOMAIN, and DNSSEC validation off.
     pub fn with_ipv6(enabled: bool) -> Self {
         Self {
             ipv6_enabled: Arc::new(AtomicBool::new(enabled)),
             safe_search: Arc::new(AtomicBool::new(false)),
             uncloak_cname: Arc::new(AtomicBool::new(false)),
             block_null_ip: Arc::new(AtomicBool::new(false)),
-            block_page: Arc::new(ArcSwapOption::empty()),
             block_ttl: Arc::new(AtomicU32::new(DEFAULT_BLOCK_TTL)),
             dnssec_validate: Arc::new(AtomicBool::new(false)),
             pause_until: Arc::new(AtomicU64::new(0)),
@@ -730,15 +709,13 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         until != 0 && now_ms() < until
     }
 
-    /// Write the configured block answer for `query` into `response`: the block
-    /// page redirect when it is on, else the null IP, else NXDOMAIN. The caller
-    /// clears any upstream records first.
+    /// Write the configured block answer for `query` into `response`: the null IP
+    /// when that is on, else NXDOMAIN. The caller clears any upstream records
+    /// first.
     fn write_block_answer(&self, query: &Query, response: &mut Message) {
         let ttl = self.block_ttl();
         response.authorities.clear();
-        if let Some(target) = self.options.block_page.load_full() {
-            self.answer_blocked_redirect(query, response, &target, ttl);
-        } else if self.options.block_null_ip.load(Ordering::Relaxed) {
+        if self.options.block_null_ip.load(Ordering::Relaxed) {
             self.answer_blocked_null_ip(query, response, ttl);
         } else {
             response.metadata.response_code = ResponseCode::NXDomain;
@@ -871,48 +848,6 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                     ttl,
                     RData::AAAA(AAAA(Ipv6Addr::UNSPECIFIED)),
                 ));
-            }
-            _ => {}
-        }
-    }
-
-    /// Answer a blocked `query` by pointing it at the block-page server: an `A`
-    /// query gets the configured IPv4 **only when one is set**, an `AAAA` query the
-    /// configured IPv6 **only when one is set** — with none, each is NODATA (not
-    /// `0.0.0.0` / `::`), and any other type is NODATA too. The browser then
-    /// connects to the block page instead of the blocked host.
-    ///
-    /// Neither family is ever answered with the all-zeros address. A browser
-    /// rejects `0.0.0.0` / `::` outright with `ERR_ADDRESS_INVALID` rather than
-    /// showing an error it can explain, so when this node has no block-page IP of
-    /// its own (the page is on cluster-wide but `server_ipv4` is unset here, or it
-    /// was mis-typed to something that is not an IP) NODATA is the clean fallback:
-    /// the name resolves to nothing and the browser reports a plain "can't reach",
-    /// not the scary invalid-address page. A dual-stack browser also prefers IPv6,
-    /// so a stray `::` would shadow a correct `A` — another reason to stay empty.
-    fn answer_blocked_redirect(
-        &self,
-        query: &Query,
-        response: &mut Message,
-        target: &BlockPageTarget,
-        ttl: u32,
-    ) {
-        response.metadata.response_code = ResponseCode::NoError;
-        let name = query.name().clone();
-        match query.query_type() {
-            // Only answer A with a real configured IPv4. Without one, leave the
-            // answer empty (NODATA) rather than returning 0.0.0.0.
-            RecordType::A => {
-                if let Some(ip) = target.v4 {
-                    response.add_answer(Record::from_rdata(name, ttl, RData::A(A(ip))));
-                }
-            }
-            // Only answer AAAA with a real configured IPv6. Without one, leave the
-            // answer empty (NODATA) so the client falls back to the IPv4 block page.
-            RecordType::AAAA => {
-                if let Some(ip) = target.v6 {
-                    response.add_answer(Record::from_rdata(name, ttl, RData::AAAA(AAAA(ip))));
-                }
             }
             _ => {}
         }
@@ -2327,93 +2262,6 @@ mod tests {
             calls.load(Ordering::Relaxed),
             0,
             "a blocked name never reaches upstream"
-        );
-    }
-
-    #[tokio::test]
-    async fn blocked_name_points_at_block_page_when_set() {
-        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34)));
-        let calls = mock.calls.clone();
-        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
-        let options = PipelineOptions::default();
-        // The block page takes precedence over the null-IP/NXDOMAIN response.
-        options.block_page.store(Some(Arc::new(BlockPageTarget {
-            v4: Some(Ipv4Addr::new(192, 168, 20, 2)),
-            v6: None,
-        })));
-        // Keep a handle to the shared switch so the test can flip the target after
-        // the pipeline has taken ownership of `options`.
-        let block_page = options.block_page.clone();
-        let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(own_block_engine());
-
-        // A blocked A query is answered with the block-page IP, not 0.0.0.0.
-        let blocked = pipe
-            .handle(&request("ads.example.", RecordType::A), CLIENT)
-            .await;
-        assert_eq!(blocked.response_code, ResponseCode::NoError);
-        assert_eq!(
-            answer_addresses(&blocked),
-            vec![IpAddr::V4(Ipv4Addr::new(192, 168, 20, 2))],
-            "A block points at the block-page server"
-        );
-
-        // AAAA with no configured v6 is NODATA (NOERROR, no answer), not ::, so a
-        // dual-stack browser falls back to the IPv4 block page instead of trying
-        // the all-zeros address and rejecting it as ERR_ADDRESS_INVALID.
-        let blocked_v6 = pipe
-            .handle(&request("ads.example.", RecordType::AAAA), CLIENT)
-            .await;
-        assert_eq!(blocked_v6.response_code, ResponseCode::NoError);
-        assert!(
-            answer_addresses(&blocked_v6).is_empty(),
-            "AAAA with no block-page v6 is NODATA, never ::"
-        );
-
-        // With a configured IPv6, AAAA points at it so IPv6-only clients reach the
-        // block page too.
-        block_page.store(Some(Arc::new(BlockPageTarget {
-            v4: Some(Ipv4Addr::new(192, 168, 20, 2)),
-            v6: Some(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2)),
-        })));
-        let blocked_v6_set = pipe
-            .handle(&request("ads.example.", RecordType::AAAA), CLIENT)
-            .await;
-        assert_eq!(
-            answer_addresses(&blocked_v6_set),
-            vec![IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2))],
-            "AAAA with a configured block-page v6 answers it"
-        );
-
-        assert_eq!(
-            calls.load(Ordering::Relaxed),
-            0,
-            "block never reaches upstream"
-        );
-    }
-
-    #[tokio::test]
-    async fn blocked_a_with_no_block_page_ipv4_is_nodata_not_zeros() {
-        // The block page is on cluster-wide but this node has no block-page IPv4 of
-        // its own (unset, or mis-typed to a non-IP which parses to None). A blocked
-        // A query must then be NODATA, never 0.0.0.0 — a browser rejects the
-        // all-zeros address with ERR_ADDRESS_INVALID instead of a clean "can't
-        // reach".
-        let mock = Mock::new(Reply::A(Ipv4Addr::new(93, 184, 216, 34)));
-        let router = Arc::new(Router::new(UpstreamMode::Racing, vec![mock]));
-        let options = PipelineOptions::default();
-        options
-            .block_page
-            .store(Some(Arc::new(BlockPageTarget { v4: None, v6: None })));
-        let pipe = Pipeline::new(DnsCache::new(100), router, options)
-            .with_policy_engine(own_block_engine());
-        let blocked = pipe
-            .handle(&request("ads.example.", RecordType::A), CLIENT)
-            .await;
-        assert_eq!(blocked.response_code, ResponseCode::NoError);
-        assert!(
-            answer_addresses(&blocked).is_empty(),
-            "A block with no block-page IPv4 is NODATA, never 0.0.0.0"
         );
     }
 

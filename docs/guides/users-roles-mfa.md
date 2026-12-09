@@ -18,7 +18,7 @@ Every account has one of three roles, from most to least powerful:
 
 | Role | May do |
 | --- | --- |
-| **Administrator** | Everything: users and the audit log, server settings, TLS and certificates, backups, updates, high availability, reports, notifications, access requests, blocked services, the protection pause and System & diagnostics, plus all of the below. |
+| **Administrator** | Everything: users and the audit log, server settings, TLS and certificates, backups, updates, high availability, reports, notifications, blocked services, the protection pause and System & diagnostics, plus all of the below. |
 | **Editor** | Change filtering content: block/allow lists, DNS rewrites, devices, groups, schedules, and clear the cache. None of the administrator areas. |
 | **Viewer** | Read-only. Sees the overview, the log and the content pages, changes nothing. The administrator pages are hidden. |
 

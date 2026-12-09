@@ -46,7 +46,6 @@ function page<K extends string, M extends Record<K, ComponentType<any>>>(load: (
     }
   });
 }
-const AccessRequests = page(() => import("./pages/AccessRequests"), "AccessRequests");
 const Account = page(() => import("./pages/Account"), "Account");
 const AuditLog = page(() => import("./pages/AuditLog"), "AuditLog");
 const BlockedServices = page(() => import("./pages/BlockedServices"), "BlockedServices");
@@ -128,10 +127,6 @@ export function App() {
           <Route
             path="/zertifikate"
             element={isAdmin ? <Certificates /> : <NoAccess />}
-          />
-          <Route
-            path="/freigaben"
-            element={isAdmin ? <AccessRequests /> : <NoAccess />}
           />
           <Route path="/konto" element={<Account />} />
           {/* Admin-only areas: a non-admin following a deep link gets the

@@ -81,7 +81,7 @@ leaves your box: no accounts, no cloud.
 - **Hardened for real use.** DNSSEC validation, user accounts with **roles and
   TOTP two-factor**, and every secret (password hashes, TOTP keys, recovery codes)
   **encrypted at rest**. A named TLS certificate store serves the dashboard, the
-  block page and encrypted DNS.
+  module web server and encrypted DNS.
 - **Guided setup.** A first-run wizard walks you through the admin account,
   resolvers and log retention. Interface in **German and English**.
 

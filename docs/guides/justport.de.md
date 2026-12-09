@@ -55,9 +55,9 @@ einen Eintrag vorübergehend heraus, ohne ihn zu löschen.
 ## Webseiten: wie die Weiterleitung funktioniert
 
 1. Der Browser fragt nach `kino.justdns`, JustDNS antwortet mit der eigenen IP.
-2. Der Browser verbindet sich auf Port 80. Das ist derselbe Dienst wie bei der
-   [Blockseite](block-page.de.md) und JustHome, es startet kein zusätzlicher Webserver. Er
-   läuft auch, wenn die Blockseite aus ist, sobald es mindestens einen Webseiten-Namen gibt.
+2. Der Browser verbindet sich auf Port 80. Das ist derselbe Dienst wie beim
+   Modul-Webserver und JustHome, es startet kein zusätzlicher Webserver. Er läuft,
+   sobald es mindestens einen Webseiten-Namen gibt.
 3. JustDNS antwortet mit `302` auf das Ziel, Pfad und Query bleiben erhalten:
    `kino.justdns/web/index.html?x=1` führt zu `http://192.168.20.40:8096/web/index.html?x=1`.
 
@@ -100,8 +100,8 @@ Was dann passiert:
 - JustDNS beantwortet die Domain selbst mit der IP dieser Node, wie die Kurzadresse. Die
   Anfrage geht nie zu einem Upstream-Server, ein eigener [DNS-Rewrite](rewrites.de.md) ist nicht
   nötig, JustDNS legt den Namen intern an.
-- Der Browser verbindet sich auf Port 443, denselben Port wie die Blockseite. JustDNS wählt
-  das Zertifikat anhand des Namens im TLS-Aufbau (SNI), die Blockseite behält ihr eigenes
+- Der Browser verbindet sich auf Port 443, denselben Port wie JustHome. JustDNS wählt
+  das Zertifikat anhand des Namens im TLS-Aufbau (SNI), die übrigen Namen behalten ihr eigenes
   Zertifikat.
 - JustDNS arbeitet für die Domain als Reverse-Proxy: Es holt die Seite vom Ziel und gibt sie
   weiter, statt den Browser umzuleiten. Die Adresszeile bleibt `https://kino.example.com`, IP
@@ -121,7 +121,7 @@ Was dann passiert:
   Port 443 dieser Node erreicht, auch aus einem Gast-VLAN oder, bei Portweiterleitung, aus dem
   Internet. Das Ziel selbst muss dafür nicht erreichbar sein. Begrenze den Zugriff unter
   **Wer darf rein** oder schalte eine **Anmeldung** davor.
-- Die Weiterleitung auf HTTPS nennt keinen Port. Der HTTPS-Port der Blockseite muss daher 443
+- Die Weiterleitung auf HTTPS nennt keinen Port. Der HTTPS-Port des Modul-Webservers muss daher 443
   sein, auch bei Docker-Portzuordnungen.
 - Steht vor JustDNS ein anderer Reverse-Proxy, der TLS beendet, muss er `X-Forwarded-Proto:
   https` mitschicken, sonst leitet die Domain immer wieder auf HTTPS um.
@@ -186,7 +186,7 @@ Die CA:
 - Aktualisierst du von einer Version mit einer auf `.justdns` beschränkten CA, ersetzt die
   Hauptnode sie einmalig durch eine neue JustDNS-CA (Eintrag im Journal) und stellt alle
   erzeugten Zertifikate neu aus. Jedes Gerät muss die neue CA einmal installieren, bis dahin
-  zeigen Kurzadressen sowie DoT, DoH und die Blockseite mit erzeugten Zertifikaten eine
+  zeigen Kurzadressen sowie DoT, DoH und den Modul-Webserver mit erzeugten Zertifikaten eine
   Warnung. Hochgeladene und JustACME-Zertifikate bleiben unberührt.
 - Ist die gespeicherte CA nicht lesbar, ersetzt JustDNS sie nicht von selbst, weil die Geräte ihr
   vertrauen. Die Seite zeigt das, **Neue CA erstellen** legt die alten Dateien beiseite.

@@ -49,7 +49,7 @@ Six events, each switched on or off on its own:
   from the [Updates](updates.md) page. On by default.
 - **Certificate expiring** — a stored TLS [certificate](certificates.md) is within its
   **lead time** of expiring (**Lead time (days)**, 14 by default), or has already expired.
-  It is the nudge to renew before DoT, DoH or the [block page](block-page.md) start serving
+  It is the nudge to renew before DoT, DoH or the module web server start serving
   an expired certificate. On by default.
 - **Device traffic spike** — a single device is blocked an unusual number of times inside
   a short window. A device that suddenly makes hundreds of blocked lookups is a classic

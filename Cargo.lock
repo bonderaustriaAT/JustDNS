@@ -2013,7 +2013,6 @@ name = "justdns"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
- "justdns-access",
  "justdns-audit",
  "justdns-auth",
  "justdns-clients",
@@ -2038,16 +2037,6 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "justdns-access"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
 ]
 
 [[package]]
@@ -2286,7 +2275,6 @@ dependencies = [
  "flate2",
  "futures-core",
  "getrandom 0.3.4",
- "justdns-access",
  "justdns-acme",
  "justdns-audit",
  "justdns-auth",

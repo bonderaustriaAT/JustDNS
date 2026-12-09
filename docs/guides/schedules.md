@@ -146,8 +146,7 @@ takes effect without a restart.
 cleared and whose "block everything" flag is set, labelled with the schedule's
 name. Classification still checks the allow set first, so always-allowed names
 resolve even during a pause; everything else is answered with your configured
-block response (the null IP by default, or NXDOMAIN, or the
-[block page](block-page.md) when it is on).
+block response (the null IP by default, or NXDOMAIN).
 
 **Persistence.** Schedules live in `schedules.json` on the `/data` volume. Each
 new field is defaulted, so an older file loads unchanged and a file written today

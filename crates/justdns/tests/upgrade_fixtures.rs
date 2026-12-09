@@ -8,7 +8,6 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use justdns_access::AccessStore;
 use justdns_auth::{Role, UserStore};
 use justdns_clients::{ClientStore, DeviceKind};
 use justdns_config::{BlockResponse, ConfigStore, CustomTransport, Settings, SpeedProfile};
@@ -18,14 +17,13 @@ use justdns_rewrite::{RewriteStore, Rewriter};
 use justdns_schedule::{EffectMode, ScheduleStore, TargetScope};
 use justdns_secret::Sealer;
 
-const FILES: [&str; 7] = [
+const FILES: [&str; 6] = [
     "config.json",
     "auth.json",
     "lists.json",
     "rewrites.json",
     "clients.json",
     "schedules.json",
-    "access-requests.json",
 ];
 
 fn fixture_dir() -> PathBuf {
@@ -61,6 +59,12 @@ fn check_config(dir: &Path, sealer: &Sealer) -> ConfigStore {
     assert_eq!(settings.timezone, "Europe/Vienna");
     assert!(settings.require_mfa);
     assert_eq!(settings.blocked_services, vec!["tiktok".to_owned()]);
+    // Alte "blockPage"-Einstellung: Adresse, Zertifikat und Proxy-Schalter wandern
+    // in den Modul-Webserver, die Felder der entfernten Blockseite fallen weg.
+    assert_eq!(settings.portal.server_ipv4, "192.168.20.2");
+    assert_eq!(settings.portal.server_ipv6, "fd00::2");
+    assert_eq!(settings.portal.cert_id.as_deref(), Some("legacy-cert"));
+    assert!(settings.portal.behind_reverse_proxy);
     store
 }
 
@@ -202,20 +206,6 @@ fn check_schedules(dir: &Path) -> ScheduleStore {
     store
 }
 
-fn check_access(dir: &Path) -> AccessStore {
-    let store = AccessStore::load(dir.join("access-requests.json")).unwrap();
-    assert_eq!(store.count(), 1);
-    let req = store.get("192-168-20-10--blocked-bare-test").unwrap();
-    assert_eq!(req.domain, "blocked-bare.test");
-    assert_eq!(req.client_ip, "192.168.20.10");
-    assert_eq!(req.device.as_deref(), Some("Laptop"));
-    assert_eq!(req.group.as_deref(), Some("grp-kids"));
-    assert_eq!(req.block_category.as_deref(), Some("custom"));
-    assert_eq!(req.reason.as_deref(), Some("homework"));
-    assert_eq!(req.created_ms, 1_700_000_000_000);
-    store
-}
-
 #[test]
 fn legacy_files_load_save_and_reload() {
     let dir = copy_fixtures();
@@ -245,9 +235,6 @@ fn legacy_files_load_save_and_reload() {
 
         let schedules = check_schedules(dir);
         schedules.replace(schedules.snapshot()).unwrap();
-
-        let access = check_access(dir);
-        access.replace(access.snapshot()).unwrap();
     }
 
     // The secret files are sealed now.
@@ -268,5 +255,4 @@ fn legacy_files_load_save_and_reload() {
     check_rewrites(dir);
     check_clients(dir);
     check_schedules(dir);
-    check_access(dir);
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Shared listener guards: accept with backoff, connection caps and an idle
-//! timeout for every stream transport (TCP/53, DoT, DoH, block page).
+//! timeout for every stream transport (TCP/53, DoT, DoH, module web server).
 
 use std::future::Future;
 use std::io;
@@ -27,7 +27,7 @@ pub const MAX_CONNECTIONS: usize = 512;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A connection with no read or write progress for this long is closed.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
-/// HTTP request header deadline (DoH, block page).
+/// HTTP request header deadline (DoH, module web server).
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause after a failed `accept`/`recv` before trying again.
 pub const ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -35,7 +35,7 @@ pub const ERROR_BACKOFF: Duration = Duration::from_millis(100);
 /// Concurrent HTTP/2 streams per connection.
 const MAX_HTTP2_STREAMS: u32 = 64;
 
-/// The HTTP server builder for DoH and the block page: header read deadline,
+/// The HTTP server builder for DoH and the module web server: header read deadline,
 /// HTTP/2 keepalive and a cap on concurrent streams per connection.
 pub fn http_builder() -> auto::Builder<TokioExecutor> {
     let mut builder = auto::Builder::new(TokioExecutor::new());

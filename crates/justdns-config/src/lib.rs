@@ -165,59 +165,28 @@ impl Default for EncryptedDns {
     }
 }
 
-/// The custom block page: an optional web server JustDNS runs so a blocked name
-/// resolves to a short explanation page instead of a dead connection. Off by
-/// default. When on, a blocked `A`/`AAAA` query is answered with the server IP
-/// below (instead of the null IP / NXDOMAIN), and the server answers on HTTP and
-/// HTTPS — the HTTPS listener presents the certificate `cert_id` selects from the
+/// The web server the modules are reached at on this node: JustHome serves its
+/// glass page there, JustPort its reverse proxy. It listens on HTTP and HTTPS,
+/// and the HTTPS listener presents the certificate `cert_id` selects from the
 /// store. Part of [`Settings`], so it syncs across an HA cluster as one unit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct BlockPage {
-    /// Serve the block page (and point blocked names at it).
-    pub enabled: bool,
-    /// The IPv4 the block-page server is reached at on the LAN (what a blocked
-    /// `A` query is answered with). Empty leaves `A` blocks at the null IP.
+pub struct PortalServer {
+    /// The IPv4 this node is reached at on the LAN, so a module name resolves to
+    /// it. Empty means no module name is answered with an address.
     pub server_ipv4: String,
-    /// The IPv6 the block-page server is reached at. Empty leaves `AAAA` blocks
-    /// at the null IP.
+    /// The IPv6 this node is reached at. Empty answers module names over IPv4 only.
     pub server_ipv6: String,
-    /// Which stored certificate the HTTPS block page presents, by store id.
-    /// Empty selects the store default.
+    /// Which stored certificate the HTTPS listener presents, by store id. Empty
+    /// selects the store default.
     pub cert_id: Option<String>,
-    /// Run the block page behind a standalone reverse proxy (NGINX Proxy Manager,
+    /// Run the listener behind a standalone reverse proxy (NGINX Proxy Manager,
     /// Traefik, …) that terminates TLS and forwards to JustDNS over plain HTTP.
     /// When on, JustDNS stops managing a certificate of its own and trusts the
     /// proxy's `X-Forwarded-Host` header to tell which hostname was requested, so
-    /// the landing page is served without a redirect loop. Off by default — left
-    /// off, the header is ignored so a client cannot spoof it.
+    /// the page is served without a redirect loop. Off by default — left off, the
+    /// header is ignored so a client cannot spoof it.
     pub behind_reverse_proxy: bool,
-    /// An optional redirect target. When non-empty, the block-page server answers
-    /// every request with an HTTP redirect to this URL instead of rendering the
-    /// page itself — so the explanation can be hosted at a real hostname with a
-    /// valid certificate (via a DNS rewrite onto JustDNS, or behind a reverse
-    /// proxy) and no certificate has to be managed here. Empty serves the built-in
-    /// page as before.
-    pub redirect_url: String,
-    /// The heading shown on the block page.
-    pub title: String,
-    /// The explanatory line shown under the heading.
-    pub message: String,
-}
-
-impl Default for BlockPage {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            server_ipv4: String::new(),
-            server_ipv6: String::new(),
-            cert_id: None,
-            behind_reverse_proxy: false,
-            redirect_url: String::new(),
-            title: "Diese Seite ist gesperrt".to_owned(),
-            message: "Der Zugriff auf diese Domain wurde durch JustDNS blockiert.".to_owned(),
-        }
-    }
 }
 
 /// Cluster-wide role settings. In an HA cluster one node is the **primary** (the
@@ -965,9 +934,9 @@ pub struct Settings {
     /// When scheduled summary reports run. Both cadences off by default.
     #[serde(default)]
     pub reports: ReportSettings,
-    /// The custom block page. Off by default.
-    #[serde(default)]
-    pub block_page: BlockPage,
+    /// The web server the modules are reached at on this node.
+    #[serde(default, alias = "blockPage")]
+    pub portal: PortalServer,
     /// Active notifications (webhook alerts). Off by default.
     #[serde(default)]
     pub notifications: Notifications,
@@ -1046,7 +1015,7 @@ impl Default for Settings {
             blocked_services: Vec::new(),
             update_checks: true,
             reports: ReportSettings::default(),
-            block_page: BlockPage::default(),
+            portal: PortalServer::default(),
             notifications: Notifications::default(),
             cluster: Cluster::default(),
             metrics_token: String::new(),
@@ -1812,47 +1781,49 @@ mod tests {
     }
 
     #[test]
-    fn block_page_defaults_off_and_round_trips() {
-        let defaults = Settings::default().block_page;
-        assert!(!defaults.enabled);
+    fn portal_server_defaults_empty_and_round_trips() {
+        let defaults = Settings::default().portal;
         assert!(defaults.server_ipv4.is_empty());
+        assert!(defaults.server_ipv6.is_empty());
         assert!(defaults.cert_id.is_none());
         assert!(!defaults.behind_reverse_proxy);
-        assert!(!defaults.title.is_empty() && !defaults.message.is_empty());
-
-        assert!(defaults.redirect_url.is_empty());
 
         let settings = Settings {
-            block_page: BlockPage {
-                enabled: true,
+            portal: PortalServer {
                 server_ipv4: "192.168.20.2".to_owned(),
                 server_ipv6: String::new(),
                 cert_id: Some("cert-xyz".to_owned()),
                 behind_reverse_proxy: true,
-                redirect_url: "https://justdns.example.com".to_owned(),
-                title: "Gesperrt".to_owned(),
-                message: "Nicht erlaubt.".to_owned(),
             },
             ..Default::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
-        assert!(json.contains("\"blockPage\":{"), "{json}");
+        assert!(json.contains("\"portal\":{"), "{json}");
         assert!(json.contains("\"serverIpv4\":\"192.168.20.2\""), "{json}");
         assert!(json.contains("\"behindReverseProxy\":true"), "{json}");
-        assert!(
-            json.contains("\"redirectUrl\":\"https://justdns.example.com\""),
-            "{json}"
-        );
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
     }
 
     #[test]
-    fn older_config_without_block_page_loads_with_defaults() {
+    fn older_config_without_portal_loads_with_defaults() {
         let (_dir, path) = temp_path();
         std::fs::write(&path, r#"{"ipv6":true}"#).unwrap();
         let store = ConfigStore::load(&path, Settings::default(), sealer()).unwrap();
-        assert!(!store.get().block_page.enabled);
+        assert!(store.get().portal.server_ipv4.is_empty());
+    }
+
+    #[test]
+    fn old_block_page_settings_keep_the_server_address_and_certificate() {
+        // Die Blockseite ist weg, ihre Server-Adressen gehoeren jetzt den Modulen.
+        let settings: Settings = serde_json::from_str(
+            r#"{"blockPage":{"enabled":true,"serverIpv4":"192.168.20.2","serverIpv6":"fd00::2","certId":"cert-xyz","behindReverseProxy":true,"title":"Gesperrt","message":"Nein","redirectUrl":"https://block.example.com"}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.portal.server_ipv4, "192.168.20.2");
+        assert_eq!(settings.portal.server_ipv6, "fd00::2");
+        assert_eq!(settings.portal.cert_id.as_deref(), Some("cert-xyz"));
+        assert!(settings.portal.behind_reverse_proxy);
     }
 
     #[test]

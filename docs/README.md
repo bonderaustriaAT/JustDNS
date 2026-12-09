@@ -27,8 +27,6 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Phishing protection](guides/phishing.md) | Catch lookalike domains (confusable characters, Punycode) and newly registered domains, and warn or block as you choose |
 | [Block & allow lists](guides/lists.md) | Subscribe to block lists, allow or block single domains |
 | [Blocked services](guides/blocked-services.md) | Block whole services (TikTok, YouTube, …) with one switch, globally or per scope |
-| [Block page](guides/block-page.md) | Show a blocked device an explaining page over HTTP and HTTPS, instead of an empty error |
-| [Access requests](guides/access-requests.md) | Let a blocked device ask for a site to be unblocked, and release it per device, group or everyone |
 | [Conditional forwarding](guides/conditional-forwarding.md) | Send zones and networks to your own DNS servers (router, company, Tailscale), with names in the log |
 | [JustHome](guides/justhome.md) | Start pages for your home network with their own address, designed right on the page, dock, login and reachability |
 | [JustPort](guides/justport.md) | Short names like kino.justdns instead of IP and port: redirect for web pages, SRV for Minecraft |
@@ -40,7 +38,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Schedules](guides/schedules.md) | Pause or tighten filtering on a recurring weekly timetable |
 | [DNS rewrites & address objects](guides/rewrites.md) | Answer your own names from fixed addresses |
 | [Encrypted client DNS (DoT & DoH)](guides/encrypted-dns.md) | Let your devices reach JustDNS over DNS-over-TLS and DNS-over-HTTPS |
-| [Certificates](guides/certificates.md) | The named TLS certificate store that DoT, DoH and the block page draw from |
+| [Certificates](guides/certificates.md) | The named TLS certificate store that DoT, DoH and the module web server draw from |
 | [Settings](guides/settings.md) | Resolvers, speed, block response, Safe Search, logging and more |
 | [Users, roles & two-factor](guides/users-roles-mfa.md) | Add accounts, set what each may change, protect sign-ins with MFA, and create API tokens for integrations |
 | [Browser hardening](guides/browser-hardening.md) | The HTTP security headers the dashboard sends, on by default |

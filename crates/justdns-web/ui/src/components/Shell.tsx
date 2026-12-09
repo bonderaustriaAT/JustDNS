@@ -34,7 +34,7 @@ type Area = {
 };
 
 /** Visible areas and their pages for the signed-in role and active modules. */
-function useAreas(accessPending: number): Area[] {
+function useAreas(): Area[] {
   const { isAdmin } = useAuth();
   const { settings } = useSettings();
   const cfOn = settings.modules?.conditionalForwarding?.enabled ?? false;
@@ -103,7 +103,6 @@ function useAreas(accessPending: number): Area[] {
         ...admin<Page>({ to: "/zustand", icon: "health", labelKey: "nav.health" }),
         ...admin<Page>({ to: "/ha", icon: "ha", labelKey: "nav.ha" }),
         ...admin<Page>({ to: "/zertifikate", icon: "certs", labelKey: "nav.certs" }),
-        ...admin<Page>({ to: "/freigaben", icon: "release", labelKey: "nav.access", badge: accessPending }),
         ...admin<Page>({ to: "/benutzer", icon: "users", labelKey: "nav.users" }),
         ...admin<Page>({ to: "/berichte", icon: "reports", labelKey: "nav.reports" }),
         ...admin<Page>({ to: "/system", icon: "system", labelKey: "nav.systemLogs" }),
@@ -595,32 +594,7 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // Pending access requests, badge on Freigaben. Neu lesen beim Verlassen/Betreten von Freigaben.
-  const [accessPending, setAccessPending] = useState(0);
-  const onAccessPage = path.startsWith("/freigaben");
-  useEffect(() => {
-    if (!isAdmin) {
-      setAccessPending(0);
-      return;
-    }
-    const controller = new AbortController();
-    const refresh = () => {
-      api
-        .accessRequests(controller.signal)
-        .then((requests) => setAccessPending(requests.length))
-        .catch(() => {
-          /* keep the last count */
-        });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 20000);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
-  }, [isAdmin, onAccessPage]);
-
-  const areas = useAreas(accessPending);
+  const areas = useAreas();
   const active = areaOf(areas, path);
 
   // Read-only notice: content pages need edit rights, settings need admin.

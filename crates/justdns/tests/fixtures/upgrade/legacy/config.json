@@ -15,6 +15,15 @@
   "blockResponse": "nx-domain",
   "timezone": "Europe/Vienna",
   "requireMfa": true,
+  "blockPage": {
+    "enabled": true,
+    "title": "Blockiert",
+    "message": "Diese Seite ist gesperrt.",
+    "serverIpv4": "192.168.20.2",
+    "serverIpv6": "fd00::2",
+    "certId": "legacy-cert",
+    "behindReverseProxy": true
+  },
   "blockedServices": ["tiktok"],
   "updateChecks": false
 }

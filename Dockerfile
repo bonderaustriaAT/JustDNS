@@ -174,7 +174,6 @@ ENV JUSTDNS_LISTEN=0.0.0.0:53 \
     JUSTDNS_LISTS_PATH=/data/lists.json \
     JUSTDNS_LISTS_CACHE=/data/lists-cache \
     JUSTDNS_REWRITES_PATH=/data/rewrites.json \
-    JUSTDNS_ACCESS_PATH=/data/access-requests.json \
     JUSTDNS_CLIENTS_PATH=/data/clients.json \
     JUSTDNS_SCHEDULES_PATH=/data/schedules.json \
     JUSTDNS_AUDIT_PATH=/data/audit.log \
