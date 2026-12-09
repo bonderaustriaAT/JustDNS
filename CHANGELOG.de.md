@@ -6,6 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc1] - 2026-12-09 (Beta)
+
+- Security-Härtung: 16 Findings aus Security-Audit behoben (4 High, 12 Medium).
+- HA: Nur die Hauptnode darf Config-Push, Update und Drain auslösen. Sync-Key braucht mindestens 32 Zeichen mit gemischten Zeichenklassen, neuer Endpunkt generiert einen sicheren Schlüssel. Plaintext-Downgrade von ha.json blockiert. Peer-Auth-Token enthält jetzt Methode und Pfad (Replay-Schutz). Roster-URLs gegen Metadata-/Link-Local-Adressen validiert.
+- Auth: MFA-Neueinrichtung verlangt Passwort + TOTP + Session-Binding. MFA-Deaktivierung braucht ebenfalls TOTP-Code. API-Tokens erfassen letzten Verwendungszeitpunkt. Token-Widerruf löscht zugehörige Sessions.
+- DNS: SSRF-Schutz für Forwarding-Ziele (private IPs nur für Admins). net_guard blockiert Private/Loopback. EDNS-Amplification auf 4096/512 begrenzt. Per-IP UDP-Buckets und TCP-Deadline gegen DNS-Flooding. Cache Byte-Budget und RRset-Cap.
+- Listen: Subscription-URL-Pfade in Logs/API geschwärzt.
+- Abhängigkeit: serde_json 1.0.157 (RUSTSEC-2026-0650).
+
 ## [0.57.11-rc1] - 2026-12-09 (Beta)
 
 - Übersicht: *Aktivste Geräte* zeigt für Geräte ohne eigenen Namen den PTR-Namen aus Conditional Forwarding, wie das Protokoll. Bisher stand dort nur die IP.

@@ -5,6 +5,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc1] - 2026-12-09 (Beta)
+
+- Security hardening: 16 findings from a security audit fixed (4 High, 12 Medium).
+- HA: only the primary node may issue config push, update and drain. Sync key requires at least 32 characters with mixed character classes, new endpoint generates a secure key. Plaintext downgrade of ha.json blocked. Peer auth tokens now include method and path (replay protection). Roster URLs validated against metadata/link-local addresses.
+- Auth: MFA re-enrolment requires password + TOTP + session binding. MFA disable also requires TOTP code. API tokens track last-used timestamp. Token revocation deletes associated sessions.
+- DNS: SSRF protection for forwarding targets (private IPs admin-only). net_guard blocks private/loopback. EDNS amplification clamped to 4096/512. Per-IP UDP buckets and TCP deadline against DNS flooding. Cache byte budget and RRset cap.
+- Lists: subscription URL paths redacted in logs/API.
+- Dependency: serde_json 1.0.157 (RUSTSEC-2026-0650).
+
 ## [0.57.11-rc1] - 2026-12-09 (Beta)
 
 - Overview: *Busiest clients* shows the PTR name from Conditional Forwarding for devices without a name of their own, like the log does. Before, only the IP showed.
