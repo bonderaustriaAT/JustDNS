@@ -8,11 +8,14 @@
 //! client's advertised buffer are returned truncated so the client retries
 //! over TCP, as DNS requires.
 
+use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use hickory_proto::op::{Message, MessageType};
+use std::sync::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::Semaphore;
@@ -28,6 +31,10 @@ use crate::tls::TlsManager;
 const UDP_RECV_BUFFER: usize = 4096;
 /// UDP queries answered at once; datagrams beyond this are dropped.
 const MAX_UDP_IN_FLIGHT: usize = 2048;
+/// Per-source-IP cap on concurrent UDP queries.
+const MAX_UDP_PER_IP: usize = 128;
+/// Absolute deadline for a TCP/DoT connection (even if not idle).
+const TCP_ABSOLUTE_DEADLINE: Duration = Duration::from_secs(120);
 
 pub struct Server<R> {
     pipeline: Arc<Pipeline<R>>,
@@ -85,11 +92,45 @@ fn bind_failed(proto: &str, addr: SocketAddr, error: &io::Error) {
         .record();
 }
 
+/// Per-IP in-flight counter for UDP rate limiting.
+struct IpBuckets {
+    map: Mutex<HashMap<IpAddr, usize>>,
+}
+
+impl IpBuckets {
+    fn new() -> Self {
+        Self {
+            map: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn try_acquire(&self, ip: IpAddr) -> bool {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let count = map.entry(ip).or_insert(0);
+        if *count >= MAX_UDP_PER_IP {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
+    fn release(&self, ip: IpAddr) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = map.get_mut(&ip) {
+            *count -= 1;
+            if *count == 0 {
+                map.remove(&ip);
+            }
+        }
+    }
+}
+
 async fn serve_udp<R>(socket: Arc<UdpSocket>, pipeline: Arc<Pipeline<R>>) -> io::Result<()>
 where
     R: Resolve + Send + Sync + 'static,
 {
     let in_flight = Arc::new(Semaphore::new(MAX_UDP_IN_FLIGHT));
+    let ip_buckets = Arc::new(IpBuckets::new());
     loop {
         let mut buffer = [0u8; UDP_RECV_BUFFER];
         let (len, peer) = match socket.recv_from(&mut buffer).await {
@@ -104,7 +145,6 @@ where
             }
         };
         let Ok(permit) = in_flight.clone().try_acquire_owned() else {
-            // Selbsttest auch bei vollem Limit beantworten (kein await, kein Upstream).
             if let Some(reply) = crate::selftest::answer_bytes(&buffer[..len]) {
                 let _ = socket.try_send_to(&reply, peer);
                 continue;
@@ -112,12 +152,20 @@ where
             debug!(%peer, "UDP in-flight limit reached, dropping query");
             continue;
         };
+        if !ip_buckets.try_acquire(peer.ip()) {
+            debug!(%peer, "per-IP UDP limit reached, dropping query");
+            continue;
+        }
         let request = buffer[..len].to_vec();
         let socket = socket.clone();
         let pipeline = pipeline.clone();
+        let buckets = ip_buckets.clone();
+        let client_ip = peer.ip();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Some(reply) = handle_datagram(&pipeline, &request, peer.ip()).await {
+            let reply = handle_datagram(&pipeline, &request, client_ip).await;
+            buckets.release(client_ip);
+            if let Some(reply) = reply {
                 if let Err(error) = socket.send_to(&reply, peer).await {
                     crate::limited_warn!("failed to send UDP reply", %peer, %error);
                 }
@@ -137,8 +185,19 @@ where
         tokio::spawn(async move {
             let _permit = permit;
             let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
-            if let Err(error) = handle_stream(stream, &pipeline, peer.ip()).await {
-                crate::limited_warn!("TCP connection ended on error", %peer, %error);
+            match tokio::time::timeout(
+                TCP_ABSOLUTE_DEADLINE,
+                handle_stream(stream, &pipeline, peer.ip()),
+            )
+            .await
+            {
+                Ok(Err(error)) => {
+                    crate::limited_warn!("TCP connection ended on error", %peer, %error);
+                }
+                Err(_) => {
+                    debug!(%peer, "TCP absolute deadline reached");
+                }
+                Ok(Ok(())) => {}
             }
         });
     }
@@ -174,7 +233,14 @@ where
         return None;
     }
 
-    let max_payload = usize::from(request.max_payload());
+    // Clamp the advertised payload: non-EDNS is capped at 512 (RFC 1035),
+    // EDNS at min(requested, 4096) to limit amplification.
+    let raw_max = usize::from(request.max_payload());
+    let max_payload = if request.edns.is_some() {
+        raw_max.min(4096)
+    } else {
+        raw_max.min(512)
+    };
     let response = pipeline.handle(&request, client).await;
 
     let encoded = response.to_vec().ok()?;
@@ -219,8 +285,19 @@ where
                         return;
                     }
                 };
-            if let Err(error) = handle_stream(stream, &pipeline, peer.ip()).await {
-                crate::limited_warn!("DoT connection ended on error", %peer, %error);
+            match tokio::time::timeout(
+                TCP_ABSOLUTE_DEADLINE,
+                handle_stream(stream, &pipeline, peer.ip()),
+            )
+            .await
+            {
+                Ok(Err(error)) => {
+                    crate::limited_warn!("DoT connection ended on error", %peer, %error);
+                }
+                Err(_) => {
+                    debug!(%peer, "DoT absolute deadline reached");
+                }
+                Ok(Ok(())) => {}
             }
         });
     }

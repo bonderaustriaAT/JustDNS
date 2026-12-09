@@ -51,7 +51,7 @@ const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
 /// (includes the cloud metadata endpoint and IPv6 `fe80::/10`), known metadata
 /// endpoints, unspecified, or the IPv4 broadcast address. Loopback and private
 /// ranges are intentionally allowed.
-fn is_disallowed_ip(ip: IpAddr) -> bool {
+pub fn is_disallowed_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             v4.is_link_local()
@@ -68,6 +68,24 @@ fn is_disallowed_ip(ip: IpAddr) -> bool {
                 return is_disallowed_ip(IpAddr::V4(v4));
             }
             v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80 || v6 == METADATA_V6
+        }
+    }
+}
+
+/// Strict SSRF check: blocks everything [`is_disallowed_ip`] blocks plus
+/// loopback and private/ULA ranges. Use this for user-triggered outbound
+/// connections where the caller is not an admin (forwarding test, etc.).
+pub fn is_ssrf_target(ip: IpAddr) -> bool {
+    if is_disallowed_ip(ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_ssrf_target(IpAddr::V4(v4));
+            }
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00
         }
     }
 }
@@ -185,6 +203,18 @@ mod tests {
         assert!(!host_is_disallowed("http://192.168.1.10/list.txt"));
         assert!(!host_is_disallowed("http://10.0.0.5/list.txt"));
         assert!(!host_is_disallowed("https://203.0.113.7/list.txt"));
+    }
+
+    #[test]
+    fn ssrf_target_blocks_private_and_loopback() {
+        assert!(is_ssrf_target("127.0.0.1".parse().unwrap()));
+        assert!(is_ssrf_target("10.0.0.1".parse().unwrap()));
+        assert!(is_ssrf_target("192.168.1.1".parse().unwrap()));
+        assert!(is_ssrf_target("172.16.0.1".parse().unwrap()));
+        assert!(is_ssrf_target("::1".parse().unwrap()));
+        assert!(is_ssrf_target("fd00::1".parse().unwrap()));
+        assert!(!is_ssrf_target("8.8.8.8".parse().unwrap()));
+        assert!(!is_ssrf_target("1.1.1.1".parse().unwrap()));
     }
 
     #[test]

@@ -112,7 +112,7 @@ pub(crate) async fn peer_support(
     headers: axum::http::HeaderMap,
     Query(query): Query<PeerQuery>,
 ) -> Response {
-    if let Err(deny) = crate::ha_peer_authorize(&state, &headers) {
+    if let Err(deny) = crate::ha_peer_authorize(&state, &headers, "GET", "/api/ha/peer-support") {
         return deny.into_response();
     }
     let hours = query.hours.unwrap_or(1);

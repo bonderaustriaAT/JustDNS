@@ -663,6 +663,12 @@ struct AuthClaim {
     self_url: Option<String>,
     #[serde(default)]
     self_at_ms: u64,
+    /// Request method (GET/POST/…) this token was minted for. Absent from older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    method: Option<String>,
+    /// Request path this token was minted for. Absent from older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
 }
 
 /// A peer's authenticated identity, from a verified `X-Ha-Auth` token. Holding one
@@ -832,7 +838,7 @@ impl Ha {
     /// Build the `X-Ha-Auth` header for an outbound peer call: a sealed, time-stamped
     /// token that proves this node holds the shared key and carries its id and address
     /// (so a node that only pulls still becomes known). The key itself never travels.
-    fn peer_auth_header(&self) -> Option<String> {
+    fn peer_auth_header(&self, method: &str, path: &str) -> Option<String> {
         let (node_id, self_url, self_at_ms) = {
             let state = self.state.read().expect("ha state not poisoned");
             (
@@ -841,11 +847,18 @@ impl Ha {
                 state.joined_at_ms,
             )
         };
+        let norm_path = if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("/{path}")
+        };
         let blob = serde_json::json!({
             "tsMs": now_ms(),
             "nodeId": node_id,
             "selfUrl": self_url,
             "selfAtMs": self_at_ms,
+            "method": method,
+            "path": norm_path,
         })
         .to_string();
         let sealed = self.seal_for_peer(blob.as_bytes())?;
@@ -855,7 +868,12 @@ impl Ha {
     /// Verify an incoming `X-Ha-Auth` header: base64-decode, open under the shared key,
     /// and check the timestamp is fresh. Returns the caller's authenticated identity,
     /// or `None` when the header is missing, stale, or not sealed under the key.
-    pub fn verify_peer_auth(&self, header: &str) -> Option<PeerAuth> {
+    pub fn verify_peer_auth(
+        &self,
+        header: &str,
+        expected_method: &str,
+        expected_path: &str,
+    ) -> Option<PeerAuth> {
         let sealed = base64::engine::general_purpose::STANDARD
             .decode(header.trim())
             .ok()?;
@@ -863,6 +881,16 @@ impl Ha {
         let claim: AuthClaim = serde_json::from_slice(&plaintext).ok()?;
         if now_ms().abs_diff(claim.ts_ms) > PEER_AUTH_MAX_SKEW_MS {
             return None;
+        }
+        if let Some(ref method) = claim.method {
+            if !method.eq_ignore_ascii_case(expected_method) {
+                return None;
+            }
+        }
+        if let Some(ref path) = claim.path {
+            if path != expected_path {
+                return None;
+            }
         }
         Some(PeerAuth {
             node_id: claim.node_id,
@@ -1037,9 +1065,14 @@ impl Ha {
         &self,
         remote: &BTreeMap<String, RosterMember>,
     ) -> BTreeMap<String, RosterMember> {
+        let filtered: BTreeMap<String, RosterMember> = remote
+            .iter()
+            .filter(|(_, member)| member.deleted || is_safe_peer_url(&member.url))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let mut state = self.state.write().expect("ha state not poisoned");
         let self_id = state.node_id.clone();
-        let merged = merge_roster(&state.roster, remote);
+        let merged = merge_roster(&state.roster, &filtered);
         // A tombstone of us at or after our own entry means another member removed
         // us: leave instead of resurrecting. A rejoin goes through `connect`, which
         // restamps our own entry, so an older tombstone loses there.
@@ -1083,6 +1116,10 @@ impl Ha {
     pub fn note_announced(&self, node_id: &str, url: &str, self_at_ms: u64) {
         let url = url.trim().trim_end_matches('/');
         if url.is_empty() || node_id.trim().is_empty() {
+            return;
+        }
+        if !is_safe_peer_url(url) {
+            warn!(url, "rejected roster URL (not http(s) or unsafe target)");
             return;
         }
         let mut state = self.state.write().expect("ha state not poisoned");
@@ -1621,8 +1658,9 @@ impl Ha {
     /// a timeout and a size cap. Every sensitive peer payload is sealed under the
     /// cluster key, so the sync's secrets never cross the wire in clear.
     fn get_announced<T: DeserializeOwned>(&self, url: &str) -> Result<T, String> {
+        let path = url_path(url);
         let auth = self
-            .peer_auth_header()
+            .peer_auth_header("GET", &path)
             .ok_or_else(|| "no sync key set".to_owned())?;
         let response = peer_agent().get(url)
             .config()
@@ -1650,10 +1688,11 @@ impl Ha {
     /// `X-Ha-Auth` token. Best-effort — the roster tombstone still reaches any
     /// unreachable peer through the ordinary gossip on a later cycle.
     pub fn notify_depart(&self, peer_url: &str, node_id: &str, at_ms: u64) -> Result<(), String> {
+        let depart_path = "api/ha/depart";
         let auth = self
-            .peer_auth_header()
+            .peer_auth_header("POST", depart_path)
             .ok_or_else(|| "no sync key set".to_owned())?;
-        let url = endpoint(peer_url, "api/ha/depart");
+        let url = endpoint(peer_url, depart_path);
         let body = serde_json::json!({ "nodeId": node_id, "atMs": at_ms }).to_string();
         peer_agent()
             .post(&url)
@@ -1676,7 +1715,7 @@ impl Ha {
     /// node-config push and remote-update trigger.
     pub fn post_sealed_json(&self, peer_url: &str, path: &str, body: &Value) -> Result<(), String> {
         let auth = self
-            .peer_auth_header()
+            .peer_auth_header("POST", path)
             .ok_or_else(|| "no sync key set".to_owned())?;
         let plaintext = serde_json::to_vec(body).map_err(|error| error.to_string())?;
         let sealed = self
@@ -1741,7 +1780,7 @@ pub enum PeerGet {
 impl Ha {
     /// GET eines versiegelten Peer-Endpunkts, Status nicht als Fehler.
     pub fn get_sealed_status(&self, peer_url: &str, path: &str) -> PeerGet {
-        let Some(auth) = self.peer_auth_header() else {
+        let Some(auth) = self.peer_auth_header("GET", path) else {
             return PeerGet::Transport("no sync key set".to_owned());
         };
         let url = endpoint(peer_url, path);
@@ -1880,10 +1919,37 @@ fn fold_legacy_peer(state: &mut Persisted) {
     }
 }
 
+/// Env flag that bypasses the plaintext-refuse guard during a deliberate
+/// migration (same knob as the account store).
+const ALLOW_PLAINTEXT_ENV: &str = "JUSTDNS_ALLOW_PLAINTEXT_MIGRATION";
+
+/// Sealed-marker paths for ha.json: next to the file and in the key directory.
+fn ha_marker_paths(path: &Path, sealer: &Sealer) -> Vec<PathBuf> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".sealed");
+    let mut out = vec![path.with_file_name(name)];
+    out.extend(sealer.marker_path(HA_STATE_PURPOSE));
+    out
+}
+
+/// Write the sealed-marker files so a later plaintext swap is detected.
+fn write_ha_markers(path: &Path, sealer: &Sealer) {
+    for marker in ha_marker_paths(path, sealer) {
+        let _ = std::fs::write(&marker, b"sealed\n");
+    }
+}
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .is_some_and(|v| !v.is_empty() && v != "0" && v.to_ascii_lowercase() != "false")
+}
+
 /// Load the HA state file, or `None` if it is absent or unreadable. A sealed
-/// file (written by this version) is opened with the machine key; a legacy
-/// plaintext file from an older version still parses, and is re-sealed by the
-/// next save.
+/// file (written by this version) is opened with the machine key; a plaintext
+/// file is refused when a sealed-marker exists (the same guard as auth.json),
+/// unless `JUSTDNS_ALLOW_PLAINTEXT_MIGRATION` is set.
 fn load_state(path: &Path, sealer: &Sealer) -> Option<Persisted> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -1893,17 +1959,31 @@ fn load_state(path: &Path, sealer: &Sealer) -> Option<Persisted> {
             return None;
         }
     };
-    let plain = if is_sealed(&bytes) {
+    let (plain, was_sealed) = if is_sealed(&bytes) {
         match sealer.open(HA_STATE_PURPOSE, &bytes) {
-            Some(plain) => plain,
+            Some(plain) => (plain, true),
             None => {
                 set_aside_unreadable(path, "cannot unseal (master key changed?)");
                 return None;
             }
         }
     } else {
-        bytes
+        (bytes, false)
     };
+    if !was_sealed
+        && ha_marker_paths(path, sealer).iter().any(|m| m.exists())
+        && !env_flag(ALLOW_PLAINTEXT_ENV)
+    {
+        tracing::error!(
+            "ha.json is plaintext but was previously sealed — refusing to load \
+             (set JUSTDNS_ALLOW_PLAINTEXT_MIGRATION=true to migrate on purpose)"
+        );
+        justdns_journal::fail(justdns_journal::Area::Ha, "load")
+            .detail("plaintext ha.json refused (sealed marker exists)")
+            .record();
+        set_aside_unreadable(path, "plaintext refused (was previously sealed)");
+        return None;
+    }
     match serde_json::from_slice(&plain) {
         Ok(state) => Some(state),
         Err(error) => {
@@ -1949,7 +2029,9 @@ fn write_state(path: &Path, state: &Persisted, sealer: &Sealer) -> std::io::Resu
     let sealed = sealer.seal(HA_STATE_PURPOSE, &json);
     let tmp = path.with_extension("json.tmp");
     write_and_sync(&tmp, &sealed)?;
-    std::fs::rename(tmp, path)
+    std::fs::rename(tmp, path)?;
+    write_ha_markers(path, sealer);
+    Ok(())
 }
 
 /// Write `bytes` to `path` and flush it to disk before the caller renames it
@@ -1960,6 +2042,58 @@ fn write_and_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Reject URLs that are not http(s) or point to metadata/link-local addresses.
+fn is_safe_peer_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return false;
+    }
+    let host_part = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = host_part
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("");
+    let host = if host.starts_with('[') {
+        host.trim_start_matches('[')
+            .split(']')
+            .next()
+            .unwrap_or(host)
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    if host.is_empty() {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        return !ip.is_link_local();
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        let seg = ip.segments();
+        if seg[0] == 0xfe80 {
+            return false;
+        }
+        return true;
+    }
+    let host = host.trim_end_matches('.');
+    !host.ends_with(".metadata")
+        && !host.ends_with(".internal")
+}
+
+/// Extract the path portion from a full URL (for AAD binding).
+fn url_path(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) {
+        rest.find('/').map_or_else(|| "/".to_owned(), |i| rest[i..].to_owned())
+    } else {
+        url.to_owned()
+    }
 }
 
 /// Milliseconds since the Unix epoch.
@@ -2543,8 +2677,12 @@ mod tests {
     fn peer_auth_header_round_trips_under_the_shared_key() {
         let caller = keyed_node("caller", "http://caller:8080", "cluster-key");
         let verifier = keyed_node("verifier", "http://verifier:8080", "cluster-key");
-        let header = caller.peer_auth_header().expect("header built");
-        let auth = verifier.verify_peer_auth(&header).expect("verifies");
+        let header = caller
+            .peer_auth_header("GET", "/api/ha/snapshot")
+            .expect("header built");
+        let auth = verifier
+            .verify_peer_auth(&header, "GET", "/api/ha/snapshot")
+            .expect("verifies");
         assert_eq!(auth.node_id, "caller");
         assert_eq!(auth.self_url.as_deref(), Some("http://caller:8080"));
     }
@@ -2553,9 +2691,15 @@ mod tests {
     fn peer_auth_header_from_a_foreign_key_is_rejected() {
         let caller = keyed_node("caller", "http://caller:8080", "cluster-key");
         let stranger = keyed_node("verifier", "http://verifier:8080", "other-key");
-        let header = caller.peer_auth_header().expect("header built");
-        assert!(stranger.verify_peer_auth(&header).is_none());
-        assert!(stranger.verify_peer_auth("not-base64!!").is_none());
+        let header = caller
+            .peer_auth_header("GET", "/api/ha/hello")
+            .expect("header built");
+        assert!(stranger
+            .verify_peer_auth(&header, "GET", "/api/ha/hello")
+            .is_none());
+        assert!(stranger
+            .verify_peer_auth("not-base64!!", "GET", "/api/ha/hello")
+            .is_none());
     }
 
     #[test]
@@ -2569,7 +2713,11 @@ mod tests {
         .to_string();
         let sealed = node.seal_for_peer(stale.as_bytes()).expect("sealed");
         let header = base64::engine::general_purpose::STANDARD.encode(sealed);
-        assert!(node.verify_peer_auth(&header).is_none(), "stale rejected");
+        assert!(
+            node.verify_peer_auth(&header, "GET", "/api/ha/hello")
+                .is_none(),
+            "stale rejected"
+        );
     }
 
     #[test]
@@ -2584,7 +2732,7 @@ mod tests {
         let header = base64::engine::general_purpose::STANDARD.encode(sealed);
         let skew = node.peer_auth_skew_ms(&header).expect("skew detected");
         assert!(skew < -60_000);
-        let fresh = node.peer_auth_header().expect("header");
+        let fresh = node.peer_auth_header("GET", "/api/ha/hello").expect("header");
         assert!(
             node.peer_auth_skew_ms(&fresh).is_none(),
             "a valid token is no skew"

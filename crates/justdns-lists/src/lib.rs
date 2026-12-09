@@ -16,7 +16,7 @@ mod net_guard;
 mod presets;
 mod store;
 
-pub use net_guard::host_is_disallowed;
+pub use net_guard::{host_is_disallowed, is_disallowed_ip, is_ssrf_target};
 pub use presets::{Preset, preset, presets};
 pub use store::{
     BlockFeedEntry, ListEntry, ListError, ListObject, ListStore, ListsView, OWN_BLOCK_KEY,

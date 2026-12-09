@@ -86,6 +86,11 @@ fn patterns() -> &'static [(Regex, &'static str)] {
             (r"(?i)([?&](?:token|key|secret|sig|signature|auth|password)=)[^&\s\x22]+", "${1}[redacted]"),
             // Webhook paths (Discord, Slack, ntfy topics, generic /hooks/).
             (r"(?i)(https?://[^\s\x22]*(?:/webhooks?/|/hooks/|/services/))[^\s\x22]+", "${1}[redacted]"),
+            // Subscription/DoH URL path tokens: NextDNS, ControlD, custom DoH paths.
+            (r"(?i)(https?://(?:dns|api)?\.?(?:nextdns|controld|adguard-dns|cleanbrowsing|dns\.sb|doh\.li|cloudflare-dns|doh\.dns\.apple|dns\.google)\.[a-z.]+/)[^\s\x22]+", "${1}[redacted]"),
+            // Generic path-based capability tokens in subscription/upstream URLs
+            // (hex or alphanumeric IDs of 6+ chars in a URL path segment).
+            (r"(?i)(https?://[^\s\x22/]+/(?:dns-query/)?)([A-Za-z0-9_-]{16,})(/[^\s\x22]*)?", "${1}[redacted]${3}"),
         ]
         .into_iter()
         .map(|(p, r)| (Regex::new(p).expect("redaction pattern compiles"), r))
@@ -535,6 +540,17 @@ mod tests {
         assert_eq!(out, "login by user-1 and admin on host-1, justinx stays");
         let plain = Redactor::secrets_only().with_aliases(["justin".to_string()], "user");
         assert_eq!(plain.text("justin"), "justin");
+    }
+
+    #[test]
+    fn redacts_subscription_url_path_tokens() {
+        let r = Redactor::secrets_only();
+        let out = r.text("url: https://dns.nextdns.io/abc123/blocklist");
+        assert!(!out.contains("abc123"), "NextDNS token leaked: {out}");
+        let out = r.text("https://controld.com/members/abc123def456xyz7/dns-query");
+        assert!(!out.contains("abc123def456xyz7"), "ControlD token leaked: {out}");
+        let out = r.text("https://example.com/dns-query/ABCDEFGHIJKLMNOP");
+        assert!(!out.contains("ABCDEFGHIJKLMNOP"), "DoH path token leaked: {out}");
     }
 
     #[test]
