@@ -434,7 +434,7 @@ function PortalCard({
           <span className={styles.hostRow}>
             <a
               className={styles.hostLink}
-              href={portalUrl(portal.host)}
+              href={portalUrl(portal.host, portal.localTls)}
               target="_blank"
               rel="noreferrer noopener"
               title={t("home.openPortal")}
@@ -442,7 +442,7 @@ function PortalCard({
               <span className={styles.hostText}>{portal.host}</span>
               {UI.external}
             </a>
-            <CopyButton value={portalUrl(portal.host)} label={t("home.copy")} />
+            <CopyButton value={portalUrl(portal.host, portal.localTls)} label={t("home.copy")} />
           </span>
         </div>
       </div>
@@ -458,6 +458,12 @@ function PortalCard({
             {t("home.access.login")}
           </span>
         )}
+        {portal.localTls ? (
+          <span className={styles.tag} data-tone="ok">
+            {UI.lock}
+            HTTPS
+          </span>
+        ) : null}
         <span className={styles.tag}>
           {entries === 1 ? t("home.entriesOne") : t("home.entries", { n: entries })}
         </span>

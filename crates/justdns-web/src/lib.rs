@@ -5772,6 +5772,17 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     settings.web_https = justdns_config::WebHttps::default();
     settings.portal.server_ipv4 = String::new();
     settings.portal.server_ipv6 = String::new();
+    // Portal HTTPS travels apart: older nodes drop the unknown field and would
+    // spread the stripped portal, a separate collection they pass through.
+    for portal in &mut settings.home.portals {
+        if std::mem::take(&mut portal.local_tls) {
+            put(
+                "homeLocalTls",
+                &portal.id,
+                Ok(serde_json::json!({ "localTls": true })),
+            );
+        }
+    }
     // The module server also travels as its OWN collection entry, with its own
     // last-writer-wins timestamp. It stays inside the settings blob too, so an older
     // peer that only reads the blob still sees it; but a peer that understands the
@@ -6029,7 +6040,7 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
     }
 }
 
-const HA_KNOWN_COLLECTIONS: [&str; 30] = [
+const HA_KNOWN_COLLECTIONS: [&str; 31] = [
     "settings",
     "blockPage",
     // Entferntes Feature: nur noch gelistet, damit Eintraege aelterer Nodes nicht
@@ -6050,6 +6061,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 30] = [
     "justportGatedCert",
     "justportProxy",
     "justportLocalTls",
+    "homeLocalTls",
     "localCa",
     "device",
     "group",
@@ -6122,7 +6134,7 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
                 serde_json::to_value(&proxy).is_ok_and(|back| back == *value)
                     && justport_proxy::normalise(&proxy).is_ok_and(|p| p.as_ref() == Some(&proxy))
             }),
-        "justportLocalTls" => *value == serde_json::json!({ "localTls": true }),
+        "justportLocalTls" | "homeLocalTls" => *value == serde_json::json!({ "localTls": true }),
         // Unusable root = foreign: passed on, never answered with our own.
         "localCa" => serde_json::from_value::<justdns_dns::local_ca::LocalCaRecord>(value.clone())
             .is_ok_and(|record| justdns_dns::local_ca::validate(&record).is_ok()),
@@ -6817,7 +6829,7 @@ fn ha_apply(
         .and_then(|entities| entities.get("settings"))
         .cloned()
         .or_else(|| {
-            let separate = ["cluster", "blockPage"]
+            let separate = ["cluster", "blockPage", "homeLocalTls"]
                 .iter()
                 .any(|name| collections.contains_key(*name));
             separate
@@ -6885,6 +6897,10 @@ fn ha_apply(
         {
             settings.cluster =
                 serde_json::from_value(cluster_value.clone()).map_err(|error| error.to_string())?;
+        }
+        let home_local = collections.get("homeLocalTls");
+        for portal in &mut settings.home.portals {
+            portal.local_tls = home_local.is_some_and(|c| c.contains_key(&portal.id));
         }
         let changed = changed_settings_fields(&state.config.get(), &settings);
         state
@@ -19006,9 +19022,9 @@ mod tests {
                 now_ms(),
                 SEQ.fetch_add(1, Ordering::Relaxed)
             ));
-            state
-                .port
-                .set_local_ca(justdns_dns::local_ca::LocalCa::open(&dir).unwrap());
+            let ca = justdns_dns::local_ca::LocalCa::open(&dir).unwrap();
+            state.home.set_local_ca(ca.clone());
+            state.port.set_local_ca(ca);
             dir
         }
 
@@ -19205,6 +19221,123 @@ mod tests {
             assert!(!node2.port.snapshot()[0].local_tls);
             assert_eq!(node2.port.local_ca().unwrap().ca_pem(), ca1);
             let _ = std::fs::remove_dir_all(&dir1);
+            let _ = std::fs::remove_dir_all(&dir2);
+        }
+
+        #[tokio::test]
+        async fn portal_https_from_the_local_ca() {
+            let (state, cookie) = admin_state();
+            let dir = with_local_ca(&state);
+            let app = router(state.clone());
+            state
+                .config
+                .update(|s| {
+                    s.modules.just_home.enabled = true;
+                    s.portal.server_ipv4 = "192.168.1.5".to_owned();
+                })
+                .unwrap();
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::POST,
+                    "/api/home/portals",
+                    &cookie,
+                    r#"{"name":"Home","access":"public","users":[],"sections":[],"localTls":true}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+            assert!(state.home.refresh(&state.config.get()));
+            justport::tend_local_ca(&state);
+            let id = state.config.get().home.portals[0].id.clone();
+            let ca = state.port.local_ca().unwrap().clone();
+            assert!(ca.info().is_some(), "CA created for a portal alone");
+            assert!(state.home.tls_config("home.justdns").is_some());
+            assert!(state.home.tls_config("other.justdns").is_none());
+
+            // HTTP moves over, HTTPS serves the page.
+            let answer = state.home.serve(plain_get("home.justdns", false)).await;
+            assert_eq!(answer.status, 303);
+            assert!(answer
+                .headers
+                .iter()
+                .any(|(k, v)| *k == "location" && v == "https://home.justdns/a?x=1"));
+            let page = state
+                .home
+                .serve(PortalRequest {
+                    path: "/".into(),
+                    query: String::new(),
+                    ..plain_get("home.justdns", true)
+                })
+                .await;
+            assert_eq!(page.status, 200);
+
+            // JustPort's cleanup keeps the portal leaf.
+            state.port.replace(vec![]).unwrap();
+            assert!(ca.leaves().iter().any(|l| l.host == "home.justdns"));
+
+            // An update without the key keeps the switch.
+            let path = format!("/api/home/portals/{id}");
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::PUT,
+                    &path,
+                    &cookie,
+                    r#"{"name":"Home","host":"home.justdns","access":"public","users":[],"sections":[]}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(state.config.get().home.portals[0].local_tls);
+
+            // Synced apart from the settings blob.
+            let cols = ha_collections(&state);
+            assert!(cols["settings"]["settings"]["home"]["portals"][0]
+                .get("localTls")
+                .is_none());
+            assert_eq!(
+                cols["homeLocalTls"][&id],
+                serde_json::json!({ "localTls": true })
+            );
+            assert!(!ha_entity_readable(
+                "homeLocalTls",
+                &serde_json::json!({ "localTls": false })
+            ));
+            let (node2, _) = admin_state();
+            let dir2 = with_local_ca(&node2);
+            ha_apply(&node2, &cols).unwrap();
+            assert!(node2.config.get().home.portals[0].local_tls);
+            let mut gone = cols.clone();
+            gone.remove("homeLocalTls");
+            ha_apply(&node2, &gone).unwrap();
+            assert!(!node2.config.get().home.portals[0].local_tls);
+
+            // Switched off: plain page, no certificate, leaf dropped.
+            let res = app
+                .clone()
+                .oneshot(json_req(
+                    Method::PUT,
+                    &path,
+                    &cookie,
+                    r#"{"name":"Home","host":"home.justdns","access":"public","users":[],"sections":[],"localTls":false}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            state.home.refresh(&state.config.get());
+            assert!(state.home.tls_config("home.justdns").is_none());
+            assert!(ca.leaves().is_empty());
+            let page = state
+                .home
+                .serve(PortalRequest {
+                    path: "/".into(),
+                    query: String::new(),
+                    ..plain_get("home.justdns", false)
+                })
+                .await;
+            assert_eq!(page.status, 200);
+            let _ = std::fs::remove_dir_all(&dir);
             let _ = std::fs::remove_dir_all(&dir2);
         }
 

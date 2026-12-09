@@ -331,8 +331,8 @@ export async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-export function portalUrl(host: string): string {
-  return `http://${host}`;
+export function portalUrl(host: string, tls = false): string {
+  return `${tls ? "https" : "http"}://${host}`;
 }
 
 let localCounter = 0;

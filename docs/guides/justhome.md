@@ -71,9 +71,26 @@ extra web server starts. JustDNS detects its own IP automatically.
   JustHome adds `http://` itself.
 - Type the address with `http://` in front, so `http://home.justdns`. Without it some
   browsers search for the word instead of opening the page.
-- Names like `home.justdns` cannot get a public certificate. In the home network just use
-  `http://home.justdns`. If you have your own certificate (for example `*.home.example.com`),
-  select it for the module web server; HTTPS then works without a warning too.
+- Names like `home.justdns` cannot get a public certificate. A certificate of your own for
+  a real domain does not fit either, since the address always ends in `.justdns`. HTTPS
+  comes from the JustDNS CA, see below.
+
+## HTTPS with a local certificate
+
+Under **Settings** on a portal, turn on **HTTPS with a local certificate**. The portal then
+gets a certificate from the JustDNS CA, the same CA as for [JustPort](justport.md), and is
+reachable at `https://home.justdns`.
+
+- Once the certificate exists, requests over `http://` are redirected to `https://`,
+  signing in to the portal included. Until then the portal keeps running over `http://`.
+- If there is no CA yet, the main node creates it: at once when you save there, otherwise
+  within an hour. The portal's certificate renews automatically.
+- Devices only trust the certificate once the JustDNS CA is installed. Download and steps
+  per device are right in the portal settings. JustPort does not have to be on for this.
+- Turn HTTPS off again and the portal runs over `http://` again; its certificate is
+  deleted.
+- In an HA cluster the switch applies on every node and the CA is the same. Older nodes pass
+  the switch on but serve the portal themselves over HTTP.
 
 ## In an HA cluster
 

@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
@@ -26,6 +26,8 @@ use justdns_config::{
     ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomeLayout, HomePortal, HomeSection, HomeStyle,
     Settings,
 };
+use justdns_dns::cert_store::ALPN_HTTPS;
+use justdns_dns::local_ca::LocalCa;
 use justdns_dns::portal::{PortalHandler, PortalRequest, PortalResponse};
 use justdns_rewrite::Rewriter;
 use serde::{Deserialize, Serialize};
@@ -599,6 +601,7 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
         sections,
         dock,
         style,
+        local_tls: portal.local_tls,
     })
 }
 
@@ -700,6 +703,8 @@ pub struct HomeService {
     web_up: std::sync::atomic::AtomicBool,
     /// This node's LAN address, found without any input (see [`detect_lan_ipv4`]).
     detected: RwLock<Option<std::net::Ipv4Addr>>,
+    /// JustDNS CA for portals with HTTPS (shared with JustPort).
+    local_ca: OnceLock<Arc<LocalCa>>,
 }
 
 impl HomeService {
@@ -722,6 +727,7 @@ impl HomeService {
             wake: tokio::sync::Notify::new(),
             web_up: std::sync::atomic::AtomicBool::new(false),
             detected: RwLock::new(detect_lan_ipv4()),
+            local_ca: OnceLock::new(),
         });
         // Older betas used `home.lan`; addresses now live under `.justdns`.
         if this
@@ -755,6 +761,49 @@ impl HomeService {
     /// Whether portals are being served right now.
     pub fn active(&self) -> bool {
         self.table().active
+    }
+
+    /// JustDNS CA for portal HTTPS.
+    pub fn set_local_ca(&self, ca: Arc<LocalCa>) {
+        ca.register("justhome", &self.local_hosts());
+        let _ = self.local_ca.set(ca);
+    }
+
+    /// Served portal names with HTTPS from the JustDNS CA.
+    pub fn local_hosts(&self) -> Vec<String> {
+        let table = self.table();
+        let mut hosts: Vec<String> = table
+            .by_host
+            .values()
+            .filter(|p| p.local_tls)
+            .map(|p| p.host.clone())
+            .collect();
+        hosts.sort();
+        hosts
+    }
+
+    /// Whether a portal uses HTTPS from the JustDNS CA (saved settings).
+    pub fn uses_local_tls(&self) -> bool {
+        let settings = self.config.get();
+        settings.modules.just_home.enabled && settings.home.portals.iter().any(|p| p.local_tls)
+    }
+
+    /// TLS config for a portal with HTTPS, minting its leaf when needed.
+    fn local_config(&self, host: &str) -> Option<Arc<rustls::ServerConfig>> {
+        let table = self.table();
+        let portal = table.by_host.get(host).filter(|p| table.active && p.local_tls)?;
+        self.local_ca.get()?.config_for(&portal.host, ALPN_HTTPS)
+    }
+
+    /// Pre-issue the leaf of a portal with HTTPS.
+    pub(crate) fn tls_config_for(&self, host: &str) -> Option<Arc<rustls::ServerConfig>> {
+        self.local_config(host)
+    }
+
+    fn retain_leaves(&self) {
+        if let Some(ca) = self.local_ca.get() {
+            ca.retain("justhome", &self.local_hosts());
+        }
     }
 
     fn table(&self) -> Arc<Table> {
@@ -810,6 +859,7 @@ impl HomeService {
         );
         *self.table.write().unwrap_or_else(PoisonError::into_inner) =
             Arc::new(Table { active, by_host });
+        self.retain_leaves();
         if active {
             self.wake.notify_one();
         }
@@ -1621,6 +1671,17 @@ impl HomeService {
         let Some(portal) = table.by_host.get(&request.host).cloned() else {
             return plain(404, "not found");
         };
+        // HTTPS on: every plain HTTP request moves over (no login over HTTP),
+        // once a certificate exists.
+        if !request.https && portal.local_tls && self.local_config(&request.host).is_some()
+        {
+            let query = if request.query.is_empty() {
+                String::new()
+            } else {
+                format!("?{}", request.query)
+            };
+            return redirect(&format!("https://{}{}{query}", request.host, request.path), None);
+        }
         let labels = labels(request.accept_language.as_deref());
         let nonce = nonce();
         let protected = portal.access == HomeAccess::Login;
@@ -1789,6 +1850,10 @@ impl PortalHandler for HomeService {
         request: PortalRequest,
     ) -> Pin<Box<dyn Future<Output = PortalResponse> + Send + '_>> {
         Box::pin(self.handle(request))
+    }
+
+    fn tls_config(&self, sni: &str) -> Option<Arc<rustls::ServerConfig>> {
+        self.local_config(sni)
     }
 }
 
@@ -2033,6 +2098,15 @@ fn save_portal(
     outcome
 }
 
+/// HTTPS switched on: CA (main node) and the portal's leaf before the answer.
+async fn tend_ca(state: &AppState, portal: &HomePortal) {
+    if !portal.local_tls {
+        return;
+    }
+    let state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || super::justport::tend_local_ca(&state)).await;
+}
+
 /// `POST /api/home/portals`
 pub(crate) async fn create_portal(
     State(state): State<AppState>,
@@ -2051,6 +2125,7 @@ pub(crate) async fn create_portal(
                     .detail(&portal.host),
             );
             info!(host = %portal.host, "JustHome portal created");
+            tend_ca(&state, &portal).await;
             (StatusCode::CREATED, Json(portal)).into_response()
         }
         Err((status, message)) => error(status, message),
@@ -2062,10 +2137,30 @@ pub(crate) async fn update_portal(
     State(state): State<AppState>,
     identity: Identity,
     Path(id): Path<String>,
-    Json(body): Json<HomePortal>,
+    Json(mut value): Json<serde_json::Value>,
 ) -> Response {
     if !state.home.available() {
         return not_available();
+    }
+    if let Some(map) = value.as_object_mut()
+        && map.get("localTls").is_some_and(serde_json::Value::is_null)
+    {
+        map.remove("localTls");
+    }
+    let sent_tls = value.get("localTls").is_some();
+    let mut body: HomePortal = match serde_json::from_value(value) {
+        Ok(body) => body,
+        Err(e) => return unprocessable(e.to_string()),
+    };
+    // Older dashboards send no localTls: keep the stored switch.
+    if !sent_tls {
+        body.local_tls = state
+            .config
+            .get()
+            .home
+            .portals
+            .iter()
+            .any(|p| p.id == id && p.local_tls);
     }
     match save_portal(&state, Some(&id), body) {
         Ok(portal) => {
@@ -2075,6 +2170,7 @@ pub(crate) async fn update_portal(
                     .target(&portal.id)
                     .detail(&portal.host),
             );
+            tend_ca(&state, &portal).await;
             Json(portal).into_response()
         }
         Err((status, message)) => error(status, message),

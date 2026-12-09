@@ -766,6 +766,8 @@ export interface HomePortal {
   /** Entry ids in the dock, at most 6. */
   dock?: string[];
   style?: HomeStyle;
+  /** HTTPS with a certificate from the JustDNS CA. */
+  localTls?: boolean;
 }
 
 export interface HomeStyle {

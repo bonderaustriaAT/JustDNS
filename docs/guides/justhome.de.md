@@ -74,10 +74,27 @@ erkennt JustDNS automatisch.
   `http://` selbst.
 - Tippe die Adresse mit `http://` davor ein, also `http://home.justdns`. Ohne `http://`
   suchen manche Browser nach dem Wort, statt die Seite zu öffnen.
-- Für Namen wie `home.justdns` gibt es kein öffentliches Zertifikat. Nutze im Heimnetz
-  einfach `http://home.justdns`. Wer ein eigenes Zertifikat hat (zum Beispiel
-  `*.home.example.at`), wählt es beim Modul-Webserver aus; dann klappt auch HTTPS ohne
-  Warnung.
+- Für Namen wie `home.justdns` gibt es kein öffentliches Zertifikat. Ein eigenes Zertifikat
+  für eine echte Domain passt auch nicht, weil die Adresse immer auf `.justdns` endet. HTTPS
+  gibt es über die JustDNS-CA, siehe unten.
+
+## HTTPS mit lokalem Zertifikat
+
+Unter **Einstellungen** am Portal schaltest du **HTTPS mit lokalem Zertifikat** ein. Das
+Portal bekommt dann ein Zertifikat der JustDNS-CA, derselben CA wie bei
+[JustPort](justport.de.md), und ist unter `https://home.justdns` erreichbar.
+
+- Sobald das Zertifikat da ist, leitet JustDNS Aufrufe über `http://` auf `https://`
+  weiter, auch die Anmeldung am Portal. Bis dahin läuft das Portal weiter über `http://`.
+- Gibt es noch keine CA, legt die Hauptnode sie an: sofort, wenn du dort speicherst, sonst
+  spätestens nach einer Stunde. Das Zertifikat des Portals wird automatisch erneuert.
+- Die Geräte vertrauen dem Zertifikat erst, wenn die JustDNS-CA einmal installiert ist.
+  Download und Anleitung je Gerät gibt es direkt in den Portal-Einstellungen. JustPort muss
+  dafür nicht eingeschaltet sein.
+- Schaltest du HTTPS wieder aus, läuft das Portal wieder über `http://` und das Zertifikat
+  wird gelöscht.
+- Im HA-Cluster gilt der Schalter auf allen Nodes, die CA ist dieselbe. Ältere Nodes
+  reichen den Schalter weiter, liefern das Portal selbst aber über HTTP aus.
 
 ## Im HA-Cluster
 

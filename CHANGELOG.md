@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.9] - 2026-12-09
+
+- JustHome: portals can run over HTTPS. Switch *HTTPS with a local certificate* in the portal settings, certificate from the JustDNS CA (the same as for JustPort), renewed automatically. HTTP then redirects to HTTPS, CA download in the portal settings, the card shows *HTTPS*. The switch syncs in an HA cluster, older nodes pass it on.
+- JustHome docs: removed the wrong note that a certificate of your own on the module web server gives HTTPS for `home.justdns`. New section on HTTPS with a local certificate.
+
 ## [0.57.8] - 2026-12-09
 
 - Dashboard over HTTPS: the card now says that port 9443 has to be published, shown when the listener runs but the page was not opened over HTTPS. *Running on port 9443* refers to the container, not to reachability from outside.

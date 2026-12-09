@@ -581,6 +581,7 @@ async fn run() -> ExitCode {
             if let Some(store) = &certs {
                 store.set_local_ca(ca.clone());
             }
+            home.set_local_ca(ca.clone());
             port.set_local_ca(ca)
         }
         Err(error) => warn!(%error, "local CA store unavailable"),

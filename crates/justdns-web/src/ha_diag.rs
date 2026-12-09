@@ -442,7 +442,7 @@ fn prune(stored: &mut Stored, now: u64) {
 /// Bereich eines Sync-Collection-Namens.
 pub fn area_of(collection: &str) -> Option<&'static str> {
     Some(match collection {
-        "settings" | "portal" | "blockPage" | "cluster" => "settings",
+        "settings" | "portal" | "blockPage" | "cluster" | "homeLocalTls" => "settings",
         "subscription" => "lists",
         "allow" | "block" | "rewrite" => "rules",
         "justport" | "justportLocalTls" => "justport",

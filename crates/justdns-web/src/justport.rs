@@ -549,6 +549,7 @@ impl PortService {
 
     /// Local CA for HTTPS on `.justdns` names.
     pub fn set_local_ca(&self, ca: Arc<LocalCa>) {
+        ca.register("justport", &self.table().local);
         let _ = self.local_ca.set(ca);
         self.reload_certs();
     }
@@ -800,7 +801,7 @@ impl PortService {
         });
         self.reload_certs();
         if let Some(ca) = self.local_ca.get() {
-            ca.retain(&local);
+            ca.retain("justport", &local);
         }
         if !enabled && !was.active && was.web.is_empty() {
             return active;
@@ -1342,7 +1343,7 @@ pub(crate) fn tend_local_ca_held(state: &AppState) {
         return;
     };
     let minted = state.certs.as_ref().is_some_and(|store| store.has_auto());
-    if !state.port.uses_local_tls() && !minted {
+    if !state.port.uses_local_tls() && !state.home.uses_local_tls() && !minted {
         return;
     }
     if super::mints_local_ca(state) {
@@ -1387,6 +1388,9 @@ pub(crate) fn tend_local_ca_held(state: &AppState) {
     }
     for host in state.port.table().local.iter() {
         let _ = state.port.tls_for(host);
+    }
+    for host in state.home.local_hosts() {
+        let _ = state.home.tls_config_for(&host);
     }
 }
 

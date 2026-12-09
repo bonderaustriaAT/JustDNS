@@ -1325,6 +1325,37 @@
   box-shadow: var(--shadow);
 }
 
+.tlsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tlsActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.tlsInstall {
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
+.tlsInstall summary {
+  cursor: pointer;
+  color: var(--text);
+}
+
+.tlsInstall ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
 .settingsCard > .dangerButton {
   justify-self: start;
   margin-top: 4px;

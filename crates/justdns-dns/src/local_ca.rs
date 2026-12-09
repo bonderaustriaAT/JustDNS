@@ -121,6 +121,8 @@ pub struct LocalCa {
     write: Mutex<()>,
     /// Root files present but unusable: never replaced on its own.
     broken: AtomicBool,
+    /// Names in use per module (JustPort, JustHome); leaves of the union stay.
+    users: Mutex<HashMap<String, Vec<String>>>,
 }
 
 fn now() -> u64 {
@@ -159,6 +161,7 @@ impl LocalCa {
             leaves: Mutex::new(HashMap::new()),
             write: Mutex::new(()),
             broken: AtomicBool::new(broken),
+            users: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -399,15 +402,25 @@ impl LocalCa {
         out
     }
 
-    /// Drop the leaves of names no longer served.
-    pub fn retain(&self, hosts: &[String]) {
+    /// Names `owner` serves now, nothing deleted (startup, before every module registered).
+    pub fn register(&self, owner: &str, hosts: &[String]) -> Vec<String> {
+        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        users.insert(
+            owner.to_owned(),
+            hosts
+                .iter()
+                .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
+                .collect(),
+        );
+        users.values().flatten().cloned().collect()
+    }
+
+    /// Names `owner` serves now; leaves no module serves any more are dropped.
+    pub fn retain(&self, owner: &str, hosts: &[String]) {
+        let hosts = self.register(owner, hosts);
         let Some(root) = self.root() else {
             return;
         };
-        let hosts: Vec<String> = hosts
-            .iter()
-            .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
-            .collect();
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         self.leaves
             .lock()
@@ -835,9 +848,16 @@ mod tests {
         assert!(!verify(&old_root, &leaf, "a.justdns"));
 
         ca.config_for("b.justdns", &[]).unwrap();
-        ca.retain(&["b.justdns".to_owned()]);
+        ca.retain("port", &["b.justdns".to_owned()]);
         let hosts: Vec<_> = ca.leaves().into_iter().map(|l| l.host).collect();
         assert_eq!(hosts, vec!["b.justdns".to_owned()]);
+
+        // Another module's names survive this module's cleanup.
+        ca.config_for("c.justdns", &[]).unwrap();
+        ca.retain("home", &["c.justdns".to_owned()]);
+        ca.retain("port", &[]);
+        let hosts: Vec<_> = ca.leaves().into_iter().map(|l| l.host).collect();
+        assert_eq!(hosts, vec!["c.justdns".to_owned()]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
