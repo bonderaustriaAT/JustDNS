@@ -235,7 +235,10 @@ HTTPS needs 9443. Anyone who installed before those existed does not have them i
 Compose file, and an image update never changes that file. The sidecar therefore adds the
 missing ports when it creates the new container and writes them into a
 `docker-compose.override.yml` carrying its own marker line, so a later `docker compose up`
-keeps them. If one of the ports is taken on the host, the container starts again without
+keeps them. Your own `docker-compose.yml` is never written, only read. The override file
+is only ever appended to: a port you added there yourself stays. If it holds anything
+beyond that, such as `environment` or a second service, the sidecar leaves it alone
+entirely; the same goes for an override that is not ours. If one of the ports is taken on the host, the container starts again without
 them and the sidecar never tries again. With `network_mode: host`, on macvlan and ipvlan,
 and without a Compose file nothing changes, and a foreign override is never touched. If
 you use none of the modules, delete the file and recreate the service.

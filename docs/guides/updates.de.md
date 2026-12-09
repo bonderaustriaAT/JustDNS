@@ -242,7 +242,11 @@ Version bleibt. Auf eine ältere Version geht das Sidecar von sich aus nie zurü
 Compose-Datei nicht, und ein Image-Update ändert diese Datei nie. Das Sidecar ergänzt die
 fehlenden Ports deshalb beim Anlegen des neuen Containers und schreibt sie zusätzlich in
 eine `docker-compose.override.yml` mit eigener Markerzeile, damit ein späteres
-`docker compose up` sie behält. Ist einer der Ports auf dem Host belegt, startet der
+`docker compose up` sie behält. Deine eigene `docker-compose.yml` wird dabei nie
+geschrieben, nur gelesen. In der Override-Datei wird ausschließlich angehängt: ein Port,
+den du dort selbst eingetragen hast, bleibt stehen. Enthält sie darüber hinaus etwas
+anderes, etwa `environment` oder einen zweiten Dienst, lässt das Sidecar sie komplett in
+Ruhe; dasselbe gilt für ein Override, das nicht von uns stammt. Ist einer der Ports auf dem Host belegt, startet der
 Container ohne sie neu und das Sidecar versucht es nie wieder. Bei `network_mode: host`,
 bei macvlan und ipvlan sowie ohne Compose-Datei bleibt alles unverändert, ein fremdes
 Override wird nie angefasst. Wer die Module nicht nutzt, löscht die Datei und legt den
