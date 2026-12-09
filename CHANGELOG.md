@@ -5,6 +5,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Dashboard over HTTPS: the card now says that port 9443 has to be published, shown when the listener runs but the page was not opened over HTTPS. *Running on port 9443* refers to the container, not to reachability from outside.
+- The updater now also adds port 9443, previously only 80 and 443. Anyone who installed before it existed gets the dashboard over HTTPS reachable with no manual work. If the port is taken the container starts without the ports, as before.
+
 ## [0.57.7] - 2026-12-09
 
 - Private networks only is on for a fresh install: JustDNS refuses queries from public IP addresses out of the box. Existing installs keep their own setting, so a deliberately public resolver does not go dark after an update.

@@ -230,6 +230,16 @@ sidecar still pins the new `JUSTDNS_TAG` in `.env`, so a later `docker compose u
 stays on the new version. The sidecar never goes back to an older version on its
 own (`JUSTDNS_UPDATE_ALLOW_DOWNGRADE=1` on the updater allows it).
 
+**Missing ports are added.** The module web server needs 80 and 443, the dashboard over
+HTTPS needs 9443. Anyone who installed before those existed does not have them in their
+Compose file, and an image update never changes that file. The sidecar therefore adds the
+missing ports when it creates the new container and writes them into a
+`docker-compose.override.yml` carrying its own marker line, so a later `docker compose up`
+keeps them. If one of the ports is taken on the host, the container starts again without
+them and the sidecar never tries again. With `network_mode: host`, on macvlan and ipvlan,
+and without a Compose file nothing changes, and a foreign override is never touched. If
+you use none of the modules, delete the file and recreate the service.
+
 **The address stays the same on macvlan and ipvlan.** Docker gives a recreated
 container a new address on these networks unless it has a fixed `ipv4_address`, and
 since Docker 28 also a new random MAC address, which makes neighbours (and the main

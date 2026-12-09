@@ -83,7 +83,7 @@ check "1 generated hostname dropped" "$R" '.create | has("Hostname") | not'
 check "1 own exposed port kept, image ones dropped" "$R" '.create.ExposedPorts | has("9000/tcp") and (has("8080/tcp") | not)'
 check "1 binds keep absolute host path" "$R" '.create.HostConfig.Binds[0] == "/home/u/stack/conf:/conf:rw" and (.create.HostConfig.Binds | length) == 3'
 check "1 restart policy kept" "$R" '.create.HostConfig.RestartPolicy.Name == "unless-stopped"'
-check "1 ports 80/443 added on bridge" "$R" '.create.HostConfig.PortBindings | has("80/tcp") and has("443/tcp") and has("53/udp")'
+check "1 ports 80/443/9443 added on bridge" "$R" '.create.HostConfig.PortBindings | has("80/tcp") and has("443/tcp") and has("9443/tcp") and has("53/udp")'
 check "1 alias without short id" "$R" '.create.NetworkingConfig.EndpointsConfig.mystack_default.Aliases == ["justdns"]'
 check "1 bridge not pinned" "$R" '(.pin | length) == 0 and (.create.NetworkingConfig.EndpointsConfig.mystack_default | has("IPAMConfig") | not)'
 check "1 no container-wide mac" "$R" '.create | has("MacAddress") | not'
@@ -183,9 +183,17 @@ check "10 container mode drops hostname" "$R" '.create | (has("Hostname") or has
 C11=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"8080/tcp": [{HostIp: "", HostPort: "80"}]}')
 R=$(spec "$C11" "$IMG" "$N1" true true)
 check "11 host port 80 not taken twice" "$R" '(.create.HostConfig.PortBindings | has("80/tcp") | not) and (.create.HostConfig.PortBindings | has("443/tcp"))'
-C11b=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"8080/tcp": [{HostPort: "80"}], "8443/tcp": [{HostPort: "443"}]}')
+C11b=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"8080/tcp": [{HostPort: "80"}], "8443/tcp": [{HostPort: "443"}], "9443/tcp": [{HostPort: "9443"}]}')
 R=$(spec "$C11b" "$IMG" "$N1" true true)
 check "11b nothing added: no note" "$R" '(.notes | any(startswith("module web server ports")) | not)'
+# Dashboard-HTTPS fehlt als einziger Port: nur der kommt dazu.
+C11c=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"80/tcp": [{HostPort: "80"}], "443/tcp": [{HostPort: "443"}]}')
+R=$(spec "$C11c" "$IMG" "$N1" true true)
+check "11c 9443 added alone" "$R" '.create.HostConfig.PortBindings | has("9443/tcp")'
+# Host-Port 9443 schon anderweitig vergeben: nicht doppelt belegen.
+C11d=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"7443/tcp": [{HostPort: "9443"}]}')
+R=$(spec "$C11d" "$IMG" "$N1" true true)
+check "11d host port 9443 not taken twice" "$R" '(.create.HostConfig.PortBindings | has("9443/tcp") | not) and (.create.HostConfig.PortBindings | has("80/tcp"))'
 
 # --- 12: Label mit Image-Schluessel, eigener Wert bleibt --------------------------
 C12=$(printf '%s' "$C1" | jq '.Config.Labels["org.opencontainers.image.version"] = "custom"')

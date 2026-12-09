@@ -812,8 +812,8 @@ own_override() {
   [ -f "$OVERRIDE_FILE" ] && head -n 1 "$OVERRIDE_FILE" 2>/dev/null | grep -q '^# justdns-blockpage-ports:'
 }
 
-# Ports 80/443 sollen veroeffentlicht werden: nur bei Compose-Install, ohne
-# Marker, nicht bei network_mode host. Netzart prueft die Spec.
+# Ports 80/443 und 9443 sollen veroeffentlicht werden: nur bei Compose-Install,
+# ohne Marker, nicht bei network_mode host. Netzart prueft die Spec.
 want_ports() {
   has_compose || return 1
   [ -f "$NO_PORTS_MARKER" ] && return 1
@@ -823,23 +823,34 @@ want_ports() {
 
 # Compose-Datei an den Klon angleichen, damit ein spaeteres `docker compose up`
 # die Ports behaelt. Nur wenn Basisdatei 80/443 nicht schon hat, kein fremdes
-# Override existiert.
+# Override existiert. 9443 faehrt mit, sonst ist das Dashboard ueber HTTPS nach
+# einem `docker compose up` wieder zu.
 write_override() {
   has_compose || return 0
-  grep -Eq '(^|[^0-9])(80:80|443:443)([^0-9]|$)' "$COMPOSE_FILE" 2>/dev/null && return 0
-  [ -f "$OVERRIDE_FILE" ] && return 0
-  cat > "$OVERRIDE_FILE" 2>/dev/null <<EOF || true
+  # Ein fremdes Override gehoert uns nicht, das eigene wird neu geschrieben.
+  [ -f "$OVERRIDE_FILE" ] && ! own_override && return 0
+  ov_missing=''
+  for ov_port in 80 443 9443; do
+    ov_pat='(^|[^0-9])'"$ov_port:$ov_port"'([^0-9]|$)'
+    grep -Eq "$ov_pat" "$COMPOSE_FILE" 2>/dev/null && continue
+    ov_missing="$ov_missing $ov_port"
+  done
+  [ -z "$ov_missing" ] && return 0
+  {
+    cat <<EOF
 # justdns-blockpage-ports: added automatically by justdns-updater so the module
-# web server (JustHome pages, JustPort reverse proxy) is reachable on ports
-# 80/443 after an update, with nothing for you to do. Delete this file and
-# recreate the service if you use neither module (or if ports 80/443 are needed
-# by something else on this host).
+# web server (JustHome pages, JustPort reverse proxy) on 80/443 and the
+# dashboard over HTTPS on 9443 stay reachable after an update, with nothing for
+# you to do. Delete this file and recreate the service if you need none of them
+# (or if those ports are needed by something else on this host).
 services:
   $SERVICE:
     ports:
-      - "80:80/tcp"
-      - "443:443/tcp"
 EOF
+    for ov_port in $ov_missing; do
+      printf '      - "%s:%s/tcp"\n' "$ov_port" "$ov_port"
+    done
+  } > "$OVERRIDE_FILE" 2>/dev/null || true
 }
 
 # prune_repo <repo> <laufender Tag> [Vorgaenger]: laufendes Image + Vorgaenger
@@ -1027,7 +1038,7 @@ process_request() {
   rc=0
   clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
 
-  # Start mit 80/443 aus diesem Lauf gescheitert (Port belegt): ohne, dann nie wieder.
+  # Start mit den Ports aus diesem Lauf gescheitert (belegt): ohne, dann nie wieder.
   if [ "$rc" = 2 ] && [ "$ports_added" = true ] && [ "$SWAP_STEP" = start ]; then
     echo "start with module web server ports failed ($SWAP_ERR), retrying without them"
     if build_spec "$sid" "$IMAGE:$version" false "$WORK/spec.json"; then

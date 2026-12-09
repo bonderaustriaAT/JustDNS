@@ -237,6 +237,17 @@ Installation ganz ohne Compose-Datei gleich durch. Bei Compose trägt das Sideca
 Version bleibt. Auf eine ältere Version geht das Sidecar von sich aus nie zurück
 (`JUSTDNS_UPDATE_ALLOW_DOWNGRADE=1` am Updater erlaubt es).
 
+**Fehlende Ports kommen dazu.** Der Modul-Webserver braucht 80 und 443, das Dashboard
+über HTTPS braucht 9443. Wer vor deren Einführung installiert hat, hat sie in seiner
+Compose-Datei nicht, und ein Image-Update ändert diese Datei nie. Das Sidecar ergänzt die
+fehlenden Ports deshalb beim Anlegen des neuen Containers und schreibt sie zusätzlich in
+eine `docker-compose.override.yml` mit eigener Markerzeile, damit ein späteres
+`docker compose up` sie behält. Ist einer der Ports auf dem Host belegt, startet der
+Container ohne sie neu und das Sidecar versucht es nie wieder. Bei `network_mode: host`,
+bei macvlan und ipvlan sowie ohne Compose-Datei bleibt alles unverändert, ein fremdes
+Override wird nie angefasst. Wer die Module nicht nutzt, löscht die Datei und legt den
+Dienst neu an.
+
 **Die Adresse bleibt bei macvlan und ipvlan gleich.** Docker gibt einem neu erstellten
 Container in diesen Netzen eine neue Adresse, wenn er keine feste `ipv4_address` hat, und
 seit Docker 28 auch eine neue zufällige MAC-Adresse. Nachbarn (und die Hauptnode eines

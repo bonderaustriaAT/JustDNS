@@ -6,6 +6,9 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Dashboard über HTTPS: Die Karte sagt jetzt, dass Port 9443 veröffentlicht sein muss, wenn der Listener läuft, die Seite aber nicht über HTTPS geöffnet ist. *Läuft auf Port 9443* meint den Container, nicht die Erreichbarkeit von außen.
+- Updater ergänzt beim Update auch Port 9443, bisher nur 80 und 443. Wer vor der Einführung installiert hat, bekommt das Dashboard über HTTPS damit ohne Handarbeit erreichbar. Bei belegtem Port startet der Container wie bisher ohne die Ports.
+
 ## [0.57.7] - 2026-12-09
 
 - Nur private Netzwerke bei einer Neuinstallation an: JustDNS weist Anfragen von öffentlichen IP-Adressen ab Werk mit REFUSED ab. Bestehende Installationen behalten ihre Einstellung, ein absichtlich öffentlicher Resolver fällt durch ein Update nicht aus.

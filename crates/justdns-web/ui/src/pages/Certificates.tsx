@@ -296,6 +296,9 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
           </a>
         ) : null}
       </div>
+      {tls.webHttpsRunning && !onHttps ? (
+        <p className={styles.hint}>{t("certs.webPortHint", { port: tls.webHttpsPort })}</p>
+      ) : null}
     </section>
   );
 }
