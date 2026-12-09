@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.9] - 2026-12-09
+
 - JustHome: Portale können über HTTPS laufen. Schalter *HTTPS mit lokalem Zertifikat* in den Portal-Einstellungen, Zertifikat von der JustDNS-CA (dieselbe wie bei JustPort), automatisch erneuert. HTTP leitet dann auf HTTPS weiter, CA-Download in den Portal-Einstellungen, Karte zeigt *HTTPS*. Schalter synchronisiert im HA-Cluster, ältere Nodes reichen ihn weiter.
 - Doku JustHome: falscher Hinweis entfernt, ein eigenes Zertifikat beim Modul-Webserver bringe HTTPS für `home.justdns`. Neuer Abschnitt zu HTTPS mit lokalem Zertifikat.
 
