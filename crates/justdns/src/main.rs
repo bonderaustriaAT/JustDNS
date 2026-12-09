@@ -197,6 +197,10 @@ async fn run() -> ExitCode {
             redirect_http: true,
             ..Default::default()
         },
+        // Neuinstallationen antworten nur im eigenen Netz. Ein bestehendes
+        // config.json wird nie vom Seed angefasst, dort bleibt der Schalter, wie
+        // er ist: ein absichtlich oeffentlicher Resolver bleibt erreichbar.
+        private_clients_only: true,
         ..Settings::default()
     };
     // The at-rest key seals the secret files (accounts, config) on disk. It lives
