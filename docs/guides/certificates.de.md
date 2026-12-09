@@ -101,11 +101,21 @@ einem JustZone-Eintrag verknüpft ist, lässt sich ebenfalls nicht löschen; die
 
 ## Dashboard über HTTPS
 
-Unten auf der Seite schaltet die Karte **Dashboard über HTTPS** einen eigenen
-HTTPS-Port für das Dashboard ein, Standard `9443` (`JUSTDNS_WEB_HTTPS_LISTEN`). Wähle
+Unten auf der Seite steuert die Karte **Dashboard über HTTPS** den eigenen
+HTTPS-Port für das Dashboard, Standard `9443` (`JUSTDNS_WEB_HTTPS_LISTEN`). Wähle
 dazu ein Zertifikat aus dem Speicher, leer nimmt den Speicher-Standard. Der Port startet
 wenige Sekunden nach dem Einschalten, die Karte zeigt dann *Läuft auf Port 9443* und
 einen Knopf zum Öffnen. Ein erneuertes Zertifikat übernimmt der Port von selbst.
+
+**Neuinstallationen** starten mit HTTPS und der HTTP-Umleitung bereits aktiv, das
+Dashboard wird also sofort über HTTPS mit dem selbstsignierten Standard-Zertifikat
+ausgeliefert. Beim ersten Aufruf zeigt der Browser eine Zertifikatswarnung; einmal
+akzeptieren, oder das Zertifikat durch ein vertrauenswürdiges ersetzen (hochgeladen oder
+per [JustACME](justacme.de.md)), dann verschwindet die Warnung.
+
+**Bestehende Installationen**, die vor diesem Standard eingerichtet wurden, behalten
+ihre aktuelle Einstellung. Zum Umstellen die Zertifikate-Seite öffnen, ein Zertifikat
+fürs Dashboard wählen und HTTPS einschalten, dann die Umleitung aktivieren.
 
 Der normale HTTP-Port `8080` bleibt immer offen, damit du dich nie aussperrst. Mit
 **HTTP auf HTTPS umleiten** springen Seitenaufrufe über HTTP auf den HTTPS-Port. Die

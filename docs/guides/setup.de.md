@@ -80,6 +80,17 @@ aus dem Backup mit ihren alten Passwörtern. Das Konto aus Schritt 2 behält das
 und die Zwei-Faktor-Anmeldung, die du gerade gesetzt hast, auch wenn das Backup ein gleichnamiges
 Konto enthält.
 
+## Dashboard über HTTPS
+
+Neuinstallationen liefern das Dashboard sofort über HTTPS auf Port `9443` aus, der
+HTTP-Port `8080` leitet dorthin um. Das selbstsignierte Standard-Zertifikat löst beim
+ersten Aufruf eine Browserwarnung aus — einmal akzeptieren und weitermachen. Um die
+Warnung dauerhaft loszuwerden, lade ein vertrauenswürdiges Zertifikat hoch oder richte
+eines per [JustACME](justacme.de.md) auf der [Zertifikate](certificates.de.md)-Seite ein.
+
+Wer lieber bei reinem HTTP bleibt, schaltet HTTPS und die Umleitung unter
+**System → Zertifikate → Dashboard über HTTPS** ab.
+
 ## Wie es weitergeht
 
 - Richte das DNS eines Geräts auf JustDNS und sieh die [Übersicht](overview.de.md)

@@ -44,13 +44,15 @@ docker compose up -d
 
 ```sh
 docker run -d --name justdns \
-  -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp \
+  -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -p 9443:9443/tcp \
   -v justdns-data:/data -v justdns-keys:/keys \
   ghcr.io/bonderaustriaat/justdns:latest
 ```
 
-The web UI is then at <http://localhost:8080>. Without the sidecar the one-click
-update in the dashboard is not available.
+New installs serve the dashboard over HTTPS on port `9443` out of the box and
+redirect HTTP (`8080`) there. Open <https://localhost:9443> (accept the self-signed
+certificate warning once) or <http://localhost:8080> (redirects automatically).
+Without the sidecar the one-click update in the dashboard is not available.
 
 Always mount both volumes:
 
@@ -63,10 +65,10 @@ Always mount both volumes:
   encrypted files cannot be read. If the key is missing but the configuration is
   already encrypted, JustDNS stops with a clear message instead of creating a new key.
 
-The optional features need their ports published too: `-p 853:853/tcp` (DoT),
-`-p 8443:8443/tcp` (DoH), `-p 80:80/tcp -p 443:443/tcp` (block page) and
-`-p 9443:9443/tcp` (dashboard over HTTPS). They stay off until switched on in the
-dashboard.
+The dashboard HTTPS port `9443` is active on new installs by default. The optional
+features need their ports published too: `-p 853:853/tcp` (DoT),
+`-p 8443:8443/tcp` (DoH) and `-p 80:80/tcp -p 443:443/tcp` (block page). They stay
+off until switched on in the dashboard.
 
 On a Proxmox LXC the container host often already runs a resolver on port 53
 (`systemd-resolved`). Either stop it, or map JustDNS to a spare port for
