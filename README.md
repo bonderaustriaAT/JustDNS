@@ -179,10 +179,12 @@ curl -fsSL https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy
 docker compose up -d
 ```
 
-Then open **http://<your-host>:8080** and the setup wizard takes it from there.
-Point a device's DNS (or your router's) at the host's IP to start using it. Open the
-wizard directly from your local network: first-run setup is refused through a
-reverse proxy unless you set `JUSTDNS_TRUST_PROXY_SETUP=true`.
+Then open **https://<your-host>:9443** and the setup wizard takes it from there. New
+installs serve the dashboard over HTTPS; the self-signed certificate causes a browser
+warning once, **http://<your-host>:8080** redirects there. Point a device's DNS (or your
+router's) at the host's IP to start using it. Open the wizard directly from your local
+network: first-run setup is refused through a reverse proxy unless you set
+`JUSTDNS_TRUST_PROXY_SETUP=true`.
 
 State (the query log, your configuration, accounts, lists, devices, schedules and
 caches) lives in the `justdns-data` volume; the at-rest encryption key lives in its
@@ -196,7 +198,7 @@ if not. See [Updating JustDNS](docs/guides/updates.md).
 > update is unavailable, because it needs the sidecar:
 >
 > ```bash
-> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
+> docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -p 9443:9443/tcp -v justdns-data:/data -v justdns-keys:/keys ghcr.io/bonderaustriaat/justdns:latest
 > ```
 
 ### Docker Hub
@@ -207,7 +209,7 @@ from the same build (identical digest), so you can pull from whichever registry 
 prefer. Single container:
 
 ```bash
-docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
+docker run -d --name justdns -p 53:53/udp -p 53:53/tcp -p 8080:8080/tcp -p 9443:9443/tcp -v justdns-data:/data -v justdns-keys:/keys docker.io/bonderosa/justdns:latest
 ```
 
 To use Docker Hub with the two-container bundle, point the app image at it in your
@@ -251,7 +253,8 @@ startup through environment variables:
 | Variable | Default | What it does |
 |---|---|---|
 | `JUSTDNS_LISTEN` | `0.0.0.0:53` | Address/port the DNS server listens on |
-| `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address/port for the web UI and API |
+| `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address/port for the web UI and API (redirects to HTTPS) |
+| `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, on by default for new installs |
 | `JUSTDNS_IPV6` | `false` | Answer AAAA (IPv6) queries |
 | `JUSTDNS_CACHE_CAPACITY` | `10000` | Max cached responses |
 | `JUSTDNS_UPSTREAMS` | *(EU defaults)* | Comma-separated plain resolvers (`ip` or `ip:port`) to use instead of the shipped ones, handy to point at a local resolver |

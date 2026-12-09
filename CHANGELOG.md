@@ -3,6 +3,10 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- README: the quick start now says `https://<host>:9443` instead of `http://<host>:8080`, the single-container commands publish port 9443, and `JUSTDNS_WEB_HTTPS_LISTEN` is listed.
+
 ## [0.57.6] - 2026-12-09
 
 Everything from the betas 0.57.6-rc1 to 0.57.6-rc5 in one stable release.
