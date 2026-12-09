@@ -29,9 +29,13 @@ endpoints are **off** until you turn them on.
    example `dns.fritz.box` or `dns.home`. This name goes into the certificate, so
    it must be the exact name the devices dial. DoT and DoH cannot be switched on
    without a hostname.
-2. **Make the hostname resolve to JustDNS** on your network. The simplest way is a
-   [DNS rewrite](rewrites.md) that answers that name with JustDNS's own IP address;
-   some routers also let you add a local hostname directly.
+2. **Make the hostname resolve to JustDNS** on your network. Best put the name in
+   **your router** (a local hostname entry), not in JustDNS itself. A
+   [DNS rewrite](rewrites.md) in JustDNS works too, but has a catch: a device has to
+   resolve the name **before** it can connect encrypted, and asks its current
+   plaintext resolver to do so. If JustDNS answers that name itself, encrypted access
+   hangs on unencrypted resolution by the same instance. In the router the entry is
+   independent of that.
 3. **Choose a certificate** for each endpoint (see below). Changing the hostname
    does not re-issue an existing certificate: generate one for the new name on the
    Certificates page. For one from the JustDNS CA, **download the CA** and install it on
@@ -86,6 +90,27 @@ needed; with one from the JustDNS CA, trust the CA first.
 **Whole-system DoH (Windows 11, macOS):** these accept a DoH URL in their network
 settings or via a configuration profile. With a certificate from the JustDNS CA the system must
 trust the CA first.
+
+## DoH without any name resolution
+
+DoT always needs a hostname: Android does not accept an IP address in its *Private
+DNS* field, and the protocol has no bootstrap address. A device therefore has to
+resolve the name once in the clear before it can connect encrypted.
+
+With **DoH** you can avoid that. On the [Certificates](certificates.md) page you can
+put **IP addresses** into a certificate alongside names. Generate one carrying
+JustDNS's LAN address, select it as the certificate for DoH, and the endpoint works
+over the IP directly:
+
+```
+https://192.168.20.2:8443/dns-query
+```
+
+That removes any name resolution, and with it any dependency on port 53. Firefox and
+Chrome accept such a URL. The JustDNS CA still has to be installed on the device.
+
+If JustDNS's IP changes the certificate no longer matches: give the instance a fixed
+address before taking this route.
 
 ---
 

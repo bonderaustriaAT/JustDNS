@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Docs for encrypted client DNS: the hostname belongs in the router, not as a rewrite in JustDNS, otherwise encrypted access hangs on unencrypted resolution by the same instance. New section on DoH over a certificate carrying an IP address, with no name resolution at all.
+
 - README: the quick start now says `https://<host>:9443` instead of `http://<host>:8080`, the single-container commands publish port 9443, and `JUSTDNS_WEB_HTTPS_LISTEN` is listed.
 
 ## [0.57.6] - 2026-12-09

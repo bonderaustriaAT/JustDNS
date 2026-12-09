@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Doku Verschlüsseltes Client-DNS: Hostname gehört in den Router, nicht als Rewrite in JustDNS, sonst hängt der verschlüsselte Zugang an der unverschlüsselten Auflösung durch dieselbe Instanz. Neuer Abschnitt zu DoH über ein Zertifikat mit IP-Adresse, ganz ohne Namensauflösung.
+
 - README: Schnellstart nennt jetzt `https://<host>:9443` statt `http://<host>:8080`, die Einzelcontainer-Befehle veröffentlichen Port 9443, Variable `JUSTDNS_WEB_HTTPS_LISTEN` ergänzt.
 
 ## [0.57.6] - 2026-12-09
