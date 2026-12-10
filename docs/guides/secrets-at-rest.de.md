@@ -55,6 +55,73 @@ also nicht so weit zurück, ohne zugleich ein Backup von vor dem Update wiederhe
 In einem [Hochverfügbarkeits](high-availability.de.md)-Cluster verschlüsselt jeder Knoten
 seine eigenen Dateien unabhängig; dort braucht das Update keine Abstimmung.
 
+## Ältere Installationen: `/keys` fehlt in der Compose-Datei
+
+Compose-Dateien aus der Zeit vor dem eigenen Schlüssel-Volume mounten nur das
+Daten-Volume. Das Image legt `/keys` dann als **anonymes** Volume an: solange der
+Container läuft, ist alles in Ordnung, aber ein `docker compose down` gefolgt von
+`docker compose up -d` hängt ein frisches, leeres `/keys` ein. Der Schlüssel liegt dann
+noch im alten anonymen Volume, JustDNS findet ihn nicht und verweigert den Start mit
+
+```
+master.key missing at /keys/master.key, but /data/config.json is sealed with it;
+restore it from backup or the old /keys volume
+```
+
+Das räumt der Updater von selbst auf, du musst nichts tun. Sobald er einen `/keys`-Mount
+sieht, den keine Compose-Datei nennt, schreibt er ihn in die `docker-compose.override.yml`
+neben deine Compose-Datei, so wie er es auch mit den Ports macht. Ist es ein anonymes
+Volume, kopiert er dessen Inhalt vorher in das benannte Volume `justdns-keys`; ein Bind
+oder ein benanntes Volume wird nur festgeschrieben, da ist nichts zu kopieren. Kopiert
+wird nie über etwas Bestehendes hinweg, und der Schlüssel im Ziel wird gegen das Original
+geprüft: liegt in `justdns-keys` schon ein **anderer** Schlüssel, etwa weil eine zweite
+JustDNS-Instanz auf demselben Host ihn angelegt hat, bricht der Updater ab und schreibt
+nichts. In diesem Fall gibst du der zweiten Instanz mit `JUSTDNS_KEYS_VOLUME` einen
+eigenen Volume-Namen. Das alte Volume bleibt in jedem Fall liegen. Im Protokoll des
+Sidecars steht dazu eine Zeile, die mit `keys:` beginnt.
+
+Danach übersteht der Schlüssel jedes `docker compose down && up -d`. Eine Override-Datei,
+die du selbst angelegt oder ergänzt hast, fasst der Updater nicht an; dann trage den Mount
+von Hand ein:
+
+```yaml
+services:
+  justdns:
+    volumes:
+      - "justdns-keys:/keys"
+volumes:
+  justdns-keys:
+    name: justdns-keys
+```
+
+**Steht der Knoten schon mit der Meldung von oben?** Dann liegt der Schlüssel im alten
+anonymen Volume. So findest du es wieder und spielst es zurück. Die Befehle nutzen das
+Image des Updaters, das auf dem Host schon liegt, es muss also nichts geladen werden:
+
+```sh
+IMG=$(docker inspect justdns-updater --format '{{.Config.Image}}')
+# Welches Volume hat eine master.key? Nur lesend.
+for v in $(docker volume ls -q); do
+  docker run --rm --entrypoint /bin/sh -v "$v":/v:ro "$IMG" -c 'test -f /v/master.key' \
+    2>/dev/null && echo "$v"
+done
+```
+
+Mehrere Treffer heißen: mehrere Instanzen. Dann nimm das Volume, das zu deinem Stack
+gehört, und vermische die beiden nicht. Das gefundene Volume dann kopieren und das
+Ergebnis vergleichen:
+
+```sh
+docker volume create justdns-keys
+docker run --rm --entrypoint /bin/sh -v <gefundenes-volume>:/from:ro -v justdns-keys:/to "$IMG" -c '
+  test -f /to/master.key || cp -a /from/master.key /to/master.key
+  for f in /from/.*.sealed; do [ -f "$f" ] && cp -a "$f" /to/; done
+  cmp /from/master.key /to/master.key && echo "Schluessel identisch"'
+```
+
+Steht am Ende `Schluessel identisch`, den Mount wie oben in die Compose-Datei oder das
+Override aufnehmen und `docker compose up -d` laufen lassen.
+
 ## Für die technisch Neugierigen
 
 Der Schlüssel ist ein 32-Byte-Zufalls-Masterschlüssel, beim ersten Start mit dem

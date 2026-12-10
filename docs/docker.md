@@ -202,6 +202,7 @@ The updater sidecar reads these (set in `deploy/docker-compose.yml`):
 | `JUSTDNS_COMPOSE_FILE` | `/project/docker-compose.yml` | Compose file inside the sidecar. |
 | `JUSTDNS_ENV_FILE` | `/project/.env` | `.env` file in which `JUSTDNS_TAG` is pinned. |
 | `JUSTDNS_DATA_DIR` | `/data` | Shared data volume with the request and status files. |
+| `JUSTDNS_KEYS_VOLUME` | `justdns-keys` | Named volume the sidecar pins `/keys` to, and copies an anonymous key volume into. Give a second JustDNS on the same host a name of its own. See [encryption at rest](guides/secrets-at-rest.md). |
 | `JUSTDNS_UPDATE_POLL` | `10` | Seconds between checks for an update request. |
 | `JUSTDNS_UPDATE_HEALTH_TIMEOUT` | `180` | Seconds the new container has to report healthy; otherwise the sidecar rolls back to the previous version. |
 | `JUSTDNS_UPDATE_PULL_TIMEOUT` | `600` | Upper bound in seconds for one image pull. |

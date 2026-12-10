@@ -46,9 +46,13 @@ jobs:
         run: bash scripts/updater-prune-test.sh
       - name: Port function unit tests
         run: sh scripts/updater-ports-test.sh
+      - name: Key and override unit tests
+        run: sh scripts/updater-keys-test.sh
       - name: Shell syntax
         run: |
           sh -n deploy/updater/entrypoint.sh
+          sh -n scripts/updater-ports-test.sh
+          sh -n scripts/updater-keys-test.sh
           bash -n scripts/updater-clone-test.sh
 
   tags:

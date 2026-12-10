@@ -54,6 +54,70 @@ restoring a pre-upgrade backup. In a [high-availability](high-availability.md) c
 each node encrypts its own files independently; the upgrade needs no coordination
 there.
 
+## Older installs: no `/keys` in the compose file
+
+Compose files from before the separate key volume mount only the data volume. The image
+then creates `/keys` as an **anonymous** volume: while the container keeps running all is
+well, but a `docker compose down` followed by `docker compose up -d` mounts a fresh, empty
+`/keys`. The key is still in the old anonymous volume, JustDNS cannot find it and refuses
+to start with
+
+```
+master.key missing at /keys/master.key, but /data/config.json is sealed with it;
+restore it from backup or the old /keys volume
+```
+
+The updater sorts this out by itself, with nothing for you to do. As soon as it sees a
+`/keys` mount that no compose file names, it writes it into the `docker-compose.override.yml`
+next to your compose file, the same way it does for the ports. For an anonymous volume it
+first copies the contents into the named volume `justdns-keys`; a bind or a named volume is
+only pinned down, there is nothing to copy. Nothing is ever copied over something that is
+already there, and the key at the target is checked against the original: if `justdns-keys`
+already holds a **different** key, because a second JustDNS on the same host created it,
+the updater stops and writes nothing. Give that second instance a volume name of its own
+with `JUSTDNS_KEYS_VOLUME` in that case. The old volume is left where it is either way. The
+sidecar's log carries one line about it, starting with `keys:`.
+
+From then on the key survives every `docker compose down && up -d`. An override file you
+created or extended yourself is never touched; add the mount by hand in that case:
+
+```yaml
+services:
+  justdns:
+    volumes:
+      - "justdns-keys:/keys"
+volumes:
+  justdns-keys:
+    name: justdns-keys
+```
+
+**Is the node already stopped with the message above?** Then the key sits in the old
+anonymous volume. Here is how to find it and put it back. The commands use the updater's
+own image, which is already on the host, so nothing has to be pulled:
+
+```sh
+IMG=$(docker inspect justdns-updater --format '{{.Config.Image}}')
+# Which volume holds a master.key? Read only.
+for v in $(docker volume ls -q); do
+  docker run --rm --entrypoint /bin/sh -v "$v":/v:ro "$IMG" -c 'test -f /v/master.key' \
+    2>/dev/null && echo "$v"
+done
+```
+
+More than one hit means more than one instance. Take the volume that belongs to your stack
+and do not mix the two. Then copy the volume you found and compare the result:
+
+```sh
+docker volume create justdns-keys
+docker run --rm --entrypoint /bin/sh -v <volume-you-found>:/from:ro -v justdns-keys:/to "$IMG" -c '
+  test -f /to/master.key || cp -a /from/master.key /to/master.key
+  for f in /from/.*.sealed; do [ -f "$f" ] && cp -a "$f" /to/; done
+  cmp /from/master.key /to/master.key && echo "keys identical"'
+```
+
+If that prints `keys identical`, put the mount into the compose file or the override as
+shown above and run `docker compose up -d`.
+
 ## For the technically curious
 
 The key is a 32-byte random master key, generated with the system CSPRNG on first boot

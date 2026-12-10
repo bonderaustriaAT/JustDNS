@@ -93,7 +93,7 @@ entry cannot be deleted either; the **Used by** column then shows Rewrite or Jus
 
 At the bottom of the page, the **Dashboard over HTTPS** card controls the separate
 HTTPS port for the dashboard, `9443` by default (`JUSTDNS_WEB_HTTPS_LISTEN`). Pick a
-certificate from the store; empty takes the store default. The port starts a few seconds
+certificate from the store; without a choice of your own it shows the store default. The port starts a few seconds
 after switching it on, and the card then shows *Running on port 9443* and a button to open
 it. A renewed certificate is picked up by itself.
 
