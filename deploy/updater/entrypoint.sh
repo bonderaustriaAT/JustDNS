@@ -844,7 +844,6 @@ decline_port() {
     | grep -E '^[0-9]+$' | sort -u | put_file "$PORTS_DECLINED" || true
 }
 
-<<<<<<< HEAD
 # Fehlt dem laufenden Container ein gewollter Port, legt das Sidecar ihn im
 # Leerlauf gleich neu an, statt auf das naechste Update zu warten. 0 schaltet
 # das ab, dann bleibt es beim Eintrag in der Override-Datei.
@@ -877,7 +876,7 @@ portfix_mark() {
 portfix_reset() {
   rm -f "$PORTFIX_TRIED"
 }
-=======
+
 # --- Override-Datei -----------------------------------------------------------
 
 # Das benannte Volume fuer den At-rest-Schluessel und sein Ziel im Container.
@@ -890,7 +889,6 @@ OVERRIDE_MARK="# justdns-updater:"
 OVERRIDE_MARK_OLD="# justdns-blockpage-ports:"
 # Dienstname aus dem Compose-Label des laufenden Containers, wenn bekannt.
 OVERRIDE_SERVICE=""
->>>>>>> origin/main
 
 # Our own override, recognised by its marker line.
 own_override() {
@@ -1473,16 +1471,10 @@ process_request() {
       write_override "$ports_live"
       # Kein Port veroeffentlicht (macvlan/ipvlan, host, alle abgelehnt):
       # eigenes Override weg, es wuerde dem naechsten `up` nur widersprechen.
-<<<<<<< HEAD
-      [ -z "$ports_live" ] && override_plain && rm -f "$OVERRIDE_FILE"
-      # Das Update bringt die Ports selbst mit: die Automatik faengt von vorn an,
-      # ein frueher belegter Port kann inzwischen frei sein.
-      portfix_reset
-=======
       # Kein Mount drin: dann ist die Datei ohne Ports leer und kann weg.
       [ -z "$ports_live" ] && override_plain && [ -z "$(override_section volumes)" ] &&
         rm -f "$OVERRIDE_FILE"
->>>>>>> origin/main
+      portfix_reset
       update_done "$version" "$prev_tag" "$ips_before"
       self_update "$version"
       ;;
