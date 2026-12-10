@@ -238,10 +238,24 @@ missing ports when it creates the new container and writes them into a
 keeps them. Your own `docker-compose.yml` is never written, only read. The override file
 is only ever appended to: a port you added there yourself stays. If it holds anything
 beyond that, such as `environment` or a second service, the sidecar leaves it alone
-entirely; the same goes for an override that is not ours. If one of the ports is taken on the host, the container starts again without
-them and the sidecar never tries again. With `network_mode: host`, on macvlan and ipvlan,
-and without a Compose file nothing changes, and a foreign override is never touched. If
-you use none of the modules, delete the file and recreate the service.
+entirely; the same goes for an override that is not ours. A file named `compose.yaml`,
+`compose.yml` or `docker-compose.yaml` is found as well.
+
+**A taken port only costs itself.** If the new container does not start because one of the
+ports is already in use on the host, the sidecar tries again without exactly that port and
+keeps publishing the others. Another service on 80 or 443 no longer costs you the
+dashboard port 9443. The declined port is then listed in `/data/update/ports-declined` and
+is not offered again; once the host port is free, remove the line there and recreate the
+service.
+
+**Added without a new version.** When a port is missing and free on the host, the sidecar
+writes it into the override file while idle too, instead of waiting for the next update. A
+`docker compose up -d` then recreates the container with the port. The running container
+is left alone for this.
+
+With `network_mode: host`, on macvlan and ipvlan nothing changes: there the container has
+an address of its own and there are no ports to publish. If you use none of the modules,
+delete the override file and recreate the service.
 
 **The address stays the same on macvlan and ipvlan.** Docker gives a recreated
 container a new address on these networks unless it has a fixed `ipv4_address`, and

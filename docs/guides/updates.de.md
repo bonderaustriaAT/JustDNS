@@ -246,11 +246,24 @@ eine `docker-compose.override.yml` mit eigener Markerzeile, damit ein späteres
 geschrieben, nur gelesen. In der Override-Datei wird ausschließlich angehängt: ein Port,
 den du dort selbst eingetragen hast, bleibt stehen. Enthält sie darüber hinaus etwas
 anderes, etwa `environment` oder einen zweiten Dienst, lässt das Sidecar sie komplett in
-Ruhe; dasselbe gilt für ein Override, das nicht von uns stammt. Ist einer der Ports auf dem Host belegt, startet der
-Container ohne sie neu und das Sidecar versucht es nie wieder. Bei `network_mode: host`,
-bei macvlan und ipvlan sowie ohne Compose-Datei bleibt alles unverändert, ein fremdes
-Override wird nie angefasst. Wer die Module nicht nutzt, löscht die Datei und legt den
-Dienst neu an.
+Ruhe; dasselbe gilt für ein Override, das nicht von uns stammt. Heißt deine Datei
+`compose.yaml`, `compose.yml` oder `docker-compose.yaml`, wird auch sie gefunden.
+
+**Ein belegter Port kostet nur sich selbst.** Startet der neue Container nicht, weil einer
+der Ports auf dem Host schon vergeben ist, versucht es das Sidecar ohne genau diesen Port
+noch einmal; die übrigen bleiben veröffentlicht. Ein fremder Dienst auf 80 oder 443 kostet
+also nicht länger den Dashboard-Port 9443. Der abgelehnte Port steht danach in
+`/data/update/ports-declined` und wird nicht mehr angeboten; wer ihn freigeräumt hat,
+löscht ihn dort heraus und legt den Dienst neu an.
+
+**Nachtrag ohne neue Version.** Fehlt ein Port und ist er auf dem Host frei, schreibt das
+Sidecar ihn auch im Leerlauf in die Override-Datei, ohne auf das nächste Update zu warten.
+Ein `docker compose up -d` legt den Container dann mit dem Port neu an. Den laufenden
+Container fasst es dafür nicht an.
+
+Bei `network_mode: host` sowie bei macvlan und ipvlan bleibt alles unverändert: dort hat
+der Container seine eigene Adresse, Ports gibt es nicht zu veröffentlichen. Wer die Module
+nicht nutzt, löscht die Override-Datei und legt den Dienst neu an.
 
 **Die Adresse bleibt bei macvlan und ipvlan gleich.** Docker gibt einem neu erstellten
 Container in diesen Netzen eine neue Adresse, wenn er keine feste `ipv4_address` hat, und

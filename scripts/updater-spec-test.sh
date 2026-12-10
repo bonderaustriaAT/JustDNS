@@ -72,7 +72,7 @@ C1=$(jq -n --arg id "$ID" --arg short "$SHORT" '{
     IPAMConfig: null, DriverOpts: null, Links: null}}}
 }')
 N1='{"mystack_default": {"driver": "bridge", "v4": true, "v6": false}}'
-R=$(spec "$C1" "$IMG" "$N1" true true)
+R=$(spec "$C1" "$IMG" "$N1" true '["80","443","9443"]')
 check "1 image swapped" "$R" '.create.Image == "reg/justdns:v2"'
 check "1 image env + stale versions removed, user env kept" "$R" '.create.Env == ["JUSTDNS_DNSSEC=true"]'
 check "1 entrypoint from new image" "$R" '.create.Entrypoint == null and .create.Cmd == null'
@@ -89,7 +89,7 @@ check "1 bridge not pinned" "$R" '(.pin | length) == 0 and (.create.NetworkingCo
 check "1 no container-wide mac" "$R" '.create | has("MacAddress") | not'
 check "1 name" "$R" '.name == "justdns"'
 
-R=$(spec "$C1" "$IMG" "$N1" true false)
+R=$(spec "$C1" "$IMG" "$N1" true '[]')
 check "1b no ports when not wanted" "$R" '.create.HostConfig.PortBindings | has("80/tcp") | not'
 
 # --- 2: docker run, macvlan dynamisch, anonyme Volumes --------------------------
@@ -108,7 +108,7 @@ C2=$(jq -n --arg id "$ID" --arg short "$SHORT" '{
     GlobalIPv6Address: "fd00::5", MacAddress: "02:42:0a:4d:00:05", IPAMConfig: null}}}
 }')
 N2='{"lan": {"driver": "macvlan", "v4": true, "v6": true}}'
-R=$(spec "$C2" "$IMG" "$N2" true true)
+R=$(spec "$C2" "$IMG" "$N2" true '["80","443","9443"]')
 check "2 ip pinned v4+v6" "$R" '.create.NetworkingConfig.EndpointsConfig.lan.IPAMConfig == {IPv4Address: "10.77.0.5", IPv6Address: "fd00::5"}'
 check "2 mac kept per endpoint" "$R" '.create.NetworkingConfig.EndpointsConfig.lan.MacAddress == "02:42:0a:4d:00:05"'
 check "2 pin list for rollback" "$R" '.pin == [{name: "lan", config: {IPAMConfig: {IPv4Address: "10.77.0.5", IPv6Address: "fd00::5"}, Aliases: [], MacAddress: "02:42:0a:4d:00:05"}}]'
@@ -119,85 +119,98 @@ check "2 env user-only empty" "$R" '.create.Env == []'
 
 # Feste IP bleibt, wird nicht doppelt gepinnt.
 C2b=$(printf '%s' "$C2" | jq '.NetworkSettings.Networks.lan.IPAMConfig = {IPv4Address: "10.77.0.9"}')
-R=$(spec "$C2b" "$IMG" "$N2" true false)
+R=$(spec "$C2b" "$IMG" "$N2" true '[]')
 check "2b fixed ip kept" "$R" '.create.NetworkingConfig.EndpointsConfig.lan.IPAMConfig.IPv4Address == "10.77.0.9"'
 
 # --- 3: alte API (< 1.44), zwei Netze -------------------------------------------
 C3=$(printf '%s' "$C2" | jq '.HostConfig.NetworkMode = "lan"
   | .NetworkSettings.Networks.backend = {Aliases: ["db"], IPAddress: "172.30.0.4", MacAddress: "02:42:ac:1e:00:04", IPAMConfig: null}')
 N3='{"lan": {"driver": "macvlan", "v4": true, "v6": false}, "backend": {"driver": "bridge", "v4": true, "v6": false}}'
-R=$(spec "$C3" "$IMG" "$N3" false false)
+R=$(spec "$C3" "$IMG" "$N3" false '[]')
 check "3 only primary net at create" "$R" '.create.NetworkingConfig.EndpointsConfig | keys == ["lan"]'
 check "3 second net via connect" "$R" '.connect == [{name: "backend", config: {Aliases: ["db"]}}]'
 check "3 legacy mac container-wide" "$R" '.create.MacAddress == "02:42:0a:4d:00:05"'
 check "3 legacy endpoint without mac" "$R" '.create.NetworkingConfig.EndpointsConfig.lan | has("MacAddress") | not'
-R=$(spec "$C3" "$IMG" "$N3" true false)
+R=$(spec "$C3" "$IMG" "$N3" true '[]')
 check "3b modern: both nets at create" "$R" '(.create.NetworkingConfig.EndpointsConfig | keys) == ["backend", "lan"] and (.connect | length) == 0'
 
 # --- 4: eigener Entrypoint, Cmd wie Image ----------------------------------------
 IMG4=$(printf '%s' "$IMG" | jq '.Config.Cmd = ["--serve"]')
 C4=$(printf '%s' "$C1" | jq '.Config.Entrypoint = ["/bin/wrapper"] | .Config.Cmd = ["--serve"]')
-R=$(spec "$C4" "$IMG4" "$N1" true false)
+R=$(spec "$C4" "$IMG4" "$N1" true '[]')
 check "4 custom entrypoint keeps cmd" "$R" '.create.Entrypoint == ["/bin/wrapper"] and .create.Cmd == ["--serve"]'
 C4b=$(printf '%s' "$C1" | jq '.Config.Cmd = ["--other"]')
-R=$(spec "$C4b" "$IMG4" "$N1" true false)
+R=$(spec "$C4b" "$IMG4" "$N1" true '[]')
 check "4b image entrypoint, own cmd" "$R" '.create.Entrypoint == null and .create.Cmd == ["--other"]'
 
 # --- 5: host / container-Netzmodus ------------------------------------------------
 C5=$(printf '%s' "$C1" | jq '.HostConfig.NetworkMode = "host" | .NetworkSettings.Networks = {host: {}}')
-R=$(spec "$C5" "$IMG" '{"host": {"driver": "host"}}' true true)
+R=$(spec "$C5" "$IMG" '{"host": {"driver": "host"}}' true '["80","443","9443"]')
 check "5 host: no endpoints, no ports" "$R" '.create.NetworkingConfig.EndpointsConfig == {} and ((.create.HostConfig.PortBindings | has("80/tcp")) | not)'
 C5b=$(printf '%s' "$C1" | jq '.HostConfig.NetworkMode = "container:vpn" | .NetworkSettings.Networks = {}')
-R=$(spec "$C5b" "$IMG" '{}' true true)
+R=$(spec "$C5b" "$IMG" '{}' true '["80","443","9443"]')
 check "5b container mode: no endpoints" "$R" '.create.NetworkingConfig.EndpointsConfig == {}'
 
 # --- 6: macvlan ohne Subnetz ----------------------------------------------------
-R=$(spec "$C2" "$IMG" '{"lan": {"driver": "macvlan", "v4": false, "v6": false}}' true false)
+R=$(spec "$C2" "$IMG" '{"lan": {"driver": "macvlan", "v4": false, "v6": false}}' true '[]')
 check "6 no subnet: not pinned, note" "$R" '(.create.NetworkingConfig.EndpointsConfig.lan | has("IPAMConfig") | not) and any(.notes[]; test("no configured subnet"))'
 
 # --- 7: Links normalisieren, Bridge ohne Aliases ----------------------------------
 C7=$(printf '%s' "$C1" | jq '.HostConfig.NetworkMode = "bridge" | .HostConfig.Links = ["/redis:/justdns/cache"]
   | .NetworkSettings.Networks = {bridge: {Aliases: null, IPAddress: "172.17.0.3"}}')
-R=$(spec "$C7" "$IMG" '{"bridge": {"driver": "bridge", "v4": true}}' true false)
+R=$(spec "$C7" "$IMG" '{"bridge": {"driver": "bridge", "v4": true}}' true '[]')
 check "7 links normalised" "$R" '.create.HostConfig.Links == ["redis:cache"]'
 check "7 default bridge without aliases" "$R" '.create.NetworkingConfig.EndpointsConfig.bridge | has("Aliases") | not'
 
 # --- 8: eigener Healthcheck/Hostname/User bleiben ---------------------------------
 C8=$(printf '%s' "$C1" | jq '.Config.Healthcheck = {Test: ["NONE"]} | .Config.Hostname = "dns1" | .Config.User = "1000"')
-R=$(spec "$C8" "$IMG" "$N1" true false)
+R=$(spec "$C8" "$IMG" "$N1" true '[]')
 check "8 own healthcheck, hostname, user kept" "$R" '.create.Healthcheck.Test == ["NONE"] and .create.Hostname == "dns1" and .create.User == "1000"'
 
 # --- 9: anonymes Volume per --mount (ohne Source) --------------------------------
 C9=$(printf '%s' "$C2" | jq '.HostConfig.Mounts = [{Type: "volume", Target: "/data"}]
   | .Mounts = [{Type: "volume", Name: "cccc3333", Destination: "/data", RW: true}]')
-R=$(spec "$C9" "$IMG" "$N2" true false)
+R=$(spec "$C9" "$IMG" "$N2" true '[]')
 check "9 --mount anon volume gets its name" "$R" '.create.HostConfig.Mounts == [{Type: "volume", Target: "/data", Source: "cccc3333"}]'
 check "9 not duplicated as bind" "$R" '(.create.HostConfig.Binds // []) | length == 0'
 
 # --- 10: container-Netzmodus mit fremdem Hostnamen ------------------------------
 C10=$(printf '%s' "$C1" | jq '.HostConfig.NetworkMode = "container:vpn" | .NetworkSettings.Networks = {} | .Config.Hostname = "vpnbox" | .Config.Domainname = "lan"')
-R=$(spec "$C10" "$IMG" '{}' true false)
+R=$(spec "$C10" "$IMG" '{}' true '[]')
 check "10 container mode drops hostname" "$R" '.create | (has("Hostname") or has("Domainname")) | not'
 
 # --- 11: Host-Port 80 schon fuer anderen Port vergeben ---------------------------
 C11=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"8080/tcp": [{HostIp: "", HostPort: "80"}]}')
-R=$(spec "$C11" "$IMG" "$N1" true true)
+R=$(spec "$C11" "$IMG" "$N1" true '["80","443","9443"]')
 check "11 host port 80 not taken twice" "$R" '(.create.HostConfig.PortBindings | has("80/tcp") | not) and (.create.HostConfig.PortBindings | has("443/tcp"))'
 C11b=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"8080/tcp": [{HostPort: "80"}], "8443/tcp": [{HostPort: "443"}], "9443/tcp": [{HostPort: "9443"}]}')
-R=$(spec "$C11b" "$IMG" "$N1" true true)
-check "11b nothing added: no note" "$R" '(.notes | any(startswith("module web server ports")) | not)'
+R=$(spec "$C11b" "$IMG" "$N1" true '["80","443","9443"]')
+check "11b nothing added: no note" "$R" '(.notes | any(startswith("ports published:")) | not) and .added_ports == []'
 # Dashboard-HTTPS fehlt als einziger Port: nur der kommt dazu.
 C11c=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"80/tcp": [{HostPort: "80"}], "443/tcp": [{HostPort: "443"}]}')
-R=$(spec "$C11c" "$IMG" "$N1" true true)
+R=$(spec "$C11c" "$IMG" "$N1" true '["80","443","9443"]')
 check "11c 9443 added alone" "$R" '.create.HostConfig.PortBindings | has("9443/tcp")'
+check "11c added only 9443, published all three" "$R" '.added_ports == ["9443"] and (.published_ports | sort) == ["443", "80", "9443"]'
 # Host-Port 9443 schon anderweitig vergeben: nicht doppelt belegen.
 C11d=$(printf '%s' "$C1" | jq '.HostConfig.PortBindings = {"7443/tcp": [{HostPort: "9443"}]}')
-R=$(spec "$C11d" "$IMG" "$N1" true true)
+R=$(spec "$C11d" "$IMG" "$N1" true '["80","443","9443"]')
 check "11d host port 9443 not taken twice" "$R" '(.create.HostConfig.PortBindings | has("9443/tcp") | not) and (.create.HostConfig.PortBindings | has("80/tcp"))'
+check "11d 9443 not published" "$R" '(.published_ports | any(. == "9443")) | not'
+# --- 11e: abgelehnte Ports fallen weg, der Rest kommt trotzdem -------------------
+R=$(spec "$C1" "$IMG" "$N1" true '["9443"]')
+check "11e only the dashboard port" "$R" '.added_ports == ["9443"] and (.create.HostConfig.PortBindings | (has("80/tcp") or has("443/tcp")) | not)'
+check "11e exposed only for added" "$R" '.create.ExposedPorts | has("9443/tcp") and (has("80/tcp") | not)'
+check "11e note names the port" "$R" '.notes | any(. == "ports published: 9443")'
+# Nur 80/443 abgelehnt: 9443 bleibt.
+R=$(spec "$C1" "$IMG" "$N1" true '["80","443"]')
+check "11f declined dashboard port stays out" "$R" '(.published_ports | sort) == ["443", "80"]'
+# Netz erlaubt keine Ports: Liste hin oder her, nichts wird veroeffentlicht.
+R=$(spec "$C2" "$IMG" '{"lan": {"driver": "macvlan", "v4": true, "v6": false}}' true '["9443"]')
+check "11g macvlan publishes nothing" "$R" '.added_ports == [] and .published_ports == []'
 
 # --- 12: Label mit Image-Schluessel, eigener Wert bleibt --------------------------
 C12=$(printf '%s' "$C1" | jq '.Config.Labels["org.opencontainers.image.version"] = "custom"')
-R=$(spec "$C12" "$IMG" "$N1" true false)
+R=$(spec "$C12" "$IMG" "$N1" true '[]')
 check "12 overridden label value kept" "$R" '.create.Labels["org.opencontainers.image.version"] == "custom"'
 
 if [ "$FAILS" -gt 0 ]; then
