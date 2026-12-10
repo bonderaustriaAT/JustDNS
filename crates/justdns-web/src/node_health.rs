@@ -160,7 +160,7 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
     let check = state.update.snapshot();
     let total_queries = state.store.stats().total;
     let cgroup = Cgroup::own();
-    let runtime = runtime();
+    let runtime = runtime_kind();
     let (cpu_pct, qps) = sample(
         cgroup.as_ref().and_then(Cgroup::cpu_usec),
         total_queries,
@@ -217,7 +217,7 @@ fn read_trim(path: impl AsRef<Path>) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
-fn runtime() -> &'static str {
+pub(crate) fn runtime_kind() -> &'static str {
     if Path::new("/.dockerenv").exists() {
         return "docker";
     }

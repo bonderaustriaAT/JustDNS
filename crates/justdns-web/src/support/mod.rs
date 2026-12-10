@@ -13,7 +13,7 @@ pub mod system;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use justdns_journal::{self as journal, Area};
@@ -300,6 +300,33 @@ pub fn startup_changes(old: &serde_json::Value, new: &serde_json::Value) -> Vec<
             (a != b).then(|| format!("{label}: {a} -> {b}"))
         })
         .collect()
+}
+
+static RESTART: OnceLock<tokio::sync::Notify> = OnceLock::new();
+static RESTART_ASKED: AtomicBool = AtomicBool::new(false);
+
+fn restart_gate() -> &'static tokio::sync::Notify {
+    RESTART.get_or_init(tokio::sync::Notify::new)
+}
+
+pub fn request_restart() {
+    RESTART_ASKED.store(true, Ordering::SeqCst);
+    restart_gate().notify_waiters();
+}
+
+pub fn restart_requested() -> bool {
+    RESTART_ASKED.load(Ordering::SeqCst)
+}
+
+pub async fn await_restart() {
+    if restart_requested() {
+        return;
+    }
+    let notified = restart_gate().notified();
+    if restart_requested() {
+        return;
+    }
+    notified.await;
 }
 
 #[cfg(test)]

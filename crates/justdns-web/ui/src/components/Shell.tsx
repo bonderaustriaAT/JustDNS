@@ -13,6 +13,7 @@ import { useTheme } from "../lib/theme";
 import { useSettings } from "../state/settings";
 import { FeatureGuide } from "./FeatureGuide";
 import { InstallBanner } from "./InstallBanner";
+import { RestartBanner } from "./RestartBanner";
 import { UpdateBanner } from "./UpdateBanner";
 import styles from "./Shell.module.css";
 
@@ -686,6 +687,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       )}
 
+      <RestartBanner />
       <UpdateBanner />
       <InstallBanner />
 

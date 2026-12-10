@@ -2181,6 +2181,25 @@ export interface UpdateProgress {
  *  also sees pre-release builds. Chosen per node, never synced across the cluster. */
 export type UpdateChannel = "stable" | "beta";
 
+export interface RestartJobNode {
+  nodeId: string;
+  label: string;
+  phase: "pending" | "restarting" | "done" | "failed";
+  error?: string;
+}
+
+export interface RestartJob {
+  running: boolean;
+  sequential: boolean;
+  nodes: RestartJobNode[];
+}
+
+export interface RestartInfo {
+  pending: string[];
+  runtime: string;
+  job?: RestartJob;
+}
+
 export interface UpdateInfo {
   currentVersion: string;
   latestVersion?: string;
@@ -3328,4 +3347,8 @@ export const api = {
       code ? { password, code } : { password },
       { noAuthBounce: true },
     ),
+
+  getRestart: (signal?: AbortSignal) => getJson<RestartInfo>("/api/restart", signal),
+  restart: (nodes: string[] = [], sequential = true) =>
+    sendJson<void>("POST", "/api/restart", { nodes, sequential }),
 };

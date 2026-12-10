@@ -446,6 +446,17 @@ export const FEATURES: FeatureEntry[] = [
     icon: "certs",
   },
   {
+    id: "restart",
+    category: "nav.sectionSystem",
+    titleKey: "feat.restart.title",
+    descKey: "feat.restart.desc",
+    route: "/zustand",
+    roles: ["admin"],
+    guide: "health",
+    keywords: { de: ["neustart", "neu starten", "neustarten", "reboot", "dienst neu starten", "knoten neu starten"], en: ["restart", "reboot", "restart node", "restart service"] },
+    icon: "release",
+  },
+  {
     id: "update",
     category: "nav.sectionSystem",
     titleKey: "feat.update.title",

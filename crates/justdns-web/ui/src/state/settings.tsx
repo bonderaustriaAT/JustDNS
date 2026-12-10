@@ -24,6 +24,7 @@ import {
   type UpstreamMode,
   type WebhookFormat,
 } from "../lib/api";
+import { askRestartCheck } from "../lib/restartSignal";
 
 export type {
   BlockResponse,
@@ -171,6 +172,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           try {
             adopt(await api.saveSettings(body));
             ok = true;
+            askRestartCheck();
           } catch {
             // Optimistic UI stays; re-queue keys not changed again meanwhile.
             for (const [key, value] of sent) {

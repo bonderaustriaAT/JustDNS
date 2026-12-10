@@ -82,6 +82,7 @@ mod notify;
 mod page_capture;
 mod privacy_module;
 mod reports;
+mod restart;
 pub mod support;
 mod syslog;
 mod update;
@@ -1201,6 +1202,7 @@ fn router(state: AppState) -> Router {
         // In-app update: check GitHub, trigger a one-click update via the sidecar,
         // and poll progress. The sidecar prunes old images on its own (it keeps
         // the new version and its predecessor), so there is no cleanup endpoint.
+        .route("/api/restart", get(restart::info).post(restart::start))
         .route("/api/update", get(get_update).post(start_update))
         .route("/api/update/check", post(check_update))
         .route("/api/update/channel", put(set_update_channel))
@@ -1271,6 +1273,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/update", post(ha_remote_update))
         .route("/api/ha/update-check", get(ha_update_check))
         .route("/api/ha/drain", post(ha_tools::peer_drain))
+        .route("/api/ha/restart", post(restart::peer_restart))
         .route("/api/ha/peer-support", get(support::api::peer_support))
         .route("/api/auth/state", get(auth_state))
         .route("/api/auth/setup", post(auth_setup))
@@ -1344,6 +1347,7 @@ fn required_role(method: &Method, path: &str) -> Role {
         || path == "/api/diag"
         || path.starts_with("/api/diag/")
         || path.starts_with("/api/update")
+        || path.starts_with("/api/restart")
         || path.starts_with("/api/ha")
         || path.starts_with("/api/reports")
         || path.starts_with("/api/certs")
@@ -1480,6 +1484,7 @@ async fn require_auth(
     let is_write = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
     let exempt = path == "/api/ha"
         || path.starts_with("/api/ha/")
+        || path == "/api/restart"
         || path == FORWARD_TEST_PATH
         || path == PAGE_CAPTURE_PATH
         || path == CONNECT_SESSIONS_PATH
@@ -13449,6 +13454,64 @@ mod tests {
         let text = audit_fields(&many);
         assert!(text.chars().count() <= justdns_audit::MAX_FIELD_CHARS);
         assert!(text.ends_with(char::is_numeric), "{text}");
+    }
+
+    #[tokio::test]
+    async fn restart_is_admin_only_and_a_follower_may_restart_itself() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("viewer", "hunter2hunter2", justdns_auth::Role::Viewer, false)
+            .unwrap();
+        let admin = cookie_for(&state, "admin");
+        let viewer = cookie_for(&state, "viewer");
+        make_follower(&state);
+        let app = router(state.clone());
+
+        let res = send(
+            &app,
+            Request::post("/api/restart")
+                .header("content-type", "application/json")
+                .header("cookie", &viewer)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = send(
+            &app,
+            Request::post("/api/restart")
+                .header("content-type", "application/json")
+                .header("cookie", &admin)
+                .body(Body::from(r#"{"nodes":["someone-else"]}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = send(
+            &app,
+            Request::get("/api/restart")
+                .header("cookie", &admin)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_changed_ipv6_listener_is_a_pending_restart() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        assert!(restart::pending(&state).is_empty());
+        let mut settings = state.config.get();
+        settings.listen_ipv6 = !state.status.listen_ipv6();
+        state.config.set(settings).unwrap();
+        assert_eq!(restart::pending(&state), vec!["listenIpv6"]);
     }
 
     #[tokio::test]

@@ -81,6 +81,24 @@ even when Docker runs in an LXC. Health then scales the bar to the peak. Two way
 
 Then recreate the container (`docker compose up -d`).
 
+## Restart
+
+The Health page shows a restart button on each node card.
+Only administrators may use it.
+
+- **Own node**: the service is stopped and the supervisor (Docker, Podman, systemd,
+  init) starts it again. DNS pauses briefly.
+- **Other node**: only the primary may restart a peer. The command is sent over
+  the encrypted HA channel.
+- **Bare host**: when the service runs directly on the host without a container,
+  a warning explains it only comes back if a supervisor is watching it.
+
+When a setting needs a restart, a banner appears at the top of the UI after saving.
+Clicking "Restart now" triggers the restart; "Later" dismisses the banner until the
+next visit.
+
+The restart feature is searchable via Ctrl+K as "Restart" and opens the Health page.
+
 ## Where the values come from
 
 Every node measures its own values and sends them along with each cluster sync. For

@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Neustart aus der Oberflaeche: ein Knoten laesst sich direkt auf der Zustand-Seite neu starten. Im Cluster kann die Hauptnode mehrere Knoten nacheinander oder gleichzeitig neu starten.
+- Braucht eine Einstellung (z. B. IPv6-Listener) einen Neustart, erscheint nach dem Speichern ein Hinweis oben in der Oberflaeche.
+- Die Suche (Strg+K) findet "Neustart" und oeffnet die Zustand-Seite.
+- Neuer API-Endpunkt `GET /api/restart` (offene Neustarts) und `POST /api/restart` (Neustart ausloesen, nur Admin).
+- Neuer Peer-Endpunkt `POST /api/ha/restart` (verschluesselt, nur von der Hauptnode).
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - Der Tag-Schritt im Updater-Test brach wortlos ab, wenn kein Tag durch den Filter kam: Die Schleife liefert dann Status 1, und `bash -e` beendet den Schritt, bevor die eigentliche Meldung kommt. Betraf auch die ältere Filterzeile.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { ClusterRestart } from "../components/ClusterRestart";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
   DiagnoseTab,
@@ -659,6 +660,7 @@ function Cluster({
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [showRestart, setShowRestart] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<HaPeer | null>(null);
   const [synced, setSynced] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -763,6 +765,11 @@ function Cluster({
           <button className={styles.buttonPrimary} type="button" onClick={syncNow} disabled={busy}>
             {t("ha.syncNow")}
           </button>
+          {status.isPrimary && (
+            <button className={styles.buttonGhost} type="button" onClick={() => setShowRestart(true)} disabled={busy}>
+              {t("restart.clusterTitle")}
+            </button>
+          )}
           <button className={styles.buttonDanger} type="button" onClick={() => setLeaving(true)} disabled={busy}>
             {t("ha.leave")}
           </button>
@@ -833,6 +840,10 @@ function Cluster({
 
       {tab === "tools" && (
         <ToolsTab status={status} insights={insights} clockOffset={clockOffset} reload={reloadInsights} />
+      )}
+
+      {showRestart && (
+        <ClusterRestart status={status} onClose={() => setShowRestart(false)} />
       )}
 
       {leaving && (

@@ -84,6 +84,12 @@
 .ghost:hover { background: var(--signal-soft); border-color: var(--signal-strong); }
 .updaterFix { display: flex; flex-direction: column; gap: 10px; margin-block-start: 16px; }
 
+.restartRow { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--line); display: flex; justify-content: flex-end; }
+.restartBtn { display: inline-flex; align-items: center; min-block-size: 34px; padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); color: var(--text); font: 600 0.867rem var(--font-display); white-space: nowrap; background: transparent; cursor: pointer; }
+.restartBtn:hover { background: var(--signal-soft); border-color: var(--signal-strong); }
+.restartBtn:disabled { opacity: 0.5; pointer-events: none; }
+.hostWarn { margin-block-start: 8px; padding: 10px 12px; border-radius: var(--radius-m); background: var(--surface-warn); color: var(--text); font-size: 0.867rem; line-height: 1.4; }
+
 @media (max-width: 860px) {
   .title { font-size: 2.133rem; }
   .intro { font-size: 1.067rem; }

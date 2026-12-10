@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Restart from the UI: a node can be restarted directly on the Health page. In a cluster the primary can restart multiple nodes sequentially or in parallel.
+- When a setting (e.g. the IPv6 listener) needs a restart, a banner appears at the top after saving.
+- The search (Ctrl+K) finds "Restart" and opens the Health page.
+- New API endpoint `GET /api/restart` (pending restarts) and `POST /api/restart` (trigger restart, admin only).
+- New peer endpoint `POST /api/ha/restart` (sealed, primary only).
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - The tag step in the updater test aborted without a word when no tag passed the filter: the loop then returns status 1 and `bash -e` ends the step before the actual message appears. The older filter line had the same trap.
