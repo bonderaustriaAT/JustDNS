@@ -4,14 +4,41 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { LocalCaPanel } from "../components/LocalCaPanel";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
-import { ApiError, api, apiErrorText, type CertListItem, type TlsStatus } from "../lib/api";
+import {
+  ApiError,
+  api,
+  apiErrorText,
+  type CertListItem,
+  type LocalCaView,
+  type TlsStatus,
+} from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useAuth } from "../state/auth";
 import type { MessageKey } from "../lib/messages";
 import { saveBlob } from "../lib/saveBlob";
 import styles from "./Certificates.module.css";
+
+/** Erstes Zertifikat einer PEM-Kette als DER: das ist die `.crt`-Form. */
+function derOf(pem: string): Blob {
+  const begin = pem.indexOf("-----BEGIN CERTIFICATE-----");
+  const end = pem.indexOf("-----END CERTIFICATE-----", begin);
+  // Ohne beide Marken ist es kein Zertifikat: lieber ein Fehler als eine Datei,
+  // die der Browser klaglos speichert und kein Geraet annimmt.
+  if (begin < 0 || end < 0) throw new Error("no certificate in PEM");
+  const body = pem
+    .slice(begin)
+    .replace("-----BEGIN CERTIFICATE-----", "")
+    .split("-----END CERTIFICATE-----")[0]
+    .replace(/\s+/g, "");
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: "application/x-x509-ca-cert" });
+}
 
 /** Certificates within this many days of expiry get a "soon" badge, so an
  *  operator renews before a client starts rejecting the handshake. */
@@ -393,6 +420,21 @@ export function Certificates() {
   // Revocation at the CA failed: next confirm deletes without it.
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  // Die JustDNS-CA: eine je Instanz, hier ist ihr Ort. Erneuern nur auf der
+  // Hauptnode, eine zweite frische Wurzel würde den Sync gewinnen.
+  const { isAdmin, isPrimary } = useAuth();
+  const [localCa, setLocalCa] = useState<LocalCaView | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .localCa()
+      .then((view) => !cancelled && setLocalCa(view))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -411,10 +453,14 @@ export function Certificates() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function downloadCa(cert: CertListItem) {
+  async function downloadCa(cert: CertListItem, format: "crt" | "pem") {
     try {
       const blob = await api.downloadCertCa(cert.id);
-      saveBlob(blob, `${cert.name || cert.id}-ca.pem`);
+      const name = `${cert.name || cert.id}-ca.${format}`;
+      // .crt ist dieselbe Wurzel als DER, das Format, das Windows und Android
+      // beim Doppelklick erwarten. Umgewandelt wird im Browser, damit es keinen
+      // zweiten Endpunkt braucht.
+      saveBlob(format === "pem" ? blob : derOf(await blob.text()), name);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t("certs.saveError"));
     }
@@ -456,6 +502,10 @@ export function Certificates() {
         <p className={styles.banner} role="alert">
           {error}
         </p>
+      ) : null}
+
+      {localCa?.available ? (
+        <LocalCaPanel ca={localCa} canWrite={isAdmin && isPrimary} onChanged={setLocalCa} />
       ) : null}
 
       {certs === null ? (
@@ -505,6 +555,14 @@ export function Certificates() {
                         <span className={styles.fingerprint} title={`${t("certs.colFingerprint")}: ${cert.fingerprint}`}>
                           {cert.fingerprint}
                         </span>
+                        {cert.issuerFingerprint ? (
+                          <span
+                            className={styles.fingerprint}
+                            title={`${t("certs.issuer")}: ${cert.issuerFingerprint}`}
+                          >
+                            {t("certs.issuerShort", { fingerprint: cert.issuerFingerprint })}
+                          </span>
+                        ) : null}
                       </span>
                     </div>
                     <div className={styles.expiry}>
@@ -532,13 +590,22 @@ export function Certificates() {
                     </div>
                     <div className={styles.rowActions}>
                       {cert.hasCa ? (
-                        <button
-                          type="button"
-                          className={styles.rowButton}
-                          onClick={() => downloadCa(cert)}
-                        >
-                          {t("certs.downloadCa")}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className={styles.rowButton}
+                            onClick={() => void downloadCa(cert, "crt")}
+                          >
+                            {t("certs.downloadCaCrt")}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.rowButton}
+                            onClick={() => void downloadCa(cert, "pem")}
+                          >
+                            {t("certs.downloadCaPem")}
+                          </button>
+                        </>
                       ) : null}
                       <button
                         type="button"

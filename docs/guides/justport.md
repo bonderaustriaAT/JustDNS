@@ -150,9 +150,10 @@ Browsers then open every short address without a warning, after every renewal to
 2. Save. Without a CA yet, the main node creates one: at once when you save there, otherwise
    within an hour. Without a designated main node, the node that also writes the cluster backup
    does it in a cluster, and only after the first sync.
-3. At the bottom of the **JustPort** page, under **JustDNS CA**, get the CA with
-   **Download CA (.crt)** and install it on every device. **How to install the CA** lists the
-   steps for Windows, macOS, iPhone and iPad, Android and Firefox.
+3. Under **Settings > Certificates**, get the CA, either as **CA as .crt** or **CA as
+   .pem**, and install it on every device. **How to install the CA** lists the steps for
+   Windows, macOS, iPhone and iPad, Android and Firefox. There is exactly one JustDNS CA per
+   instance and it lives in that one place; the **JustPort** page links to it.
 
 What happens then:
 

@@ -38,8 +38,8 @@ endpoints are **off** until you turn them on.
    independent of that.
 3. **Choose a certificate** for each endpoint (see below). Changing the hostname
    does not re-issue an existing certificate: generate one for the new name on the
-   Certificates page. For one from the JustDNS CA, **download the CA** and install it on
-   each device.
+   Certificates page. For one from the JustDNS CA, get it with **CA as .crt** or
+   **CA as .pem** and install it on each device.
 4. **Turn on DoT and/or DoH.** The endpoints start immediately — no restart.
 5. **Point your devices at the endpoint** shown under *Endpoints to set up*.
 
@@ -172,9 +172,9 @@ certificates on the Certificates page. In a [cluster](high-availability.md) the
 certificates themselves are synced between the nodes, but each node keeps its own
 hostname and its own DoT/DoH selection.
 
-**Installing the JustDNS CA.** Download it from the
-[Certificates page](certificates.md) first (or from the [JustPort](justport.md)
-page, it is the same CA for the whole cluster). Then:
+**Installing the JustDNS CA.** Download it at the top of the
+[Certificates page](certificates.md) first, as `.crt` or as `.pem`. It is the same CA
+for the whole cluster, including where JustPort or JustHome show it. Then:
 
 - **Windows:** double-click the file → *Install Certificate* → *Local
   Machine* → *Place all certificates in the following store* → **Trusted Root

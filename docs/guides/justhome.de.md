@@ -89,7 +89,8 @@ Portal bekommt dann ein Zertifikat der JustDNS-CA, derselben CA wie bei
 - Gibt es noch keine CA, legt die Hauptnode sie an: sofort, wenn du dort speicherst, sonst
   spätestens nach einer Stunde. Das Zertifikat des Portals wird automatisch erneuert.
 - Die Geräte vertrauen dem Zertifikat erst, wenn die JustDNS-CA einmal installiert ist.
-  Download und Anleitung je Gerät gibt es direkt in den Portal-Einstellungen. JustPort muss
+  Der Download steht direkt in den Portal-Einstellungen, als `.crt` und als `.pem`; die
+  Anleitung je Gerät steht bei den Zertifikaten. Es ist dieselbe CA wie dort. JustPort muss
   dafür nicht eingeschaltet sein.
 - Schaltest du HTTPS wieder aus, läuft das Portal wieder über `http://` und das Zertifikat
   wird gelöscht.

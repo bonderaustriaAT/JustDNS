@@ -152,9 +152,11 @@ Erneuerung.
 2. Speichern. Gibt es noch keine CA, legt die Hauptnode sie an: sofort, wenn du dort speicherst,
    sonst spätestens nach einer Stunde. Ohne festgelegte Hauptnode übernimmt das im Cluster die
    Node, die auch das Cluster-Backup schreibt, und erst nach dem ersten Abgleich.
-3. Unten auf der Seite **JustPort** unter **JustDNS-CA** die CA mit **CA
-   herunterladen (.crt)** laden und auf jedem Gerät installieren. **So installierst du die CA**
-   zeigt die Schritte für Windows, macOS, iPhone und iPad, Android und Firefox.
+3. Unter **Einstellungen > Zertifikate** die CA laden, wahlweise als **CA als .crt** oder
+   **CA als .pem**, und auf jedem Gerät installieren. **So installierst du die CA** zeigt die
+   Schritte für Windows, macOS, iPhone und iPad, Android und Firefox. Es gibt genau eine
+   JustDNS-CA je Instanz, und sie steht nur an dieser einen Stelle; die Seite **JustPort**
+   verweist dorthin.
 
 Was dann passiert:
 

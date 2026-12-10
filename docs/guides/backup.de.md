@@ -31,7 +31,7 @@ deinem Passwort beim Download und beim automatischen Backup, mit dem Admin-Passw
 sonst dem Schlüssel der Node beim Backup vor einem Update. Behandle Datei und Passwort wie einen Passwort-Tresor.
 
 **Was bewusst fehlt:** das Anfrage-Protokoll (es ist Verlauf und wird neu erzeugt) und
-die gespeicherten Zertifikate, auch die JustDNS-CA von JustPort (nach dem Einspielen auf
+die gespeicherten Zertifikate, auch die JustDNS-CA (nach dem Einspielen auf
 einer neuen Node neu erstellen und auf den Geräten neu installieren). Auch die nur-schreibbaren Geheimnisse fehlen: die
 Webhook-URL der Benachrichtigungen, das Metrics-Token und die Passwörter des
 automatischen Backups.

@@ -102,6 +102,11 @@ pub struct CertInfo {
     pub expired: bool,
     /// Whether a downloadable local CA accompanies it (minted certs only).
     pub has_ca: bool,
+    /// SHA-256 fingerprint of the CA that issued it, when one accompanies it.
+    /// Same for every certificate once the JustDNS CA has signed them; a cert
+    /// minted before that CA existed still carries its own bootstrap root
+    /// until `reissue_auto` replaces it.
+    pub issuer_fingerprint: Option<String>,
 }
 
 /// A stored certificate with its full material, for carrying an entry between
@@ -275,6 +280,7 @@ impl CertStore {
         let leaf = chain.first()?;
         let parsed = parse_leaf(leaf);
         let now = now_ms();
+        let ca_path = path.join(CA_CERT);
         Some(CertInfo {
             id: id.to_owned(),
             name: meta.name,
@@ -285,7 +291,11 @@ impl CertStore {
             not_after_ms: parsed.not_after_ms,
             fingerprint: fingerprint_of(leaf),
             expired: now < parsed.not_before_ms || now >= parsed.not_after_ms,
-            has_ca: path.join(CA_CERT).is_file(),
+            has_ca: ca_path.is_file(),
+            issuer_fingerprint: std::fs::read_to_string(&ca_path)
+                .ok()
+                .and_then(|pem| parse_pem_chain(&pem).ok())
+                .and_then(|chain| chain.first().map(fingerprint_of)),
         })
     }
 

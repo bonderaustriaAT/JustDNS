@@ -85,8 +85,9 @@ reachable at `https://home.justdns`.
   signing in to the portal included. Until then the portal keeps running over `http://`.
 - If there is no CA yet, the main node creates it: at once when you save there, otherwise
   within an hour. The portal's certificate renews automatically.
-- Devices only trust the certificate once the JustDNS CA is installed. Download and steps
-  per device are right in the portal settings. JustPort does not have to be on for this.
+- Devices only trust the certificate once the JustDNS CA is installed. The download is
+  right in the portal settings, as `.crt` and as `.pem`; the steps per device are under
+  Certificates. It is the same CA as there. JustPort does not have to be on for this.
 - Turn HTTPS off again and the portal runs over `http://` again; its certificate is
   deleted.
 - In an HA cluster the switch applies on every node and the CA is the same. Older nodes pass
