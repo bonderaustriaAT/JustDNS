@@ -150,9 +150,12 @@ Anfrage über HTTPS angekommen ist, sagt die Seite das ausdrücklich: dann fehlt
 immer der veröffentlichte Port. Bei Compose
 gehört `"9443:9443/tcp"` unter `ports`, beim Einzelcontainer `-p 9443:9443/tcp`; ein
 laufender Container lässt sich nicht nachträglich um einen Port erweitern, er muss neu
-angelegt werden. Wer über das Dashboard aktualisiert, bekommt den Port beim nächsten
-Update von selbst dazu; bei Compose trägt das Sidecar ihn auch im Leerlauf in die
-Override-Datei ein, ein `docker compose up -d` genügt dann. Mehr dazu unter
+angelegt werden. Ein Neustart reicht dafür nicht, weder der des Containers noch der des
+Servers: Docker übernimmt die Ports nur beim Anlegen, erst `docker compose up -d` legt
+den Container neu an. Wer über das Dashboard aktualisiert, bekommt den Port beim nächsten
+Update von selbst dazu; das Sidecar legt den Container dafür auch im Leerlauf einmal
+neu an, sobald der Port auf dem Host frei ist, und trägt ihn bei Compose zusätzlich in
+die Override-Datei ein, sofern er in der Compose-Datei noch nicht steht. Mehr dazu unter
 [Updates](updates.de.md).
 
 ## CA herunterladen

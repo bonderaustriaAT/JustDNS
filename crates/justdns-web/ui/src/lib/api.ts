@@ -1270,11 +1270,92 @@ export interface TlsSettings {
 /// `WebhookFormat` (lowercase on the wire).
 export type WebhookFormat = "generic" | "ntfy" | "slack" | "discord" | "telegram";
 
+/// Which transport one notification method uses. Matches the Rust `MethodKind`.
+export type MethodKind = "webhook" | "mail";
+
+/// How the SMTP connection is protected. Matches the Rust `MailSecurity`.
+export type MailSecurity = "starttls" | "tls" | "none";
+
+/// How the SMTP session authenticates. Matches the Rust `MailAuth`.
+export type MailAuth = "password" | "none";
+
+/// The mail providers the server knows the submission settings of. `custom`
+/// leaves every field to the user. Matches the Rust `MailProvider`.
+export type MailProvider =
+  | "gmail"
+  | "gmx"
+  | "webde"
+  | "outlook"
+  | "proton"
+  | "mailbox"
+  | "posteo"
+  | "custom";
+
+/// The webhook half of a notification method.
+export interface WebhookMethod {
+  format: WebhookFormat;
+  /// The target. For most formats the full URL; for `telegram` the bot token.
+  /// A write-only secret: blanked on read, and sending it empty keeps the
+  /// stored one.
+  url: string;
+  telegramChatId: string;
+}
+
+/// The mail half of a notification method: one SMTP account and its recipients.
+export interface MailMethod {
+  provider: MailProvider;
+  host: string;
+  port: number;
+  security: MailSecurity;
+  auth: MailAuth;
+  user: string;
+  /// A write-only secret, like the webhook URL.
+  password: string;
+  /// The sender address. Empty = `user`.
+  from: string;
+  fromName: string;
+  to: string[];
+  subjectPrefix: string;
+}
+
+/// One way of being told. Both halves always travel, `kind` says which one is
+/// used, so switching a method between them loses nothing that was typed.
+export interface NotificationMethod {
+  /// Assigned by the server when the method is created. Empty on a method the
+  /// dashboard has just added; the server fills it in on save.
+  id: string;
+  enabled: boolean;
+  /// A name of the user's choosing. Empty = built from kind and target.
+  label: string;
+  kind: MethodKind;
+  webhook: WebhookMethod;
+  mail: MailMethod;
+}
+
+/// What one method made of a test, matching the Rust `NotificationsTestResult`.
+export interface NotificationTestResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  error: string;
+}
+
+/// One known provider as the server fills it in. `host` empty and `port` 0 mark
+/// `custom`, where the user enters everything.
+export interface MailProviderInfo {
+  id: MailProvider;
+  host: string;
+  port: number;
+  security: MailSecurity;
+}
+
 /// Active-notification settings, matching the Rust `Notifications`. When
-/// `enabled`, JustDNS posts a short message to `webhookUrl` (shaped by
-/// `webhookFormat`) for each enabled event.
+/// `enabled`, every switched-on event goes to every switched-on method.
 export interface NotificationSettings {
   enabled: boolean;
+  /// The methods a message goes to. Open-ended, several of a kind included.
+  /// Optional on the wire (an older server omits it).
+  methods?: NotificationMethod[];
   /// The webhook target. For most formats the full URL to POST to; for
   /// `telegram` it is the bot token (the chat id is set separately).
   webhookUrl: string;
@@ -1305,6 +1386,7 @@ export interface NotificationSettings {
 /// backfill an older server that does not yet send the field.
 export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
   enabled: false,
+  methods: [],
   webhookUrl: "",
   webhookFormat: "generic",
   telegramChatId: "",
@@ -2866,7 +2948,15 @@ export const api = {
    *  confirm the channel works. Resolves on 204; the ApiError detail carries
    *  the delivery error (bad URL, HTTP status from the webhook) on failure.
    *  Save the settings first — the server uses the stored config, not the form. */
-  notificationsTest: () => sendJson<void>("POST", "/api/notifications/test"),
+  /** Send a test through one method, or through every method when no id is
+   *  given. Uses the saved configuration, so unsaved edits must be saved first. */
+  notificationsTest: (methodId?: string) =>
+    sendJson<NotificationTestResult[]>("POST", "/api/notifications/test", {
+      methodId: methodId ?? "",
+    }),
+
+  /** The provider table the mail method fills its server fields from. */
+  mailProviders: () => getJson<MailProviderInfo[]>("/api/notifications/mail/providers"),
 
   // --- Scheduled reports (admin only) ---
   /** The generated reports, newest window first, as compact index rows. */

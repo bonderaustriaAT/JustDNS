@@ -4,8 +4,10 @@
 //! Active notifications: a small background evaluator that watches for a handful
 //! of noteworthy conditions — a cluster node going unreachable (and recovering),
 //! a newer release being available, a stored certificate nearing expiry, and a
-//! device making an unusual number of blocked lookups — and posts a short message
-//! to a user-configured webhook (generic JSON, ntfy, Slack, Discord or Telegram).
+//! device making an unusual number of blocked lookups — and sends a short
+//! message through every switched-on notification method: a webhook (generic
+//! JSON, ntfy, Slack, Discord or Telegram) or a mail account, as many of each
+//! as the user has set up.
 //!
 //! Delivery uses the same blocking `ureq` client as the HA sync, so the evaluator
 //! runs on its own OS thread (see `serve`), never the async runtime. Dedup state
@@ -18,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use justdns_clients::{ClientResolver, ClientStore, Group};
-use justdns_config::{ConfigStore, Notifications, WebhookFormat};
+use justdns_config::{ConfigStore, Method, MethodKind, Notifications, WebhookFormat, WebhookMethod};
 use justdns_dns::cert_store::CertStore;
 use justdns_geoip::{GeoDb, GeoInfo};
 use justdns_store::{PhishingKind, QueryFilter, Store};
@@ -56,35 +58,35 @@ const PHISHING_SCAN_LIMIT: usize = 20_000;
 /// does not spam the webhook.
 const PHISHING_COOLDOWN_MS: i64 = 60 * 60 * 1_000;
 
-/// Post `title`/`body` to the configured webhook, in the shape its format expects.
-/// Returns a short error string on any failure (no URL, transport error, …).
-/// Journal: each sent message, plus webhook state (ok/failing) as transition.
+/// Journal one delivery: the message that went out, plus the method's state
+/// (works/fails) as a transition, so a method that starts failing is reported
+/// once rather than on every pass.
 pub(crate) fn journal_send(
-    cfg: &Notifications,
+    method: &Method,
     title: &str,
     result: &Result<(), String>,
     started: std::time::Instant,
 ) {
     use justdns_journal::{self as journal, Area};
-    let format = format!("{:?}", cfg.webhook_format).to_ascii_lowercase();
+    let name = method.display_name();
     match result {
         Ok(()) => journal::ok(Area::Notify, "send")
-            .detail(format!("{title} ({format})"))
+            .detail(format!("{title} ({name})"))
             .took(started)
             .record(),
         Err(error) => journal::fail(Area::Notify, "send")
-            .detail(format!("{title} ({format}): {error}"))
+            .detail(format!("{title} ({name}): {error}"))
             .took(started)
             .record(),
     }
     journal::transition(
         Area::Notify,
-        "webhook",
+        &format!("method:{}", method.id),
         result.is_ok(),
-        "webhook",
+        "method",
         match result {
-            Ok(()) => format!("{format} webhook delivers again"),
-            Err(error) => format!("{format} webhook fails: {error}"),
+            Ok(()) => format!("{name} delivers again"),
+            Err(error) => format!("{name} fails: {error}"),
         },
     );
 }
@@ -112,9 +114,35 @@ fn scan_failed(name: &str, error: &str) {
 /// One alert: stable event name (webhook `event` field), title, body.
 type Alert = (&'static str, String, String);
 
+/// Send one message through every switched-on method. Each method is tried on
+/// its own and journalled on its own, so one that is refusing does not keep the
+/// others from delivering.
+pub fn dispatch(cfg: &Notifications, event: &str, title: &str, body: &str) {
+    for method in cfg.active_methods() {
+        if let Err(error) = deliver(method, event, title, body) {
+            warn!(%error, method = %method.display_name(), "notification failed");
+        }
+    }
+}
+
+/// Send one message through one method and journal the attempt.
+pub(crate) fn deliver(method: &Method, event: &str, title: &str, body: &str) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let result = send_method(method, event, title, body);
+    journal_send(method, title, &result, started);
+    result
+}
+
 /// `event`: stable machine name for automations (e.g. `node_down`), sent by the
-/// generic format only.
-pub fn send(cfg: &Notifications, event: &str, title: &str, body: &str) -> Result<(), String> {
+/// generic webhook format only.
+fn send_method(method: &Method, event: &str, title: &str, body: &str) -> Result<(), String> {
+    match method.kind {
+        MethodKind::Webhook => send_webhook(&method.webhook, event, title, body),
+        MethodKind::Mail => crate::mail::send(&method.mail, title, body),
+    }
+}
+
+fn send_webhook(cfg: &WebhookMethod, event: &str, title: &str, body: &str) -> Result<(), String> {
     let req = build_request(cfg, event, title, body)?;
     guard_target(&req.url)?;
     // Redirects are not followed: the guard above only vets the initial host, so a
@@ -144,7 +172,12 @@ fn guard_target(url: &str) -> Result<(), String> {
     let Some(host) = target_host(url) else {
         return Ok(());
     };
-    let blocked = "webhook target is a link-local/metadata address and is not allowed";
+    guard_host(&host)
+}
+
+/// The same check for a bare host name, as a mail method carries one.
+pub(crate) fn guard_host(host: &str) -> Result<(), String> {
+    let blocked = "the target is a link-local/metadata address and is not allowed";
     if let Ok(ip) = host.parse::<IpAddr>() {
         return if is_disallowed_ip(ip) {
             Err(blocked.to_owned())
@@ -154,7 +187,7 @@ fn guard_target(url: &str) -> Result<(), String> {
     }
     // A hostname may resolve to a disallowed address (e.g. metadata.google.internal
     // → 169.254.169.254), so check every resolved address.
-    match (host.as_str(), 0u16).to_socket_addrs() {
+    match (host, 0u16).to_socket_addrs() {
         Ok(addrs) => {
             for addr in addrs {
                 if is_disallowed_ip(addr.ip()) {
@@ -214,17 +247,17 @@ struct WebhookRequest {
 }
 
 fn build_request(
-    cfg: &Notifications,
+    cfg: &WebhookMethod,
     event: &str,
     title: &str,
     body: &str,
 ) -> Result<WebhookRequest, String> {
-    let target = cfg.webhook_url.trim();
+    let target = cfg.url.trim();
     if target.is_empty() {
         return Err("no webhook URL set".to_owned());
     }
     let json = "application/json";
-    match cfg.webhook_format {
+    match cfg.format {
         WebhookFormat::Generic => Ok(WebhookRequest {
             url: target.to_owned(),
             body: serde_json::json!({ "event": event, "title": title, "message": body })
@@ -334,14 +367,9 @@ impl AlertEvaluator {
         }
         let label = settings.instance_name;
         // Each check computes what to send under the lock (updating dedup state),
-        // then posts after the lock is released so network I/O never holds it.
+        // then sends after the lock is released so network I/O never holds it.
         for (event, title, body) in self.collect(&cfg) {
-            let started = std::time::Instant::now();
-            let result = send(&cfg, event, &title, &format!("[{label}] {body}"));
-            if let Err(error) = &result {
-                warn!(%error, "notification webhook failed");
-            }
-            journal_send(&cfg, &title, &result, started);
+            dispatch(&cfg, event, &title, &format!("[{label}] {body}"));
         }
     }
 
@@ -855,11 +883,11 @@ fn own_recent_rows(now: i64, window_ms: i64, limit: usize) -> QueryFilter {
 mod tests {
     use super::*;
 
-    fn cfg(format: WebhookFormat, url: &str) -> Notifications {
-        Notifications {
-            webhook_url: url.to_owned(),
-            webhook_format: format,
-            ..Notifications::default()
+    fn cfg(format: WebhookFormat, url: &str) -> WebhookMethod {
+        WebhookMethod {
+            url: url.to_owned(),
+            format,
+            ..WebhookMethod::default()
         }
     }
 

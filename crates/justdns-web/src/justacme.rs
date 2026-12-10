@@ -484,9 +484,7 @@ fn notify_failure(state: &AppState, name: &str, message: &str) {
         "[{}] JustACME could not renew \"{name}\": {message}",
         settings.instance_name
     );
-    let started = std::time::Instant::now();
-    let result = super::notify::send(&cfg, "acme_failed", title, &body);
-    super::notify::journal_send(&cfg, title, &result, started);
+    super::notify::dispatch(&cfg, "acme_failed", title, &body);
 }
 
 fn issue_order(state: &AppState, data: &AcmeBackup, order: &AcmeOrder) -> Result<String, String> {

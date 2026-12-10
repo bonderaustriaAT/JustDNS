@@ -71,6 +71,12 @@ features need their ports published too: `-p 853:853/tcp` (DoT),
 DoH stay off until switched on in the dashboard; the module web server runs as soon as
 JustHome has a portal or JustPort a web page name.
 
+Adding a port to a container that already runs takes recreating it: Docker only picks
+up the port list when the container is created, so a restart of the container or of the
+host changes nothing. With Compose, add the line under `ports` and run
+`docker compose up -d`; a single container has to be removed and started again with the
+extra `-p`.
+
 On a Proxmox LXC the container host often already runs a resolver on port 53
 (`systemd-resolved`). Either stop it, or map JustDNS to a spare port for
 testing:
@@ -203,6 +209,7 @@ The updater sidecar reads these (set in `deploy/docker-compose.yml`):
 | `JUSTDNS_UPDATER_SELFUPDATE` | `1` | `0` stops the updater from updating itself (before an update and when idle). |
 | `JUSTDNS_UPDATER_SELF_PULL_TIMEOUT` | `120` | Upper bound in seconds for pulling the updater's own new image. |
 | `JUSTDNS_UPDATER_SYNC_SECS` | `600` | Seconds between idle checks whether JustDNS is newer than the updater. |
+| `JUSTDNS_UPDATER_PORTFIX_AUTO` | `1` | Recreate the container while idle when a wanted port (80, 443, 9443) is missing and free on the host. `0` only writes the override file. |
 
 The `.env` file of the bundle sets `JUSTDNS_TAG` (default `latest`, pinned by the
 updater after each update), `JUSTDNS_IMAGE`, `JUSTDNS_UPDATER_IMAGE` and

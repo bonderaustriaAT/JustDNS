@@ -321,9 +321,16 @@ is not offered again; once the host port is free, remove the line there and recr
 service.
 
 **Added without a new version.** When a port is missing and free on the host, the sidecar
-writes it into the override file while idle too, instead of waiting for the next update. A
-`docker compose up -d` then recreates the container with the port. The running container
-is left alone for this.
+recreates the container with it while idle, instead of waiting for the next update. It is
+the same path as an update: same image, same version, only the ports are added. The new
+container has to start and turn healthy, otherwise the old one comes back. While they are
+swapped the node does not answer for a few seconds. The port goes into the override file
+as well, so a later `docker compose up -d` keeps it.
+
+Each port is tried once. If it fails, the override entry is all that remains and the next
+attempt comes with the next update. To turn this off, set
+`JUSTDNS_UPDATER_PORTFIX_AUTO=0` on the sidecar; then only the override file is written
+and the running container is left alone.
 
 With `network_mode: host`, on macvlan and ipvlan nothing changes: there the container has
 an address of its own and there are no ports to publish. If you use none of the modules,
