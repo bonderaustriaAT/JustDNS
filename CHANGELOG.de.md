@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Protokoll: Die Suche nach einem Gerätenamen findet wieder Treffer. Seit der Security-Härtung wurde der Suchbegriff an die Datenbank gereicht, die nur Domains und Adressen kennt, nicht die vergebenen Gerätenamen. Eine Suche nach einem Namen blieb dadurch leer, ausser es war zusätzlich ein Land- oder Netz-Filter gesetzt.
+- Protokoll: Scheitert der Lesezugriff auf die Datenbank, steht das jetzt als Warnung im Journal. Bisher zeigte die Seite wortlos eine leere Liste, ununterscheidbar von "nichts gefunden".
 - Updater: Ein auf dem Host belegter Port kostet nur noch sich selbst. Bisher ließ ein fremder Dienst auf 80 oder 443 den Container ohne alle Ports starten und setzte einen Marker, der auch den Dashboard-Port 9443 für immer ausschloss. Jetzt fliegt genau der belegte Port heraus, der Rest bleibt veröffentlicht, und der abgelehnte steht in `/data/update/ports-declined`. Ein alter Marker gilt nur noch für 80 und 443, 9443 bekommt eine neue Chance.
 - Updater: Fehlt ein Port und ist er auf dem Host frei, wird er auch im Leerlauf in die `docker-compose.override.yml` eingetragen, nicht erst beim nächsten Versionssprung. Ein `docker compose up -d` legt den Container dann mit dem Port neu an.
 - Updater: Compose-Dateien mit den Namen `compose.yaml`, `compose.yml` und `docker-compose.yaml` werden gefunden. Bisher zählte nur `docker-compose.yml`, alles andere galt als Installation ohne Compose, also ohne Port-Nachtrag und ohne festgeschriebene Version in der `.env`.
