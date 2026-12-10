@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Cluster: Update-Prüfung und das Holen der Anfragen anderer Nodes scheiterten mit 401. Die Härtung bindet das Peer-Token an Methode und Pfad, der Aufrufer prägte den Pfad aber samt Abfrageteil (`?target=…`), während der Endpunkt nur seinen festen Pfad kennt. Betroffen waren Cluster, in denen beide Nodes auf 0.57.12-rc1 oder neuer laufen: dort war das Cluster-Update nicht möglich und der Live-Feed zeigte nur die eigenen Anfragen. Tokens älterer Nodes gelten weiter.
+- Zertifikate: Läuft der HTTPS-Listener, ist aber noch nie eine Anfrage über HTTPS angekommen, sagt die Seite das jetzt deutlich und nennt den fehlenden veröffentlichten Port. Vorher stand dort nur eine allgemeine Rückfrage, und wer auf Öffnen drückte, landete bei "nicht verfügbar".
 ## [0.57.12-rc3] - 2026-12-10 (Beta)
 
 - Protokoll: Die Suche nach einem Gerätenamen findet wieder Treffer. Seit der Security-Härtung wurde der Suchbegriff an die Datenbank gereicht, die nur Domains und Adressen kennt, nicht die vergebenen Gerätenamen. Eine Suche nach einem Namen blieb dadurch leer, ausser es war zusätzlich ein Land- oder Netz-Filter gesetzt.

@@ -145,8 +145,9 @@ Ersteinrichtung wird durch einen Proxy abgelehnt, bis `JUSTDNS_TRUST_PROXY_SETUP
 gesetzt ist.
 
 **Der Port muss veröffentlicht sein.** *Läuft auf Port 9443* meint den Listener im
-Container; ob der Port von außen erreichbar ist, kann JustDNS nicht sehen. Wer den
-Öffnen-Knopf drückt und „nicht erreichbar" bekommt, hat ihn nicht gemappt. Bei Compose
+Container; ob der Port von außen erreichbar ist, kann JustDNS nicht sehen. Solange noch keine
+Anfrage über HTTPS angekommen ist, sagt die Seite das ausdrücklich: dann fehlt fast
+immer der veröffentlichte Port. Bei Compose
 gehört `"9443:9443/tcp"` unter `ports`, beim Einzelcontainer `-p 9443:9443/tcp`; ein
 laufender Container lässt sich nicht nachträglich um einen Port erweitern, er muss neu
 angelegt werden. Wer über das Dashboard aktualisiert, bekommt den Port beim nächsten
