@@ -10,6 +10,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Updater: if the target volume already holds a different key, from a second instance on the same host for example, the change stops and writes nothing; the new `JUSTDNS_KEYS_VOLUME` gives that second instance a volume of its own.
 - Updater: rewriting the override file keeps every entry, including port forms of your own (host address, ranges) and mounts of your own.
 - Docs: the "encryption at rest" guide covers the change, quotes the error message verbatim and describes the manual route for a node that is already stopped.
+- Docs: the instructions for clusters on 0.57.12-rc1 to -rc3 named the wrong way out. A follower cannot update itself; its update card only points at the main node. The way is: all of it from the main node under Settings > High availability, **Update** per node there, followers first one at a time, then the main node. **Update now** on the main node is the cluster update and still stops on these three releases.
 
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 

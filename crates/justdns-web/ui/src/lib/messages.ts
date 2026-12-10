@@ -651,6 +651,9 @@ const de = {
   "update.upToDate": "JustDNS ist aktuell.",
   "update.currentIs": "Läuft: Version {version}",
   "update.available": "Neue Version verfügbar: {version}",
+  "update.stepFirst": "Dieser Stand ist zu alt für den Sprung auf {latest}. Es geht zuerst auf {step}: der Aufstieg läuft in Stufen, die mit echten Daten geprüft werden. Danach erscheint das nächste Update.",
+  "update.stepBadge": "Nächste Stufe: {version}",
+  "update.stepCluster": "Im Cluster gibt der älteste Knoten das Ziel vor, hier {step}. Knoten, die schon darüber liegen, bleiben unberührt.",
   "update.recheck": "Erneut prüfen",
   "update.checkFailed": "Update-Prüfung fehlgeschlagen: {error}",
   "update.lastChecked": "Zuletzt geprüft: {time}",
@@ -2246,7 +2249,7 @@ const de = {
   "ha.node.updateFailed": "Update konnte nicht ausgelöst werden.",
   "ha.node.updateTitle": "Diese Node aktualisieren",
   "ha.node.updateBody":
-    "Die Node legt zuerst automatisch ein verschlüsseltes Backup an und lädt dann die neueste Version herunter. Du musst nichts eingeben und dich nicht auf ihr einloggen.",
+    "Die Node legt zuerst automatisch ein verschlüsseltes Backup an und lädt dann die nächste geprüfte Version herunter. Bei einem alten Stand ist das eine Zwischenstufe, nicht gleich die neueste Version. Du musst nichts eingeben und dich nicht auf ihr einloggen.",
   "ha.cluster.updateBody":
     "Jede Node legt zuerst automatisch ein verschlüsseltes Backup an und lädt dann dieselbe Version herunter. Du musst nichts eingeben und dich auf keiner Node einloggen.",
   "ha.cluster.updateFailed": "Cluster-Update konnte nicht gestartet werden.",
@@ -4401,6 +4404,9 @@ const en: Catalog = {
   "update.upToDate": "JustDNS is up to date.",
   "update.currentIs": "Running: version {version}",
   "update.available": "New version available: {version}",
+  "update.stepFirst": "This install is too old to jump to {latest}. It goes to {step} first: the climb runs in steps that are tested with real data. The next update shows up afterwards.",
+  "update.stepBadge": "Next step: {version}",
+  "update.stepCluster": "In a cluster the oldest node sets the target, here {step}. Nodes already above it are left alone.",
   "update.recheck": "Check again",
   "update.checkFailed": "Update check failed: {error}",
   "update.lastChecked": "Last checked: {time}",
@@ -5980,7 +5986,7 @@ const en: Catalog = {
   "ha.node.updateFailed": "Could not trigger the update.",
   "ha.node.updateTitle": "Update this node",
   "ha.node.updateBody":
-    "The node first stores an encrypted backup by itself, then pulls the latest release. You do not need to enter anything or log in to it.",
+    "The node first stores an encrypted backup by itself, then pulls the next tested version. On an old install that is an intermediate step, not the newest release right away. You do not need to enter anything or log in to it.",
   "ha.cluster.updateBody":
     "Each node first stores an encrypted backup by itself, then pulls the same version. You do not need to enter anything or log in to any node.",
   "ha.cluster.updateFailed": "Could not start the cluster update.",

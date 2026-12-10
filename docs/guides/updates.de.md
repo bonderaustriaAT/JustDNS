@@ -153,10 +153,18 @@ Cluster aktualisierst du die Follower vor der Hauptnode.
 untereinander nicht reden: Ihr Peer-Token band den Pfad samt Abfrageteil, der
 Endpunkt kennt aber nur seinen festen Pfad, also antworten die Nodes einander mit
 401. Folge: Das Cluster-Update bricht in der Vorabprüfung ab, und das Protokoll
-zeigt auf jeder Node nur die eigenen Anfragen. Behoben ab 0.57.12-rc4. Steckt dein
-Cluster auf einer der drei, aktualisiere jede Node einmal einzeln über ihre eigene
-Oberfläche, Follower vor der Hauptnode. Ab rc4 funktioniert das Cluster-Update
-wieder, auch gemischt mit älteren Nodes.
+zeigt auf jeder Node nur die eigenen Anfragen. Die Vorabprüfung läuft vor allem
+anderen, darum wird keine Node angefasst und der Cluster bleibt wie er ist.
+Behoben ab 0.57.12-rc4.
+
+So kommst du aus einem Cluster auf rc1 bis rc3 heraus, alles von der **Hauptnode**
+aus, unter *Einstellungen > Hochverfügbarkeit*: Jede Node in der Liste hat dort
+**Aktualisieren**, das nur diese eine Node aktualisiert und ohne die Vorabprüfung
+auskommt. Erst die Follower, einen nach dem anderen und jeden fertig abwarten, dann
+die Hauptnode selbst. Auf einem Follower geht es nicht, dessen eigene Update-Karte
+verweist nur auf die Hauptnode; und *Jetzt aktualisieren* auf der Hauptnode ist das
+Cluster-Update, das ja gerade abbricht. Sobald eine Node ab rc4 läuft, funktioniert
+das Cluster-Update wieder, auch gemischt mit älteren Nodes.
 
 ## Installationen ohne Updater (manueller Ausweg)
 

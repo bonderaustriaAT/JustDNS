@@ -11,6 +11,7 @@ Format Jahr-Monat-Tag.
 - Updater: Liegt im Zielvolumen schon ein anderer Schlüssel, etwa von einer zweiten Instanz auf demselben Host, bricht die Umstellung ab und schreibt nichts; der neue Schalter `JUSTDNS_KEYS_VOLUME` gibt der zweiten Instanz ein eigenes Volume.
 - Updater: Die Override-Datei behält beim Neuschreiben alle Einträge, auch eigene Port-Schreibweisen (Host-Adresse, Bereiche) und eigene Mounts.
 - Doku: Leitfaden "Verschlüsselung im Ruhezustand" erklärt die Umstellung, nennt die Fehlermeldung wörtlich und beschreibt den Weg von Hand, wenn ein Knoten schon steht.
+- Doku: Die Anleitung für Cluster auf 0.57.12-rc1 bis -rc3 nannte den falschen Weg. Ein Follower kann sich nicht selbst aktualisieren, seine Update-Karte verweist nur auf die Hauptnode. Richtig ist: alles von der Hauptnode aus unter Einstellungen > Hochverfügbarkeit, dort je Node *Aktualisieren*, erst die Follower einen nach dem anderen, dann die Hauptnode. *Jetzt aktualisieren* auf der Hauptnode ist das Cluster-Update und bricht in diesen drei Versionen weiter ab.
 
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
