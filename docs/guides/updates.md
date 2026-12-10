@@ -101,9 +101,17 @@ the main node.
 each other: their peer token bound the path including its query part while the
 endpoint only knows its own fixed path, so the nodes answer each other with 401. As
 a result the cluster update stops in the pre-update check, and the query log shows
-only each node's own queries. Fixed from 0.57.12-rc4 on. If your cluster sits on one
-of the three, update each node once through its own interface, followers before the
-main node. From rc4 the cluster update works again, mixed with older nodes too.
+only each node's own queries. The pre-update check runs before anything else, so no
+node is touched and the cluster stays as it is. Fixed from 0.57.12-rc4 on.
+
+Here is the way out of a cluster on rc1 to rc3, all of it from the **main node**,
+under *Settings > High availability*: every node in the list has an **Update** there,
+which updates that one node only and does without the pre-update check. Followers
+first, one at a time and each one finished before the next, then the main node
+itself. A follower cannot do it: its own update card only points at the main node,
+and **Update now** on the main node is the cluster update, the very thing that
+stops. Once one node runs rc4 or newer, the cluster update works again, mixed with
+older nodes too.
 
 ## Installs without the updater (manual fallback)
 

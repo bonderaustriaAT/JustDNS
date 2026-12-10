@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Docs: the instructions for clusters on 0.57.12-rc1 to -rc3 named the wrong way out. A follower cannot update itself; its update card only points at the main node. The way is: all of it from the main node under Settings > High availability, **Update** per node there, followers first one at a time, then the main node. **Update now** on the main node is the cluster update and still stops on these three releases.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - The tag step in the updater test aborted without a word when no tag passed the filter: the loop then returns status 1 and `bash -e` ends the step before the actual message appears. The older filter line had the same trap.

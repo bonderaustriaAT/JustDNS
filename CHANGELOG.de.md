@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Doku: Die Anleitung für Cluster auf 0.57.12-rc1 bis -rc3 nannte den falschen Weg. Ein Follower kann sich nicht selbst aktualisieren, seine Update-Karte verweist nur auf die Hauptnode. Richtig ist: alles von der Hauptnode aus unter Einstellungen > Hochverfügbarkeit, dort je Node *Aktualisieren*, erst die Follower einen nach dem anderen, dann die Hauptnode. *Jetzt aktualisieren* auf der Hauptnode ist das Cluster-Update und bricht in diesen drei Versionen weiter ab.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - Der Tag-Schritt im Updater-Test brach wortlos ab, wenn kein Tag durch den Filter kam: Die Schleife liefert dann Status 1, und `bash -e` beendet den Schritt, bevor die eigentliche Meldung kommt. Betraf auch die ältere Filterzeile.
