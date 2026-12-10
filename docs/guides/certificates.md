@@ -134,8 +134,10 @@ through a proxy until `JUSTDNS_TRUST_PROXY_SETUP=true` is set.
 the container; whether the port is reachable from outside is something JustDNS cannot
 see. If the Open button leads to "not reachable", the port is not mapped. With Compose
 `"9443:9443/tcp"` belongs under `ports`, for a single container `-p 9443:9443/tcp`; a
-running container cannot gain a port afterwards, it has to be recreated. A Compose
-install that updates through the dashboard gets the port added on the next update.
+running container cannot gain a port afterwards, it has to be recreated. Updating through
+the dashboard adds the port on the next update; on a Compose install the sidecar also
+writes it into the override file while idle, so a `docker compose up -d` is enough. See
+[Updates](updates.md) for the details.
 
 ## Downloading the CA
 

@@ -4,8 +4,8 @@
 # Usage: scripts/updater-net-test.sh <mode> <image> <from> <to>  (UPD: Sidecar-Image, Vorgabe <image>-updater:<to>)
 #   macvlan   service only on a macvlan network (dummy parent): no port
 #             override, update done, address unchanged
-#   busy80    bridge, host port 80 taken: override fails, retry without it
-#             succeeds, marker written
+#   busy80    bridge, host port 80 taken: start fails, retry without 80
+#             succeeds, 443 und 9443 bleiben veroeffentlicht, nur 80 abgelehnt
 #   cleanup   remove everything
 set -euo pipefail
 trap 'echo "FAIL: line $LINENO" >&2; dump' ERR
@@ -149,7 +149,7 @@ case "$MODE" in
     echo "address $before -> $after"
     [ "$before" = "$after" ] || die "address changed $before -> $after"
     [ ! -f "$DIR/docker-compose.override.yml" ] || die "port override written on macvlan"
-    if docker exec justdns-updater test -f /data/update/no-blockpage-ports; then die "marker written on macvlan"; fi
+    if docker exec justdns-updater test -s /data/update/ports-declined; then die "port declined on macvlan"; fi
     ;;
   busy80)
     cleanup
@@ -158,8 +158,26 @@ case "$MODE" in
       - \"127.0.0.1:18080:8080/tcp\"" ""
     docker pull -q "$IMAGE:$FROM" >/dev/null
     run_update
-    [ ! -f "$DIR/docker-compose.override.yml" ] || die "override left behind"
-    docker exec justdns-updater test -f /data/update/no-blockpage-ports || die "marker missing"
+    # Nur 80 ist belegt: der kostet sich selbst, 443 und 9443 bleiben.
+    declined=$(docker exec justdns-updater cat /data/update/ports-declined)
+    [ "$declined" = "80" ] || die "declined ports: ${declined:-(none)}, expected 80"
+    ports=$(docker inspect -f '{{json .HostConfig.PortBindings}}' justdns)
+    case "$ports" in
+      *'"80/tcp"'*) die "port 80 published although it is taken: $ports" ;;
+    esac
+    case "$ports" in
+      *'"9443/tcp"'*) ;;
+      *) die "dashboard port 9443 missing: $ports" ;;
+    esac
+    case "$ports" in
+      *'"443/tcp"'*) ;;
+      *) die "port 443 missing: $ports" ;;
+    esac
+    ov="$DIR/docker-compose.override.yml"
+    [ -f "$ov" ] || die "override missing"
+    grep -q '443:443/tcp' "$ov" || die "443 missing in the override"
+    grep -q '9443:9443/tcp' "$ov" || die "9443 missing in the override"
+    ! grep -qE '(^|[^0-9])80:80/tcp' "$ov" || die "80 written into the override although it is taken"
     ;;
   cleanup)
     cleanup
