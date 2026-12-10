@@ -85,6 +85,37 @@ case "$cmd" in
     steps | awk 'NR>1{printf "%s{\"from\":\"%s\",\"to\":\"%s\"}", sep, prev, $0; sep=","} {prev=$0} END{print ""}' |
       sed 's/^/[/; s/$/]/'
     ;;
+  one-way)
+    # Einbahn-Grenzen: ab dieser Version kann eine aeltere die Daten nicht mehr
+    # lesen, der Rueckfall darunter ist damit unmoeglich. Das ist kein Fehler,
+    # sondern eine Eigenschaft des Releases, und muss hier stehen, damit die
+    # Kette den Rueckfall dort nicht prueft und ueberall sonst streng bleibt.
+    #
+    #   v0.37.0  Konfiguration, Konten und Backups verschluesselt (4032634).
+    #            Eine aeltere Version liest die Datei als "expected value at
+    #            line 1 column 1" und startet nicht.
+    echo v0.37.0
+    ;;
+  rollback-possible)
+    # 0 = Rueckfall von "to" auf "from" muss funktionieren, 1 = Einbahn.
+    from="${1:?from}"
+    to="${2:?to}"
+    rc=0
+    for bound in $(bash "$0" one-way); do
+      # Grenze liegt ueber "from" und bei oder unter "to": dazwischen wurde
+      # etwas geschrieben, das "from" nicht mehr lesen kann.
+      [ "$(printf '%s
+%s
+' "$from" "$bound" | sort -V | head -n1)" = "$from" ] || continue
+      [ "$from" = "$bound" ] && continue
+      [ "$(printf '%s
+%s
+' "$bound" "$to" | sort -V | head -n1)" = "$bound" ] || continue
+      echo "$bound"
+      rc=1
+    done
+    exit $rc
+    ;;
   latest-stable)
     # Neuestes Stable-Tag, fuer den Wochenlauf: der prueft gegen das, was ein
     # Nutzer heute bekommt, nicht gegen eine Vorabversion.

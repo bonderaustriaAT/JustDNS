@@ -197,11 +197,31 @@ jobs:
           echo "marker=${m:-none}"
           echo "marker=${m:-none}" >> "$GITHUB_OUTPUT"
 
+      - name: Rollback possible
+        # Ueber eine Einbahn-Grenze hinweg kann der Rueckfall nicht gelingen
+        # (ab v0.37.0 ist die Konfiguration verschluesselt, siehe
+        # scripts/upgrade-test.sh one-way). Darunter ist er Pflicht, nicht Kuer:
+        # sonst faellt ein kaputter Rueckfall zwischen zwei neuen Versionen nur
+        # als Warnung an und niemand sieht es.
+        if: steps.tags.outputs.run == 'true'
+        id: back
+        env:
+          FROM: ${{ steps.tags.outputs.from }}
+          TO: ${{ steps.tags.outputs.to }}
+        run: |
+          if bound=$(bash scripts/upgrade-test.sh rollback-possible "$FROM" "$TO"); then
+            echo "strict=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "strict=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Rueckfall $TO -> $FROM ist Einbahn ab $bound"
+            echo "Rueckfall $TO -> $FROM: Einbahn ab $bound (Weg zurueck ist das Backup)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Rollback to old image
         if: steps.tags.outputs.run == 'true'
-        # Old images predate the format marker, so a failed rollback is a warning for now.
         id: rollback
-        continue-on-error: true
+        # Einbahn: Fehlschlag bleibt eine Warnung. Sonst zaehlt er.
+        continue-on-error: ${{ steps.back.outputs.strict != 'true' }}
         env:
           FROM: ${{ steps.tags.outputs.from }}
         run: |

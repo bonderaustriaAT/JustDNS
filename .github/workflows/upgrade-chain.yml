@@ -152,17 +152,29 @@ jobs:
       # dem Datenvolume hinterlaesst, was die aeltere nicht mehr lesen kann
       # (Datenformat-Marker eingeschlossen). Ohne diesen Schritt ist der
       # Rueckfall des Updaters nur eine Annahme.
+      #
+      # Ueber eine Einbahn-Grenze hinweg (scripts/upgrade-test.sh one-way) ist er
+      # unmoeglich, nicht kaputt: ab v0.37.0 ist die Konfiguration verschluesselt,
+      # eine aeltere Version startet darauf nicht. Dort wird der Schritt
+      # uebersprungen und benannt, ueberall sonst ist er streng.
       - name: Old step still starts on the new data
         if: steps.images.outputs.run == 'true'
         env:
           FROM: ${{ matrix.pair.from }}
+          TO: ${{ matrix.pair.to }}
         run: |
           s=scripts/upgrade-test.sh
+          if ! bound=$(bash $s rollback-possible "$FROM" "$TO"); then
+            echo "::warning::Rueckfall $TO -> $FROM ist Einbahn ab $bound, nicht geprueft"
+            echo "Rueckfall $TO -> $FROM: Einbahn ab $bound (Weg zurueck ist das Backup)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           bash $s start "$IMAGE:$FROM"
           bash $s wait
           bash $s login
           bash $s check-logs
           bash $s stop
+          echo "Rueckfall $TO -> $FROM: ok" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Dump logs on failure
         if: failure()

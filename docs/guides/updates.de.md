@@ -104,6 +104,13 @@ angekommen bist. Beim Ein-Klick-Update gilt dabei für jede Stufe dasselbe wie
 sonst: verschlüsseltes Backup vorher, automatischer Rückfall auf die alte
 Version, wenn die neue nicht gesund hochkommt.
 
+Beim Rückfall gibt es eine Grenze, die du kennen solltest: seit v0.37.0 sind
+Konfiguration, Konten und Backups verschlüsselt. Eine Version davor kann diese
+Daten nicht lesen und startet darauf nicht. Kommst du von einem Stand unter
+v0.37.0, ist der Weg zurück deshalb nicht der Container, sondern das Backup, das
+vor dem Update geschrieben wurde. Über dieser Grenze läuft der Rückfall normal,
+und die Prüfung fährt ihn bei jedem Release mit.
+
 Für die Wege im Einzelnen:
 
 - **Ein-Klick-Update:** Ziel ist die Stufe, der Dialog nennt sie.

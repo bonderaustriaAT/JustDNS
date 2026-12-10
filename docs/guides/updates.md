@@ -100,6 +100,13 @@ With the one-click update every step gets what a normal update gets: an
 encrypted backup first, and an automatic fall back to the old version if the new
 container does not come up healthy.
 
+The fall back has one boundary worth knowing: since v0.37.0 the configuration,
+the accounts and the backups are encrypted. A release older than that cannot read
+this data and will not start on it. Coming from an install below v0.37.0, the way
+back is therefore not the old container but the backup written before the update.
+Above that boundary the fall back works as usual, and the test drives it on every
+release.
+
 Per route:
 
 - **One-click update:** the target is the step, and the dialog names it.

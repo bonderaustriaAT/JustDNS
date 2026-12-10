@@ -89,6 +89,14 @@ below the floor) onto the current stable. This is what notices decay without
 anybody touching the repository, a step image dropped from the registry above
 all. A red weekly run opens an issue, since nobody watches a schedule.
 
+**A change that cannot be undone** goes into `one-way` in
+`scripts/upgrade-test.sh` with the reason, the way v0.37.0 did (configuration,
+accounts and backups became encrypted, so nothing older starts on that data).
+Below such a boundary the chain and the release test demand a working fall back
+to the old image; across it they skip that check and name the boundary, and the
+guides say that the way back is the pre-update backup. Without the entry the
+chain stays red forever and the gate stops meaning anything.
+
 What none of this covers: a fault that only shows at real data volumes, data a
 release stores without extending `seed`/`verify` (gate 1 asks, it cannot know),
 and an image that disappears between the release and a user's update (gate 4
