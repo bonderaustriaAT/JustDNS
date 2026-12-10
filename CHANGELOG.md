@@ -3,7 +3,7 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Restart from the UI: a node can be restarted directly on the Health page. In a cluster the primary can restart multiple nodes sequentially or in parallel.
 - When a setting (e.g. the IPv6 listener) needs a restart, a banner appears at the top after saving.
@@ -19,6 +19,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Updater: rewriting the override file keeps every entry, including port forms of your own (host address, ranges) and mounts of your own.
 - Docs: the "encryption at rest" guide covers the change, quotes the error message verbatim and describes the manual route for a node that is already stopped.
 - Docs: the instructions for clusters on 0.57.12-rc1 to -rc3 named the wrong way out. A follower cannot update itself; its update card only points at the main node. The way is: all of it from the main node under Settings > High availability, **Update** per node there, followers first one at a time, then the main node. **Update now** on the main node is the cluster update and still stops on these three releases.
+- Updater: large version jumps now run in verified steps instead of one leap. The updater pulls the next compatible intermediate version, checks it and only then moves on. If a step fails, it stops and rolls back. The step path comes from a manifest each version ships; without it, the update runs in one step as before.
+- Notifications: multiple methods at the same time (e.g. webhook and email), individually togglable. Mail delivery via SMTP with STARTTLS/TLS, test mail from the UI. Existing webhook settings are kept.
+- Cluster rejoin: a node that left the cluster can now rejoin cleanly. Three issues fixed: the tombstone comparison was too strict (>= instead of >), the join handshake carried the old timestamp, and roster tombstones were never pruned (now after 30 days).
+- Updater: resolved conflict markers in the sidecar entrypoint that were left over from the merge of the port and key changes.
 
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 

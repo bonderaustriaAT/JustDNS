@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Neustart aus der Oberflaeche: ein Knoten laesst sich direkt auf der Zustand-Seite neu starten. Im Cluster kann die Hauptnode mehrere Knoten nacheinander oder gleichzeitig neu starten.
 - Braucht eine Einstellung (z. B. IPv6-Listener) einen Neustart, erscheint nach dem Speichern ein Hinweis oben in der Oberflaeche.
@@ -20,6 +20,10 @@ Format Jahr-Monat-Tag.
 - Updater: Die Override-Datei behält beim Neuschreiben alle Einträge, auch eigene Port-Schreibweisen (Host-Adresse, Bereiche) und eigene Mounts.
 - Doku: Leitfaden "Verschlüsselung im Ruhezustand" erklärt die Umstellung, nennt die Fehlermeldung wörtlich und beschreibt den Weg von Hand, wenn ein Knoten schon steht.
 - Doku: Die Anleitung für Cluster auf 0.57.12-rc1 bis -rc3 nannte den falschen Weg. Ein Follower kann sich nicht selbst aktualisieren, seine Update-Karte verweist nur auf die Hauptnode. Richtig ist: alles von der Hauptnode aus unter Einstellungen > Hochverfügbarkeit, dort je Node *Aktualisieren*, erst die Follower einen nach dem anderen, dann die Hauptnode. *Jetzt aktualisieren* auf der Hauptnode ist das Cluster-Update und bricht in diesen drei Versionen weiter ab.
+- Updater: Grosse Versionsspruenge laufen jetzt in geprueften Stufen statt in einem Sprung. Der Updater zieht die naechste kompatible Zwischenversion, prueft sie und geht erst dann weiter. Ist eine Stufe rot, haelt er an und rollt zurueck. Der Stufenpfad kommt aus einem Manifest, das jede Version mitbringt; fehlt er, laeuft das Update wie bisher in einem Schritt.
+- Benachrichtigungen: mehrere Methoden gleichzeitig (z. B. Webhook und E-Mail), einzeln ein- und ausschaltbar. Mail-Versand per SMTP mit STARTTLS/TLS, Testmail aus der Oberflaeche. Bestehende Webhook-Einstellungen bleiben.
+- Cluster-Rejoin: ein Knoten, der das Cluster verlassen hat, kann jetzt sauber wieder beitreten. Drei Stellen behoben: der Grabstein-Vergleich war zu streng (>= statt >), der Beitritts-Handshake trug den alten Zeitstempel, und Roster-Grabsteine wurden nie aufgeraeumt (jetzt nach 30 Tagen).
+- Updater: Konfliktmarker in der Sidecar-Startdatei aufgeloest, die beim Merge der Port- und Schluessel-Aenderungen stehen geblieben waren.
 
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
