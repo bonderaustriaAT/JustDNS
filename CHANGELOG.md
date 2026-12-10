@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Query log: searching for a device name finds matches again. Since the security hardening the search term went to the database, which knows domains and addresses but not the names you gave your devices, so a search by name came back empty unless a country or network filter was set as well.
+- Query log: when the database read fails, that is now a warning in the journal. The page used to show an empty list without a word, indistinguishable from "nothing found".
 - Updater: a port that is taken on the host now only costs itself. Another service on 80 or 443 used to make the container start without any ports at all and set a marker that ruled out the dashboard port 9443 for good. Now exactly the taken port is dropped, the rest stay published, and the declined one is listed in `/data/update/ports-declined`. An old marker only applies to 80 and 443, so 9443 gets another try.
 - Updater: when a port is missing and free on the host, it is written into `docker-compose.override.yml` while idle as well, instead of waiting for the next version jump. A `docker compose up -d` then recreates the container with the port.
 - Updater: Compose files named `compose.yaml`, `compose.yml` and `docker-compose.yaml` are found. Only `docker-compose.yml` counted before; anything else was treated as an install without Compose, which meant no ports added and no version pinned in `.env`.

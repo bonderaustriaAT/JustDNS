@@ -11278,7 +11278,10 @@ async fn queries(
         resolver: None,
         origin: None,
         clients: None,
-        needle: if !has_geo_filter { needle.clone() } else { None },
+        // Der Suchbegriff bleibt hier draussen: er trifft auch Geraetenamen, und
+        // die kennt nur die Web-Schicht. Dafuer wird ueber QUERY_SCAN_LIMIT
+        // Zeilen geholt und unten gefiltert.
+        needle: None,
         phishing: None,
         limit: scan_limit,
     };
@@ -11286,21 +11289,30 @@ async fn queries(
     let rows =
         match tokio::task::spawn_blocking(move || store_for_read.history(&filter)).await {
             Ok(Ok((rows, _))) => rows,
-            _ => Vec::new(),
+            // Sonst zeigt das Protokoll wortlos nichts an, und niemand erfaehrt,
+            // dass der Lesezugriff und nicht die Filterung leer ausging.
+            Ok(Err(error)) => {
+                warn!(%error, "query log read failed, showing an empty list");
+                Vec::new()
+            }
+            Err(error) => {
+                warn!(%error, "query log read did not finish, showing an empty list");
+                Vec::new()
+            }
         };
 
     let needle_lc = needle.map(|n| n.to_lowercase());
     let named = rows
         .into_iter()
         .filter(|row| match &needle_lc {
-            Some(n) if has_geo_filter => {
+            Some(n) => {
                 row.event.name.to_lowercase().contains(n)
                     || row.event.client.to_string().contains(n)
                     || resolver
                         .name_for(row.event.client)
                         .is_some_and(|name| name.to_lowercase().contains(n))
             }
-            _ => true,
+            None => true,
         })
         .filter(|row| {
             event_matches_geo(&geo, &row.event, country.as_deref(), asn)
@@ -14376,13 +14388,27 @@ mod tests {
             .unwrap();
         assert_eq!(short.status(), StatusCode::BAD_REQUEST);
 
+        // Lang genug, aber nur eine Zeichenklasse: die Haertung verlangt zwei.
+        let weak = app
+            .clone()
+            .oneshot(
+                Request::put("/api/ha/key")
+                    .header("cookie", &cookie)
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"key":"abcdefghijklmnopqrstuvwxyzabcdefgh"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(weak.status(), StatusCode::BAD_REQUEST);
+
         // A sufficiently long key is accepted.
         let ok = app
             .oneshot(
                 Request::put("/api/ha/key")
                     .header("cookie", &cookie)
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"key":"a-long-enough-sync-key-123"}"#))
+                    .body(Body::from(r#"{"key":"a-long-enough-sync-key-1234567890"}"#))
                     .unwrap(),
             )
             .await
@@ -16471,6 +16497,8 @@ mod tests {
             "c.example",
             QuerySource::Upstream,
         ));
+        // Siehe oben: das Protokoll kommt aus DuckDB, nicht aus dem Ringspeicher.
+        store.flush_blocking();
         let (app, cookie) = app_and_cookie(store);
 
         // Before naming, both clients show up unnamed in the devices view.
@@ -20617,6 +20645,9 @@ mod tests {
             );
             event.resolver = Some("forward:Fritz".to_owned());
             store.record(event);
+            // /api/queries liest aus DuckDB, nicht aus dem Ringspeicher. Der
+            // Schreiber sammelt bis zu 2 Sekunden, also erst wegschreiben.
+            store.flush_blocking();
             let response = get(store, "/api/queries").await;
             let rows: serde_json::Value = serde_json::from_str(&body_of(response).await).unwrap();
             assert!(
