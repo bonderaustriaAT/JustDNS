@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Zertifikate: Die Auswahl in der Karte Dashboard über HTTPS führte „Standard“ zweimal, einmal als leere Vorauswahl und einmal als das Zertifikat dieses Namens. Beide standen für dasselbe Zertifikat. Die leere Zeile ist weg, ohne eigene Wahl steht der Speicher-Standard im Feld.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - Der Tag-Schritt im Updater-Test brach wortlos ab, wenn kein Tag durch den Filter kam: Die Schleife liefert dann Status 1, und `bash -e` beendet den Schritt, bevor die eigentliche Meldung kommt. Betraf auch die ältere Filterzeile.

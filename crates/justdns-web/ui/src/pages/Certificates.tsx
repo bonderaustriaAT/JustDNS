@@ -44,6 +44,9 @@ function derOf(pem: string): Blob {
  *  operator renews before a client starts rejecting the handshake. */
 const SOON_DAYS = 30;
 
+/** Die Id des vom Speicher angelegten Standardzertifikats. */
+const DEFAULT_CERT_ID = "standard";
+
 /** The feature ids the API reports in `usedBy`, mapped to their label keys. */
 const USED_BY_LABEL: Record<string, MessageKey> = {
   dot: "certs.usedDot",
@@ -260,6 +263,12 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
   }
 
   const url = `https://${window.location.hostname}:${tls.webHttpsPort}/`;
+  // Leer gespeichert heisst: Standard aus dem Speicher. Der steht in der Liste
+  // vorn, darum zeigt die Auswahl ihn an statt eines zweiten Eintrags.
+  const storeDefault = certs.find((c) => c.id === DEFAULT_CERT_ID) ?? certs[0];
+  const shownCertId = certs.some((c) => c.id === tls.webHttpsCertId)
+    ? tls.webHttpsCertId
+    : (storeDefault?.id ?? "");
   // Switching the redirect on needs a working HTTPS page first.
   const onHttps = window.location.protocol === "https:";
   const redirectLocked = !tls.webHttpsRedirect && !onHttps;
@@ -291,11 +300,10 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
           <span className={styles.fieldLabel}>{t("certs.webCert")}</span>
           <select
             className={styles.input}
-            value={tls.webHttpsCertId}
+            value={shownCertId}
             disabled={busy}
             onChange={(e) => void save({ certId: e.target.value })}
           >
-            <option value="">{t("certs.webDefault")}</option>
             {certs.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}

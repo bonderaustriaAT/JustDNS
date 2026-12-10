@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Certificates: the picker in the dashboard-over-HTTPS card listed “Default” twice, once as the empty preselection and once as the certificate of that name. Both meant the same certificate. The empty entry is gone, and without a choice of your own the field shows the store default.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - The tag step in the updater test aborted without a word when no tag passed the filter: the loop then returns status 1 and `bash -e` ends the step before the actual message appears. The older filter line had the same trap.
