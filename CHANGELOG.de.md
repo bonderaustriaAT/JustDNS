@@ -6,8 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc5] - 2026-12-10 (Beta)
+
 - Doku: Ein Cluster, der auf 0.57.12-rc1, -rc2 oder -rc3 steht, kann sich nicht selbst aktualisieren, weil diese drei untereinander mit 401 antworten. Der Update-Leitfaden sagt jetzt, dass jede Node dort einmal einzeln aktualisiert werden muss, Follower vor der Hauptnode.
 - Der Cluster-Test im Build läuft nicht mehr mit zwei Nodes unter 0.57.12-rc4, weil ein solches Paar unabhängig vom geprüften Stand mit 401 scheitert. Solange es keine zwei veröffentlichten Versionen ab rc4 gibt, wird der Test übersprungen und nennt den Grund.
+
 ## [0.57.12-rc4] - 2026-12-10 (Beta)
 
 - Cluster: Update-Prüfung und das Holen der Anfragen anderer Nodes scheiterten mit 401. Die Härtung bindet das Peer-Token an Methode und Pfad, der Aufrufer prägte den Pfad aber samt Abfrageteil (`?target=…`), während der Endpunkt nur seinen festen Pfad kennt. Betroffen waren Cluster, in denen beide Nodes auf 0.57.12-rc1 oder neuer laufen: dort war das Cluster-Update nicht möglich und der Live-Feed zeigte nur die eigenen Anfragen. Tokens älterer Nodes gelten weiter.

@@ -5,8 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc5] - 2026-12-10 (Beta)
+
 - Docs: a cluster sitting on 0.57.12-rc1, -rc2 or -rc3 cannot update itself, because those three answer each other with 401. The update guide now says each node has to be updated once on its own there, followers before the main node.
 - The cluster test in the build no longer runs with two nodes below 0.57.12-rc4, because such a pair fails with 401 whatever the build under test contains. Until two published releases from rc4 on exist, the test is skipped and says why.
+
 ## [0.57.12-rc4] - 2026-12-10 (Beta)
 
 - Cluster: the update check and pulling other nodes' queries failed with 401. The hardening binds the peer token to method and path, but the caller minted the path including its query part (`?target=…`) while the endpoint only knows its own fixed path. This hit clusters where both nodes run 0.57.12-rc1 or newer: the cluster update was impossible there and the live feed showed only local queries. Tokens from older nodes keep working.
