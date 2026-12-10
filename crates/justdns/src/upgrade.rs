@@ -23,6 +23,12 @@ pub struct FormatMarker {
     pub format: u32,
     #[serde(default)]
     pub written_by: String,
+    /// Die Version, die vorher auf diesen Daten lief. Steht nach einem Update
+    /// im Support-Paket und sagt, von wo gesprungen wurde — bei einem großen
+    /// Sprung ist genau das die erste Frage. Fehlt bei einer Erstinstallation
+    /// und in Markern älterer Releases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,7 +58,10 @@ pub enum UpgradeError {
     NewerFormat { format: u32, written_by: String },
     #[error("format marker {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("format marker {path} is not valid: {source}")]
+    #[error(
+        "format marker {path} is not valid: {source}. It says which release wrote this \
+         data; if you are sure no newer release did, delete the file and start again"
+    )]
     Parse {
         path: PathBuf,
         source: serde_json::Error,
@@ -86,18 +95,48 @@ pub fn check_data_format(data_dir: &Path, version: &str) -> Result<(), UpgradeEr
             Err(UpgradeError::NewerFormat { format, written_by })
         }
         FormatDecision::Write => {
+            // Die vorige Version festhalten, aber nur wenn sie eine andere war:
+            // ein Neustart derselben Version darf die Herkunft nicht wegwischen.
+            let previous = match existing.as_ref() {
+                Some(old) if old.written_by.is_empty() => None,
+                Some(old) if old.written_by != version => Some(old.written_by.clone()),
+                Some(old) => old.previous.clone(),
+                None => None,
+            };
             let marker = FormatMarker {
                 format: DATA_FORMAT,
                 written_by: version.to_owned(),
+                previous,
             };
             if existing.as_ref() == Some(&marker) {
                 return Ok(());
             }
             fs::create_dir_all(data_dir).map_err(io_err)?;
             let json = serde_json::to_vec(&marker).expect("marker serializes");
-            let tmp = data_dir.join(format!("{FORMAT_FILE}.tmp"));
-            fs::write(&tmp, json).map_err(io_err)?;
-            fs::rename(&tmp, &path).map_err(io_err)
+            // Eigener Name je Prozess: der Updater kann alten und neuen Container
+            // kurz gleichzeitig laufen lassen, und ein gemeinsamer .tmp liesse den
+            // Verlierer in einen halb geschriebenen Marker hineinbenennen.
+            let tmp = data_dir.join(format!("{FORMAT_FILE}.{}.tmp", std::process::id()));
+            // Erst auf die Platte, dann umbenennen: nach einem Stromausfall ist der
+            // Marker entweder der alte oder der neue, nie ein Rest von beidem. Ein
+            // kaputter Marker verweigert den Start, das darf kein Zufall sein.
+            let file = fs::File::create(&tmp).map_err(io_err)?;
+            {
+                use std::io::Write;
+                let mut file = &file;
+                file.write_all(&json).map_err(io_err)?;
+                file.flush().map_err(io_err)?;
+            }
+            file.sync_all().map_err(io_err)?;
+            drop(file);
+            fs::rename(&tmp, &path).map_err(io_err)?;
+            // Das Verzeichnis selbst, damit der Name das Umbenennen ueberlebt.
+            // Auf Windows gibt es dafuer kein Handle; dort faellt es weg.
+            #[cfg(unix)]
+            if let Ok(dir) = fs::File::open(data_dir) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
         }
     }
 }
@@ -138,6 +177,7 @@ mod tests {
         FormatMarker {
             format,
             written_by: format!("v0.{format}.0"),
+            previous: None,
         }
     }
 
@@ -169,6 +209,19 @@ mod tests {
         check_data_format(dir.path(), "v1.0.0").unwrap();
         let raw = fs::read_to_string(dir.path().join(FORMAT_FILE)).unwrap();
         assert!(raw.contains("\"writtenBy\":\"v1.0.0\""), "{raw}");
+
+        // Ein Update: die vorige Version bleibt als Herkunft stehen, ein
+        // Neustart derselben Version aendert daran nichts.
+        check_data_format(dir.path(), "v2.0.0").unwrap();
+        let marker: FormatMarker =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(FORMAT_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(marker.previous.as_deref(), Some("v1.0.0"));
+        check_data_format(dir.path(), "v2.0.0").unwrap();
+        let marker: FormatMarker =
+            serde_json::from_str(&fs::read_to_string(dir.path().join(FORMAT_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(marker.previous.as_deref(), Some("v1.0.0"));
 
         fs::write(
             dir.path().join(FORMAT_FILE),

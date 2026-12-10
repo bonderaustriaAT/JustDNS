@@ -1893,6 +1893,11 @@ const PEER_KNOWN_REASONS: &[&str] = &[
     "no other node is reachable",
     "a drill is already running",
     "node runs an older version without this feature",
+    // Der Node lehnt einen ungeprüften Sprung ab, oder das Ziel liegt unter
+    // seiner laufenden Version. Beides ist eine erwartbare Absage, die der
+    // Betreiber lesen soll, statt nur "http status 409" zu sehen.
+    "is not a tested path",
+    "which is newer than",
 ];
 
 /// "http status N", plus a known cause if the peer's body names one.

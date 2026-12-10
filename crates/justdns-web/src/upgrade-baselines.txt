@@ -1,0 +1,27 @@
+# Geprüfte Update-Stufen. Eine Version je Zeile, aufsteigend, nur Stable.
+#
+# Jede Zeile ist ein Stand, von dem aus der Sprung auf die nächste Zeile in der
+# CI mit echten Images und echten Daten geprüft ist (scripts/upgrade-test.sh).
+# Die letzte Zeile ist der Mindeststand für einen direkten Sprung auf das
+# neueste Release: wer darunter liegt, bekommt zuerst die nächsthöhere Zeile
+# angeboten und steigt in geprüften Stufen auf.
+#
+# Reihenfolge der Prüfungen:
+#   Zeile i -> Zeile i+1   unveränderlich, läuft bei Änderung dieser Datei
+#                          (.github/workflows/upgrade-chain.yml)
+#   letzte Zeile -> neues Tag   bei jedem Release (upgrade-test.yml)
+#
+# Eine Zeile wird nur ergänzt, nie entfernt oder umgeschrieben: eine entfernte
+# Stufe nimmt alten Installationen den geprüften Weg nach oben.
+#
+# Was damit belegt ist und was nicht: direkt geprüft sind die Sprünge Stufe zu
+# Stufe und letzte Stufe zu jedem neuen Release. Eine Installation zwischen zwei
+# Stufen (etwa v0.44.0) springt auf die nächste Stufe; dieser Sprung selbst ist
+# nicht einzeln geprüft, wohl aber der von der Stufe darunter aus, also der mit
+# den älteren Daten. Dazu kommt, dass jedes Release beim Erscheinen gegen seinen
+# Vorgänger geprüft wurde.
+v0.23.0
+v0.40.0
+v0.50.0
+v0.55.0
+v0.57.0

@@ -80,6 +80,53 @@ In a [high-availability](high-availability.md) cluster with a main node, updates
 managed from the main node: a follower's card says so, and the main node can update
 single nodes or the whole cluster in a safe order.
 
+### Big version jumps (tested steps)
+
+An install that sat untouched for a long time does not jump to the newest
+release in one go. JustDNS walks an old install up in steps, and those steps are
+tested.
+
+The steps are a list in the source
+(`crates/justdns-web/src/upgrade-baselines.txt`). From every step, the way to
+the next one is proven in CI as long as the old images are still in the
+registry: the old version starts, creates accounts, lists, devices and settings,
+and the newer version has to find all of it unchanged. From the last entry, the
+jump to each new release is proven on top of that, on both architectures.
+
+If your install sits below a step that is itself older than the newest release,
+the card shows **Next step: vX.Y.Z** and updates there instead of to the newest
+release. The next update appears afterwards, until you have arrived at the top.
+With the one-click update every step gets what a normal update gets: an
+encrypted backup first, and an automatic fall back to the old version if the new
+container does not come up healthy.
+
+The fall back has one boundary worth knowing: since v0.37.0 the configuration,
+the accounts and the backups are encrypted. A release older than that cannot read
+this data and will not start on it. Coming from an install below v0.37.0, the way
+back is therefore not the old container but the backup written before the update.
+Above that boundary the fall back works as usual, and the test drives it on every
+release.
+
+Per route:
+
+- **One-click update:** the target is the step, and the dialog names it.
+- **By hand** (install without the sidecar): the command shown sets the step as
+  `JUSTDNS_TAG`, not the newest release. This route has no backup and no
+  automatic fall back, so download the restore file first.
+- **Cluster:** the oldest node sets the target; nodes already above it are left
+  alone. If the nodes are far apart it takes several runs, and between them the
+  cluster runs on more than one version.
+
+A step is only ever added, never removed: removing one would take an old
+install's tested way up. If a step's image is gone from the registry, the
+one-click route cannot get past it; the manual route with a tag that does exist
+still works, and a note to us gets the step back.
+
+Two things you may notice along the way: a version only shows up in the update
+check once its release run finished green, upgrade test included. If that run
+fails, the version stays out, even though the image already exists. And the jumps
+are re-run weekly, so a route cannot quietly rot while nobody is looking.
+
 ### After the update
 
 Nothing to do. After a successful update the host keeps exactly two images, the
@@ -101,9 +148,17 @@ the main node.
 each other: their peer token bound the path including its query part while the
 endpoint only knows its own fixed path, so the nodes answer each other with 401. As
 a result the cluster update stops in the pre-update check, and the query log shows
-only each node's own queries. Fixed from 0.57.12-rc4 on. If your cluster sits on one
-of the three, update each node once through its own interface, followers before the
-main node. From rc4 the cluster update works again, mixed with older nodes too.
+only each node's own queries. The pre-update check runs before anything else, so no
+node is touched and the cluster stays as it is. Fixed from 0.57.12-rc4 on.
+
+Here is the way out of a cluster on rc1 to rc3, all of it from the **main node**,
+under *Settings > High availability*: every node in the list has an **Update** there,
+which updates that one node only and does without the pre-update check. Followers
+first, one at a time and each one finished before the next, then the main node
+itself. A follower cannot do it: its own update card only points at the main node,
+and **Update now** on the main node is the cluster update, the very thing that
+stops. Once one node runs rc4 or newer, the cluster update works again, mixed with
+older nodes too.
 
 ## Installs without the updater (manual fallback)
 
@@ -243,11 +298,20 @@ HTTPS needs 9443. Anyone who installed before those existed does not have them i
 Compose file, and an image update never changes that file. The sidecar therefore adds the
 missing ports when it creates the new container and writes them into a
 `docker-compose.override.yml` carrying its own marker line, so a later `docker compose up`
-keeps them. Your own `docker-compose.yml` is never written, only read. The override file
-is only ever appended to: a port you added there yourself stays. If it holds anything
-beyond that, such as `environment` or a second service, the sidecar leaves it alone
-entirely; the same goes for an override that is not ours. A file named `compose.yaml`,
-`compose.yml` or `docker-compose.yaml` is found as well.
+keeps them. Your own `docker-compose.yml` is never written, only read. The sidecar rewrites
+the override file but keeps every entry already in it: a port you added there yourself
+stays. If it holds anything beyond that, such as `environment` or a second service, the
+sidecar leaves it alone entirely; the same goes for an override that is not ours. A file
+named `compose.yaml`, `compose.yml` or `docker-compose.yaml` is found as well.
+
+**The key volume is added too.** The same goes for `/keys`, the volume holding the key for
+the encrypted files. When the compose file does not mention it, Docker mounts an anonymous
+volume there, and a `docker compose down && up -d` swaps it for an empty one: the node then
+no longer starts. The sidecar therefore writes the mount into the same override file. For
+an anonymous volume it first copies the contents into the named volume `justdns-keys`,
+overwriting nothing and comparing the result against the original; a bind or a named volume
+is only pinned down. The old volume is left where it is. The details, and the manual route,
+are in [encryption at rest](secrets-at-rest.md).
 
 **A taken port only costs itself.** If the new container does not start because one of the
 ports is already in use on the host, the sidecar tries again without exactly that port and

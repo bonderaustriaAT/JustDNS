@@ -359,7 +359,9 @@ export function UpdateCard() {
   async function startUpdate() {
     if (!info?.latestVersion) return;
     setDialogError(null);
-    const target = { from: info.currentVersion, to: info.latestVersion };
+    // Ein zu alter Stand geht zuerst auf die geprüfte Zwischenstufe; der Server
+    // setzt das ohnehin durch, die Anzeige nennt dasselbe Ziel.
+    const target = { from: info.currentVersion, to: info.nextStep?.trim() || info.latestVersion };
     // Backup runs inside the start call.
     startClickMs.current = Date.now();
     setPhase("backup");
@@ -478,9 +480,16 @@ export function UpdateCard() {
     };
   });
 
-  // The guided fallback command for an install without the sidecar.
-  const manualCommand = info.latestVersion
-    ? `cd /opt/justdns && sed -i 's/^JUSTDNS_TAG=.*/JUSTDNS_TAG=${info.latestVersion}/' .env && docker compose pull justdns && docker compose up -d justdns`
+  // The guided fallback command for an install without the sidecar. Takes the
+  // tested step, not the newest release: by hand the same chain applies.
+  // Was dieser Knoten wirklich installiert: die geprüfte Stufe, sonst das neueste
+  // Release. Ein Cluster-Update nimmt das Ziel des ältesten Knotens, das der
+  // Server ausrechnet — es kann unter der Stufe dieses Knotens liegen.
+  const installTarget = info.nextStep?.trim() || info.latestVersion || "";
+  const clusterTarget = info.clusterNextStep?.trim() || installTarget;
+  const targetIsPrerelease = /-rc\d+$/.test(installTarget);
+  const manualCommand = installTarget
+    ? `cd /opt/justdns && sed -i 's/^JUSTDNS_TAG=.*/JUSTDNS_TAG=${installTarget}/' .env && docker compose pull justdns && docker compose up -d justdns`
     : "";
 
   return (
@@ -551,7 +560,7 @@ export function UpdateCard() {
             })}
           </p>
         ) : null}
-        {info.channel === "beta" && info.updaterPresent && !info.updaterRcCapable && info.updaterSelfUpdate !== false ? (
+        {info.channel === "beta" && targetIsPrerelease && info.updaterPresent && !info.updaterRcCapable && info.updaterSelfUpdate !== false ? (
           <p className={styles.channelBlock} role="alert">
             {t("update.updaterTooOld")}
           </p>
@@ -585,10 +594,23 @@ export function UpdateCard() {
         <>
           <div className={styles.available}>
             <span className={styles.badge}>{t("update.available", { version: info.latestVersion })}</span>
+            {installTarget && installTarget !== info.latestVersion ? (
+              <span className={styles.badge}>{t("update.stepBadge", { version: installTarget })}</span>
+            ) : null}
             <span className={styles.current}>
               {t("update.currentIs", { version: info.currentVersion })}
             </span>
           </div>
+          {installTarget && installTarget !== info.latestVersion ? (
+            <p className={styles.note}>
+              {t("update.stepFirst", { latest: info.latestVersion, step: installTarget })}
+            </p>
+          ) : null}
+          {clusterTarget !== installTarget ? (
+            <p className={styles.note}>
+              {t("update.stepCluster", { step: clusterTarget })}
+            </p>
+          ) : null}
           {info.releaseNotes ? (
             <div className={styles.changelog}>
               <span className={styles.changelogTitle}>{t("update.changelogTitle")}</span>
@@ -689,9 +711,9 @@ export function UpdateCard() {
             if (event.target === event.currentTarget) setFlow({ kind: "idle" });
           }}
         >
-          <div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("update.dialogTitle", { version: info.latestVersion })}>
+          <div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("update.dialogTitle", { version: installTarget })}>
             <h3 className={styles.dialogTitle}>
-              {t("update.dialogTitle", { version: info.latestVersion })}
+              {t("update.dialogTitle", { version: installTarget })}
             </h3>
 
             {info.updaterPresent ? (
@@ -745,7 +767,7 @@ export function UpdateCard() {
 
       {clusterDialog && info.latestVersion ? (
         <ConfirmDialog
-          title={t("update.dialogTitle", { version: info.latestVersion })}
+          title={t("update.dialogTitle", { version: clusterTarget })}
           body={t("ha.cluster.updateBody")}
           details={
             <>
