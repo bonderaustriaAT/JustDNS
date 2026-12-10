@@ -308,11 +308,22 @@ Compose-Datei nicht, und ein Image-Update ändert diese Datei nie. Das Sidecar e
 fehlenden Ports deshalb beim Anlegen des neuen Containers und schreibt sie zusätzlich in
 eine `docker-compose.override.yml` mit eigener Markerzeile, damit ein späteres
 `docker compose up` sie behält. Deine eigene `docker-compose.yml` wird dabei nie
-geschrieben, nur gelesen. In der Override-Datei wird ausschließlich angehängt: ein Port,
-den du dort selbst eingetragen hast, bleibt stehen. Enthält sie darüber hinaus etwas
-anderes, etwa `environment` oder einen zweiten Dienst, lässt das Sidecar sie komplett in
-Ruhe; dasselbe gilt für ein Override, das nicht von uns stammt. Heißt deine Datei
-`compose.yaml`, `compose.yml` oder `docker-compose.yaml`, wird auch sie gefunden.
+geschrieben, nur gelesen. Die Override-Datei schreibt das Sidecar neu, behält dabei aber
+jeden Eintrag, der schon drinsteht: ein Port, den du dort selbst eingetragen hast, bleibt
+stehen. Enthält sie darüber hinaus etwas anderes, etwa `environment` oder einen zweiten
+Dienst, lässt das Sidecar sie komplett in Ruhe; dasselbe gilt für ein Override, das nicht
+von uns stammt. Heißt deine Datei `compose.yaml`, `compose.yml` oder
+`docker-compose.yaml`, wird auch sie gefunden.
+
+**Das Schlüssel-Volume kommt dazu.** Dasselbe gilt für `/keys`, das Volume mit dem
+Schlüssel für die verschlüsselten Dateien. Fehlt es in der Compose-Datei, hängt Docker
+dort ein anonymes Volume ein, und ein `docker compose down && up -d` tauscht es gegen ein
+leeres: der Knoten startet dann nicht mehr. Das Sidecar schreibt den Mount deshalb in
+dieselbe Override-Datei. Bei einem anonymen Volume kopiert es den Inhalt vorher in das
+benannte Volume `justdns-keys`, ohne etwas zu überschreiben und mit Vergleich gegen das
+Original; ein Bind oder ein benanntes Volume wird nur festgeschrieben. Das alte Volume
+bleibt unberührt liegen. Einzelheiten und der Weg von Hand stehen in
+[Verschlüsselung im Ruhezustand](secrets-at-rest.de.md).
 
 **Ein belegter Port kostet nur sich selbst.** Startet der neue Container nicht, weil einer
 der Ports auf dem Host schon vergeben ist, versucht es das Sidecar ohne genau diesen Port

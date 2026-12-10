@@ -298,11 +298,20 @@ HTTPS needs 9443. Anyone who installed before those existed does not have them i
 Compose file, and an image update never changes that file. The sidecar therefore adds the
 missing ports when it creates the new container and writes them into a
 `docker-compose.override.yml` carrying its own marker line, so a later `docker compose up`
-keeps them. Your own `docker-compose.yml` is never written, only read. The override file
-is only ever appended to: a port you added there yourself stays. If it holds anything
-beyond that, such as `environment` or a second service, the sidecar leaves it alone
-entirely; the same goes for an override that is not ours. A file named `compose.yaml`,
-`compose.yml` or `docker-compose.yaml` is found as well.
+keeps them. Your own `docker-compose.yml` is never written, only read. The sidecar rewrites
+the override file but keeps every entry already in it: a port you added there yourself
+stays. If it holds anything beyond that, such as `environment` or a second service, the
+sidecar leaves it alone entirely; the same goes for an override that is not ours. A file
+named `compose.yaml`, `compose.yml` or `docker-compose.yaml` is found as well.
+
+**The key volume is added too.** The same goes for `/keys`, the volume holding the key for
+the encrypted files. When the compose file does not mention it, Docker mounts an anonymous
+volume there, and a `docker compose down && up -d` swaps it for an empty one: the node then
+no longer starts. The sidecar therefore writes the mount into the same override file. For
+an anonymous volume it first copies the contents into the named volume `justdns-keys`,
+overwriting nothing and comparing the result against the original; a bind or a named volume
+is only pinned down. The old volume is left where it is. The details, and the manual route,
+are in [encryption at rest](secrets-at-rest.md).
 
 **A taken port only costs itself.** If the new container does not start because one of the
 ports is already in use on the host, the sidecar tries again without exactly that port and

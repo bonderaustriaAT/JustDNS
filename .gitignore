@@ -20,3 +20,10 @@ crates/justdns-web/ui/dist/
 .DS_Store
 
 .impeccable/
+
+# Schluessel und Zustand lokaler Testlaeufe: der Standardpfad ist relativ
+# (master.key im Arbeitsverzeichnis), ha.json haelt den Cluster-Schluessel.
+master.key
+*.sealed
+ha.json
+/logs/
