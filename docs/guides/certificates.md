@@ -28,8 +28,9 @@ what a change would affect.
 Three types:
 
 - **JustDNS CA**: JustDNS issued it itself from the JustDNS CA, the one
-  certificate authority of the cluster (the same CA as on the
-  [JustPort](justport.md) page). Download that CA once and install it on each device
+  certificate authority of the cluster. There is exactly one per instance; wherever
+  JustPort or JustHome show it, it is that same one, recognisable by its fingerprint.
+  Download that CA once and install it on each device
   that should trust the connection (steps per platform are in the
   [encrypted-DNS guide](encrypted-dns.md)). Like the JustPort certificates it is valid
   for the public maximum of the day (200 days now, 100 days from 2027-03-15, 47 days
@@ -139,14 +140,18 @@ install that updates through the dashboard gets the port added on the next updat
 
 ## Downloading the CA
 
-For a JustDNS CA certificate, **Download CA** gives you the JustDNS CA in PEM form,
-the same file as on the JustPort page. One installed CA covers all of these
+At the top of the page sits the JustDNS CA itself, with its validity and fingerprint.
+**CA as .crt** and **CA as .pem** download that same root in the two common formats:
+`.crt` is what Windows and Android expect on a double click, `.pem` what Linux and
+many programs read. The same two buttons sit on every generated certificate and on the
+JustPort and JustHome pages, everywhere with the same root. One installed CA covers all of these
 certificates and the `.justdns` names. Install it as a trusted authority on every
 device that should connect without a warning, and only on your own devices: the CA
 is not limited to certain names any more, so anyone who gets its key could create
 certificates your devices trust for any site. Protect the `/data` volume and copies
-of it. An uploaded certificate has no JustDNS CA, so the button is not shown for
-it — those devices trust it through the issuer you uploaded.
+of it. An uploaded certificate has no JustDNS CA, so the buttons are not shown for
+it; those devices trust it through the issuer you uploaded. Which CA issued a
+certificate is shown as a fingerprint in its row.
 
 When you update from a version with a CA limited to `.justdns`, JustDNS replaces it
 once on the main node with a new JustDNS CA (journal entry) and reissues all

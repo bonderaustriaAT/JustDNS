@@ -28,8 +28,9 @@ Zertifikat verwaltet), damit du auf einen Blick siehst, was eine Änderung betr�
 Drei Typen:
 
 - **JustDNS-CA**: JustDNS hat es selbst aus der JustDNS-CA ausgestellt, der einen
-  Zertifizierungsstelle des Clusters (dieselbe CA wie auf der Seite
-  [JustPort](justport.de.md)). Lade diese CA einmal herunter und installiere sie auf
+  Zertifizierungsstelle des Clusters. Es gibt sie genau einmal je Instanz; wo
+  JustPort oder JustHome sie zeigen, ist es dieselbe, erkennbar am Fingerabdruck.
+  Lade diese CA einmal herunter und installiere sie auf
   jedem Gerät, das der Verbindung vertrauen soll (die Schritte je Plattform stehen in
   der [Anleitung zum verschlüsselten DNS](encrypted-dns.de.md)). Wie die
   JustPort-Zertifikate gilt es so lange, wie es öffentlich maximal erlaubt ist (jetzt
@@ -153,15 +154,20 @@ bekommt den Port beim nächsten Update von selbst dazu.
 
 ## CA herunterladen
 
-Bei einem JustDNS-CA-Zertifikat gibt dir **CA herunterladen** die JustDNS-CA im
-PEM-Format, dieselbe Datei wie auf der Seite JustPort. Eine installierte CA deckt
+Oben auf der Seite steht die JustDNS-CA selbst, mit Laufzeit und Fingerabdruck.
+**CA als .crt** und **CA als .pem** laden dieselbe Wurzel in den beiden gebräuchlichen
+Formaten: `.crt` ist die Form, die Windows und Android beim Doppelklick erwarten,
+`.pem` die, die Linux und viele Programme lesen. Dieselben beiden Knöpfe stehen bei
+jedem erzeugten Zertifikat und auf den Seiten JustPort und JustHome, überall mit
+derselben Wurzel. Eine installierte CA deckt
 alle diese Zertifikate und die `.justdns`-Namen ab. Installiere sie als
 vertrauenswürdige Stelle auf jedem Gerät, das ohne Warnung verbinden soll, und nur
 auf deinen eigenen Geräten: Die CA ist nicht mehr auf bestimmte Namen beschränkt,
 wer ihren Schlüssel bekommt, könnte also Zertifikate für beliebige Seiten erzeugen,
 denen deine Geräte vertrauen. Schütze das Volume `/data` und Kopien davon. Ein
-hochgeladenes Zertifikat hat keine JustDNS-CA, der Knopf erscheint dort also nicht,
-diese Geräte vertrauen ihm über die von dir hochgeladene Ausstellerin.
+hochgeladenes Zertifikat hat keine JustDNS-CA, die Knöpfe erscheinen dort also nicht,
+diese Geräte vertrauen ihm über die von dir hochgeladene Ausstellerin. Welche CA ein
+Zertifikat ausgestellt hat, steht als Fingerabdruck in seiner Zeile.
 
 Aktualisierst du von einer Version mit einer auf `.justdns` beschränkten CA, ersetzt
 JustDNS sie einmalig auf der Hauptnode durch eine neue JustDNS-CA (Eintrag im

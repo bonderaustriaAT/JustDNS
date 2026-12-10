@@ -40,8 +40,8 @@ Einstellungsseite den **Expertenmodus** einschalten), in der Gruppe *Deine Gerä
    dieselbe Instanz. Im Router liegt der Eintrag unabhängig davon.
 3. **Je Endpunkt ein Zertifikat wählen** (siehe unten). Ein geänderter Hostname
    stellt ein vorhandenes Zertifikat nicht neu aus: Erzeuge auf der Seite
-   Zertifikate eines für den neuen Namen. Bei einem aus der JustDNS-CA die **CA
-   herunterladen** und auf jedem Gerät installieren.
+   Zertifikate eines für den neuen Namen. Bei einem aus der JustDNS-CA die CA als
+   **CA als .crt** oder **CA als .pem** laden und auf jedem Gerät installieren.
 4. **DoT und/oder DoH einschalten.** Die Endpunkte starten sofort — ohne Neustart.
 5. **Geräte auf den Endpunkt zeigen lassen**, wie unter *Endpunkte zum Einrichten*
    angezeigt.
@@ -182,9 +182,10 @@ erzeugen oder erneut hochladen. In einem [Cluster](high-availability.de.md) werd
 Zertifikate selbst zwischen den Nodes synchronisiert, jede Node behält aber ihren
 eigenen Hostnamen und ihre eigene DoT/DoH-Auswahl.
 
-**Die JustDNS-CA installieren.** Lade sie zuerst auf der
-[Zertifikate-Seite](certificates.de.md) herunter (oder auf der Seite
-[JustPort](justport.de.md), es ist dieselbe CA für den ganzen Cluster). Dann:
+**Die JustDNS-CA installieren.** Lade sie zuerst oben auf der
+[Zertifikate-Seite](certificates.de.md) herunter, als `.crt` oder als `.pem`. Es ist
+dieselbe CA für den ganzen Cluster, auch dort, wo JustPort oder JustHome sie zeigen.
+Dann:
 
 - **Windows:** die Datei doppelklicken → *Zertifikat installieren* →
   *Lokaler Computer* → *Alle Zertifikate in folgendem Speicher ablegen* →

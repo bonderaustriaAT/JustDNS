@@ -1213,6 +1213,8 @@ export interface CertInfo {
   expired: boolean;
   /** Whether a downloadable local CA accompanies it (minted certs only). */
   hasCa: boolean;
+  /** SHA-256 fingerprint of the issuing CA; null when none accompanies it. */
+  issuerFingerprint: string | null;
 }
 
 /// A stored certificate plus which features currently select it, matching the

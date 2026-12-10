@@ -294,25 +294,15 @@ export function JustHomeSettings() {
                       : t("home.tls.noLeaf")}
             </span>
             {portal.localTls && localCa?.ca ? (
-              <>
-                <span className={styles.tlsActions}>
-                  <a className={styles.ghostButton} data-compact href="/api/justport/local-ca/justdns-ca.crt" download>
-                    {t("home.tls.download")}
-                  </a>
-                  <span className={styles.fieldHint}>{t("home.tls.trust")}</span>
-                </span>
-                <details className={styles.tlsInstall}>
-                  <summary>{t("port.ca.install")}</summary>
-                  <ul>
-                    <li>{t("port.ca.install.windows")}</li>
-                    <li>{t("port.ca.install.mac")}</li>
-                    <li>{t("port.ca.install.ios")}</li>
-                    <li>{t("port.ca.install.android")}</li>
-                    <li>{t("port.ca.install.linux")}</li>
-                    <li>{t("port.ca.install.firefox")}</li>
-                  </ul>
-                </details>
-              </>
+              <span className={styles.tlsActions}>
+                <a className={styles.ghostButton} data-compact href="/api/justport/local-ca/justdns-ca.crt" download>
+                  {t("certs.downloadCaCrt")}
+                </a>
+                <a className={styles.ghostButton} data-compact href="/api/justport/local-ca/justdns-ca.pem" download>
+                  {t("certs.downloadCaPem")}
+                </a>
+                <span className={styles.fieldHint}>{t("home.tls.trust")}</span>
+              </span>
             ) : null}
           </div>
         ) : null}
