@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc3] - 2026-12-10 (Beta)
+
 - Protokoll: Die Suche nach einem Gerätenamen findet wieder Treffer. Seit der Security-Härtung wurde der Suchbegriff an die Datenbank gereicht, die nur Domains und Adressen kennt, nicht die vergebenen Gerätenamen. Eine Suche nach einem Namen blieb dadurch leer, ausser es war zusätzlich ein Land- oder Netz-Filter gesetzt.
 - Protokoll: Scheitert der Lesezugriff auf die Datenbank, steht das jetzt als Warnung im Journal. Bisher zeigte die Seite wortlos eine leere Liste, ununterscheidbar von "nichts gefunden".
 - Die JustDNS-CA wird überall als dieselbe gezeigt. Verwaltet wird sie unter Einstellungen > Zertifikate, mit Laufzeit, Fingerabdruck und den ausgestellten Zertifikaten. JustPort und JustHome zeigen statt eines eigenen Blocks dieselbe CA mit Name und Fingerabdruck, so dass nicht länger der Eindruck zweier verschiedener CAs entsteht. Es gibt weiterhin eine CA je Instanz, nichts wird ausgetauscht, bereits installierte CAs bleiben gültig.

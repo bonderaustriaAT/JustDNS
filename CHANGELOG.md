@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc3] - 2026-12-10 (Beta)
+
 - Query log: searching for a device name finds matches again. Since the security hardening the search term went to the database, which knows domains and addresses but not the names you gave your devices, so a search by name came back empty unless a country or network filter was set as well.
 - Query log: when the database read fails, that is now a warning in the journal. The page used to show an empty list without a word, indistinguishable from "nothing found".
 - The JustDNS CA is shown as the same one everywhere. It is managed under Settings > Certificates, with validity, fingerprint and the certificates it issued. JustPort and JustHome show that same CA with its name and fingerprint instead of a block of their own, so it no longer looks like two different CAs. There is still one CA per instance, nothing is replaced, and CAs already installed stay valid.
