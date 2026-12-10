@@ -11,6 +11,11 @@ on:
       - crates/justdns-web/src/upgrade-baselines.txt
       - scripts/upgrade-test.sh
       - .github/workflows/upgrade-chain.yml
+  # Tor 4: der Wochenlauf. Faengt, was ohne Zutun kaputtgeht — ein Stufen-Image,
+  # das aus der Registry verschwindet, oder eine Installation zwischen zwei
+  # Stufen, deren Sprung niemand mehr faehrt. Montag frueh.
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 concurrency:
@@ -20,6 +25,7 @@ concurrency:
 permissions:
   contents: read
   packages: read
+  issues: write
 
 env:
   IMAGE: ghcr.io/bonderaustriaat/justdns
@@ -167,3 +173,121 @@ jobs:
         run: |
           bash scripts/upgrade-test.sh stop
           docker volume rm -f justdns-data justdns-keys || true
+
+  # Stichproben ZWISCHEN den Stufen: eine Installation auf etwa v0.44.0 springt
+  # auf die naechste Stufe, und dieser Sprung ist nirgends einzeln geprueft. Hier
+  # wird er gefahren, je Minor das letzte Stable-Release, auf den heute
+  # ausgelieferten Stand. Die Liste ist lang, darum pro Woche ein Viertel: jede
+  # Stichprobe kommt damit etwa monatlich dran, ohne jede Woche Stunden zu kosten.
+  samples:
+    name: Stichproben
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Log in to the registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Auswahl dieser Woche
+        id: pick
+        run: |
+          to=$(bash scripts/upgrade-test.sh latest-stable)
+          [ -n "$to" ] || { echo "kein Stable-Tag gefunden"; exit 1; }
+          week=$(date -u +%V)
+          idx=$((10#$week % 4))
+          picked=$(bash scripts/upgrade-test.sh samples | awk -v i="$idx" 'NR % 4 == i')
+          echo "to=$to" >> "$GITHUB_OUTPUT"
+          {
+            echo "Ziel: $to"
+            echo "Woche $week, Scheibe $idx von 4"
+            echo "Stichproben: $(printf '%s' "$picked" | tr '\n' ' ')"
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$picked" > picked.txt
+
+      - name: Sprung je Stichprobe
+        env:
+          TO: ${{ steps.pick.outputs.to }}
+        run: |
+          s=scripts/upgrade-test.sh
+          failed=
+          skipped=
+          while IFS= read -r from; do
+            [ -n "$from" ] || continue
+            if ! docker pull "$IMAGE:$from" >/dev/null 2>&1; then
+              skipped="$skipped $from"
+              continue
+            fi
+            docker pull "$IMAGE:$TO" >/dev/null
+            docker volume create justdns-data >/dev/null
+            docker volume create justdns-keys >/dev/null
+            ok=1
+            (
+              set -e
+              bash $s start "$IMAGE:$from"
+              bash $s wait
+              bash $s setup
+              bash $s login
+              bash $s seed
+              bash $s stop
+              bash $s start "$IMAGE:$TO"
+              bash $s wait
+              bash $s login
+              bash $s verify
+              bash $s check-logs
+            ) || ok=0
+            if [ "$ok" = 0 ]; then
+              failed="$failed $from"
+              bash $s logs || true
+            fi
+            bash $s stop || true
+            docker volume rm -f justdns-data justdns-keys >/dev/null || true
+            echo "$from -> $TO: $([ "$ok" = 1 ] && echo ok || echo FEHLER)" >> "$GITHUB_STEP_SUMMARY"
+          done < picked.txt
+          [ -z "$skipped" ] || echo "::warning::kein Image fuer:$skipped"
+          if [ -n "$failed" ]; then
+            echo "::error::Sprung auf $TO gescheitert von:$failed"
+            exit 1
+          fi
+
+  # Rot im Wochenlauf schaut sich niemand von allein an, darum ein Issue. Nur
+  # beim Zeitplan: ein Fehlschlag nach einem Push steht ohnehin am Commit.
+  report:
+    name: Bericht
+    needs: [hop, samples]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Issue anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Upgrade-Kette rot im Wochenlauf"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq 'length')
+          if [ "$open" != "0" ]; then
+            echo "Issue ist schon offen, nichts angelegt"
+            exit 0
+          fi
+          {
+            echo "Der Wochenlauf der Upgrade-Kette ist rot: $RUN"
+            echo
+            echo "Das heisst: ein Sprung, den die App alten Installationen anbietet,"
+            echo "laeuft nicht mehr durch, oder ein Stufen-Image fehlt in der Registry."
+            echo "Bis das geklaert ist, gilt der Weg nach oben fuer alte Installationen"
+            echo "als unbewiesen."
+            echo
+            echo "Siehe crates/justdns-web/src/upgrade-baselines.txt und docs/guides/updates.de.md."
+          } > body.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md

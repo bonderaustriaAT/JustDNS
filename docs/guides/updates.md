@@ -115,6 +115,11 @@ install's tested way up. If a step's image is gone from the registry, the
 one-click route cannot get past it; the manual route with a tag that does exist
 still works, and a note to us gets the step back.
 
+Two things you may notice along the way: a version only shows up in the update
+check once its release run finished green, upgrade test included. If that run
+fails, the version stays out, even though the image already exists. And the jumps
+are re-run weekly, so a route cannot quietly rot while nobody is looking.
+
 ### After the update
 
 Nothing to do. After a successful update the host keeps exactly two images, the

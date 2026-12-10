@@ -119,6 +119,12 @@ ihren geprüften Weg nach oben. Fehlt das Image einer Stufe in der Registry, kom
 der Ein-Klick-Weg dort nicht weiter; dann hilft der Weg von Hand mit einem Tag,
 das es gibt, und ein Hinweis an uns, damit die Stufe wieder erreichbar wird.
 
+Zwei Dinge, die du nebenbei merkst: eine Version erscheint in der Update-Prüfung
+erst, wenn ihr Release-Lauf vollständig grün war, der Upgrade-Test eingeschlossen.
+Fällt er durch, bleibt die Version aus, auch wenn das Image schon existiert. Und
+die Sprünge werden wöchentlich nachgefahren, damit ein Weg nicht still verfällt,
+während niemand hinsieht.
+
 ### Nach dem Update
 
 Nichts zu tun. Nach einem erfolgreichen Update liegen auf dem Host genau zwei Images,

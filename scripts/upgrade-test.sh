@@ -85,6 +85,31 @@ case "$cmd" in
     steps | awk 'NR>1{printf "%s{\"from\":\"%s\",\"to\":\"%s\"}", sep, prev, $0; sep=","} {prev=$0} END{print ""}' |
       sed 's/^/[/; s/$/]/'
     ;;
+  latest-stable)
+    # Neuestes Stable-Tag, fuer den Wochenlauf: der prueft gegen das, was ein
+    # Nutzer heute bekommt, nicht gegen eine Vorabversion.
+    git tag --sort=-v:refname | grep -vE -- '-' | head -n 1
+    ;;
+  samples)
+    # Stichproben ZWISCHEN den Stufen: je Minor unter dem Mindeststand das
+    # jeweils letzte Stable-Release. Genau diese Installationen springen auf eine
+    # Stufe, ohne dass dieser Sprung einzeln geprueft waere. Fuer den Wochenlauf,
+    # nicht fuer den Release-Lauf: die Liste waechst mit der Historie.
+    floor=$(steps | tail -n1)
+    known=$(steps)
+    git tag --sort=v:refname | grep -vE -- '-' | while IFS= read -r tag; do
+      case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) continue ;; esac
+      # Nur unter dem Mindeststand, und keine Stufe (die laufen schon als Kette).
+      [ "$(printf '%s
+%s
+' "$tag" "$floor" | sort -V | head -n1)" = "$tag" ] || continue
+      [ "$tag" = "$floor" ] && continue
+      printf '%s
+' "$known" | grep -qx "$tag" && continue
+      printf '%s %s
+' "$(printf '%s' "$tag" | cut -d. -f1,2)" "$tag"
+    done | awk '{last[$1]=$2} END{for (m in last) print last[m]}' | sort -V
+    ;;
   resolve-from)
     to="${1:?to tag}"
     tags=$(git tag --sort=-v:refname | grep -v -- '-' || true)
