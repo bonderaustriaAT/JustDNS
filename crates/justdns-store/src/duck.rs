@@ -463,7 +463,16 @@ impl DuckStore {
                 COUNT(*) FILTER (WHERE dnssec = 'secure'),
                 COUNT(*) FILTER (WHERE dnssec = 'insecure'),
                 COUNT(*) FILTER (WHERE dnssec = 'bogus'),
-                COUNT(*) FILTER (WHERE dnssec = 'indeterminate')
+                COUNT(*) FILTER (WHERE dnssec = 'indeterminate'),
+                COUNT(*) FILTER (WHERE record_type = 1),
+                COUNT(*) FILTER (WHERE record_type = 28),
+                COUNT(*) FILTER (WHERE record_type = 65),
+                COUNT(*) FILTER (WHERE record_type = 12),
+                COUNT(*) FILTER (WHERE record_type NOT IN (1, 28, 65, 12)),
+                COUNT(*) FILTER (WHERE reason = 'blocklist'),
+                COUNT(*) FILTER (WHERE reason = 'phishing'),
+                COUNT(*) FILTER (WHERE reason = 'threat_ip'),
+                COUNT(*) FILTER (WHERE phishing LIKE '%nrd%')
              FROM queries WHERE origin = ''",
             [],
             |row| {
@@ -479,6 +488,15 @@ impl DuckStore {
                     dnssec_insecure: count(row, 8)?,
                     dnssec_bogus: count(row, 9)?,
                     dnssec_indeterminate: count(row, 10)?,
+                    by_type_a: count(row, 11)?,
+                    by_type_aaaa: count(row, 12)?,
+                    by_type_https: count(row, 13)?,
+                    by_type_ptr: count(row, 14)?,
+                    by_type_other: count(row, 15)?,
+                    blocked_by_blocklist: count(row, 16)?,
+                    blocked_by_phishing: count(row, 17)?,
+                    blocked_by_threat_ip: count(row, 18)?,
+                    nrd_hits: count(row, 19)?,
                 })
             },
         )?;
@@ -1387,6 +1405,58 @@ impl DuckReader {
                     count: count(row, 1)?,
                     blocked: count(row, 2)?,
                 })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Query-type breakdown over `[start_ms, end_ms)`, scoped by origin.
+    pub fn query_type_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<(u16, u64)>, StoreError> {
+        if end_ms <= start_ms {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT record_type, COUNT(*) c FROM queries \
+             WHERE at_ms >= ? AND at_ms < ?{} \
+             GROUP BY record_type ORDER BY c DESC",
+            scope.clause()
+        );
+        let binds = window_binds(start_ms, end_ms, scope);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(params_from_iter(binds.iter()), |row| {
+                Ok((row.get::<_, u16>(0)?, count(row, 1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Block-reason breakdown over `[start_ms, end_ms)`, scoped by origin.
+    pub fn block_reason_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        if end_ms <= start_ms {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT reason, COUNT(*) c FROM queries \
+             WHERE at_ms >= ? AND at_ms < ?{} AND reason != '' \
+             GROUP BY reason ORDER BY c DESC",
+            scope.clause()
+        );
+        let binds = window_binds(start_ms, end_ms, scope);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(params_from_iter(binds.iter()), |row| {
+                Ok((row.get::<_, String>(0)?, count(row, 1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)

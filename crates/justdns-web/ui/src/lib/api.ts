@@ -68,6 +68,16 @@ export interface RangeStats {
   topBlocked: { name: string; count: number }[];
 }
 
+export interface TypeCountEntry {
+  type: number;
+  count: number;
+}
+
+export interface ReasonCountEntry {
+  reason: string;
+  count: number;
+}
+
 export interface ClusterNodeStats {
   nodeId: string;
   name: string;
@@ -2791,6 +2801,16 @@ export const api = {
   statsRange: (from: number, to: number, node = "all", signal?: AbortSignal) =>
     getJson<RangeStats>(
       `/api/stats/range?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
+      signal,
+    ),
+  queryTypes: (from: number, to: number, node = "all", signal?: AbortSignal) =>
+    getJson<TypeCountEntry[]>(
+      `/api/stats/query-types?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
+      signal,
+    ),
+  blockReasons: (from: number, to: number, node = "all", signal?: AbortSignal) =>
+    getJson<ReasonCountEntry[]>(
+      `/api/stats/block-reasons?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
       signal,
     ),
   /** Zustand je Knoten (Admin). */

@@ -956,6 +956,8 @@ fn router(state: AppState) -> Router {
         .route("/api/stats/resolvers", get(resolvers))
         .route("/api/stats/clock", get(clock::stats_clock))
         .route("/api/stats/range", get(clock::stats_range))
+        .route("/api/stats/query-types", get(clock::stats_query_types))
+        .route("/api/stats/block-reasons", get(clock::stats_block_reasons))
         .route("/api/cluster/stats", get(clock::cluster_stats))
         .route("/api/cluster/health", get(node_health::cluster_health))
         .route("/api/integration", get(integration::summary))

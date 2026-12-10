@@ -16,7 +16,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 
-use crate::event::{DnssecStatus, QueryEvent, QuerySource};
+use crate::event::{DnssecStatus, QueryEvent, QuerySource, ReasonCategory};
 
 /// One hour of wall-clock time, in milliseconds.
 const HOUR_MS: i64 = 3_600_000;
@@ -127,6 +127,24 @@ pub struct Stats {
     pub dnssec_bogus: u64,
     /// Validated answers DNSSEC could not reach a verdict on (Indeterminate).
     pub dnssec_indeterminate: u64,
+    /// Queries for A records (record type 1).
+    pub by_type_a: u64,
+    /// Queries for AAAA records (record type 28).
+    pub by_type_aaaa: u64,
+    /// Queries for HTTPS records (record type 65).
+    pub by_type_https: u64,
+    /// Queries for PTR records (record type 12).
+    pub by_type_ptr: u64,
+    /// Queries for any other record type.
+    pub by_type_other: u64,
+    /// Blocked by a name blocklist.
+    pub blocked_by_blocklist: u64,
+    /// Blocked by phishing detection.
+    pub blocked_by_phishing: u64,
+    /// Blocked by threat-IP response filtering.
+    pub blocked_by_threat_ip: u64,
+    /// NRD hits (newly registered domain warnings or blocks).
+    pub nrd_hits: u64,
 }
 
 /// The number of queries handled in one wall-clock hour.
@@ -495,6 +513,24 @@ impl Recorder {
             Some(DnssecStatus::Bogus) => state.stats.dnssec_bogus += 1,
             Some(DnssecStatus::Indeterminate) => state.stats.dnssec_indeterminate += 1,
             None => {}
+        }
+        match event.record_type {
+            1 => state.stats.by_type_a += 1,
+            28 => state.stats.by_type_aaaa += 1,
+            65 => state.stats.by_type_https += 1,
+            12 => state.stats.by_type_ptr += 1,
+            _ => state.stats.by_type_other += 1,
+        }
+        if let Some(ref reason) = event.reason {
+            match reason {
+                ReasonCategory::Blocklist => state.stats.blocked_by_blocklist += 1,
+                ReasonCategory::Phishing => state.stats.blocked_by_phishing += 1,
+                ReasonCategory::ThreatIp => state.stats.blocked_by_threat_ip += 1,
+                ReasonCategory::Warning => {}
+            }
+        }
+        if matches!(event.phishing, Some(ref f) if f.kind == crate::event::PhishingKind::Nrd) {
+            state.stats.nrd_hits += 1;
         }
 
         let blocked = event.source == QuerySource::Blocked;

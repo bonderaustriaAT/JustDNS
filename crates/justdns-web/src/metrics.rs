@@ -201,6 +201,37 @@ pub fn render(snapshot: &Snapshot) -> String {
         s.dnssec_indeterminate
     );
 
+    // Per-type query counters.
+    header(
+        &mut out,
+        "justdns_queries_by_type_total",
+        "counter",
+        "DNS queries handled, by record type.",
+    );
+    let _ = writeln!(out, "justdns_queries_by_type_total{{type=\"A\"}} {}", s.by_type_a);
+    let _ = writeln!(out, "justdns_queries_by_type_total{{type=\"AAAA\"}} {}", s.by_type_aaaa);
+    let _ = writeln!(out, "justdns_queries_by_type_total{{type=\"HTTPS\"}} {}", s.by_type_https);
+    let _ = writeln!(out, "justdns_queries_by_type_total{{type=\"PTR\"}} {}", s.by_type_ptr);
+    let _ = writeln!(out, "justdns_queries_by_type_total{{type=\"other\"}} {}", s.by_type_other);
+
+    header(
+        &mut out,
+        "justdns_blocked_by_reason_total",
+        "counter",
+        "Blocked queries, by reason category.",
+    );
+    let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"blocklist\"}} {}", s.blocked_by_blocklist);
+    let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"phishing\"}} {}", s.blocked_by_phishing);
+    let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"threat_ip\"}} {}", s.blocked_by_threat_ip);
+
+    header(
+        &mut out,
+        "justdns_nrd_hits_total",
+        "counter",
+        "Queries flagged as newly registered domains.",
+    );
+    let _ = writeln!(out, "justdns_nrd_hits_total {}", s.nrd_hits);
+
     // Gauges.
     header(
         &mut out,
@@ -373,6 +404,15 @@ mod tests {
             dnssec_insecure: 70,
             dnssec_bogus: 2,
             dnssec_indeterminate: 0,
+            by_type_a: 50,
+            by_type_aaaa: 30,
+            by_type_https: 10,
+            by_type_ptr: 5,
+            by_type_other: 5,
+            blocked_by_blocklist: 3,
+            blocked_by_phishing: 1,
+            blocked_by_threat_ip: 1,
+            nrd_hits: 2,
         }
     }
 

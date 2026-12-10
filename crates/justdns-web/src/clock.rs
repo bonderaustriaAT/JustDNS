@@ -481,6 +481,57 @@ pub(crate) async fn stats_range(
     Ok(Json(response))
 }
 
+#[derive(Clone, Serialize)]
+pub(crate) struct TypeCountEntry {
+    #[serde(rename = "type")]
+    record_type: u16,
+    count: u64,
+}
+
+/// `GET /api/stats/query-types`: query-type breakdown over `[from, to)`.
+pub(crate) async fn stats_query_types(
+    State(state): State<AppState>,
+    Query(params): Query<RangeParams>,
+) -> Result<Json<Vec<TypeCountEntry>>, StatusCode> {
+    let scope = resolve_scope(&state, params.node.as_deref()).await?;
+    let (from, to) = clamp_window(params.from, params.to, wall_ms());
+    let read_scope = scope;
+    let rows = blocking(&state.store, move |store| {
+        store.query_type_counts(from, to, &read_scope)
+    })
+    .await?;
+    let entries = rows
+        .into_iter()
+        .map(|(record_type, count)| TypeCountEntry { record_type, count })
+        .collect();
+    Ok(Json(entries))
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct ReasonCountEntry {
+    reason: String,
+    count: u64,
+}
+
+/// `GET /api/stats/block-reasons`: block-reason breakdown over `[from, to)`.
+pub(crate) async fn stats_block_reasons(
+    State(state): State<AppState>,
+    Query(params): Query<RangeParams>,
+) -> Result<Json<Vec<ReasonCountEntry>>, StatusCode> {
+    let scope = resolve_scope(&state, params.node.as_deref()).await?;
+    let (from, to) = clamp_window(params.from, params.to, wall_ms());
+    let read_scope = scope;
+    let rows = blocking(&state.store, move |store| {
+        store.block_reason_counts(from, to, &read_scope)
+    })
+    .await?;
+    let entries = rows
+        .into_iter()
+        .map(|(reason, count)| ReasonCountEntry { reason, count })
+        .collect();
+    Ok(Json(entries))
+}
+
 /// Last 24 h of the whole cluster, as the overview shows it (same cache as `stats_range`).
 pub(crate) async fn cluster_day(state: &AppState) -> Result<DaySummary, StatusCode> {
     let caches = &state.clock_cache.0;

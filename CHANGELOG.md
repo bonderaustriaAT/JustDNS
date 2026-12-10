@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Statistics page: new page under Statistics with KPI cards (queries, block rate, cache ratio, active clients, median latency), timeline, query type distribution, block reason breakdown, top blocked domains and top clients.
+- New API endpoints `GET /api/stats/query-types` and `GET /api/stats/block-reasons` for time-windowed breakdowns.
+- New Prometheus counters `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total` and `justdns_nrd_hits_total`.
+
 ## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Restart from the UI: a node can be restarted directly on the Health page. In a cluster the primary can restart multiple nodes sequentially or in parallel.
