@@ -35,18 +35,24 @@ env:
 
 jobs:
   upgrade:
-    # Once per architecture of the published manifest, each on a native runner.
-    name: upgrade (${{ matrix.arch }})
+    # Once per architecture of the published manifest, each on a native runner,
+    # and twice per architecture: from the previous stable tag, and from the
+    # oldest version the app lets jump straight here (the floor in
+    # crates/justdns-web/src/upgrade-baselines.txt). The floor run is what makes
+    # the one-click update from an old install a tested path instead of a hope.
+    name: upgrade (${{ matrix.arch }}, from ${{ matrix.from_kind }})
     strategy:
       fail-fast: false
       matrix:
+        arch: [amd64, arm64]
+        from_kind: [previous, floor]
         include:
           - arch: amd64
             runner: ubuntu-latest
           - arch: arm64
             runner: ubuntu-24.04-arm
     concurrency:
-      group: upgrade-test-${{ inputs.to }}-${{ matrix.arch }}
+      group: upgrade-test-${{ inputs.to }}-${{ matrix.arch }}-${{ matrix.from_kind }}
       cancel-in-progress: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -62,13 +68,27 @@ jobs:
           IN_FROM: ${{ inputs.from }}
           IN_TO: ${{ inputs.to }}
           ARCH: ${{ matrix.arch }}
+          FROM_KIND: ${{ matrix.from_kind }}
         run: |
           chmod +x scripts/upgrade-test.sh
           to="$IN_TO"
           from="$IN_FROM"
+          if [ "$FROM_KIND" = floor ]; then
+            # The floor is fixed in the repository; an explicit "from" input
+            # belongs to the previous-tag run only.
+            from=$(scripts/upgrade-test.sh floor)
+          fi
           [ -n "$from" ] || from=$(scripts/upgrade-test.sh resolve-from "$to")
           [ -n "$from" ] && [ -n "$to" ] || { echo "missing from/to"; exit 1; }
-          [ "$from" != "$to" ] || { echo "from == to ($to)"; exit 1; }
+          if [ "$from" = "$to" ]; then
+            # Expected only for the floor run: the floor is the release under
+            # test, so there is nothing to jump from. For the previous-tag run
+            # the inputs are wrong and the run must not pass quietly.
+            [ "$FROM_KIND" = floor ] || { echo "from == to ($to)"; exit 1; }
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped: floor is the release under test ($to)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "from=$from" >> "$GITHUB_OUTPUT"
           echo "to=$to" >> "$GITHUB_OUTPUT"
           # Releases before the first multi-arch one exist for amd64 only. On
@@ -82,7 +102,7 @@ jobs:
           fi
           if printf '%s\n' "$archs" | grep -qx "$ARCH"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Upgrade $from -> $to ($ARCH)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Upgrade $from -> $to ($ARCH, $FROM_KIND)" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "Skipped on $ARCH: $from has no $ARCH image" >> "$GITHUB_STEP_SUMMARY"

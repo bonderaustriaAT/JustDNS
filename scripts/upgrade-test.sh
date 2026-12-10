@@ -2,12 +2,15 @@
 # Upgrade/rollback test against published images. Used by .github/workflows/upgrade-test.yml.
 # Usage: scripts/upgrade-test.sh <command> [args]
 #   resolve-from <to>     previous stable tag below <to>
+#   steps                 tested update steps (upgrade-baselines.txt), ascending
+#   floor                 lowest version allowed to jump straight to a new release
+#   pairs                 step -> next step as JSON, for the chain workflow
 #   start <image>         run container on justdns-data + justdns-keys
 #   wait                  wait for /api/health
 #   setup                 create first admin
 #   login                 login, expects status authenticated
-#   seed                  add rewrite + device, store nodeId
-#   verify                assert rewrite, device, nodeId
+#   seed                  add rewrite + device + settings, store nodeId
+#   verify                assert rewrite, device, settings, nodeId
 #   check-logs            fail on panicked/refusing
 #   format-marker <image> print /data/.justdns-format if present
 #   logs                  dump container logs
@@ -23,8 +26,28 @@ REWRITE_NAME="upgrade-test.home"
 REWRITE_IP="192.168.77.7"
 DEVICE_TARGET="192.168.77.8"
 DEVICE_NAME="upgrade-test-device"
+UPSTREAM_IP="9.9.9.9"
+INSTANCE_NAME="upgrade-test-node"
 
 JAR="$WORK/cookies.txt"
+
+# Tested update steps, single source for app and CI.
+BASELINES="${UT_BASELINES:-$(dirname "$0")/../crates/justdns-web/src/upgrade-baselines.txt}"
+
+steps() {
+  [ -f "$BASELINES" ] || die "baselines file $BASELINES missing"
+  # Jede Zeile muss eine Stable-Version sein. Eine Zeile, die der Rust-Parser
+  # verwirft (Tippfehler, BOM, Zusatztext), darf hier nicht als Pseudo-Tag
+  # weiterlaufen: sonst prueft die CI etwas anderes als die App anbietet.
+  local cleaned
+  cleaned=$(grep -vE '^[[:space:]]*(#|$)' "$BASELINES" | sed 's/[[:space:]]//g' | sort -Vu)
+  [ -n "$cleaned" ] || die "baselines file $BASELINES has no versions"
+  local bad
+  bad=$(printf '%s\n' "$cleaned" | grep -vxE 'v[0-9]+\.[0-9]+\.[0-9]+' || true)
+  [ -z "$bad" ] || die "baselines: not vX.Y.Z versions: $(printf '%s' "$bad" | tr '\n' ' ')"
+  printf '%s\n' "$cleaned"
+}
+
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -37,6 +60,9 @@ api() {
   local code
   mkdir -p "$WORK"
   code=$(curl "${args[@]}" "$BASE$path")
+  # Letzter Status, damit ein Aufrufer "diese alte Release kennt den Endpunkt
+  # nicht" von einem echten Fehlschlag unterscheiden kann.
+  printf '%s' "$code" > "$WORK/last-code"
   if [ "${code:0:1}" != "2" ]; then
     echo "$method $path -> HTTP $code" >&2
     cat "$WORK/body.json" >&2 || true
@@ -48,6 +74,17 @@ api() {
 cmd="${1:-}"
 shift || true
 case "$cmd" in
+  steps)
+    steps
+    ;;
+  floor)
+    steps | tail -n1
+    ;;
+  pairs)
+    # Each step to the next one: the hops the app offers an old install.
+    steps | awk 'NR>1{printf "%s{\"from\":\"%s\",\"to\":\"%s\"}", sep, prev, $0; sep=","} {prev=$0} END{print ""}' |
+      sed 's/^/[/; s/$/]/'
+    ;;
   resolve-from)
     to="${1:?to tag}"
     tags=$(git tag --sort=-v:refname | grep -v -- '-' || true)
@@ -106,7 +143,40 @@ case "$cmd" in
     node_id=$(jq -r '.nodeId // empty' "$WORK/body.json")
     [ -n "$node_id" ] || die "no nodeId"
     echo "$node_id" > "$WORK/node-id"
-    echo "seeded, nodeId $node_id"
+    # Settings are one blob on disk and have been clobbered by a partial write
+    # before, so the test carries settings over too, not just the lists. Only
+    # fields the running build already reports are sent, and only fields that
+    # are really stored afterwards are demanded back later. That keeps "this old
+    # release ignored the field" apart from "the update lost it".
+    api GET /api/settings
+    cp "$WORK/body.json" "$WORK/settings-before.json"
+    want=$(jq -nc --arg ip "$UPSTREAM_IP" --arg n "$INSTANCE_NAME" \
+      '{customUpstreamsEnabled: true,
+        customUpstreams: [{address: $ip, port: null, transport: "plain", serverName: null, path: null}],
+        instanceName: $n, ipv6: true, safeSearch: true, blockTtlSecs: 77}')
+    send=$(jq -nc --slurpfile have "$WORK/settings-before.json" --argjson want "$want" \
+      '$want | with_entries(select(.key as $k | $have[0] | has($k)))')
+    patched=$(jq -nc --slurpfile have "$WORK/settings-before.json" --argjson send "$send" \
+      '$have[0] + $send')
+    echo '{}' > "$WORK/settings-seeded.json"
+    if api PUT /api/settings "$patched"; then
+      api GET /api/settings
+      jq -nc --slurpfile now "$WORK/body.json" --argjson send "$send" \
+        '$send | with_entries(select(.value == $now[0][.key]))' > "$WORK/settings-seeded.json"
+      dropped=$(jq -nc --argjson send "$send" --slurpfile kept "$WORK/settings-seeded.json" \
+        '($send | keys) - ($kept[0] | keys)')
+      [ "$dropped" = "[]" ] ||
+        echo "note: this release did not store $dropped, not demanded back" >&2
+    else
+      code=$(cat "$WORK/last-code")
+      case "$code" in
+        404 | 405)
+          echo "note: no settings endpoint on this release ($code), skipping that part" >&2
+          ;;
+        *) die "PUT /api/settings failed with HTTP ${code:-no response}" ;;
+      esac
+    fi
+    echo "seeded, nodeId $node_id, settings $(jq -c 'keys' "$WORK/settings-seeded.json")"
     ;;
   verify)
     api GET /api/rewrites
@@ -121,11 +191,27 @@ case "$cmd" in
     want=$(cat "$WORK/node-id")
     got=$(jq -r '.nodeId // empty' "$WORK/body.json")
     [ "$want" = "$got" ] || die "nodeId changed: $want -> $got"
+    seeded="$WORK/settings-seeded.json"
+    settings_state="NOT CHECKED (nothing was seeded)"
+    if [ -s "$seeded" ] && [ "$(jq -c 'keys' "$seeded")" != "[]" ]; then
+      api GET /api/settings
+      miss=$(jq -r --slurpfile want "$seeded" '. as $now | $want[0] | to_entries
+        | map(. as $e | ($now[$e.key]) as $got | select($got != $e.value)
+              | "\($e.key): want \($e.value|tostring), got \($got|tostring)")
+        | join("; ")' "$WORK/body.json")
+      [ -z "$miss" ] || die "settings lost across the update -> $miss"
+      settings_state="ok $(jq -c 'keys' "$seeded")"
+    fi
+    echo "settings: $settings_state"
     echo "data ok (rewrite, device, nodeId $got)"
     ;;
   check-logs)
+    # Logs first into a file: inside an `if` condition a failing `docker logs`
+    # (container gone) would otherwise end up as "logs clean".
+    mkdir -p "$WORK"
+    docker logs "$NAME" > "$WORK/logs.txt" 2>&1 || die "cannot read the container logs"
     # DNSSEC "refusing with SERVFAIL" is a normal query outcome, not a startup refusal.
-    if docker logs "$NAME" 2>&1 | grep -E 'panicked|refusing' | grep -v 'SERVFAIL'; then
+    if grep -E 'panicked|refusing' "$WORK/logs.txt" | grep -v 'SERVFAIL'; then
       die "bad log lines"
     fi
     echo "logs clean"

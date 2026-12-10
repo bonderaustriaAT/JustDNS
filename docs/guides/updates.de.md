@@ -84,6 +84,41 @@ Updates von der Hauptnode aus verwaltet: Die Karte eines Followers weist darauf 
 die Hauptnode kann einzelne Knoten oder den ganzen Cluster in sicherer Reihenfolge
 aktualisieren.
 
+### Große Versionssprünge (geprüfte Stufen)
+
+Wer lange nicht aktualisiert hat, springt nicht in einem Satz auf die neueste
+Version. JustDNS führt alte Installationen in Stufen nach oben, und diese Stufen
+werden geprüft.
+
+Die Stufen stehen als Liste im Quellcode
+(`crates/justdns-web/src/upgrade-baselines.txt`). Von jeder Stufe aus wird der
+Weg zur nächsten in der CI geprüft, soweit die alten Images noch in der Registry
+liegen: alte Version startet, legt Konten, Listen, Geräte und Einstellungen an,
+neue Version muss alles unverändert vorfinden. Vom letzten Eintrag aus wird
+zusätzlich der Sprung auf jedes neue Release geprüft, auf beiden Architekturen.
+
+Steht dein Stand unter einer Stufe, die selbst noch vor dem neuesten Release
+liegt, zeigt die Karte **Nächste Stufe: vX.Y.Z** und aktualisiert dorthin statt
+auf die neueste Version. Danach erscheint das nächste Update, bis du oben
+angekommen bist. Beim Ein-Klick-Update gilt dabei für jede Stufe dasselbe wie
+sonst: verschlüsseltes Backup vorher, automatischer Rückfall auf die alte
+Version, wenn die neue nicht gesund hochkommt.
+
+Für die Wege im Einzelnen:
+
+- **Ein-Klick-Update:** Ziel ist die Stufe, der Dialog nennt sie.
+- **Von Hand** (Installation ohne Updater): Der angezeigte Befehl trägt die Stufe
+  als `JUSTDNS_TAG` ein, nicht die neueste Version. Backup und Rückfall gibt es
+  auf diesem Weg nicht, lade dir vorher die Wiederherstellungsdatei herunter.
+- **Cluster:** Das Ziel gibt der älteste Knoten vor; Knoten, die schon darüber
+  liegen, bleiben unberührt. Liegen die Knoten weit auseinander, braucht es
+  mehrere Läufe, und zwischen ihnen steht der Cluster auf mehreren Versionen.
+
+Eine Stufe wird nur ergänzt, nie entfernt: sonst verlören alte Installationen
+ihren geprüften Weg nach oben. Fehlt das Image einer Stufe in der Registry, kommt
+der Ein-Klick-Weg dort nicht weiter; dann hilft der Weg von Hand mit einem Tag,
+das es gibt, und ein Hinweis an uns, damit die Stufe wieder erreichbar wird.
+
 ### Nach dem Update
 
 Nichts zu tun. Nach einem erfolgreichen Update liegen auf dem Host genau zwei Images,
