@@ -1,0 +1,44 @@
+# Tor 1: die schnellen Riegel um die Daten auf der Platte. Sekunden, kein
+# Docker, kein Cargo, kein UI-Build — laeuft deshalb bei jedem Pull Request mit,
+# ohne die Regel "Pruefung laeuft lokal" zu verletzen. Der Lauf ersetzt keine
+# Tests; er verhindert, dass eine Regel aus CONTRIBUTING.md stillschweigend
+# untergeht (entfernte Stufe, Datenformat hoch ohne Pflichthalt, geloeschte
+# Migration, neue Daten ohne Pruefung in der Upgrade-Kette).
+name: Data gate
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Basis-Ref für den Vergleich, z. B. origin/main oder v0.57.11"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Daten-Riegel
+        env:
+          IN_BASE: ${{ inputs.base }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base="$IN_BASE"
+          [ -n "$base" ] || base="$PR_BASE"
+          [ -n "$base" ] || base=$(git rev-parse HEAD~1)
+          echo "Basis: $base" >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/data-format-gate.sh "$base" | tee -a "$GITHUB_STEP_SUMMARY"

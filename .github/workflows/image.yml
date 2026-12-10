@@ -284,9 +284,84 @@ jobs:
           cache-from: type=gha,scope=harvester
           cache-to: type=gha,mode=max,scope=harvester
 
-  # Upgrade + rollback test against the images just published (previous stable
-  # tag -> this tag, then back), on amd64 and arm64. Called directly so it runs
-  # on every release tag.
+  # Tor 3: das Release-Tor. Laeuft im selben Lauf wie der Build, und das ist der
+  # Punkt: die App bietet ein Tag nur an, wenn dieser Lauf gruen abgeschlossen
+  # ist (release_runs in crates/justdns-web/src/update.rs). Was hier rot wird,
+  # erreicht also keinen Nutzer, auch wenn das Image schon in der Registry liegt.
+  release-gate:
+    name: Release gate
+    needs: merge
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Changelog vorhanden
+        # Jedes Tag braucht seinen Eintrag in beiden Changelogs. Stand bisher nur
+        # als Regel da und ist mehrfach untergegangen.
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          missing=
+          for file in CHANGELOG.de.md CHANGELOG.md; do
+            if [ ! -f "$file" ]; then
+              missing="$missing $file(fehlt)"
+            elif ! grep -qF "## [$version]" "$file"; then
+              missing="$missing $file"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Changelog-Eintrag fuer $version fehlt in:$missing"
+            exit 1
+          fi
+          echo "Changelog fuer $version in beiden Dateien vorhanden" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Daten-Riegel gegen das vorige Tag
+        # Dieselben Riegel wie im Pull Request, hier aber gegen das letzte
+        # Release: ein Umweg ueber einen Branch ohne Pull Request kommt damit
+        # auch nicht an ihnen vorbei.
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          base=$(bash scripts/upgrade-test.sh resolve-from "$TAG")
+          if [ -z "$base" ]; then
+            echo "Kein voriges Tag gefunden, nichts zu vergleichen" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Basis: $base" >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/data-format-gate.sh "$base" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Stufen-Images liegen in der Registry
+        # Fehlt das Image einer Stufe, bietet die App einen Weg an, den es nicht
+        # gibt. Dann darf dieses Release nicht als gueltig gelten.
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          missing=
+          for step in $(bash scripts/upgrade-test.sh steps); do
+            if docker buildx imagetools inspect --raw "$IMAGE:$step" >/dev/null 2>&1; then
+              echo "  $step: da" >> "$GITHUB_STEP_SUMMARY"
+            else
+              missing="$missing $step"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Stufen-Images fehlen in der Registry:$missing"
+            exit 1
+          fi
+
+  # Upgrade + rollback test against the images just published (every tested step
+  # and the previous stable tag -> this tag, then back). Called directly so it
+  # runs on every release tag.
   upgrade-test:
     needs: [merge, sidecars]
     if: github.ref_type == 'tag'

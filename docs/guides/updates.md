@@ -80,6 +80,53 @@ In a [high-availability](high-availability.md) cluster with a main node, updates
 managed from the main node: a follower's card says so, and the main node can update
 single nodes or the whole cluster in a safe order.
 
+### Big version jumps (tested steps)
+
+An install that sat untouched for a long time does not jump to the newest
+release in one go. JustDNS walks an old install up in steps, and those steps are
+tested.
+
+The steps are a list in the source
+(`crates/justdns-web/src/upgrade-baselines.txt`). From every step, the way to
+the next one is proven in CI as long as the old images are still in the
+registry: the old version starts, creates accounts, lists, devices and settings,
+and the newer version has to find all of it unchanged. From the last entry, the
+jump to each new release is proven on top of that, on both architectures.
+
+If your install sits below a step that is itself older than the newest release,
+the card shows **Next step: vX.Y.Z** and updates there instead of to the newest
+release. The next update appears afterwards, until you have arrived at the top.
+With the one-click update every step gets what a normal update gets: an
+encrypted backup first, and an automatic fall back to the old version if the new
+container does not come up healthy.
+
+The fall back has one boundary worth knowing: since v0.37.0 the configuration,
+the accounts and the backups are encrypted. A release older than that cannot read
+this data and will not start on it. Coming from an install below v0.37.0, the way
+back is therefore not the old container but the backup written before the update.
+Above that boundary the fall back works as usual, and the test drives it on every
+release.
+
+Per route:
+
+- **One-click update:** the target is the step, and the dialog names it.
+- **By hand** (install without the sidecar): the command shown sets the step as
+  `JUSTDNS_TAG`, not the newest release. This route has no backup and no
+  automatic fall back, so download the restore file first.
+- **Cluster:** the oldest node sets the target; nodes already above it are left
+  alone. If the nodes are far apart it takes several runs, and between them the
+  cluster runs on more than one version.
+
+A step is only ever added, never removed: removing one would take an old
+install's tested way up. If a step's image is gone from the registry, the
+one-click route cannot get past it; the manual route with a tag that does exist
+still works, and a note to us gets the step back.
+
+Two things you may notice along the way: a version only shows up in the update
+check once its release run finished green, upgrade test included. If that run
+fails, the version stays out, even though the image already exists. And the jumps
+are re-run weekly, so a route cannot quietly rot while nobody is looking.
+
 ### After the update
 
 Nothing to do. After a successful update the host keeps exactly two images, the
