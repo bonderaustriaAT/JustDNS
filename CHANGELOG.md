@@ -5,9 +5,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Updater: a port that is taken on the host now only costs itself. Another service on 80 or 443 used to make the container start without any ports at all and set a marker that ruled out the dashboard port 9443 for good. Now exactly the taken port is dropped, the rest stay published, and the declined one is listed in `/data/update/ports-declined`. An old marker only applies to 80 and 443, so 9443 gets another try.
+- Updater: when a port is missing and free on the host, it is written into `docker-compose.override.yml` while idle as well, instead of waiting for the next version jump. A `docker compose up -d` then recreates the container with the port.
+- Updater: Compose files named `compose.yaml`, `compose.yml` and `docker-compose.yaml` are found. Only `docker-compose.yml` counted before; anything else was treated as an install without Compose, which meant no ports added and no version pinned in `.env`.
+- Updater: missing ports are added on an install without a Compose file too (`docker run`, Portainer), since the update recreates the container anyway.
+
 ## [0.57.12-rc2] - 2026-12-10 (Beta)
 
 - Network: new *Listen on IPv6* toggle under Settings > Network > Access. Binds every listener on `[::]` (dual-stack) instead of `0.0.0.0`, so IPv6-only devices can reach JustDNS directly. Restart required. Explicit `JUSTDNS_*_LISTEN` environment variables take precedence.
+- Health: IPv6 badge in the listener row. Warning when Listen on IPv6 is enabled but host networking is not detected.
 
 ## [0.57.12-rc1] - 2026-12-09 (Beta)
 

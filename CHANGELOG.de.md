@@ -6,9 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Updater: Ein auf dem Host belegter Port kostet nur noch sich selbst. Bisher ließ ein fremder Dienst auf 80 oder 443 den Container ohne alle Ports starten und setzte einen Marker, der auch den Dashboard-Port 9443 für immer ausschloss. Jetzt fliegt genau der belegte Port heraus, der Rest bleibt veröffentlicht, und der abgelehnte steht in `/data/update/ports-declined`. Ein alter Marker gilt nur noch für 80 und 443, 9443 bekommt eine neue Chance.
+- Updater: Fehlt ein Port und ist er auf dem Host frei, wird er auch im Leerlauf in die `docker-compose.override.yml` eingetragen, nicht erst beim nächsten Versionssprung. Ein `docker compose up -d` legt den Container dann mit dem Port neu an.
+- Updater: Compose-Dateien mit den Namen `compose.yaml`, `compose.yml` und `docker-compose.yaml` werden gefunden. Bisher zählte nur `docker-compose.yml`, alles andere galt als Installation ohne Compose, also ohne Port-Nachtrag und ohne festgeschriebene Version in der `.env`.
+- Updater: Fehlende Ports kommen auch bei einer Installation ohne Compose-Datei dazu (`docker run`, Portainer), weil das Update den Container ohnehin neu anlegt.
+
 ## [0.57.12-rc2] - 2026-12-10 (Beta)
 
 - Netzwerk: neuer Schalter *IPv6 empfangen* unter Einstellungen > Netzwerk > Zugriff. Bindet alle Listener auf `[::]` (Dual-Stack) statt `0.0.0.0`, sodass reine IPv6-Geräte JustDNS direkt erreichen. Neustart nötig. Explizite `JUSTDNS_*_LISTEN`-Umgebungsvariablen haben Vorrang.
+- Zustand: IPv6-Badge in der Listener-Reihe. Warnung wenn IPv6 empfangen aktiv aber kein Host-Netzwerk erkannt.
 
 ## [0.57.12-rc1] - 2026-12-09 (Beta)
 
