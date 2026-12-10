@@ -844,6 +844,40 @@ decline_port() {
     | grep -E '^[0-9]+$' | sort -u | put_file "$PORTS_DECLINED" || true
 }
 
+<<<<<<< HEAD
+# Fehlt dem laufenden Container ein gewollter Port, legt das Sidecar ihn im
+# Leerlauf gleich neu an, statt auf das naechste Update zu warten. 0 schaltet
+# das ab, dann bleibt es beim Eintrag in der Override-Datei.
+PORTFIX_AUTO="${JUSTDNS_UPDATER_PORTFIX_AUTO:-1}"
+case "$PORTFIX_AUTO" in 1|true|yes|on) PORTFIX_AUTO=1 ;; *) PORTFIX_AUTO=0 ;; esac
+# Je Port genau ein Versuch der Automatik: einer pro Zeile. Scheitert er, bleibt
+# es beim Override-Eintrag, statt den Dienst immer wieder neu anzulegen.
+PORTFIX_TRIED="$UPDATE_DIR/portfix-tried"
+
+# Von den uebergebenen Ports die, die die Automatik noch nicht versucht hat.
+portfix_pending() {
+  for _pf in $1; do
+    grep -qx "$_pf" "$PORTFIX_TRIED" 2>/dev/null || printf '%s
+' "$_pf"
+  done
+  return 0
+}
+
+# Diese Ports als versucht merken.
+portfix_mark() {
+  {
+    cat "$PORTFIX_TRIED" 2>/dev/null || true
+    for _pm in $1; do printf '%s
+' "$_pm"; done
+  } | grep -E '^[0-9]+$' | sort -u | put_file "$PORTFIX_TRIED" || true
+}
+
+# Nach einem Update darf die Automatik wieder ran: dort kommen die Ports
+# ohnehin mit, und ein frueher belegter Port kann inzwischen frei sein.
+portfix_reset() {
+  rm -f "$PORTFIX_TRIED"
+}
+=======
 # --- Override-Datei -----------------------------------------------------------
 
 # Das benannte Volume fuer den At-rest-Schluessel und sein Ziel im Container.
@@ -856,6 +890,7 @@ OVERRIDE_MARK="# justdns-updater:"
 OVERRIDE_MARK_OLD="# justdns-blockpage-ports:"
 # Dienstname aus dem Compose-Label des laufenden Containers, wenn bekannt.
 OVERRIDE_SERVICE=""
+>>>>>>> origin/main
 
 # Our own override, recognised by its marker line.
 own_override() {
@@ -1438,9 +1473,16 @@ process_request() {
       write_override "$ports_live"
       # Kein Port veroeffentlicht (macvlan/ipvlan, host, alle abgelehnt):
       # eigenes Override weg, es wuerde dem naechsten `up` nur widersprechen.
+<<<<<<< HEAD
+      [ -z "$ports_live" ] && override_plain && rm -f "$OVERRIDE_FILE"
+      # Das Update bringt die Ports selbst mit: die Automatik faengt von vorn an,
+      # ein frueher belegter Port kann inzwischen frei sein.
+      portfix_reset
+=======
       # Kein Mount drin: dann ist die Datei ohne Ports leer und kann weg.
       [ -z "$ports_live" ] && override_plain && [ -z "$(override_section volumes)" ] &&
         rm -f "$OVERRIDE_FILE"
+>>>>>>> origin/main
       update_done "$version" "$prev_tag" "$ips_before"
       self_update "$version"
       ;;
@@ -1661,6 +1703,55 @@ idle_sync() {
 # das nicht neu an, dafuer waere ein Neustart des Dienstes noetig.
 # Nur wenn der Host-Port frei ist: haelt ihn ein anderer Container, wuerde das
 # naechste `up` nicht mehr starten.
+# Fehlende Ports sofort nachziehen: denselben Container noch einmal anlegen,
+# mit demselben Image und derselben Version, nur mit den Ports dazu. Derselbe
+# Weg wie beim Update, also mit Rollback, wenn der neue nicht hochkommt.
+# $1 Container-Id, $2 die fehlenden Ports (Leerzeichen getrennt).
+portfix_swap() {
+  # Mit --rm waere der alte Container nach dem Stop weg: nichts anfassen.
+  [ "$(jq -r '.HostConfig.AutoRemove // false' "$WORK/idle.json")" = true ] && return 0
+  # Version festnageln. Der Tag kann inzwischen auf ein neueres Image zeigen,
+  # die Automatik darf aber nichts aktualisieren: dann die Image-ID nehmen.
+  _pfref=$(jq -r '.Config.Image // empty' "$WORK/idle.json")
+  _pfimg=$(jq -r '.Image' "$WORK/idle.json")
+  if [ -z "$_pfref" ] || ! api GET "/images/$_pfref/json" ||
+    [ "$(jq -r '.Id' "$RESP")" != "$_pfimg" ]; then
+    _pfref="$_pfimg"
+  fi
+  # Nur die hier geprueften Ports: ein belegter wuerde den Start kosten.
+  _pfports=$(for _pp in $2; do printf '%s
+' "$_pp"; done |
+    jq -Rsc 'split("
+") | map(select(length > 0))')
+  if ! build_spec "$1" "$_pfref" "$_pfports" "$WORK/pf-swap.json"; then
+    echo "ports: cannot prepare $SERVICE for the missing port(s) $2: $SPEC_ERR"
+    portfix_mark "$2"
+    return 0
+  fi
+  _pfadd=$(jq -r '.added_ports | join(" ")' "$WORK/pf-swap.json")
+  if [ -z "$_pfadd" ]; then
+    portfix_mark "$2"
+    return 0
+  fi
+  # Vor dem Tausch merken: wie es auch ausgeht, kein zweiter Anlauf von selbst.
+  portfix_mark "$_pfadd"
+  _pfver=$(jq -r '.Config.Image // "" | split(":") | last' "$WORK/idle.json")
+  echo "ports: $_pfadd not published, recreating $SERVICE with it (same version $_pfver)"
+  _pfrc=0
+  clone_swap "$1" "$WORK/pf-swap.json" "$_pfver" || _pfrc=$?
+  case "$_pfrc" in
+    0) echo "ports: $SERVICE now publishes $_pfadd" ;;
+    2)
+      _pfbusy=$(busy_port "$SWAP_ERR" "$_pfadd")
+      [ -n "$_pfbusy" ] && decline_port "$_pfbusy"
+      echo "ports: could not publish $_pfadd ($SWAP_ERR), rolled back to the running container${_pfbusy:+; port $_pfbusy declined}"
+      ;;
+    1) echo "ports: could not publish $_pfadd ($SWAP_ERR), nothing changed" ;;
+    *) echo "ports: could not publish $_pfadd ($SWAP_ERR), rollback failed (rc=$_pfrc)" ;;
+  esac
+  return 0
+}
+
 PORTS_NEXT=0
 idle_ports() {
   has_compose || return 0
@@ -1701,6 +1792,11 @@ idle_ports() {
   done
   [ -n "$_add" ] || return 0
   write_override "$_add"
+  [ "$PORTFIX_AUTO" = 1 ] || return 0
+  _todo=$(portfix_pending "$_add" | tr '
+' ' ' | sed 's/ *$//')
+  [ -n "$_todo" ] || return 0
+  portfix_swap "$_sid" "$_todo"
 }
 
 # Im Leerlauf, bis es sitzt: der Sidecar laeuft oft vor dem Dienst an.
