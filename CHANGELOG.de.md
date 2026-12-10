@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc2] - 2026-12-10 (Beta)
+
+- Netzwerk: neuer Schalter *IPv6 empfangen* unter Einstellungen > Netzwerk > Zugriff. Bindet alle Listener auf `[::]` (Dual-Stack) statt `0.0.0.0`, sodass reine IPv6-Geräte JustDNS direkt erreichen. Neustart nötig. Explizite `JUSTDNS_*_LISTEN`-Umgebungsvariablen haben Vorrang.
+
 ## [0.57.12-rc1] - 2026-12-09 (Beta)
 
 - Security-Härtung: 16 Findings aus Security-Audit behoben (4 High, 12 Medium).

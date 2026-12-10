@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc2] - 2026-12-10 (Beta)
+
+- Network: new *Listen on IPv6* toggle under Settings > Network > Access. Binds every listener on `[::]` (dual-stack) instead of `0.0.0.0`, so IPv6-only devices can reach JustDNS directly. Restart required. Explicit `JUSTDNS_*_LISTEN` environment variables take precedence.
+
 ## [0.57.12-rc1] - 2026-12-09 (Beta)
 
 - Security hardening: 16 findings from a security audit fixed (4 High, 12 Medium).
