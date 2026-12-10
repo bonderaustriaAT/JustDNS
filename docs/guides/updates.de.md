@@ -101,6 +101,15 @@ Vorgängerversion zurückzugehen geht nicht immer: Versionen unter v0.48.1 könn
 HA-Zustandsdatei (`ha.json`) nicht lesen, Versionen unter v0.47 keine IP-Feeds. In einem
 Cluster aktualisierst du die Follower vor der Hauptnode.
 
+**Cluster auf 0.57.12-rc1, -rc2 oder -rc3.** Diese drei Beta-Versionen können
+untereinander nicht reden: Ihr Peer-Token band den Pfad samt Abfrageteil, der
+Endpunkt kennt aber nur seinen festen Pfad, also antworten die Nodes einander mit
+401. Folge: Das Cluster-Update bricht in der Vorabprüfung ab, und das Protokoll
+zeigt auf jeder Node nur die eigenen Anfragen. Behoben ab 0.57.12-rc4. Steckt dein
+Cluster auf einer der drei, aktualisiere jede Node einmal einzeln über ihre eigene
+Oberfläche, Follower vor der Hauptnode. Ab rc4 funktioniert das Cluster-Update
+wieder, auch gemischt mit älteren Nodes.
+
 ## Installationen ohne Updater (manueller Ausweg)
 
 Ein-Klick-Updates brauchen die offizielle Installation (siehe unten), die einen
