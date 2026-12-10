@@ -5,6 +5,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- The tag step in the updater test aborted without a word when no tag passed the filter: the loop then returns status 1 and `bash -e` ends the step before the actual message appears. The older filter line had the same trap.
 ## [0.57.12-rc5] - 2026-12-10 (Beta)
 
 - Docs: a cluster sitting on 0.57.12-rc1, -rc2 or -rc3 cannot update itself, because those three answer each other with 401. The update guide now says each node has to be updated once on its own there, followers before the main node.
