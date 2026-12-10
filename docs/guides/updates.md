@@ -97,6 +97,14 @@ possible: releases below v0.48.1 cannot read the HA state file (`ha.json`), and
 releases below v0.47 cannot read IP feeds. In a cluster, update the followers before
 the main node.
 
+**Clusters on 0.57.12-rc1, -rc2 or -rc3.** These three beta releases cannot talk to
+each other: their peer token bound the path including its query part while the
+endpoint only knows its own fixed path, so the nodes answer each other with 401. As
+a result the cluster update stops in the pre-update check, and the query log shows
+only each node's own queries. Fixed from 0.57.12-rc4 on. If your cluster sits on one
+of the three, update each node once through its own interface, followers before the
+main node. From rc4 the cluster update works again, mixed with older nodes too.
+
 ## Installs without the updater (manual fallback)
 
 One-click updates need the official install (see below), which bundles a small
