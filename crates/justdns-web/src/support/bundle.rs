@@ -663,8 +663,19 @@ fn secret_values(state: &AppState, settings: &justdns_config::Settings) -> Vec<S
         settings.backup_sync.password.clone(),
         settings.backup_sync.backup_password.clone(),
     ];
-    let webhook = settings.notifications.webhook_url.trim();
-    if !webhook.is_empty() {
+    // Every notification method carries its own secret: the webhook URL (which
+    // for Telegram is the bot token) and the mail password.
+    let webhooks = settings
+        .notifications
+        .methods
+        .iter()
+        .map(|method| method.webhook.url.clone())
+        .chain(std::iter::once(settings.notifications.webhook_url.clone()));
+    for webhook in webhooks {
+        let webhook = webhook.trim();
+        if webhook.is_empty() {
+            continue;
+        }
         out.push(webhook.to_owned());
         // Path part alone (often logged without the host).
         if let Some(path) = webhook
@@ -674,6 +685,11 @@ fn secret_values(state: &AppState, settings: &justdns_config::Settings) -> Vec<S
             .map(|(_, path)| path)
         {
             out.push(path.to_owned());
+        }
+    }
+    for method in &settings.notifications.methods {
+        if !method.mail.password.is_empty() {
+            out.push(method.mail.password.clone());
         }
     }
     if let Some(key) = state.ha.effective_key() {

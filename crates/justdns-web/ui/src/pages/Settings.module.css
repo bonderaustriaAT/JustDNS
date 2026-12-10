@@ -1556,3 +1556,110 @@
 .toastError > .ic {
   color: inherit;
 }
+
+/* Benachrichtigungs-Methoden: Kopfzeile, Empfaenger-Chips, Hinzufuegen */
+.methodHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 18px;
+}
+
+.methodHead[data-off] .methodTitle,
+.methodHead[data-off] .methodSub {
+  opacity: 0.6;
+}
+
+.methodOpen {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+
+.methodTitle {
+  font: 600 1.067rem / 1.25 var(--font-display);
+}
+
+.methodSub {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chips:empty {
+  display: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  font-size: 0.867rem;
+  overflow-wrap: anywhere;
+}
+
+.chipRemove {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.chipRemove:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.addMethod {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 0 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+
+.addMethod:hover {
+  border-color: var(--signal-strong);
+  background: var(--signal-soft);
+  color: var(--text);
+}
+
+.hintLine {
+  color: var(--text-faint);
+  font-size: 0.9rem;
+}

@@ -79,8 +79,9 @@ once per node, **only one node sends it** — the others stay quiet.
 
 ## For the technically curious
 
-**Delivery** is a single blocking HTTP POST per alert, sent with the same `ureq` client the
-cluster uses for peer sync. Each format shapes the request differently: Generic and Slack
+**Delivery** happens once per method. Webhook methods use a single blocking HTTP POST over
+the same `ureq` client the cluster uses for peer sync. Mail methods use `lettre` (SMTP,
+`rustls`) with a 10-second timeout. Each format shapes the request differently: Generic and Slack
 and Discord send a small JSON body (`{event, title, message}`, `{text}` and `{content}`
 respectively); ntfy sends the body as plain text with a `Title` header; Telegram posts to
 `https://api.telegram.org/bot<token>/sendMessage` with the chat ID and text. There is no
@@ -130,3 +131,7 @@ keeps the webhook already set on the node; on a fresh node, enter it once after 
 restore. Link-local /
 cloud-metadata targets (such as `169.254.169.254`) are also refused as a destination, while a
 self-hosted ntfy/Gotify on your own LAN stays allowed.
+
+**Migration**: An existing single webhook is adopted as a method on the first start after
+the update. Older cluster nodes that still read the single webhook field are kept in sync:
+the first webhook method is mirrored into the legacy field.

@@ -27,7 +27,12 @@ import {
   type BackupSyncInput,
   type CertListItem,
   type ForwardTarget,
+  type MailProvider,
+  type MailProviderInfo,
+  type MailSecurity,
+  type MethodKind,
   type ModulesSettings,
+  type NotificationMethod,
   type PortalSettings,
   type TlsSettings,
   type TlsStatus,
@@ -2053,33 +2058,107 @@ function PortalSection() {
  *  to a `settings.notifications.format.<format>` label key. */
 const WEBHOOK_FORMATS: WebhookFormat[] = ["generic", "ntfy", "slack", "discord", "telegram"];
 
+/** The encryption choices of a mail method, in listed order. */
+const MAIL_SECURITIES: MailSecurity[] = ["starttls", "tls", "none"];
+
+/** The providers offered in the picker, in listed order. `custom` sits last and
+ *  leaves every field to the user, which covers every other provider and a mail
+ *  server on the user's own network. */
+const MAIL_PROVIDERS: MailProvider[] = [
+  "gmail",
+  "gmx",
+  "webde",
+  "outlook",
+  "proton",
+  "mailbox",
+  "posteo",
+  "custom",
+];
+
+/** Providers that need something done once before they accept a login (an app
+ *  password, a switch in the account, a submission token). Each name maps to a
+ *  `settings.notifications.mail.hint.<provider>` key; the others need none. */
+const PROVIDERS_WITH_HINT: MailProvider[] = [
+  "gmail",
+  "gmx",
+  "webde",
+  "outlook",
+  "proton",
+  "mailbox",
+  "custom",
+];
+
+/** A fresh method of either kind, with an id of the same shape the server
+ *  assigns, so the one the dashboard shows is the one that gets saved. */
+function newMethod(kind: MethodKind): NotificationMethod {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  const id = `m-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  return {
+    id,
+    enabled: true,
+    label: "",
+    kind,
+    webhook: { format: "generic", url: "", telegramChatId: "" },
+    mail: {
+      provider: "custom",
+      host: "",
+      port: 587,
+      security: "starttls",
+      auth: "password",
+      user: "",
+      password: "",
+      from: "",
+      fromName: "JustDNS",
+      to: [],
+      subjectPrefix: "[JustDNS]",
+    },
+  };
+}
+
 function NotificationsSection() {
   const { t } = useI18n();
   const { settings, update, pending } = useDraftSettings();
   const n = settings.notifications;
-  const [testState, setTestState] = useState<"idle" | "busy" | "done" | "error">("idle");
-  const [testError, setTestError] = useState<string | null>(null);
+  const methods = useMemo(() => n.methods ?? [], [n.methods]);
+  const unsaved = pending.has("notifications");
+  const [providers, setProviders] = useState<MailProviderInfo[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  // The provider table comes from the server, so the dashboard fills in host,
+  // port and encryption from the same source the sender reads.
+  useEffect(() => {
+    let live = true;
+    api
+      .mailProviders()
+      .then((list) => {
+        if (live) setProviders(list);
+      })
+      .catch(() => {
+        // An older server has no provider table; the fields stay free.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   function set<K extends keyof NotificationSettings>(key: K, value: NotificationSettings[K]) {
     update("notifications", { ...n, [key]: value });
   }
 
-  // The test sends through the saved config; unsaved edits must be saved first.
-  async function sendTest() {
-    setTestState("busy");
-    setTestError(null);
-    try {
-      await api.notificationsTest();
-      setTestState("done");
-      window.setTimeout(() => setTestState("idle"), 3000);
-    } catch (err) {
-      setTestError(err instanceof ApiError ? err.message : String(err));
-      setTestState("error");
-    }
+  function setMethods(next: NotificationMethod[]) {
+    set("methods", next);
   }
 
-  const isTelegram = n.webhookFormat === "telegram";
-  const unsaved = pending.has("notifications");
+  function addMethod(kind: MethodKind) {
+    const method = newMethod(kind);
+    setAdding(false);
+    setOpenId(method.id);
+    setMethods([...methods, method]);
+  }
+
+  const activeCount = methods.filter((m) => m.enabled).length;
 
   return (
     <>
@@ -2097,77 +2176,86 @@ function NotificationsSection() {
               />
             }
           />
-          {n.enabled ? (
-            <>
-              <Row
-                label={t("settings.notifications.formatLabel")}
-                description={t("settings.notifications.formatDesc")}
-                details={t("settings.notifications.formatDetails")}
-                control={
-                  <Select
-                    aria-label={t("settings.notifications.formatLabel")}
-                    value={n.webhookFormat}
-                    onChange={(e) => set("webhookFormat", e.target.value as WebhookFormat)}
-                  >
-                    {WEBHOOK_FORMATS.map((f) => (
-                      <option key={f} value={f}>
-                        {t(`settings.notifications.format.${f}` as MessageKey)}
-                      </option>
-                    ))}
-                  </Select>
-                }
-              />
-              <Row
-                label={isTelegram ? t("settings.notifications.tokenLabel") : t("settings.notifications.urlLabel")}
-                description={
-                  isTelegram ? t("settings.notifications.tokenDesc") : t("settings.notifications.urlDesc")
-                }
-                details={
-                  isTelegram
-                    ? t("settings.notifications.tokenDetails")
-                    : t("settings.notifications.urlDetails")
-                }
-                control={
-                  <input
-                    className={styles.input}
-                    data-mono
-                    // Webhook URLs often carry a secret token: masked like a password.
-                    type="password"
-                    autoComplete="off"
-                    aria-label={
-                      isTelegram
-                        ? t("settings.notifications.tokenLabel")
-                        : t("settings.notifications.urlLabel")
-                    }
-                    value={n.webhookUrl}
-                    placeholder={isTelegram ? "123456:ABC-DEF..." : "https://ntfy.sh/mein-alarm"}
-                    spellCheck={false}
-                    onChange={(e) => set("webhookUrl", e.target.value.trim())}
-                  />
-                }
-              />
-              {isTelegram ? (
-                <Row
-                  label={t("settings.notifications.chatIdLabel")}
-                  description={t("settings.notifications.chatIdDesc")}
-                  control={
-                    <input
-                      className={styles.input}
-                      data-mono
-                      type="text"
-                      aria-label={t("settings.notifications.chatIdLabel")}
-                      value={n.telegramChatId}
-                      placeholder="-1001234567890"
-                      spellCheck={false}
-                      onChange={(e) => set("telegramChatId", e.target.value.trim())}
-                    />
-                  }
-                />
-              ) : null}
-            </>
-          ) : null}
         </Card>
       </Group>
+
+      {n.enabled ? (
+        <Group
+          title={t("settings.notifications.methodsTitle")}
+          description={t("settings.notifications.methodsDesc")}
+        >
+          {methods.length === 0 ? (
+            <Card>
+              <Row
+                wide
+                label={t("settings.notifications.methodsEmptyLabel")}
+                description={t("settings.notifications.methodsEmptyDesc")}
+                control={<span className={styles.hintLine}>{t("settings.notifications.methodsEmptyHint")}</span>}
+              />
+            </Card>
+          ) : null}
+
+          {methods.map((method) => (
+            <MethodCard
+              key={method.id}
+              method={method}
+              providers={providers}
+              unsaved={unsaved}
+              open={openId === method.id}
+              onOpen={() => setOpenId(openId === method.id ? null : method.id)}
+              onChange={(next) => setMethods(methods.map((m) => (m.id === method.id ? next : m)))}
+              onRemove={() => setMethods(methods.filter((m) => m.id !== method.id))}
+            />
+          ))}
+
+          {adding ? (
+            <Card>
+              <Row
+                label={t("settings.notifications.addWebhookLabel")}
+                description={t("settings.notifications.addWebhookDesc")}
+                control={
+                  <button
+                    type="button"
+                    className={styles.btnGhost}
+                    data-size="sm"
+                    onClick={() => addMethod("webhook")}
+                  >
+                    {t("settings.notifications.addPick")}
+                  </button>
+                }
+              />
+              <Row
+                label={t("settings.notifications.addMailLabel")}
+                description={t("settings.notifications.addMailDesc")}
+                control={
+                  <button
+                    type="button"
+                    className={styles.btnGhost}
+                    data-size="sm"
+                    onClick={() => addMethod("mail")}
+                  >
+                    {t("settings.notifications.addPick")}
+                  </button>
+                }
+              />
+            </Card>
+          ) : null}
+
+          <button
+            type="button"
+            className={styles.addMethod}
+            onClick={() => setAdding(!adding)}
+            aria-expanded={adding}
+          >
+            {adding ? <IconX /> : <IconPlus />}
+            {adding ? t("settings.notifications.addCancel") : t("settings.notifications.addButton")}
+          </button>
+
+          {activeCount === 0 && methods.length > 0 ? (
+            <Note tone="warn">{t("settings.notifications.noneActive")}</Note>
+          ) : null}
+        </Group>
+      ) : null}
 
       {n.enabled ? (
         <>
@@ -2318,42 +2406,490 @@ function NotificationsSection() {
             </Card>
           </Group>
 
-          <Group title={t("settings.hz.grp.test")}>
-            <Card>
-              <Row
-                label={t("settings.notifications.testButton")}
-                description={unsaved ? t("settings.hz.notifySaveFirst") : t("settings.notifications.testHint")}
-                control={
-                  <div className={styles.action}>
-                    {testState === "done" ? (
-                      <Status tone="ok">{t("settings.notifications.testDone")}</Status>
-                    ) : null}
-                    {testState === "error" ? (
-                      <Status tone="error">
-                        {t("settings.notifications.testError")}
-                        {testError ? `: ${testError}` : ""}
-                      </Status>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={styles.btnGhost}
-                      data-size="sm"
-                      data-busy={testState === "busy" || undefined}
-                      onClick={sendTest}
-                      disabled={testState === "busy" || unsaved || n.webhookUrl.trim() === ""}
-                    >
-                      {testState === "busy"
-                        ? t("settings.notifications.testBusy")
-                        : t("settings.notifications.testButton")}
-                    </button>
-                  </div>
-                }
-              />
-            </Card>
-          </Group>
         </>
       ) : null}
     </>
+  );
+}
+
+/** One notification method: a head line that opens it, its own switch, its own
+ *  test and its own delete. Both halves of the method are kept, so switching the
+ *  kind back and forth never loses what was typed. */
+function MethodCard({
+  method,
+  providers,
+  unsaved,
+  open,
+  onOpen,
+  onChange,
+  onRemove,
+}: {
+  method: NotificationMethod;
+  providers: MailProviderInfo[];
+  unsaved: boolean;
+  open: boolean;
+  onOpen: () => void;
+  onChange: (next: NotificationMethod) => void;
+  onRemove: () => void;
+}) {
+  const { t } = useI18n();
+  const [testState, setTestState] = useState<"idle" | "busy" | "done" | "error">("idle");
+  const [testError, setTestError] = useState<string | null>(null);
+  const [recipient, setRecipient] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const isMail = method.kind === "mail";
+  const isTelegram = method.webhook.format === "telegram";
+
+  function patchWebhook(change: Partial<NotificationMethod["webhook"]>) {
+    onChange({ ...method, webhook: { ...method.webhook, ...change } });
+  }
+
+  function patchMail(change: Partial<NotificationMethod["mail"]>) {
+    onChange({ ...method, mail: { ...method.mail, ...change } });
+  }
+
+  // Picking a provider fills in what that provider needs; `custom` leaves the
+  // fields as they are so a half-typed server is not wiped.
+  function pickProvider(provider: MailProvider) {
+    const known = providers.find((p) => p.id === provider);
+    if (!known || provider === "custom") {
+      patchMail({ provider });
+      return;
+    }
+    patchMail({
+      provider,
+      host: known.host,
+      port: known.port,
+      security: known.security,
+      auth: "password",
+    });
+  }
+
+  function addRecipient() {
+    const address = recipient.trim();
+    if (address === "" || method.mail.to.includes(address)) {
+      setRecipient("");
+      return;
+    }
+    patchMail({ to: [...method.mail.to, address] });
+    setRecipient("");
+  }
+
+  async function sendTest() {
+    setTestState("busy");
+    setTestError(null);
+    try {
+      const results = await api.notificationsTest(method.id);
+      const mine = results.find((r) => r.id === method.id) ?? results[0];
+      if (mine && !mine.ok) {
+        setTestError(mine.error);
+        setTestState("error");
+        return;
+      }
+      setTestState("done");
+      window.setTimeout(() => setTestState("idle"), 3000);
+    } catch (err) {
+      setTestError(err instanceof ApiError ? err.message : String(err));
+      setTestState("error");
+    }
+  }
+
+  // The line under the name: what this method actually delivers to.
+  const target = isMail
+    ? [method.mail.user || method.mail.host, t("settings.notifications.recipientCount", { n: method.mail.to.length })]
+        .filter(Boolean)
+        .join(" · ")
+    : t(`settings.notifications.format.${method.webhook.format}` as MessageKey);
+  const title =
+    method.label.trim() !== ""
+      ? method.label.trim()
+      : t(isMail ? "settings.notifications.kindMail" : "settings.notifications.kindWebhook");
+
+  return (
+    <Card>
+      <div className={styles.methodHead} data-off={!method.enabled || undefined}>
+        <button
+          type="button"
+          className={styles.methodOpen}
+          onClick={onOpen}
+          aria-expanded={open}
+        >
+          <span className={styles.methodTitle}>{title}</span>
+          <span className={styles.methodSub}>{target}</span>
+        </button>
+        {testState === "done" ? <Status tone="ok">{t("settings.notifications.testDone")}</Status> : null}
+        {testState === "error" ? (
+          <Status tone="error">
+            {t("settings.notifications.testError")}
+            {testError ? `: ${testError}` : ""}
+          </Status>
+        ) : null}
+        <Toggle
+          label={title}
+          checked={method.enabled}
+          onChange={(v) => onChange({ ...method, enabled: v })}
+        />
+      </div>
+
+      {open ? (
+        <>
+          <Row
+            label={t("settings.notifications.labelLabel")}
+            description={t("settings.notifications.labelDesc")}
+            control={
+              <input
+                className={styles.input}
+                type="text"
+                value={method.label}
+                placeholder={t(
+                  isMail ? "settings.notifications.kindMail" : "settings.notifications.kindWebhook",
+                )}
+                aria-label={t("settings.notifications.labelLabel")}
+                onChange={(e) => onChange({ ...method, label: e.target.value })}
+              />
+            }
+          />
+
+          {isMail ? (
+            <>
+              <Row
+                label={t("settings.notifications.mail.providerLabel")}
+                description={t("settings.notifications.mail.providerDesc")}
+                control={
+                  <Select
+                    aria-label={t("settings.notifications.mail.providerLabel")}
+                    value={method.mail.provider}
+                    onChange={(e) => pickProvider(e.target.value as MailProvider)}
+                  >
+                    {MAIL_PROVIDERS.map((provider) => (
+                      <option key={provider} value={provider}>
+                        {t(`settings.notifications.mail.provider.${provider}` as MessageKey)}
+                      </option>
+                    ))}
+                  </Select>
+                }
+              />
+              {PROVIDERS_WITH_HINT.includes(method.mail.provider) ? (
+                <Note tone={method.mail.provider === "outlook" ? "warn" : "info"}>
+                  {t(`settings.notifications.mail.hint.${method.mail.provider}` as MessageKey)}
+                </Note>
+              ) : null}
+              <Row
+                label={t("settings.notifications.mail.hostLabel")}
+                description={t("settings.notifications.mail.hostDesc")}
+                control={
+                  <input
+                    className={styles.input}
+                    data-mono
+                    type="text"
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={method.mail.host}
+                    placeholder="smtp.example.net"
+                    aria-label={t("settings.notifications.mail.hostLabel")}
+                    onChange={(e) => patchMail({ host: e.target.value })}
+                  />
+                }
+              />
+              <Row
+                label={t("settings.notifications.mail.portLabel")}
+                description={t("settings.notifications.mail.portDesc")}
+                control={
+                  <ClampedNumber
+                    min={1}
+                    max={65535}
+                    label={t("settings.notifications.mail.portLabel")}
+                    value={method.mail.port}
+                    onCommit={(v) => patchMail({ port: v })}
+                  />
+                }
+              />
+              <Row
+                label={t("settings.notifications.mail.securityLabel")}
+                description={t("settings.notifications.mail.securityDesc")}
+                control={
+                  <Select
+                    aria-label={t("settings.notifications.mail.securityLabel")}
+                    value={method.mail.security}
+                    onChange={(e) => patchMail({ security: e.target.value as MailSecurity })}
+                  >
+                    {MAIL_SECURITIES.map((security) => (
+                      <option key={security} value={security}>
+                        {t(`settings.notifications.mail.security.${security}` as MessageKey)}
+                      </option>
+                    ))}
+                  </Select>
+                }
+              />
+              <Row
+                label={t("settings.notifications.mail.authLabel")}
+                description={t("settings.notifications.mail.authDesc")}
+                control={
+                  <Toggle
+                    label={t("settings.notifications.mail.authLabel")}
+                    checked={method.mail.auth === "password"}
+                    onChange={(v) => patchMail({ auth: v ? "password" : "none" })}
+                  />
+                }
+              />
+              {method.mail.auth === "password" ? (
+                <>
+                  <Row
+                    label={t("settings.notifications.mail.userLabel")}
+                    description={t("settings.notifications.mail.userDesc")}
+                    control={
+                      <input
+                        className={styles.input}
+                        data-mono
+                        type="text"
+                        spellCheck={false}
+                        autoComplete="off"
+                        value={method.mail.user}
+                        aria-label={t("settings.notifications.mail.userLabel")}
+                        onChange={(e) => patchMail({ user: e.target.value })}
+                      />
+                    }
+                  />
+                  <Row
+                    label={t("settings.notifications.mail.passwordLabel")}
+                    description={t("settings.notifications.mail.passwordDesc")}
+                    control={
+                      <input
+                        className={styles.input}
+                        data-mono
+                        type="password"
+                        autoComplete="off"
+                        value={method.mail.password}
+                        placeholder={t("settings.notifications.secretKept")}
+                        aria-label={t("settings.notifications.mail.passwordLabel")}
+                        onChange={(e) => patchMail({ password: e.target.value })}
+                      />
+                    }
+                  />
+                </>
+              ) : null}
+              <Row
+                label={t("settings.notifications.mail.fromLabel")}
+                description={t("settings.notifications.mail.fromDesc")}
+                control={
+                  <input
+                    className={styles.input}
+                    data-mono
+                    type="text"
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={method.mail.from}
+                    placeholder={method.mail.user}
+                    aria-label={t("settings.notifications.mail.fromLabel")}
+                    onChange={(e) => patchMail({ from: e.target.value })}
+                  />
+                }
+              />
+              <Row
+                label={t("settings.notifications.mail.fromNameLabel")}
+                description={t("settings.notifications.mail.fromNameDesc")}
+                control={
+                  <input
+                    className={styles.input}
+                    type="text"
+                    value={method.mail.fromName}
+                    aria-label={t("settings.notifications.mail.fromNameLabel")}
+                    onChange={(e) => patchMail({ fromName: e.target.value })}
+                  />
+                }
+              />
+              <Row
+                wide
+                label={t("settings.notifications.mail.toLabel")}
+                description={t("settings.notifications.mail.toDesc")}
+                control={
+                  <div className={styles.stack}>
+                    <div className={styles.chips}>
+                      {method.mail.to.map((address) => (
+                        <span key={address} className={styles.chip}>
+                          {address}
+                          <button
+                            type="button"
+                            className={styles.chipRemove}
+                            aria-label={t("settings.notifications.mail.toRemove", { address })}
+                            onClick={() =>
+                              patchMail({ to: method.mail.to.filter((a) => a !== address) })
+                            }
+                          >
+                            <IconX />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className={styles.actionStart}>
+                      <input
+                        className={styles.input}
+                        data-mono
+                        type="email"
+                        spellCheck={false}
+                        autoComplete="off"
+                        value={recipient}
+                        placeholder="name@example.net"
+                        aria-label={t("settings.notifications.mail.toLabel")}
+                        onChange={(e) => setRecipient(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addRecipient();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={styles.btnGhost}
+                        data-size="sm"
+                        onClick={addRecipient}
+                        disabled={recipient.trim() === ""}
+                      >
+                        <IconPlus />
+                        {t("settings.notifications.mail.toAdd")}
+                      </button>
+                    </div>
+                  </div>
+                }
+              />
+              <Row
+                label={t("settings.notifications.mail.subjectLabel")}
+                description={t("settings.notifications.mail.subjectDesc")}
+                control={
+                  <input
+                    className={styles.input}
+                    data-mono
+                    type="text"
+                    value={method.mail.subjectPrefix}
+                    aria-label={t("settings.notifications.mail.subjectLabel")}
+                    onChange={(e) => patchMail({ subjectPrefix: e.target.value })}
+                  />
+                }
+              />
+            </>
+          ) : (
+            <>
+              <Row
+                label={t("settings.notifications.formatLabel")}
+                description={t("settings.notifications.formatDesc")}
+                details={t("settings.notifications.formatDetails")}
+                control={
+                  <Select
+                    aria-label={t("settings.notifications.formatLabel")}
+                    value={method.webhook.format}
+                    onChange={(e) => patchWebhook({ format: e.target.value as WebhookFormat })}
+                  >
+                    {WEBHOOK_FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {t(`settings.notifications.format.${f}` as MessageKey)}
+                      </option>
+                    ))}
+                  </Select>
+                }
+              />
+              <Row
+                label={
+                  isTelegram
+                    ? t("settings.notifications.tokenLabel")
+                    : t("settings.notifications.urlLabel")
+                }
+                description={
+                  isTelegram
+                    ? t("settings.notifications.tokenDesc")
+                    : t("settings.notifications.urlDesc")
+                }
+                details={
+                  isTelegram
+                    ? t("settings.notifications.tokenDetails")
+                    : t("settings.notifications.urlDetails")
+                }
+                control={
+                  <input
+                    className={styles.input}
+                    data-mono
+                    // Webhook URLs often carry a secret token: masked like a password.
+                    type="password"
+                    autoComplete="off"
+                    placeholder={t("settings.notifications.secretKept")}
+                    aria-label={
+                      isTelegram
+                        ? t("settings.notifications.tokenLabel")
+                        : t("settings.notifications.urlLabel")
+                    }
+                    value={method.webhook.url}
+                    onChange={(e) => patchWebhook({ url: e.target.value })}
+                  />
+                }
+              />
+              {isTelegram ? (
+                <Row
+                  label={t("settings.notifications.chatIdLabel")}
+                  description={t("settings.notifications.chatIdDesc")}
+                  control={
+                    <input
+                      className={styles.input}
+                      data-mono
+                      type="text"
+                      autoComplete="off"
+                      aria-label={t("settings.notifications.chatIdLabel")}
+                      value={method.webhook.telegramChatId}
+                      onChange={(e) => patchWebhook({ telegramChatId: e.target.value })}
+                    />
+                  }
+                />
+              ) : null}
+            </>
+          )}
+
+          <Row
+            label={t("settings.notifications.testButton")}
+            description={
+              unsaved ? t("settings.hz.notifySaveFirst") : t("settings.notifications.testHint")
+            }
+            control={
+              <div className={styles.action}>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  data-size="sm"
+                  onClick={() => setConfirmRemove(true)}
+                >
+                  <IconTrash />
+                  {t("settings.notifications.removeMethod")}
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnGhost}
+                  data-size="sm"
+                  data-busy={testState === "busy" || undefined}
+                  onClick={sendTest}
+                  disabled={testState === "busy" || unsaved}
+                >
+                  {testState === "busy"
+                    ? t("settings.notifications.testBusy")
+                    : t("settings.notifications.testButton")}
+                </button>
+              </div>
+            }
+          />
+        </>
+      ) : null}
+
+      {confirmRemove ? (
+        <ConfirmDialog
+          title={t("settings.notifications.removeConfirmTitle")}
+          body={t("settings.notifications.removeConfirmBody", { name: title })}
+          confirmLabel={t("settings.notifications.removeMethod")}
+          cancelLabel={t("settings.backupRestoreCancel")}
+          onConfirm={() => {
+            setConfirmRemove(false);
+            onRemove();
+          }}
+          onCancel={() => setConfirmRemove(false)}
+        />
+      ) : null}
+    </Card>
   );
 }
 

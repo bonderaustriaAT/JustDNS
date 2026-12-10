@@ -30,7 +30,8 @@ use justdns_clients::{
     ClientError, ClientResolver, ClientStore, Device, DeviceKind, Group, PolicyDelta, parse_target,
 };
 use justdns_config::{
-    BackupProtocol, BackupSync, Cluster, ConfigStore, PortalServer, Settings,
+    BackupProtocol, BackupSync, Cluster, ConfigStore, MailProvider, MailSecurity, MethodKind,
+    Notifications, PortalServer, Settings,
 };
 use justdns_dns::cache::DnsCache;
 use justdns_dns::cert_store::{CertInfo, CertKind, CertRecord, CertStore};
@@ -78,6 +79,7 @@ mod web_https;
 pub use page_capture::global as page_capture;
 mod metrics;
 mod node_health;
+mod mail;
 mod notify;
 mod page_capture;
 mod privacy_module;
@@ -1119,6 +1121,7 @@ fn router(state: AppState) -> Router {
                 .delete(remove_schedule),
         )
         .route("/api/notifications/test", post(notifications_test))
+        .route("/api/notifications/mail/providers", get(mail_providers))
         .route("/api/tls", get(get_tls).put(put_tls))
         .route("/api/tls/profile/ios", get(download_ios_profile))
         .route("/api/certs", get(list_certs).post(create_cert))
@@ -5194,6 +5197,24 @@ async fn restore_backup_inner(
     // and managed through its own endpoints, so it stays as it is.
     let mut backup = backup;
     let restored = &mut backup.settings;
+    // Per method, matched up by id: an empty secret in the backup means the live
+    // one stays rather than being wiped.
+    for method in &mut restored.notifications.methods {
+        let Some(stored) = prev_settings
+            .notifications
+            .methods
+            .iter()
+            .find(|m| m.id == method.id)
+        else {
+            continue;
+        };
+        if method.webhook.url.is_empty() {
+            method.webhook.url = stored.webhook.url.clone();
+        }
+        if method.mail.password.is_empty() {
+            method.mail.password = stored.mail.password.clone();
+        }
+    }
     if restored.notifications.webhook_url.is_empty() {
         restored.notifications.webhook_url = prev_settings.notifications.webhook_url.clone();
     }
@@ -9950,11 +9971,127 @@ async fn get_settings(identity: Identity, State(config): State<ConfigStore>) -> 
 /// webhook URL and the Prometheus metrics token), for any copy that leaves the
 /// admin trust boundary.
 pub(crate) fn redact_settings_secrets(settings: &mut Settings) {
+    for method in &mut settings.notifications.methods {
+        method.webhook.url = String::new();
+        method.mail.password = String::new();
+    }
     settings.notifications.webhook_url = String::new();
     settings.metrics_token = String::new();
     // The auto-backup share and backup passwords are write-only secrets too.
     settings.backup_sync.password = String::new();
     settings.backup_sync.backup_password = String::new();
+}
+
+/// How many notification methods one instance may hold. Generous for a home or
+/// small office, and a bound on what the evaluator walks every minute.
+const MAX_METHODS: usize = 20;
+/// How many addresses one mail method may write to.
+const MAX_MAIL_RECIPIENTS: usize = 20;
+
+/// Tidy the method list of an incoming settings block and carry the write-only
+/// secrets over.
+///
+/// The dashboard never receives a webhook URL or a mail password back (see
+/// [`redact_settings_secrets`]), so it sends them back empty when they are
+/// unchanged. An empty secret therefore means "keep what is stored", matched up
+/// by method id — exactly how the single webhook URL has always behaved. A
+/// method without an id, or with one that is already taken, gets a fresh one.
+fn sanitize_methods(next: &mut Notifications, current: &Notifications) -> Result<(), String> {
+    if next.methods.len() > MAX_METHODS {
+        return Err(format!("at most {MAX_METHODS} notification methods"));
+    }
+    // An older dashboard, or a script, knows only the single webhook field. When
+    // it arrives changed, that is a deliberate edit and belongs on the first
+    // webhook method — without this it would be overwritten by the mirror on the
+    // next save and silently lost. An unchanged value is only the client echoing
+    // back what it read, which must not resurrect a method just deleted.
+    let legacy = next.webhook_url.trim().to_owned();
+    if !legacy.is_empty() && legacy != current.webhook_url.trim() {
+        let format = next.webhook_format;
+        let chat_id = next.telegram_chat_id.clone();
+        match next
+            .methods
+            .iter_mut()
+            .find(|m| m.kind == MethodKind::Webhook)
+        {
+            Some(method) => {
+                method.webhook.url = legacy;
+                method.webhook.format = format;
+                method.webhook.telegram_chat_id = chat_id;
+            }
+            None => next.methods.push(justdns_config::Method {
+                id: String::new(),
+                enabled: true,
+                label: String::new(),
+                kind: MethodKind::Webhook,
+                webhook: justdns_config::WebhookMethod {
+                    format,
+                    url: legacy,
+                    telegram_chat_id: chat_id,
+                },
+                mail: justdns_config::MailMethod::default(),
+            }),
+        }
+    }
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for method in &mut next.methods {
+        let stored = {
+            let id = method.id.trim();
+            (!id.is_empty())
+                .then(|| current.methods.iter().find(|m| m.id == id))
+                .flatten()
+        };
+        if method.webhook.url.trim().is_empty() {
+            method.webhook.url = stored.map(|m| m.webhook.url.clone()).unwrap_or_default();
+        }
+        if method.mail.password.is_empty() {
+            method.mail.password = stored.map(|m| m.mail.password.clone()).unwrap_or_default();
+        }
+
+        method.id = method.id.trim().to_owned();
+        if method.id.is_empty() || !taken.insert(method.id.clone()) {
+            let mut fresh = new_method_id();
+            while !taken.insert(fresh.clone()) {
+                fresh = new_method_id();
+            }
+            method.id = fresh;
+        }
+
+        method.label = method.label.trim().to_owned();
+        method.mail.host = method.mail.host.trim().to_owned();
+        method.mail.user = method.mail.user.trim().to_owned();
+        method.mail.from = method.mail.from.trim().to_owned();
+        method.mail.from_name = method.mail.from_name.trim().to_owned();
+        method.mail.subject_prefix = method.mail.subject_prefix.trim().to_owned();
+        if method.mail.port == 0 {
+            method.mail.port = 587;
+        }
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        method.mail.to = method
+            .mail
+            .to
+            .iter()
+            .map(|address| address.trim().to_owned())
+            .filter(|address| !address.is_empty() && seen.insert(address.to_ascii_lowercase()))
+            .take(MAX_MAIL_RECIPIENTS)
+            .collect();
+        if method.kind == MethodKind::Mail
+            && method.enabled
+            && method.mail.to.is_empty()
+        {
+            return Err("a switched-on mail method needs at least one recipient".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// A short random id for a new method. Random rather than counted, so two nodes
+/// of a cluster adding a method at the same time do not end up with the same id.
+fn new_method_id() -> String {
+    let mut bytes = [0u8; 6];
+    let _ = getrandom::fill(&mut bytes);
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("m-{hex}")
 }
 
 /// Replace the settings. The new values take effect at once (IPv6 live); a
@@ -10002,6 +10139,12 @@ async fn put_settings(
                 Ok(mut settings) => {
                     let before = current.clone();
                     sanitize_phishing(&mut settings.phishing);
+                    if let Err(error) =
+                        sanitize_methods(&mut settings.notifications, &current.notifications)
+                    {
+                        failure = Some(error);
+                        return;
+                    }
                     settings.backup_sync = std::mem::take(&mut current.backup_sync);
                     settings.cluster = std::mem::take(&mut current.cluster);
                     settings.forwarding = std::mem::take(&mut current.forwarding);
@@ -10027,26 +10170,68 @@ async fn put_settings(
     Ok(Json(state.config.get()))
 }
 
-/// Send a test notification with the current settings, so the admin can confirm
-/// the webhook is reachable before relying on it. 204 on success; 400 with the
-/// delivery error (no URL, transport failure, …) otherwise.
+/// Which methods a test should go to: one by id, or every method in the list
+/// when the id is left out.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct NotificationsTestBody {
+    method_id: String,
+}
+
+/// What one method made of the test.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationsTestResult {
+    id: String,
+    name: String,
+    ok: bool,
+    /// The delivery error, empty when it worked.
+    error: String,
+}
+
+/// Send a test notification with the **saved** settings, so the admin can see a
+/// method work before relying on it. Answers with one entry per method tried;
+/// a method that is switched off is still tested, since testing is part of
+/// setting it up.
 async fn notifications_test(
     State(state): State<AppState>,
     identity: Identity,
-) -> Result<StatusCode, (StatusCode, String)> {
+    body: Option<Json<NotificationsTestBody>>,
+) -> Result<Json<Vec<NotificationsTestResult>>, (StatusCode, String)> {
+    let wanted = body.map(|Json(b)| b).unwrap_or_default().method_id;
     let settings = state.config.get();
     let cfg = settings.notifications;
-    let body = format!(
+    let methods: Vec<_> = cfg
+        .methods
+        .iter()
+        .filter(|m| wanted.is_empty() || m.id == wanted)
+        .cloned()
+        .collect();
+    if methods.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "no notification method to test".to_owned(),
+        ));
+    }
+    let text = format!(
         "[{}] This is a test notification from JustDNS.",
         settings.instance_name
     );
-    // The webhook client is blocking, so send off the async runtime.
-    let result = tokio::task::spawn_blocking(move || {
-        let started = std::time::Instant::now();
+    // Both clients are blocking, so send off the async runtime.
+    let results = tokio::task::spawn_blocking(move || {
         let title = "JustDNS: test notification";
-        let result = notify::send(&cfg, "test", title, &body);
-        notify::journal_send(&cfg, title, &result, started);
-        result
+        methods
+            .into_iter()
+            .map(|method| {
+                let result = notify::deliver(&method, "test", title, &text);
+                NotificationsTestResult {
+                    id: method.id.clone(),
+                    name: method.display_name(),
+                    ok: result.is_ok(),
+                    error: result.err().unwrap_or_default(),
+                }
+            })
+            .collect::<Vec<_>>()
     })
     .await
     .map_err(|_| {
@@ -10055,22 +10240,47 @@ async fn notifications_test(
             "the test task failed".to_owned(),
         )
     })?;
-    match result {
-        Ok(()) => {
-            record(
-                &state,
-                AuditEntry::success(&identity.username, "notifications.test"),
-            );
-            Ok(StatusCode::NO_CONTENT)
-        }
-        Err(error) => {
-            record(
-                &state,
-                AuditEntry::failure(&identity.username, "notifications.test"),
-            );
-            Err((StatusCode::BAD_REQUEST, error))
-        }
-    }
+    let all_ok = results.iter().all(|r| r.ok);
+    record(
+        &state,
+        if all_ok {
+            AuditEntry::success(&identity.username, "notifications.test")
+        } else {
+            AuditEntry::failure(&identity.username, "notifications.test")
+        },
+    );
+    Ok(Json(results))
+}
+
+/// One known mail provider as the dashboard needs it: the name it is picked by
+/// and the submission settings it fills in. `custom` carries none, which is how
+/// the dashboard knows to leave the fields to the user.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MailProviderView {
+    id: &'static str,
+    host: &'static str,
+    port: u16,
+    security: MailSecurity,
+}
+
+/// The provider table, so the dashboard fills in host, port and encryption from
+/// the same source the sender reads rather than a second copy of its own.
+async fn mail_providers() -> Json<Vec<MailProviderView>> {
+    Json(
+        MailProvider::all()
+            .iter()
+            .map(|provider| {
+                let template = provider.template();
+                MailProviderView {
+                    id: provider.as_str(),
+                    host: template.map(|t| t.host).unwrap_or_default(),
+                    port: template.map_or(0, |t| t.port),
+                    security: template.map_or(MailSecurity::Starttls, |t| t.security),
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Merge `domain` into the allow delta of the device `client` resolves to, or
@@ -18475,7 +18685,16 @@ mod tests {
         let state = test_state(store);
         state.users.create_admin("admin", "hunter2hunter2").unwrap();
         let mut live = state.config.get();
-        live.notifications.webhook_url = "https://hooks.example/secret".into();
+        live.notifications.methods = vec![justdns_config::Method {
+            id: "m-test".to_owned(),
+            enabled: true,
+            kind: MethodKind::Webhook,
+            webhook: justdns_config::WebhookMethod {
+                url: "https://hooks.example/secret".to_owned(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
         live.metrics_token = "metrics-secret-token".into();
         live.backup_sync.password = "share-pass".into();
         state.config.set(live).unwrap();
@@ -18511,6 +18730,11 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
         let after = config.get();
+        assert_eq!(
+            after.notifications.methods[0].webhook.url,
+            "https://hooks.example/secret"
+        );
+        // The legacy field is mirrored from that method, for an older cluster node.
         assert_eq!(
             after.notifications.webhook_url,
             "https://hooks.example/secret"
