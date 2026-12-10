@@ -265,10 +265,18 @@ also nicht länger den Dashboard-Port 9443. Der abgelehnte Port steht danach in
 `/data/update/ports-declined` und wird nicht mehr angeboten; wer ihn freigeräumt hat,
 löscht ihn dort heraus und legt den Dienst neu an.
 
-**Nachtrag ohne neue Version.** Fehlt ein Port und ist er auf dem Host frei, schreibt das
-Sidecar ihn auch im Leerlauf in die Override-Datei, ohne auf das nächste Update zu warten.
-Ein `docker compose up -d` legt den Container dann mit dem Port neu an. Den laufenden
-Container fasst es dafür nicht an.
+**Nachtrag ohne neue Version.** Fehlt ein Port und ist er auf dem Host frei, legt das
+Sidecar den Container im Leerlauf gleich damit neu an, ohne auf das nächste Update zu
+warten. Es ist derselbe Weg wie beim Update: gleiches Image, gleiche Version, nur die
+Ports kommen dazu. Der neue Container muss starten und gesund werden, sonst kommt der
+alte zurück. Für die Dauer des Tauschs antwortet die Node ein paar Sekunden nicht.
+Parallel dazu steht der Port in der Override-Datei, damit ihn auch ein späteres
+`docker compose up -d` behält.
+
+Jeder Port wird dabei nur einmal versucht. Scheitert es, bleibt es beim Eintrag in der
+Override-Datei, und der nächste Anlauf kommt erst mit dem nächsten Update. Wer das gar
+nicht will, setzt am Sidecar `JUSTDNS_UPDATER_PORTFIX_AUTO=0`; dann wird nur die
+Override-Datei geschrieben und der laufende Container nicht angefasst.
 
 Bei `network_mode: host` sowie bei macvlan und ipvlan bleibt alles unverändert: dort hat
 der Container seine eigene Adresse, Ports gibt es nicht zu veröffentlichen. Wer die Module

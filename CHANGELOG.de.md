@@ -6,6 +6,9 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Fehlende Ports zieht das Sidecar jetzt von selbst nach, statt auf das nächste Update zu warten: Fehlt 80, 443 oder 9443 und ist der Port auf dem Host frei, legt es den Container im Leerlauf damit neu an: gleiches Image, gleiche Version, derselbe Weg wie beim Update samt Rückrollen, wenn der neue nicht gesund wird. Bisher landete der Port nur in der Override-Datei und wartete auf ein `docker compose up -d`. Jeder Port wird einmal versucht; `JUSTDNS_UPDATER_PORTFIX_AUTO=0` schaltet es ab.
+- Der Hinweis zum Dashboard über HTTPS sagt jetzt ausdrücklich, dass ein Neustart nicht reicht, weder der des Containers noch der des Servers: Docker übernimmt Ports nur beim Anlegen. Dazu der Befehl `docker compose up -d` statt nur „neu anlegen“. Dieselbe Klarstellung in den Anleitungen.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - Der Tag-Schritt im Updater-Test brach wortlos ab, wenn kein Tag durch den Filter kam: Die Schleife liefert dann Status 1, und `bash -e` beendet den Schritt, bevor die eigentliche Meldung kommt. Betraf auch die ältere Filterzeile.

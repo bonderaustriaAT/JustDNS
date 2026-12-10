@@ -136,9 +136,12 @@ the container; whether the port is reachable from outside is something JustDNS c
 see. As long as no request has arrived over HTTPS yet, the page says so
 explicitly: that nearly always means the published port is missing. With Compose
 `"9443:9443/tcp"` belongs under `ports`, for a single container `-p 9443:9443/tcp`; a
-running container cannot gain a port afterwards, it has to be recreated. Updating through
-the dashboard adds the port on the next update; on a Compose install the sidecar also
-writes it into the override file while idle, so a `docker compose up -d` is enough. See
+running container cannot gain a port afterwards, it has to be recreated. A restart is not
+enough, neither of the container nor of the server: Docker only picks up ports when the
+container is created, so it takes a `docker compose up -d`. Updating through
+the dashboard adds the port on the next update; the sidecar also recreates the container
+once while idle as soon as the port is free on the host, and on a Compose install writes
+it into the override file as well, as long as it is not in the Compose file already. See
 [Updates](updates.md) for the details.
 
 ## Downloading the CA

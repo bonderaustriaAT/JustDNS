@@ -5,6 +5,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- The sidecar now adds a missing port by itself instead of waiting for the next update: when 80, 443 or 9443 is missing and free on the host, it recreates the container with it while idle: same image, same version, the same path as an update, rollback included if the new one does not turn healthy. Before, the port only went into the override file and waited for a `docker compose up -d`. Each port is tried once; `JUSTDNS_UPDATER_PORTFIX_AUTO=0` turns it off.
+- The note about the dashboard over HTTPS now says plainly that a restart is not enough, neither of the container nor of the server: Docker only picks up ports when the container is created. It names `docker compose up -d` instead of just "recreate". Same clarification in the guides.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - The tag step in the updater test aborted without a word when no tag passed the filter: the loop then returns status 1 and `bash -e` ends the step before the actual message appears. The older filter line had the same trap.

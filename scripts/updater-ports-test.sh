@@ -85,5 +85,28 @@ migrate_ports_marker > /dev/null
 eq "9 existing list kept" "$(cat "$UPDATE_DIR/ports-declined" | tr '\n' ' ')" "443 "
 eq "9 marker removed anyway" "$([ -f "$UPDATE_DIR/no-blockpage-ports" ] && echo yes || echo no)" "no"
 
+# 10: die Automatik versucht jeden Port nur einmal
+rm -f "$PORTFIX_TRIED"
+eq "10 nothing tried yet" "$(portfix_pending "80 9443" | tr '
+' ' ')" "80 9443 "
+portfix_mark "9443"
+eq "10 tried port is gone" "$(portfix_pending "80 9443" | tr '
+' ' ')" "80 "
+portfix_mark "9443"
+eq "10 marking twice does not duplicate" "$(wc -l < "$PORTFIX_TRIED" | tr -d ' ')" "1"
+portfix_mark "80 443"
+eq "10 several at once" "$(cat "$PORTFIX_TRIED" | tr '
+' ' ')" "443 80 9443 "
+eq "10 all tried" "$(portfix_pending "80 443 9443" | tr '
+' ' ')" ""
+
+# 11: nach einem Update faengt die Automatik von vorn an
+portfix_reset
+eq "11 marker file gone" "$([ -f "$PORTFIX_TRIED" ] && echo yes || echo no)" "no"
+eq "11 free again" "$(portfix_pending "80 9443" | tr '
+' ' ')" "80 9443 "
+portfix_reset
+eq "11 reset twice is fine" "$([ -f "$PORTFIX_TRIED" ] && echo yes || echo no)" "no"
+
 rm -rf "$TMP"
 [ "$FAILS" = 0 ] && echo "all port function tests passed" || { echo "$FAILS failed" >&2; exit 1; }
