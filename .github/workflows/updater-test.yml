@@ -44,6 +44,8 @@ jobs:
         run: bash scripts/updater-spec-test.sh
       - name: Prune unit tests
         run: bash scripts/updater-prune-test.sh
+      - name: Port function unit tests
+        run: sh scripts/updater-ports-test.sh
       - name: Shell syntax
         run: |
           sh -n deploy/updater/entrypoint.sh

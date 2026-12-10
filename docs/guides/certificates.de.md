@@ -149,8 +149,10 @@ Container; ob der Port von außen erreichbar ist, kann JustDNS nicht sehen. Wer 
 Öffnen-Knopf drückt und „nicht erreichbar" bekommt, hat ihn nicht gemappt. Bei Compose
 gehört `"9443:9443/tcp"` unter `ports`, beim Einzelcontainer `-p 9443:9443/tcp`; ein
 laufender Container lässt sich nicht nachträglich um einen Port erweitern, er muss neu
-angelegt werden. Eine Compose-Installation, die über das Dashboard aktualisiert,
-bekommt den Port beim nächsten Update von selbst dazu.
+angelegt werden. Wer über das Dashboard aktualisiert, bekommt den Port beim nächsten
+Update von selbst dazu; bei Compose trägt das Sidecar ihn auch im Leerlauf in die
+Override-Datei ein, ein `docker compose up -d` genügt dann. Mehr dazu unter
+[Updates](updates.de.md).
 
 ## CA herunterladen
 

@@ -10,12 +10,14 @@
 #   $n       Netze: {"<name>": {"driver": "...", "v4": bool, "v6": bool}}
 #   $image   neue Image-Referenz
 #   $modern  true ab API 1.44 (alle Netze beim Create, MAC je Netz)
-#   $ports   true: 80/443 und 9443 veroeffentlichen, falls noch nicht
+#   $ports   Ports, die veroeffentlicht werden sollen, als Strings: ["80","9443"]
 #
 # Ausgabe:
 #   {create: <Body fuer POST /containers/create>,
 #    connect: [{name, config}]   Netze, die erst nach dem Create dazukommen (alt),
 #    pin: [{name, config}]       Netze mit festgeschriebener IP/MAC (Rollback),
+#    added_ports: [string]       von hier ergaenzte Ports,
+#    published_ports: [string]   gewollte Ports, die der Klon veroeffentlicht,
 #    notes: [string]}
 
 def same($a; $b): $a == $b;
@@ -87,18 +89,21 @@ def drop_if_same($key; $img):
 | ($mode == "host" or $mode == "none" or ($mode | startswith("container:"))) as $no_eps
 | ([$nets | keys[] | ($n[.].driver // "unknown")] | all(. == "macvlan" or . == "ipvlan" or . == "host" or . == "null")) as $lan_only
 | (($nets | length) > 0) as $has_nets
-| ($ports and ($no_eps | not) and ($has_nets and $lan_only | not)) as $add_ports
+# Netz laesst keine Veroeffentlichung zu: gar keine Ports.
+| (if ($no_eps | not) and (($has_nets and $lan_only) | not) then ($ports // []) else [] end) as $want
 # Host-Port schon vergeben (z. B. 8080 -> 80): nicht doppelt belegen.
 | ([($hc1.PortBindings // {})[] | (. // [])[] | .HostPort // empty]) as $host_ports
-| (if $add_ports then
-     ($hc1 | .PortBindings = ((.PortBindings // {})
-        | (if has("80/tcp") or any($host_ports[]; . == "80") then . else .["80/tcp"] = [{"HostIp": "", "HostPort": "80"}] end)
-        | (if has("443/tcp") or any($host_ports[]; . == "443") then . else .["443/tcp"] = [{"HostIp": "", "HostPort": "443"}] end)
-        | (if has("9443/tcp") or any($host_ports[]; . == "9443") then . else .["9443/tcp"] = [{"HostIp": "", "HostPort": "9443"}] end)))
-   else $hc1 end) as $hc
-| ($add_ports and ((($hc.PortBindings // {}) | keys) != ((($hc1.PortBindings // {}) | keys)))) as $add_ports
-| (if $add_ports then
-     ($cfg2 | .ExposedPorts = ((.ExposedPorts // {}) + {"80/tcp": {}, "443/tcp": {}, "9443/tcp": {}}))
+# Was schon im Container gebunden ist, bleibt; ergaenzt wird nur der Rest.
+| ([$want[] | . as $p
+     | select((($hc1.PortBindings // {}) | has("\($p)/tcp")) | not)
+     | select(any($host_ports[]; . == $p) | not)]) as $add_ports
+| ($hc1 | .PortBindings = ((.PortBindings // {})
+     + ([$add_ports[] | {key: "\(.)/tcp", value: [{"HostIp": "", "HostPort": .}]}] | from_entries))) as $hc
+# Veroeffentlicht = ergaenzt plus das, was der Container schon mitbringt.
+| ([$want[] | . as $p | select(($hc.PortBindings // {}) | has("\($p)/tcp"))]) as $published
+| (if ($add_ports | length) > 0 then
+     ($cfg2 | .ExposedPorts = ((.ExposedPorts // {})
+        + ([$add_ports[] | {key: "\(.)/tcp", value: {}}] | from_entries)))
    else $cfg2 end) as $cfg3
 
 # --- Netze: IP/MAC auf macvlan/ipvlan festschreiben ---------------------------
@@ -151,11 +156,13 @@ def drop_if_same($key; $img):
     connect: [$later[] | {name, config}],
     pin: [$eps2[] | select(.pinned or .mac != null) | {name, config: (.config + (if .mac != null then {MacAddress: .mac} else {} end))}],
     name: $name,
+    added_ports: $add_ports,
+    published_ports: $published,
     notes: ([
       (if ($modern | not) and ([$later[] | select(.mac != null)] | length) > 0
        then "Docker API below 1.44: the MAC address of extra macvlan networks cannot be kept" else empty end),
       ($eps2[] | select(.lan and (($n[.name].v4 // false) | not)) | "network \(.name) has no configured subnet, its address cannot be fixed"),
       (if ($anon | length) > 0 then "anonymous volumes carried over: \($anon | join(", "))" else empty end),
-      (if $add_ports then "module web server ports 80/443/9443 added" else empty end)
+      (if ($add_ports | length) > 0 then "ports published: \($add_ports | join(", "))" else empty end)
     ])
   }

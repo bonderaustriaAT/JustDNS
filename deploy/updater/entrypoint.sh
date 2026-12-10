@@ -21,6 +21,17 @@ UPDATE_DIR="$DATA_DIR/update"
 IMAGE="${JUSTDNS_IMAGE:?set JUSTDNS_IMAGE}"
 SERVICE="${JUSTDNS_SERVICE:-justdns}"
 COMPOSE_FILE="${JUSTDNS_COMPOSE_FILE:-/project/docker-compose.yml}"
+# Fehlt die Datei unter diesem Namen, die anderen vier ueblichen im selben
+# Ordner nehmen (Reihenfolge wie bei `docker compose`). Ohne das gilt ein Stack
+# mit `compose.yaml` als Install ohne Compose: kein Tag in der .env, keine Ports.
+if [ ! -f "$COMPOSE_FILE" ]; then
+  for _cf in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+    if [ -f "$(dirname "$COMPOSE_FILE")/$_cf" ]; then
+      COMPOSE_FILE="$(dirname "$COMPOSE_FILE")/$_cf"
+      break
+    fi
+  done
+fi
 ENV_FILE="${JUSTDNS_ENV_FILE:-/project/.env}"
 INTERVAL="${JUSTDNS_UPDATE_POLL:-10}"
 # Seconds to wait for the new container to report healthy before rolling back.
@@ -178,7 +189,8 @@ ver_lt() {
 # `netports`: no port override on macvlan/ipvlan/host, retry without it. `log`:
 # updater.log. `clone`: Update per Klon ueber die Docker API. `check`:
 # Vorabpruefung ueber check-request.json. `selfupdate`: hebt sich selbst mit an.
-FEATURES='["rc","netports","clone","check","selfupdate","selffirst"'
+# `portfix`: belegter Port kostet nur sich selbst, Nachtrag auch im Leerlauf.
+FEATURES='["rc","netports","clone","check","selfupdate","selffirst","portfix"'
 [ "$LOG_ON" = 1 ] && FEATURES="$FEATURES"',"log"'
 FEATURES="$FEATURES]"
 
@@ -363,7 +375,7 @@ net_json() {
   printf '%s\n' "$out"
 }
 
-# Spec bauen: build_spec <container-id> <image-ref> <ports true|false> <ziel>
+# Spec bauen: build_spec <container-id> <image-ref> <ports-json> <ziel>
 # Legt <ziel> (Spec) sowie $WORK/old.json und $WORK/nets.json an.
 SPEC_ERR=""
 build_spec() {
@@ -804,8 +816,33 @@ restore_tag() {
   fi
 }
 
-# Marker: module web server ports broke an update once, never add them again.
+# Ports, die veroeffentlicht werden sollen: 80/443 fuer den Modul-Webserver,
+# 9443 fuer das Dashboard ueber HTTPS. Der letzte ist der wichtigste, denn ohne
+# ihn ist das Dashboard ueber HTTPS gar nicht erreichbar.
+WANT_PORTS="80 443 9443"
+DASH_PORT=9443
+# Ein Port, den der Host nicht hergibt (belegt), landet hier und wird danach
+# nicht mehr angeboten: einer pro Zeile.
+PORTS_DECLINED="$UPDATE_DIR/ports-declined"
+# Alter Marker: ein belegter Port liess alle drei entfallen, fuer immer. Er wird
+# einmalig in die beiden optionalen uebersetzt, damit der Dashboard-Port noch
+# eine Chance bekommt; ist er wirklich belegt, traegt ihn der naechste Lauf ein.
 NO_PORTS_MARKER="$UPDATE_DIR/no-blockpage-ports"
+
+migrate_ports_marker() {
+  [ -f "$NO_PORTS_MARKER" ] || return 0
+  if [ ! -f "$PORTS_DECLINED" ]; then
+    printf '80\n443\n' | put_file "$PORTS_DECLINED" || return 0
+    echo "old no-ports marker: 80/443 stay unpublished, port $DASH_PORT gets another try"
+  fi
+  rm -f "$NO_PORTS_MARKER"
+}
+
+# Diesen Port kuenftig nicht mehr anbieten.
+decline_port() {
+  { cat "$PORTS_DECLINED" 2>/dev/null || true; printf '%s\n' "$1"; } \
+    | grep -E '^[0-9]+$' | sort -u | put_file "$PORTS_DECLINED" || true
+}
 
 # Our own override, recognised by its marker line.
 own_override() {
@@ -823,26 +860,63 @@ override_plain() {
   return 0
 }
 
-# Ports 80/443 und 9443 sollen veroeffentlicht werden: nur bei Compose-Install,
-# ohne Marker, nicht bei network_mode host. Netzart prueft die Spec.
-want_ports() {
-  has_compose || return 1
-  [ -f "$NO_PORTS_MARKER" ] && return 1
-  grep -Eq 'network_mode:[[:space:]]*"?host' "$COMPOSE_FILE" 2>/dev/null && return 1
+# Die Ports, die dieser Lauf veroeffentlichen soll, einer pro Zeile: alle
+# gewollten ohne die abgelehnten. Nicht bei network_mode host in der Compose-
+# Datei; die Netzart des Containers prueft die Spec. Auch ohne Compose-Datei:
+# der Klon legt den Container neu an, der Port haelt also auch bei `docker run`.
+wanted_ports() {
+  if has_compose && grep -Eq 'network_mode:[[:space:]]*"?host' "$COMPOSE_FILE" 2>/dev/null; then
+    return 0
+  fi
+  # Kein `&& continue`: diese Funktion laeuft auch in $(…), wo ein fehlgeschlagenes
+  # grep mit `set -e` die Ersetzung abbrechen wuerde.
+  for _wp in $WANT_PORTS; do
+    if ! grep -qx "$_wp" "$PORTS_DECLINED" 2>/dev/null; then
+      printf '%s\n' "$_wp"
+    fi
+  done
+  return 0
+}
+
+# Dieselbe Liste als JSON-Array fuer die Spec.
+ports_json() {
+  wanted_ports | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
+
+# Der Port, der den Start blockiert hat: aus der Docker-Meldung
+# ("Bind for 0.0.0.0:443 failed"), sonst erst die optionalen, Dashboard-Port
+# zuletzt. $1 Meldung, $2 die Ports dieses Versuchs.
+busy_port() {
+  for _bp in $2; do
+    if printf '%s' "$1" | grep -q ":$_bp"; then
+      printf '%s' "$_bp"
+      return 0
+    fi
+  done
+  for _bp in $WANT_PORTS; do
+    for _ap in $2; do
+      if [ "$_bp" = "$_ap" ]; then
+        printf '%s' "$_bp"
+        return 0
+      fi
+    done
+  done
   return 0
 }
 
 # Compose-Datei an den Klon angleichen, damit ein spaeteres `docker compose up`
-# die Ports behaelt. Nur wenn Basisdatei 80/443 nicht schon hat, kein fremdes
-# Override existiert. 9443 faehrt mit, sonst ist das Dashboard ueber HTTPS nach
-# einem `docker compose up` wieder zu.
+# die Ports behaelt. Nur wenn die Basisdatei den Port nicht schon hat und kein
+# fremdes Override existiert. Der Dashboard-Port faehrt mit, sonst ist das
+# Dashboard ueber HTTPS nach einem `docker compose up` wieder zu.
+# $1: die Ports, die hinein sollen (Leerzeichen getrennt).
 write_override() {
   has_compose || return 0
+  [ -n "${1:-}" ] || return 0
   # Ein fremdes oder von Hand ergaenztes Override bleibt unveraendert.
   [ -f "$OVERRIDE_FILE" ] && ! override_plain && return 0
   # Fehlt nur, was weder in der Compose-Datei noch schon im Override steht.
   ov_missing=''
-  for ov_port in 80 443 9443; do
+  for ov_port in $1; do
     ov_pat='(^|[^0-9])'"$ov_port:$ov_port"'([^0-9]|$)'
     grep -Eq "$ov_pat" "$COMPOSE_FILE" 2>/dev/null && continue
     [ -f "$OVERRIDE_FILE" ] && grep -Eq "$ov_pat" "$OVERRIDE_FILE" 2>/dev/null && continue
@@ -865,6 +939,7 @@ EOF
   for ov_port in $ov_missing; do
     printf '      - "%s:%s/tcp"\n' "$ov_port" "$ov_port" >> "$OVERRIDE_FILE" 2>/dev/null || true
   done
+  echo "override: port(s)$ov_missing written to $OVERRIDE_FILE"
 }
 
 # prune_repo <repo> <laufender Tag> [Vorgaenger]: laufendes Image + Vorgaenger
@@ -916,14 +991,14 @@ preflight() {
     sid=$(service_id || true)
     if [ -z "$sid" ]; then
       echo "JustDNS container not found; set JUSTDNS_CONTAINER on the updater to its name" >> "$WORK/problems"
-    elif ! build_spec "$sid" "$IMAGE:$1" false "$WORK/pf-spec.json"; then
+    elif ! build_spec "$sid" "$IMAGE:$1" '[]' "$WORK/pf-spec.json"; then
       echo "$SPEC_ERR" >> "$WORK/problems"
     else
       pf_container=$(jq -r '.Name | ltrimstr("/")' "$WORK/old.json")
       if [ "$(jq -r '.HostConfig.AutoRemove // false' "$WORK/old.json")" = true ]; then
         echo "the container was started with --rm and would be deleted when stopped; start it without --rm" >> "$WORK/problems"
       fi
-      jq -r '.notes[]' "$WORK/pf-spec.json" | grep -v '^module web server ports' >> "$WORK/warnings" || true
+      jq -r '.notes[]' "$WORK/pf-spec.json" | grep -v '^ports published:' >> "$WORK/warnings" || true
       for suffix in "$OLD_SUFFIX" "$NEW_SUFFIX"; do
         if api GET "/containers/$(enc "$pf_container$suffix")/json"; then
           if [ "$(jq -r '.State.Running' "$RESP")" = true ]; then
@@ -1037,40 +1112,42 @@ process_request() {
   ips_before=$(lan_ips "$sid")
   set_tag "$version"
 
-  ports=false
-  want_ports && ports=true
+  ports=$(ports_json)
   if ! build_spec "$sid" "$IMAGE:$version" "$ports" "$WORK/spec.json"; then
     restore_tag "$prev_env_tag"
     write_status failed "$SPEC_ERR" "$version"
     return 0
   fi
-  ports_added=false
-  jq -e '.notes | any(startswith("module web server ports"))' "$WORK/spec.json" >/dev/null && ports_added=true
+  ports_added=$(jq -r '.added_ports | join(" ")' "$WORK/spec.json")
+  ports_live=$(jq -r '.published_ports | join(" ")' "$WORK/spec.json")
   jq -r '.notes[]' "$WORK/spec.json" | sed 's/^/note: /' || true
 
   write_status recreating "recreating $SERVICE" "$version"
   rc=0
   clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
 
-  # Start mit den Ports aus diesem Lauf gescheitert (belegt): ohne, dann nie wieder.
-  if [ "$rc" = 2 ] && [ "$ports_added" = true ] && [ "$SWAP_STEP" = start ]; then
-    echo "start with module web server ports failed ($SWAP_ERR), retrying without them"
-    if build_spec "$sid" "$IMAGE:$version" false "$WORK/spec.json"; then
-      rc=0
-      clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
-      if [ "$rc" = 0 ]; then
-        : | put_file "$NO_PORTS_MARKER" || true
-        override_plain && rm -f "$OVERRIDE_FILE"
-        ports_added=false
-      fi
-    fi
-  fi
+  # Start mit einem der Ports gescheitert (belegt): genau den merken und ohne
+  # ihn erneut, der Dashboard-Port fliegt zuletzt. Die uebrigen bleiben also
+  # erhalten, statt dass ein belegtes 80 oder 443 auch 9443 kostet.
+  while [ "$rc" = 2 ] && [ -n "$ports_added" ] && [ "$SWAP_STEP" = start ]; do
+    drop=$(busy_port "$SWAP_ERR" "$ports_added")
+    [ -n "$drop" ] || break
+    echo "start with published port $drop failed ($SWAP_ERR), retrying without it"
+    decline_port "$drop"
+    ports=$(ports_json)
+    build_spec "$sid" "$IMAGE:$version" "$ports" "$WORK/spec.json" || break
+    ports_added=$(jq -r '.added_ports | join(" ")' "$WORK/spec.json")
+    ports_live=$(jq -r '.published_ports | join(" ")' "$WORK/spec.json")
+    rc=0
+    clone_swap "$sid" "$WORK/spec.json" "$version" || rc=$?
+  done
 
   case "$rc" in
     0)
-      [ "$ports_added" = true ] && write_override
-      # Compose-Install ohne Ports auf macvlan/ipvlan: eigenes Override weg.
-      [ "$ports" = true ] && [ "$ports_added" = false ] && override_plain && rm -f "$OVERRIDE_FILE"
+      write_override "$ports_live"
+      # Kein Port veroeffentlicht (macvlan/ipvlan, host, alle abgelehnt):
+      # eigenes Override weg, es wuerde dem naechsten `up` nur widersprechen.
+      [ -z "$ports_live" ] && override_plain && rm -f "$OVERRIDE_FILE"
       update_done "$version" "$prev_tag" "$ips_before"
       self_update "$version"
       ;;
@@ -1285,6 +1362,54 @@ idle_sync() {
   self_replace "$tag" || true
 }
 
+# Im Leerlauf: fehlt einem gewollten Port die Veroeffentlichung, traegt er sich
+# in die Override-Datei ein. Ein spaeteres `docker compose up -d` holt ihn dann
+# nach, ohne auf die naechste Version zu warten; den laufenden Container legt
+# das nicht neu an, dafuer waere ein Neustart des Dienstes noetig.
+# Nur wenn der Host-Port frei ist: haelt ihn ein anderer Container, wuerde das
+# naechste `up` nicht mehr starten.
+PORTS_NEXT=0
+idle_ports() {
+  has_compose || return 0
+  _now=$(date +%s)
+  [ "$_now" -ge "$PORTS_NEXT" ] || return 0
+  PORTS_NEXT=$((_now + SYNC_SECS))
+  # Laufender Auftrag oder halber Tausch: nicht dazwischen.
+  [ -f "$UPDATE_DIR/request.json" ] && return 0
+  [ -f "$STATE_FILE" ] && return 0
+  _want=$(wanted_ports)
+  [ -n "$_want" ] || return 0
+  _sid=$(service_id 2>/dev/null || true)
+  [ -n "$_sid" ] || return 0
+  api GET "/containers/$_sid/json" || return 0
+  cp "$RESP" "$WORK/idle.json"
+  # host/none/container-Netz: da gibt es nichts zu veroeffentlichen.
+  case "$(jq -r '.HostConfig.NetworkMode // ""' "$WORK/idle.json")" in
+    host|none|container:*) return 0 ;;
+  esac
+  # macvlan/ipvlan: der Container hat seine eigene Adresse, Ports sind dort
+  # nicht vorgesehen (dieselbe Regel wie in der Spec).
+  net_json "$WORK/idle.json" > "$WORK/idle-nets.json" || return 0
+  [ "$(jq -r 'length > 0 and ([.[].driver] | all(. == "macvlan" or . == "ipvlan" or . == "host" or . == "null"))' \
+      "$WORK/idle-nets.json")" = true ] && return 0
+  # Schon gebundene Host-Ports des Containers und die aller anderen.
+  _bound=$(jq -r '[(.HostConfig.PortBindings // {})[] | (. // [])[] | .HostPort // empty] | join(" ")' "$WORK/idle.json")
+  api GET "/containers/json" || return 0
+  _used=$(jq -r --arg id "$_sid" \
+    '[.[] | select(.Id != $id) | (.Ports // [])[] | select(.PublicPort != null) | .PublicPort | tostring] | unique | join(" ")' "$RESP")
+  _add=''
+  for _ip in $_want; do
+    _skip=0
+    for _b in $_bound $_used; do
+      [ "$_ip" = "$_b" ] && _skip=1
+    done
+    [ "$_skip" = 1 ] && continue
+    _add="$_add $_ip"
+  done
+  [ -n "$_add" ] || return 0
+  write_override "$_add"
+}
+
 # Beim Start eines neuen Sidecars: alten entfernen, dessen Namen uebernehmen.
 takeover() {
   [ -n "${JUSTDNS_UPDATER_TAKEOVER:-}" ] || return 0
@@ -1346,12 +1471,14 @@ while true; do
   if [ "$started" = 0 ]; then
     started=1
     takeover || true
+    migrate_ports_marker || true
     recover_swap || true
     housekeeping || true
   fi
   process_check || true
   process_request || true
   idle_sync || true
+  idle_ports || true
   publish_log || true
   sleep "$INTERVAL"
 done
