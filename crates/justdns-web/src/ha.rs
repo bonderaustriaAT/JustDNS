@@ -419,6 +419,15 @@ pub fn prune_tombstones(ledger: &mut Ledger, now: u64, retain_ms: u64) {
     ledger.retain(|_, entry| !entry.deleted || now.saturating_sub(entry.at_ms) < retain_ms);
 }
 
+/// Drop deleted roster entries older than `retain_ms`. Live entries are kept.
+pub fn prune_roster_tombstones(
+    roster: &mut BTreeMap<String, RosterMember>,
+    now: u64,
+    retain_ms: u64,
+) {
+    roster.retain(|_, member| !member.deleted || now.saturating_sub(member.at_ms) < retain_ms);
+}
+
 // ----------------------------------------------------------------------------
 // Runtime: identity, pairing state, persistence and the peer HTTP client.
 // ----------------------------------------------------------------------------
@@ -1071,6 +1080,17 @@ impl Ha {
             .clone()
     }
 
+    /// Drop roster tombstones past the retain window.
+    pub fn prune_roster(&self, now: u64, retain_ms: u64) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        let before = state.roster.len();
+        prune_roster_tombstones(&mut state.roster, now, retain_ms);
+        if state.roster.len() < before {
+            drop(state);
+            self.save();
+        }
+    }
+
     /// Fold a peer's roster into ours (last-writer-wins per node), persist, and
     /// return the merged roster so the caller can drive the auto-mesh from it.
     pub fn merge_roster_in(
@@ -1090,7 +1110,7 @@ impl Ha {
         // restamps our own entry, so an older tombstone loses there.
         let removed = merged
             .get(&self_id)
-            .is_some_and(|member| member.deleted && member.at_ms >= state.joined_at_ms);
+            .is_some_and(|member| member.deleted && member.at_ms > state.joined_at_ms);
         if removed {
             let own = state
                 .roster
@@ -1345,11 +1365,29 @@ impl Ha {
         if url.is_empty() {
             return Err("peer URL is empty".to_owned());
         }
+        // Restamp our own entry BEFORE the Hello so the auth token carries the
+        // fresh joined_at_ms and note_announced on the peer accepts us.
+        let now = now_ms();
+        if mode != JoinMode::Join {
+            let mut state = self.state.write().expect("ha state not poisoned");
+            if let Some(self_url) = state.self_url.clone() {
+                let node = state.node_id.clone();
+                state.roster.insert(
+                    node,
+                    RosterMember {
+                        url: self_url,
+                        at_ms: now,
+                        deleted: false,
+                    },
+                );
+            }
+            state.joined_at_ms = now;
+            state.detached = false;
+        }
         let hello: Hello = self.get_announced(&endpoint(&url, "api/ha/hello"))?;
         if hello.node_id == self.node_id() {
             return Err("that address is this node itself".to_owned());
         }
-        let now = now_ms();
         let mut state = self.state.write().expect("ha state not poisoned");
         if state.peers.len() >= MAX_PEERS
             && !state
@@ -1392,23 +1430,6 @@ impl Ha {
             });
             self.diag
                 .event(&hello.node_id, "nodeAdded", host_label(&url), None);
-        }
-        // An explicit join restamps our own entry, so a tombstone from an earlier
-        // removal loses, and ends a detached state. The auto-mesh never does this.
-        if mode != JoinMode::Join {
-            if let Some(url) = state.self_url.clone() {
-                let node = state.node_id.clone();
-                state.roster.insert(
-                    node,
-                    RosterMember {
-                        url,
-                        at_ms: now,
-                        deleted: false,
-                    },
-                );
-            }
-            state.joined_at_ms = now;
-            state.detached = false;
         }
         // Learn the peer's address into the roster too, so it propagates onward.
         state.roster.insert(
@@ -3416,6 +3437,95 @@ mod tests {
         assert!(
             ha.roster()["gone"].deleted,
             "the tombstone stands; only an explicit connect rejoins"
+        );
+    }
+
+    #[test]
+    fn rejoin_after_leave_survives_the_tombstone() {
+        // A (me) and B in a cluster.
+        let ha_a = ha_with(
+            temp_dir(),
+            None,
+            Persisted {
+                node_id: "a".to_owned(),
+                self_url: Some("http://a".to_owned()),
+                joined_at_ms: 1_000,
+                ..Default::default()
+            },
+        );
+        ha_a.push_test_peer("b", "http://b");
+
+        let ha_b = ha_with(
+            temp_dir(),
+            None,
+            Persisted {
+                node_id: "b".to_owned(),
+                self_url: Some("http://b".to_owned()),
+                joined_at_ms: 1_000,
+                ..Default::default()
+            },
+        );
+        ha_b.push_test_peer("a", "http://a");
+
+        // B leaves — A records a tombstone for B.
+        let leave_ts = now_ms();
+        ha_a.tombstone_node("b", leave_ts);
+        assert!(ha_a.roster()["b"].deleted);
+
+        // B rejoins: restamps its own entry newer than the tombstone.
+        let rejoin_ts = leave_ts + 1;
+        {
+            let mut state = ha_b.state.write().expect("ha state not poisoned");
+            state.joined_at_ms = rejoin_ts;
+            state.roster.insert(
+                "b".to_owned(),
+                RosterMember {
+                    url: "http://b".to_owned(),
+                    at_ms: rejoin_ts,
+                    deleted: false,
+                },
+            );
+        }
+
+        // B announces itself — A should accept it.
+        ha_a.note_announced("b", "http://b", rejoin_ts);
+        assert!(
+            !ha_a.roster()["b"].deleted,
+            "A accepted B's rejoin (newer than tombstone)"
+        );
+
+        // A syncs its roster (which still has the old tombstone) to B.
+        // With the >= bug this would detach B; with > it must not.
+        let roster_a = ha_a.roster();
+        ha_b.merge_roster_in(&roster_a);
+        assert!(
+            !ha_b.detached(),
+            "B survives the tombstone with equal timestamp"
+        );
+        assert!(
+            ha_b.peers().len() > 0,
+            "B still has peers after the sync"
+        );
+
+        // Roster tombstone pruning removes old tombstones.
+        let mut roster = ha_a.roster();
+        let old_ts = now_ms() - TOMBSTONE_RETAIN_MS - 1;
+        roster.insert(
+            "gone".to_owned(),
+            RosterMember {
+                url: "http://gone".to_owned(),
+                at_ms: old_ts,
+                deleted: true,
+            },
+        );
+        prune_roster_tombstones(&mut roster, now_ms(), TOMBSTONE_RETAIN_MS);
+        assert!(
+            !roster.contains_key("gone"),
+            "expired roster tombstone pruned"
+        );
+        assert!(
+            roster.contains_key("b"),
+            "live entry survives pruning"
         );
     }
 }
