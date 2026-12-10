@@ -6,6 +6,7 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Der Tag-Schritt im Updater-Test brach wortlos ab, wenn kein Tag durch den Filter kam: Die Schleife liefert dann Status 1, und `bash -e` beendet den Schritt, bevor die eigentliche Meldung kommt. Betraf auch die ältere Filterzeile.
 ## [0.57.12-rc5] - 2026-12-10 (Beta)
 
 - Doku: Ein Cluster, der auf 0.57.12-rc1, -rc2 oder -rc3 steht, kann sich nicht selbst aktualisieren, weil diese drei untereinander mit 401 antworten. Der Update-Leitfaden sagt jetzt, dass jede Node dort einmal einzeln aktualisiert werden muss, Follower vor der Hauptnode.
