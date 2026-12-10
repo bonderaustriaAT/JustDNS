@@ -235,6 +235,206 @@ pub enum WebhookFormat {
     Telegram,
 }
 
+/// Which transport one notification method uses. The list of methods is open —
+/// a user may keep several of either kind side by side (two webhooks and two
+/// mailboxes, say), each with its own credentials, its own switch and its own
+/// test.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MethodKind {
+    /// An HTTP POST in one of the [`WebhookFormat`] shapes.
+    #[default]
+    Webhook,
+    /// A mail submitted over SMTP.
+    Mail,
+}
+
+/// How the SMTP connection is protected. `Starttls` opens plaintext on the
+/// submission port and upgrades before anything secret is sent; `Tls` connects
+/// with TLS from the first byte (the submissions port); `None` is plaintext all
+/// the way and only sensible for a mail server on the user's own network.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailSecurity {
+    /// Plaintext connect, then an upgrade that must succeed (port 587).
+    #[default]
+    Starttls,
+    /// TLS from the start (port 465).
+    Tls,
+    /// No encryption at all. Only for a server on the local network.
+    None,
+}
+
+/// How the SMTP session authenticates. `None` covers a local relay that accepts
+/// mail from its own network without credentials. `Xoauth2` is reserved: the
+/// field exists from the start so adding OAuth later needs no migration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailAuth {
+    /// User and password (or an app-specific password, or a submission token).
+    #[default]
+    Password,
+    /// No AUTH at all.
+    None,
+}
+
+/// The mail providers JustDNS knows the submission settings of, so the user
+/// picks a name instead of looking up a host and a port. `Custom` leaves every
+/// field free, which covers every other provider and a mail server of one's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailProvider {
+    Gmail,
+    Gmx,
+    #[serde(rename = "webde")]
+    WebDe,
+    Outlook,
+    Proton,
+    Mailbox,
+    Posteo,
+    #[default]
+    Custom,
+}
+
+/// What a known provider fills in: host, port and encryption. `None` for
+/// [`MailProvider::Custom`], which the user fills in themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MailTemplate {
+    pub host: &'static str,
+    pub port: u16,
+    pub security: MailSecurity,
+}
+
+impl MailProvider {
+    /// The submission settings for this provider, or `None` for `Custom`.
+    pub fn template(self) -> Option<MailTemplate> {
+        let (host, port, security) = match self {
+            Self::Gmail => ("smtp.gmail.com", 587, MailSecurity::Starttls),
+            Self::Gmx => ("mail.gmx.com", 587, MailSecurity::Starttls),
+            Self::WebDe => ("smtp.web.de", 587, MailSecurity::Starttls),
+            Self::Outlook => ("smtp-mail.outlook.com", 587, MailSecurity::Starttls),
+            Self::Proton => ("smtp.protonmail.ch", 587, MailSecurity::Starttls),
+            Self::Mailbox => ("smtp.mailbox.org", 465, MailSecurity::Tls),
+            Self::Posteo => ("posteo.de", 465, MailSecurity::Tls),
+            Self::Custom => return None,
+        };
+        Some(MailTemplate {
+            host,
+            port,
+            security,
+        })
+    }
+
+    /// Every provider in the order the dashboard lists them.
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::Gmail,
+            Self::Gmx,
+            Self::WebDe,
+            Self::Outlook,
+            Self::Proton,
+            Self::Mailbox,
+            Self::Posteo,
+            Self::Custom,
+        ]
+    }
+
+    /// The stable name the dashboard and the API use for this provider.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gmail => "gmail",
+            Self::Gmx => "gmx",
+            Self::WebDe => "webde",
+            Self::Outlook => "outlook",
+            Self::Proton => "proton",
+            Self::Mailbox => "mailbox",
+            Self::Posteo => "posteo",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+/// The webhook half of a [`Method`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WebhookMethod {
+    /// Which payload shape to send, so one URL field can target ntfy, Slack,
+    /// Discord, Telegram or a generic receiver without extra configuration.
+    pub format: WebhookFormat,
+    /// The target. For most formats the full URL to POST to; for `Telegram` the
+    /// bot token (the chat id is set separately). A write-only secret.
+    pub url: String,
+    /// The Telegram chat id to deliver to (only used by `WebhookFormat::Telegram`).
+    pub telegram_chat_id: String,
+}
+
+/// The mail half of a [`Method`]: one SMTP submission account plus the people
+/// it writes to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MailMethod {
+    /// Which provider the settings came from, so the dashboard can show its
+    /// hint and refill host/port/encryption when it changes.
+    pub provider: MailProvider,
+    /// The submission host.
+    pub host: String,
+    /// The submission port (587 for STARTTLS, 465 for TLS).
+    pub port: u16,
+    pub security: MailSecurity,
+    pub auth: MailAuth,
+    /// The login, at most providers the full mail address.
+    pub user: String,
+    /// The password, app-specific password or submission token. A write-only
+    /// secret, kept out of every copy that leaves the admin trust boundary.
+    pub password: String,
+    /// The envelope sender. Empty = `user`.
+    pub from: String,
+    /// The display name in front of the sender address.
+    pub from_name: String,
+    /// Who the alert goes to. At least one address, each gets the same message.
+    pub to: Vec<String>,
+    /// Put in front of every subject, so a mail rule is easy to write.
+    pub subject_prefix: String,
+}
+
+impl Default for MailMethod {
+    fn default() -> Self {
+        Self {
+            provider: MailProvider::default(),
+            host: String::new(),
+            port: 587,
+            security: MailSecurity::default(),
+            auth: MailAuth::default(),
+            user: String::new(),
+            password: String::new(),
+            from: String::new(),
+            from_name: "JustDNS".to_owned(),
+            to: Vec::new(),
+            subject_prefix: "[JustDNS]".to_owned(),
+        }
+    }
+}
+
+/// One way of being told. Both halves are always present so the dashboard can
+/// switch a method between the two kinds without losing what was typed; `kind`
+/// decides which one is actually used.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Method {
+    /// Stable id, assigned when the method is created. Names the method in the
+    /// journal and addresses it for a test.
+    pub id: String,
+    /// Whether this method is used. The master switch
+    /// ([`Notifications::enabled`]) still has to be on.
+    pub enabled: bool,
+    /// A name of the user's choosing. Empty = the dashboard builds one from the
+    /// kind and the target.
+    pub label: String,
+    pub kind: MethodKind,
+    pub webhook: WebhookMethod,
+    pub mail: MailMethod,
+}
+
 /// Active notifications: when something noteworthy happens (a cluster node goes
 /// unreachable, an update is available, a stored certificate is about to expire,
 /// or a device suddenly makes an unusual number of blocked lookups), JustDNS
@@ -244,10 +444,21 @@ pub enum WebhookFormat {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Notifications {
-    /// Send notifications at all.
+    /// Send notifications at all. The master switch: with it off every method
+    /// stays silent without having to be switched off one by one.
     pub enabled: bool,
-    /// The webhook target. For most formats this is the full URL to POST to; for
-    /// `Telegram` it is the bot token (the chat id is set separately).
+    /// The methods a message goes to. Open-ended: as many as the user wants,
+    /// several of a kind included. Every switched-on event goes to every
+    /// switched-on method, each reporting its own success or failure.
+    pub methods: Vec<Method>,
+    /// Whether the single webhook of earlier versions has already been turned
+    /// into a [`Method`]. Keeps a deliberately deleted method from coming back
+    /// out of the legacy fields below on the next save.
+    pub methods_migrated: bool,
+    /// The webhook target of earlier versions. Kept, and mirrored from the first
+    /// webhook method on every save, so a cluster node still running an older
+    /// version keeps delivering during a rolling update. Not read any more once
+    /// `methods_migrated` is set.
     pub webhook_url: String,
     /// Which payload shape to send, so the URL can target ntfy, Slack, Discord,
     /// Telegram or a generic receiver without extra configuration.
@@ -289,6 +500,8 @@ impl Default for Notifications {
     fn default() -> Self {
         Self {
             enabled: false,
+            methods: Vec::new(),
+            methods_migrated: false,
             webhook_url: String::new(),
             webhook_format: WebhookFormat::Generic,
             telegram_chat_id: String::new(),
@@ -303,6 +516,84 @@ impl Default for Notifications {
             cert_expiry_days: 14,
             spike_blocked_threshold: 100,
             spike_window_mins: 10,
+        }
+    }
+}
+
+impl Notifications {
+    /// Bring the method list and the legacy webhook fields in line. Run on every
+    /// load and before every save, so it also covers a settings block that
+    /// arrived from an older cluster node or out of a backup.
+    ///
+    /// Two steps. First the one-time adoption: a configuration written before
+    /// methods existed carries its webhook in the legacy fields, which becomes
+    /// the first method; `methods_migrated` then marks it done, so deleting that
+    /// method later does not bring it back. Second the mirror: the first webhook
+    /// method is written back into the legacy fields (and they are cleared when
+    /// there is none), which keeps a node still running an older version
+    /// delivering while a cluster is being updated.
+    pub fn normalize(&mut self) {
+        if !self.methods_migrated {
+            self.methods_migrated = true;
+            if self.methods.is_empty() && !self.webhook_url.trim().is_empty() {
+                self.methods.push(Method {
+                    id: "webhook-1".to_owned(),
+                    enabled: true,
+                    label: String::new(),
+                    kind: MethodKind::Webhook,
+                    webhook: WebhookMethod {
+                        format: self.webhook_format,
+                        url: self.webhook_url.clone(),
+                        telegram_chat_id: self.telegram_chat_id.clone(),
+                    },
+                    mail: MailMethod::default(),
+                });
+            }
+        }
+        match self
+            .methods
+            .iter()
+            .find(|m| m.kind == MethodKind::Webhook && !m.webhook.url.trim().is_empty())
+        {
+            Some(first) => {
+                self.webhook_url = first.webhook.url.clone();
+                self.webhook_format = first.webhook.format;
+                self.telegram_chat_id = first.webhook.telegram_chat_id.clone();
+            }
+            None => {
+                self.webhook_url = String::new();
+                self.telegram_chat_id = String::new();
+            }
+        }
+    }
+
+    /// The methods that may send right now: the master switch is on and the
+    /// method itself is on.
+    pub fn active_methods(&self) -> impl Iterator<Item = &Method> {
+        let on = self.enabled;
+        self.methods.iter().filter(move |m| on && m.enabled)
+    }
+}
+
+impl Method {
+    /// What the method is called in the journal and in an error message: the
+    /// user's own label when there is one, else the kind plus its target.
+    pub fn display_name(&self) -> String {
+        if !self.label.trim().is_empty() {
+            return self.label.trim().to_owned();
+        }
+        match self.kind {
+            MethodKind::Webhook => {
+                format!("webhook ({:?})", self.webhook.format).to_ascii_lowercase()
+            }
+            MethodKind::Mail => {
+                let host = if self.mail.host.trim().is_empty() {
+                    "mail"
+                } else {
+                    self.mail.host.trim()
+                };
+                format!("mail ({host})")
+            }
         }
     }
 }
@@ -1140,7 +1431,7 @@ impl ConfigStore {
         // Whether we must write the file after building the store: a fresh install
         // (seed) or a legacy plaintext file to upgrade.
         let mut needs_persist = false;
-        let settings = match std::fs::read(&path) {
+        let mut settings = match std::fs::read(&path) {
             Ok(bytes) => {
                 let plain = decode(&path, sealer, &bytes, &mut needs_persist)?;
                 serde_json::from_slice(&plain).map_err(|source| ConfigError::Parse {
@@ -1159,6 +1450,10 @@ impl ConfigStore {
                 });
             }
         };
+
+        // A configuration from an older version carries its webhook in the legacy
+        // fields; turn it into a method before anything reads the list.
+        settings.notifications.normalize();
 
         let store = Self {
             inner: Arc::new(Inner {
@@ -1243,6 +1538,11 @@ impl ConfigStore {
 
     /// Publish flags, run the callback, persist. Caller holds the write lock.
     fn apply(&self, settings: Settings) -> Result<(), ConfigError> {
+        // Every write goes through here — a save from the dashboard, a restored
+        // backup, a block that arrived from a cluster peer — so this is the one
+        // place the method list and the legacy webhook fields are squared up.
+        let mut settings = settings;
+        settings.notifications.normalize();
         self.inner.ipv6.store(settings.ipv6, Ordering::Relaxed);
         self.inner
             .safe_search
@@ -1515,11 +1815,14 @@ mod tests {
     #[test]
     fn missing_file_is_seeded_and_written() {
         let (_dir, path) = temp_path();
-        let seed = Settings {
+        let mut seed = Settings {
             ipv6: true,
             log_retention_days: 30,
             ..Settings::default()
         };
+        // Loading squares up the notification methods, so compare against a seed
+        // that has been through the same step.
+        seed.notifications.normalize();
 
         let store = ConfigStore::load(&path, seed.clone(), sealer()).unwrap();
         assert_eq!(store.get(), seed);
@@ -1903,6 +2206,8 @@ mod tests {
         let settings = Settings {
             notifications: Notifications {
                 enabled: true,
+                methods: Vec::new(),
+                methods_migrated: true,
                 webhook_url: "https://ntfy.sh/justdns".to_owned(),
                 webhook_format: WebhookFormat::Telegram,
                 telegram_chat_id: "12345".to_owned(),
@@ -1927,6 +2232,113 @@ mod tests {
         assert!(json.contains("\"spikeBlockedThreshold\":250"), "{json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn legacy_webhook_becomes_a_method_once() {
+        // A configuration written before methods existed: only the legacy fields.
+        let mut old = Notifications {
+            enabled: true,
+            webhook_url: "https://hooks.example/abc".to_owned(),
+            webhook_format: WebhookFormat::Slack,
+            ..Default::default()
+        };
+        old.normalize();
+        assert_eq!(old.methods.len(), 1);
+        let first = &old.methods[0];
+        assert_eq!(first.kind, MethodKind::Webhook);
+        assert!(first.enabled);
+        assert_eq!(first.webhook.url, "https://hooks.example/abc");
+        assert_eq!(first.webhook.format, WebhookFormat::Slack);
+
+        // Deleting that method must not resurrect it from the legacy fields.
+        old.methods.clear();
+        old.normalize();
+        assert!(old.methods.is_empty());
+        assert!(old.webhook_url.is_empty());
+    }
+
+    #[test]
+    fn first_webhook_method_is_mirrored_for_older_nodes() {
+        let mut cfg = Notifications {
+            enabled: true,
+            methods_migrated: true,
+            methods: vec![
+                Method {
+                    id: "m2".to_owned(),
+                    enabled: true,
+                    kind: MethodKind::Mail,
+                    mail: MailMethod {
+                        host: "smtp.example.net".to_owned(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                Method {
+                    id: "m1".to_owned(),
+                    enabled: true,
+                    kind: MethodKind::Webhook,
+                    webhook: WebhookMethod {
+                        format: WebhookFormat::Discord,
+                        url: "https://discord.example/hook".to_owned(),
+                        telegram_chat_id: String::new(),
+                    },
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        cfg.normalize();
+        // The mail method comes first in the list, but only a webhook can be mirrored.
+        assert_eq!(cfg.webhook_url, "https://discord.example/hook");
+        assert_eq!(cfg.webhook_format, WebhookFormat::Discord);
+
+        // With the webhook gone the legacy field is cleared, so an older node
+        // stops rather than keeps posting to a target that is no longer wanted.
+        cfg.methods.retain(|m| m.kind == MethodKind::Mail);
+        cfg.normalize();
+        assert!(cfg.webhook_url.is_empty());
+    }
+
+    #[test]
+    fn active_methods_follow_both_switches() {
+        let method = |id: &str, on: bool| Method {
+            id: id.to_owned(),
+            enabled: on,
+            ..Default::default()
+        };
+        let mut cfg = Notifications {
+            enabled: true,
+            methods_migrated: true,
+            methods: vec![method("a", true), method("b", false), method("c", true)],
+            ..Default::default()
+        };
+        let ids: Vec<_> = cfg.active_methods().map(|m| m.id.clone()).collect();
+        assert_eq!(ids, ["a", "c"]);
+
+        // Master switch off: nothing sends, whatever the single switches say.
+        cfg.enabled = false;
+        assert_eq!(cfg.active_methods().count(), 0);
+    }
+
+    #[test]
+    fn provider_templates_cover_every_name_but_custom() {
+        for provider in MailProvider::all() {
+            let template = provider.template();
+            if *provider == MailProvider::Custom {
+                assert!(template.is_none());
+                continue;
+            }
+            let template = template.expect("known provider has a template");
+            assert!(!template.host.is_empty());
+            // A provider that templates port 465 must mean implicit TLS, and 587
+            // must mean STARTTLS — a mismatched pair would never connect.
+            match template.port {
+                465 => assert_eq!(template.security, MailSecurity::Tls),
+                587 => assert_eq!(template.security, MailSecurity::Starttls),
+                other => panic!("unexpected submission port {other}"),
+            }
+        }
     }
 
     #[test]

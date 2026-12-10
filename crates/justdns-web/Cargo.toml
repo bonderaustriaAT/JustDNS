@@ -38,6 +38,17 @@ tracing-subscriber = { version = "0.3", features = ["registry"] }
 chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 ureq = "3.5"
+# SMTP-Versand der Benachrichtigungen. Bewusst schmal: ohne Vorgabe-Features kommt
+# weder native-tls/OpenSSL noch der DKIM-Zweig (rsa) mit herein, und rustls laeuft
+# auf demselben ring-Backend wie der Rest.
+lettre = { version = "0.11", default-features = false, features = [
+    "smtp-transport",
+    "builder",
+    "rustls",
+    "ring",
+    "webpki-roots",
+    "hostname",
+] }
 ring = "0.17"
 base64 = "0.23"
 # NFS backup transport (optional, Linux-only). libnfs binds the C library libnfs
