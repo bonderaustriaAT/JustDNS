@@ -7376,6 +7376,7 @@ fn sync_mesh(state: &AppState) {
         }
     }
     ha_tools::settle_drills(state);
+    state.ha.prune_roster(now_ms(), ha::TOMBSTONE_RETAIN_MS);
     // New members discovered via any peer's roster this cycle (or earlier) get
     // meshed now. Each connection is isolated; an unreachable member is retried
     // next cycle. New peers are synced on the following cycle.
