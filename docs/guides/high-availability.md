@@ -4,7 +4,7 @@
 
 A single JustDNS is a single point of failure: when it reboots, updates or
 crashes, name resolution on your network stops. High availability lets you run
-**up to four JustDNS nodes** that stay in sync, so any one of them can answer on
+**up to eight JustDNS nodes** that stay in sync, so any one of them can answer on
 its own and you can take one down without the network noticing.
 
 A cluster normally runs with a **main node**. You pick it once on the High
@@ -147,17 +147,31 @@ read-only: they become writable again, and you pick a new main node with **Make 
 node**.
 
 A node that is only **temporarily offline** should be left in place: it catches up on
-its own when it returns. Remove it only when it is gone for good. A node that was
-down for **more than 30 days** takes the cluster's state once when it returns, so
-entries deleted meanwhile do not come back.
+its own when it returns. A node that was down for **more than 30 days** takes the
+cluster's state once when it returns, so entries deleted meanwhile do not come back.
 
-To add a **third or fourth** node, open **Add another node** on the cluster list.
-It walks you through it and shows a live node count (e.g. *2/4 nodes*): set the new
+### Automatic eviction after 7 days
+
+A peer that has not synced successfully for **7 days** is automatically removed from
+the cluster. The evicted node is tombstoned in the roster and all remaining nodes are
+notified, just as with a manual removal. Starting from **day 3**, each offline node's
+card shows a warning with the remaining days until eviction.
+
+When the evicted node starts up again, it sees its own tombstone and enters the
+*detached* state: it clears its peers, roster and foreign data. To rejoin the cluster,
+the admin must explicitly join again (via the HA wizard or by entering a seed address).
+This prevents a forgotten node from silently reconnecting with stale data.
+
+For a home lab, **two nodes** are the recommended setup: one main node and one
+follower give you redundancy without extra complexity.
+
+To add more nodes, open **Add another node** on the cluster list.
+It walks you through it and shows a live node count (e.g. *2/8 nodes*): set the new
 node up, turn HA on, and then, on the new node, set the **same shared key** (**Show
 key** reveals it here for copying once you enter your current password, plus your MFA
 code if you use one) and enter **one** seed address of this cluster (the panel offers
 this node's address to copy). The new node meshes with all of them automatically, up
-to four nodes in total; past four, the panel says the cluster is full.
+to eight nodes in total; past eight, the panel says the cluster is full.
 
 ### Who wins when a node joins
 
@@ -409,14 +423,14 @@ same result, and merging is idempotent, so all nodes settle on the identical
 configuration regardless of who merged first or in what order. Because the snapshot
 also carries the partner's ledger entries, a change propagates **transitively**: A's
 edit reaches C through B even if A and C never spoke, which is why the same engine
-works unchanged for two nodes or four.
+works unchanged for two nodes or eight.
 
 **The mesh assembles itself from a gossiped roster.** Alongside the config, each
 snapshot carries a *roster* — node-id → address — merged by the same last-writer-wins
 (a node is authoritative for its own address). When a node pulls a peer it also
 announces its own id and address in the request headers, so even a node that only
 ever pulls becomes known. Each cycle a node connects to any roster member it is not
-yet meshed with, up to three peers, so entering **one** seed address is enough for a
+yet meshed with, up to seven peers, so entering **one** seed address is enough for a
 new node to find and mesh with the whole cluster. The roster carries **tombstones**
 too: removing a node — or a node leaving — marks its roster entry as removed, stamped
 at that moment, and that marker wins and gossips the same way, so a live copy on
