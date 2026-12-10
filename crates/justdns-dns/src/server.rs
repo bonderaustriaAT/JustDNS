@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,31 +57,88 @@ where
     }
 
     /// Bind UDP and TCP on `addr` and serve until one listener fails.
+    ///
+    /// When `addr` is `[::]:port` (dual-stack), UDP is split into a separate
+    /// IPv4 socket on `0.0.0.0:port` and an IPv6-only socket on `[::]:port`
+    /// (`IPV6_V6ONLY=1`). This guarantees that the kernel picks the correct
+    /// source address for UDP replies — without it, replies to ULA or
+    /// link-local queries often leave with the wrong source and the client
+    /// silently drops them. TCP keeps a single dual-stack listener because
+    /// accepted connections inherit the correct local address.
     pub async fn run(self, addr: SocketAddr) -> io::Result<()> {
-        let udp = match UdpSocket::bind(addr).await {
-            Ok(socket) => Arc::new(socket),
-            Err(error) => {
-                bind_failed("udp", addr, &error);
-                return Err(error);
-            }
-        };
-        let tcp = match TcpListener::bind(addr).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                bind_failed("tcp", addr, &error);
-                return Err(error);
-            }
-        };
-        justdns_journal::ok(justdns_journal::Area::Dns, "listen")
-            .key("dns")
-            .detail(format!("dns udp+tcp listening on {addr}"))
-            .record();
+        let is_dual_stack = addr.ip().is_unspecified() && addr.is_ipv6();
 
-        tokio::select! {
-            result = serve_udp(udp, self.pipeline.clone()) => result,
-            result = serve_tcp(tcp, self.pipeline.clone()) => result,
+        if is_dual_stack {
+            let port = addr.port();
+            let v4_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+
+            let v4_udp = match UdpSocket::bind(v4_addr).await {
+                Ok(s) => Arc::new(s),
+                Err(error) => {
+                    bind_failed("udp4", v4_addr, &error);
+                    return Err(error);
+                }
+            };
+            let v6_udp = match bind_v6_only(port) {
+                Ok(s) => Arc::new(s),
+                Err(error) => {
+                    bind_failed("udp6", addr, &error);
+                    return Err(error);
+                }
+            };
+            let tcp = match TcpListener::bind(addr).await {
+                Ok(l) => l,
+                Err(error) => {
+                    bind_failed("tcp", addr, &error);
+                    return Err(error);
+                }
+            };
+            justdns_journal::ok(justdns_journal::Area::Dns, "listen")
+                .key("dns")
+                .detail(format!("dns udp4+udp6+tcp listening on {addr}"))
+                .record();
+
+            tokio::select! {
+                result = serve_udp(v4_udp, self.pipeline.clone()) => result,
+                result = serve_udp(v6_udp, self.pipeline.clone()) => result,
+                result = serve_tcp(tcp, self.pipeline.clone()) => result,
+            }
+        } else {
+            let udp = match UdpSocket::bind(addr).await {
+                Ok(socket) => Arc::new(socket),
+                Err(error) => {
+                    bind_failed("udp", addr, &error);
+                    return Err(error);
+                }
+            };
+            let tcp = match TcpListener::bind(addr).await {
+                Ok(listener) => listener,
+                Err(error) => {
+                    bind_failed("tcp", addr, &error);
+                    return Err(error);
+                }
+            };
+            justdns_journal::ok(justdns_journal::Area::Dns, "listen")
+                .key("dns")
+                .detail(format!("dns udp+tcp listening on {addr}"))
+                .record();
+
+            tokio::select! {
+                result = serve_udp(udp, self.pipeline.clone()) => result,
+                result = serve_tcp(tcp, self.pipeline.clone()) => result,
+            }
         }
     }
+}
+
+fn bind_v6_only(port: u16) -> io::Result<UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_only_v6(true)?;
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), port).into())?;
+    UdpSocket::from_std(socket.into())
 }
 
 fn bind_failed(proto: &str, addr: SocketAddr, error: &io::Error) {
