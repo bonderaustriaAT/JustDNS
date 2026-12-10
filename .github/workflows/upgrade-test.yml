@@ -1,7 +1,14 @@
-# Upgrade + rollback test with the published images.
-# Old image seeds data on named volumes, new image must keep it (auth, rewrite,
-# device, nodeId), then the old image runs again on the same volumes.
-# Called by the image workflow after every successful tag build, or manually.
+# Tor 2 und 3: Upgrade + Rueckfall mit den veroeffentlichten Images.
+# Das alte Image legt Daten auf benannten Volumes an, das neue muss sie behalten
+# (Auth, Rewrite, Geraet, nodeId), danach laeuft das alte Image noch einmal auf
+# denselben Volumes.
+#
+# Geprueft wird von JEDER Stufe aus (crates/justdns-web/src/upgrade-baselines.txt)
+# auf dieses Release, dazu vom Vorgaenger-Tag. Damit ist jeder Sprung, den die App
+# anbietet, an diesem Build gemessen und nicht nur angenommen: faellt einer durch,
+# wird der ganze Release-Lauf rot, und die App bietet dieses Tag nicht an (siehe
+# release_runs in crates/justdns-web/src/update.rs).
+# Aufgerufen vom Image-Workflow nach jedem Tag-Build, oder von Hand.
 name: Upgrade test
 
 on:
@@ -34,21 +41,57 @@ env:
   IMAGE: ghcr.io/bonderaustriaat/justdns
 
 jobs:
+  plan:
+    # Die Laeufe stehen in der Stufenliste, nicht im Workflow: wer eine Stufe
+    # ergaenzt, bekommt ihren Lauf automatisch dazu.
+    name: Collect runs
+    runs-on: ubuntu-latest
+    outputs:
+      runs: ${{ steps.collect.outputs.runs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - id: collect
+        env:
+          IN_FROM: ${{ inputs.from }}
+          IN_TO: ${{ inputs.to }}
+        run: |
+          chmod +x scripts/upgrade-test.sh
+          to="$IN_TO"
+          [ -n "$to" ] || { echo "missing to"; exit 1; }
+          previous="$IN_FROM"
+          [ -n "$previous" ] || previous=$(scripts/upgrade-test.sh resolve-from "$to")
+          [ -n "$previous" ] || { echo "no previous tag below $to"; exit 1; }
+          floor=$(scripts/upgrade-test.sh floor)
+          # amd64: jede Stufe und der Vorgaenger. arm64: Vorgaenger und
+          # Mindeststand, denn die Datenfrage ist nicht architekturabhaengig,
+          # die Images sind es.
+          runs=$(
+            {
+              scripts/upgrade-test.sh steps | while IFS= read -r step; do
+                printf '{"arch":"amd64","runner":"ubuntu-latest","kind":"step","from":"%s"}\n' "$step"
+              done
+              printf '{"arch":"amd64","runner":"ubuntu-latest","kind":"previous","from":"%s"}\n' "$previous"
+              printf '{"arch":"arm64","runner":"ubuntu-24.04-arm","kind":"previous","from":"%s"}\n' "$previous"
+              printf '{"arch":"arm64","runner":"ubuntu-24.04-arm","kind":"floor","from":"%s"}\n' "$floor"
+            } | jq -s -c 'unique_by(.arch, .from)'
+          )
+          echo "runs=$runs" >> "$GITHUB_OUTPUT"
+          printf 'Laeufe auf %s: %s\n' "$to" "$(printf '%s' "$runs" | jq -r '[.[] | "\(.from) (\(.arch))"] | join(", ")')" >> "$GITHUB_STEP_SUMMARY"
+
   upgrade:
-    # Once per architecture of the published manifest, each on a native runner.
-    name: upgrade (${{ matrix.arch }})
+    needs: plan
+    name: upgrade (${{ matrix.run.arch }}, from ${{ matrix.run.from }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+        run: ${{ fromJson(needs.plan.outputs.runs) }}
     concurrency:
-      group: upgrade-test-${{ inputs.to }}-${{ matrix.arch }}
+      group: upgrade-test-${{ inputs.to }}-${{ matrix.run.arch }}-${{ matrix.run.from }}
       cancel-in-progress: false
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.run.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -59,16 +102,29 @@ jobs:
       - name: Resolve tags
         id: tags
         env:
-          IN_FROM: ${{ inputs.from }}
           IN_TO: ${{ inputs.to }}
-          ARCH: ${{ matrix.arch }}
+          ARCH: ${{ matrix.run.arch }}
+          FROM_KIND: ${{ matrix.run.kind }}
+          MATRIX_FROM: ${{ matrix.run.from }}
         run: |
           chmod +x scripts/upgrade-test.sh
           to="$IN_TO"
-          from="$IN_FROM"
-          [ -n "$from" ] || from=$(scripts/upgrade-test.sh resolve-from "$to")
+          from="$MATRIX_FROM"
           [ -n "$from" ] && [ -n "$to" ] || { echo "missing from/to"; exit 1; }
-          [ "$from" != "$to" ] || { echo "from == to ($to)"; exit 1; }
+          # Eine Stufe kann das Release unter Test selbst sein, oder bei einem
+          # Vorabrelease darueber liegen: dann gibt es nichts, wovon man
+          # springen koennte. Beim Vorgaenger-Lauf waeren die Eingaben falsch,
+          # und das darf nicht stillschweigend durchgehen.
+          lower=$( { echo "$from"; echo "$to"; } | sort -V | head -n 1)
+          if [ "$from" = "$to" ] || [ "$lower" != "$from" ]; then
+            if [ "$FROM_KIND" = previous ]; then
+              echo "from ($from) ist nicht aelter als to ($to)"
+              exit 1
+            fi
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped: $from liegt nicht unter dem Release unter Test ($to)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "from=$from" >> "$GITHUB_OUTPUT"
           echo "to=$to" >> "$GITHUB_OUTPUT"
           # Releases before the first multi-arch one exist for amd64 only. On
@@ -82,7 +138,7 @@ jobs:
           fi
           if printf '%s\n' "$archs" | grep -qx "$ARCH"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "Upgrade $from -> $to ($ARCH)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Upgrade $from -> $to ($ARCH, $FROM_KIND)" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "Skipped on $ARCH: $from has no $ARCH image" >> "$GITHUB_STEP_SUMMARY"
@@ -141,11 +197,31 @@ jobs:
           echo "marker=${m:-none}"
           echo "marker=${m:-none}" >> "$GITHUB_OUTPUT"
 
+      - name: Rollback possible
+        # Ueber eine Einbahn-Grenze hinweg kann der Rueckfall nicht gelingen
+        # (ab v0.37.0 ist die Konfiguration verschluesselt, siehe
+        # scripts/upgrade-test.sh one-way). Darunter ist er Pflicht, nicht Kuer:
+        # sonst faellt ein kaputter Rueckfall zwischen zwei neuen Versionen nur
+        # als Warnung an und niemand sieht es.
+        if: steps.tags.outputs.run == 'true'
+        id: back
+        env:
+          FROM: ${{ steps.tags.outputs.from }}
+          TO: ${{ steps.tags.outputs.to }}
+        run: |
+          if bound=$(bash scripts/upgrade-test.sh rollback-possible "$FROM" "$TO"); then
+            echo "strict=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "strict=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Rueckfall $TO -> $FROM ist Einbahn ab $bound"
+            echo "Rueckfall $TO -> $FROM: Einbahn ab $bound (Weg zurueck ist das Backup)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Rollback to old image
         if: steps.tags.outputs.run == 'true'
-        # Old images predate the format marker, so a failed rollback is a warning for now.
         id: rollback
-        continue-on-error: true
+        # Einbahn: Fehlschlag bleibt eine Warnung. Sonst zaehlt er.
+        continue-on-error: ${{ steps.back.outputs.strict != 'true' }}
         env:
           FROM: ${{ steps.tags.outputs.from }}
         run: |

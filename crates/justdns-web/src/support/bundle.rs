@@ -486,6 +486,9 @@ fn write_local(
     let mut update = json!({
         "view": crate::update_view(&state.update),
         "files": update_files(),
+        // Datenformat-Marker: welche Version diese Daten schrieb und welche
+        // vorher lief. Bei einem Fehler nach einem Sprung die erste Frage.
+        "format": format_marker(),
     });
     redactor.json(&mut update);
     w.json(&format!("{dir}/state/updater.json"), &update)?;
@@ -631,6 +634,9 @@ pub(crate) fn peer_part(state: &AppState, hours: u64) -> Value {
         "updater": {
             "view": crate::update_view(&state.update),
             "files": update_files(),
+            // Auch vom Follower: gerade der Node, der von weit unten kam, ist der,
+            // den man nach seiner Herkunft fragt.
+            "format": format_marker(),
         },
         "aliases": {
             "hosts": hosts,
@@ -970,6 +976,30 @@ fn audit_lines(state: &AppState, since: u64, redactor: &Redactor) -> String {
 
 fn update_dir() -> std::path::PathBuf {
     super::data_dir().join("update")
+}
+
+/// Der Datenformat-Marker vom Datenträger, roh: welche Version diese Daten
+/// schrieb und welche vorher lief. `null` heißt "nicht vorhanden" (Installation
+/// von vor dem Marker); ein Lese- oder Formatfehler wird benannt, statt wie ein
+/// fehlender Marker auszusehen — bei einem Fehlschlag nach einem Sprung ist
+/// genau das die Information, die zählt.
+fn format_marker() -> serde_json::Value {
+    // Name und Ort wie in `justdns::upgrade` (eigenes Binary, keine gemeinsame
+    // Konstante möglich); `tests/format_marker_name.rs` hält beide zusammen.
+    let path = super::data_dir().join(".justdns-format");
+    match fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(value) => value,
+            Err(error) => json!({ "unreadable": error.to_string() }),
+        },
+        // Mit Pfad, nicht nur "nichts da": der Marker liegt neben den Daten, und
+        // bei abweichend gesetztem Konfigurationspfad kann das ein anderer Ort
+        // sein als der hier gelesene. Dann ist der Pfad die halbe Antwort.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            json!({ "missing": path.display().to_string() })
+        }
+        Err(error) => json!({ "unavailable": error.to_string() }),
+    }
 }
 
 fn update_files() -> Value {

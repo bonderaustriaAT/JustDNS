@@ -2286,6 +2286,13 @@ export interface UpdateInfo {
   channel: UpdateChannel;
   /** GitHub-Limit erreicht: nächster Versuch ab (ms seit Epoch). */
   rateLimitedUntilMs?: number;
+  /** Dieser Stand ist zu alt für den direkten Sprung: die geprüfte Zwischenstufe,
+   *  die ein Update statt der neuesten Version installiert. */
+  nextStep?: string;
+  /** Dasselbe für den ganzen Cluster: die niedrigste Stufe, die irgendein Knoten
+   *  braucht. Kann von `nextStep` abweichen, wenn ein anderer Knoten älter ist,
+   *  und ist das Ziel, das ein Cluster-Update wirklich nimmt. */
+  clusterNextStep?: string;
 }
 
 /** The lighter `/api/update/status` poll: the running version (so the UI sees

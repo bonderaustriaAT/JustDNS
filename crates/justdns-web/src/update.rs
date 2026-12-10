@@ -87,6 +87,14 @@ pub(crate) fn version_at_least(candidate: &str, baseline: &str) -> Option<bool> 
     Some(Semver::parse(candidate)? >= Semver::parse(baseline)?)
 }
 
+/// Wie [`version_at_least`], aber mit Vorabversionen: `v0.57.6-rc5` wird als das
+/// gelesen, was es ist, statt unlesbar zu sein. Die Cluster-Planung entscheidet
+/// damit, ob ein Node schon auf oder über dem Ziel steht — ein rc-Node darf nicht
+/// durch das Raster fallen und zurückgebaut werden.
+pub(crate) fn release_at_least(candidate: &str, baseline: &str) -> Option<bool> {
+    Some(Release::parse(candidate)? >= Release::parse(baseline)?)
+}
+
 /// The release channel a node follows. `Stable` sees only final releases; `Beta`
 /// also sees pre-release tags (`vX.Y.Z-rcN`), so a canary can be rolled out to a
 /// test node without moving every install. Chosen per node and never synced
@@ -190,6 +198,116 @@ pub fn is_valid_release(tag: &str) -> bool {
     Release::parse(tag).is_some()
 }
 
+/// Geprüfte Update-Stufen, eine Version je Zeile. Liegt neben dieser Datei, damit
+/// App und CI denselben Stand lesen.
+const BASELINES: &str = include_str!("upgrade-baselines.txt");
+
+/// Was dieser Node als nächstes installieren darf.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Direkt auf das neueste Release: der Sprung von hier aus ist geprüft.
+    Direct,
+    /// Erst auf diese Zwischenstufe. Der direkte Sprung auf das neueste Release
+    /// ist von dieser alten Version aus nicht geprüft, der auf die Stufe schon.
+    Staged(String),
+}
+
+impl Step {
+    /// Die Zwischenstufe, falls eine nötig ist.
+    pub fn staged(&self) -> Option<&str> {
+        match self {
+            Step::Direct => None,
+            Step::Staged(version) => Some(version),
+        }
+    }
+}
+
+/// Die Stufen aus [`BASELINES`], aufsteigend, mit ihrer Schreibweise. Einmal
+/// geparst. Zeilen mit `#` und Unsinn fallen weg; eine leere Liste heißt: keine
+/// Bremse, jeder Sprung gilt als geprüft.
+fn baselines() -> &'static [(String, Release)] {
+    static PARSED: std::sync::OnceLock<Vec<(String, Release)>> = std::sync::OnceLock::new();
+    PARSED.get_or_init(|| {
+        let mut steps: Vec<(String, Release)> = BASELINES
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(|line| Release::parse(line).map(|release| (line.to_owned(), release)))
+            .collect();
+        steps.sort_by_key(|(_, release)| *release);
+        steps
+    })
+}
+
+/// Welchen Sprung ein Node von `current` auf `latest` machen darf, gemessen an den
+/// geprüften Stufen. Reine Funktion, damit die Entscheidung testbar ist.
+///
+/// `steps` muss aufsteigend sortiert sein (die letzte Zeile ist der Mindeststand);
+/// [`baselines`] sortiert deshalb beim Parsen.
+///
+/// Oberhalb der letzten Stufe gilt der direkte Sprung als geprüft. Darunter kommt
+/// die nächsthöhere Stufe, denn nur Stufe zu Stufe ist mit echten Images geprüft.
+///
+/// Die Funktion sagt nur, wohin es von `current` aus gehen darf — nicht, ob das
+/// Ziel überhaupt neuer ist. Ein Aufrufer mit festem Ziel muss selbst prüfen, dass
+/// er keinen Node zurückbaut.
+/// Eine Version, die sich nicht lesen lässt (Eigenbau, `dev`), bremst nichts: dort
+/// gibt es keinen bekannten Stand, von dem aus man rechnen könnte.
+fn plan_step(current: &str, latest: &str, steps: &[(String, Release)]) -> Step {
+    let (Some(current), Some(latest)) = (Release::parse(current), Release::parse(latest)) else {
+        return Step::Direct;
+    };
+    let Some((_, floor)) = steps.last() else {
+        return Step::Direct;
+    };
+    if current >= *floor {
+        return Step::Direct;
+    }
+    match steps.iter().find(|(_, step)| *step > current) {
+        // Die Stufe liegt auf oder über dem Ziel: es gibt nichts dazwischen.
+        Some((_, step)) if *step >= latest => Step::Direct,
+        Some((tag, _)) => Step::Staged(tag.clone()),
+        None => Step::Direct,
+    }
+}
+
+/// Das Ziel, auf das ein Cluster gemeinsam gehen darf: die niedrigste geprüfte
+/// Stufe, die irgendein Node im Cluster braucht, sonst `latest`. So laufen alle
+/// Nodes dieselbe Stufenfolge, statt dass ein alter Node zurückbleibt.
+/// `versions` sind die laufenden Versionen aller Nodes (die eigene eingeschlossen);
+/// unlesbare Werte bremsen nicht.
+///
+/// Das Ergebnis kann unter der Version einzelner Nodes liegen: wer schon auf oder
+/// über dem Ziel steht, wird vom Aufrufer übersprungen, nicht zurückgebaut. Ein
+/// Cluster mit weit auseinanderliegenden Nodes steht deshalb nach einem Lauf
+/// weiterhin auf mehreren Versionen und braucht mehrere Läufe.
+pub fn cluster_target<'a>(versions: impl IntoIterator<Item = &'a str>, latest: &str) -> String {
+    cluster_target_from(versions, latest, baselines())
+}
+
+/// [`cluster_target`] gegen eine übergebene Stufenliste, damit die Entscheidung
+/// ohne die ausgelieferte Datei testbar ist.
+fn cluster_target_from<'a>(
+    versions: impl IntoIterator<Item = &'a str>,
+    latest: &str,
+    steps: &[(String, Release)],
+) -> String {
+    let mut best: Option<(&str, Release)> = None;
+    for version in versions {
+        let Step::Staged(tag) = plan_step(version, latest, steps) else {
+            continue;
+        };
+        // Die Stufe stammt aus `steps`, der geparste Wert liegt dort schon daneben.
+        let Some((tag, release)) = steps.iter().find(|(name, _)| *name == tag) else {
+            continue;
+        };
+        if best.is_none_or(|(_, lowest)| *release < lowest) {
+            best = Some((tag.as_str(), *release));
+        }
+    }
+    best.map_or_else(|| latest.to_owned(), |(tag, _)| tag.to_owned())
+}
+
 /// The cached result of the most recent check.
 #[derive(Clone, Default)]
 struct Cached {
@@ -222,6 +340,9 @@ pub struct UpdateCheck {
     pub channel: UpdateChannel,
     /// GitHub-Limit erreicht: naechster Versuch ab (ms seit Epoch).
     pub rate_limited_until_ms: Option<u64>,
+    /// Gesetzt, wenn dieser Stand zu alt fuer den direkten Sprung ist: die
+    /// geprüfte Zwischenstufe, die ein Update statt `latest` installiert.
+    pub next_step: Option<String>,
 }
 
 /// Progress reported by the updater sidecar through `<update>/status.json`.
@@ -572,6 +693,11 @@ impl UpdateChecker {
             (Some(current), Some(latest)) => latest > current,
             _ => false,
         };
+        let next_step = cached
+            .latest
+            .as_deref()
+            .filter(|_| update_available)
+            .map(|latest| self.step_to(latest));
         UpdateCheck {
             current: self.current_raw.clone(),
             latest: cached.latest,
@@ -582,7 +708,15 @@ impl UpdateChecker {
             error: cached.error,
             channel: self.channel(),
             rate_limited_until_ms: cached.rate_limited_until_ms.filter(|until| *until > now_ms()),
+            next_step: next_step.and_then(|step| step.staged().map(str::to_owned)),
         }
+    }
+
+    /// Welchen Sprung dieser Node auf `target` machen darf: direkt oder erst auf
+    /// eine geprüfte Zwischenstufe. Der Weg vom Knopf bis zur Anfrage an den
+    /// Sidecar geht hierdurch, damit nie ein ungeprüfter Sprung gestellt wird.
+    pub fn step_to(&self, target: &str) -> Step {
+        plan_step(&self.current_raw, target, baselines())
     }
 
     /// Ask GitHub for the newest release tag and its changelog, caching the
@@ -1203,6 +1337,164 @@ fn note_phase(progress: &UpdateProgress) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn steps(tags: &[&str]) -> Vec<(String, Release)> {
+        tags.iter()
+            .map(|tag| ((*tag).to_owned(), Release::parse(tag).expect("test tag")))
+            .collect()
+    }
+
+    #[test]
+    fn baselines_file_is_sane() {
+        let steps = baselines();
+        assert!(steps.len() >= 2, "at least two steps expected");
+        assert!(
+            steps.windows(2).all(|pair| pair[0].1 < pair[1].1),
+            "steps must be ascending and unique"
+        );
+        assert!(
+            steps.iter().all(|(_, step)| step.rc.is_none()),
+            "a step must be a stable release"
+        );
+    }
+
+    #[test]
+    fn at_or_above_the_floor_jumps_straight() {
+        let steps = steps(&["v0.23.0", "v0.50.0", "v0.57.0"]);
+        assert_eq!(plan_step("v0.57.0", "v0.60.0", &steps), Step::Direct);
+        assert_eq!(plan_step("v0.57.4", "v0.60.0", &steps), Step::Direct);
+        assert_eq!(plan_step("v0.61.0", "v0.60.0", &steps), Step::Direct);
+    }
+
+    #[test]
+    fn an_old_node_gets_the_next_step_first() {
+        let steps = steps(&["v0.23.0", "v0.50.0", "v0.57.0"]);
+        assert_eq!(
+            plan_step("v0.30.0", "v0.60.0", &steps),
+            Step::Staged("v0.50.0".into())
+        );
+        // Zwischen der Stufe und dem Ziel liegt die naechste Stufe: erst dorthin.
+        assert_eq!(
+            plan_step("v0.50.0", "v0.60.0", &steps),
+            Step::Staged("v0.57.0".into())
+        );
+        // Genau auf einer Stufe, aber das Ziel ist die naechste Stufe selbst.
+        assert_eq!(plan_step("v0.50.0", "v0.57.0", &steps), Step::Direct);
+    }
+
+    #[test]
+    fn a_node_below_the_oldest_step_goes_there_first() {
+        let steps = steps(&["v0.23.0", "v0.50.0", "v0.57.0"]);
+        assert_eq!(
+            plan_step("v0.20.0", "v0.60.0", &steps),
+            Step::Staged("v0.23.0".into())
+        );
+    }
+
+    #[test]
+    fn a_release_candidate_counts_below_its_release() {
+        let steps = steps(&["v0.50.0", "v0.57.0"]);
+        assert_eq!(
+            plan_step("v0.57.0-rc1", "v0.60.0", &steps),
+            Step::Staged("v0.57.0".into())
+        );
+        assert_eq!(plan_step("v0.57.1-rc1", "v0.60.0", &steps), Step::Direct);
+    }
+
+    #[test]
+    fn the_cluster_target_is_the_lowest_step_any_node_needs() {
+        let steps = steps(&["v0.23.0", "v0.50.0", "v0.57.0"]);
+        // Alle am Mindeststand oder darueber: direkt.
+        assert_eq!(
+            cluster_target_from(["v0.57.0", "v0.60.0"], "v0.99.0", &steps),
+            "v0.99.0"
+        );
+        // Ein alter Node zieht den Cluster auf dessen naechste Stufe.
+        assert_eq!(
+            cluster_target_from(["v0.57.0", "v0.30.0"], "v0.99.0", &steps),
+            "v0.50.0"
+        );
+        // Zwei alte Nodes: die niedrigere Stufe gewinnt.
+        assert_eq!(
+            cluster_target_from(["v0.20.0", "v0.30.0"], "v0.99.0", &steps),
+            "v0.23.0"
+        );
+        // Kein Node, unlesbare Werte, oder alle direkt: `latest` bleibt stehen.
+        assert_eq!(cluster_target_from([], "v0.99.0", &steps), "v0.99.0");
+        assert_eq!(
+            cluster_target_from(["dev", "selfbuilt"], "v0.99.0", &steps),
+            "v0.99.0"
+        );
+    }
+
+    #[test]
+    fn the_cluster_target_may_be_below_a_single_node() {
+        // Bewusstes Verhalten: ein Node ueber dem Ziel wird uebersprungen, nicht
+        // zurueckgebaut. Der Aufrufer MUSS das selbst abfangen (lib.rs), hier
+        // festgehalten, damit niemand sich auf das Gegenteil verlaesst.
+        let steps = steps(&["v0.23.0", "v0.50.0", "v0.57.0"]);
+        let target = cluster_target_from(["v0.57.3", "v0.20.0"], "v0.99.0", &steps);
+        assert_eq!(target, "v0.23.0");
+        assert_eq!(release_at_least("v0.57.3", &target), Some(true));
+        // Auch ein rc-Node muss als "schon darueber" erkennbar sein.
+        assert_eq!(release_at_least("v0.57.6-rc5", &target), Some(true));
+        assert_eq!(version_at_least("v0.57.6-rc5", &target), None);
+    }
+
+    #[test]
+    fn steps_may_be_a_single_entry_or_hold_duplicates() {
+        let one = steps(&["v0.50.0"]);
+        assert_eq!(plan_step("v0.60.0", "v0.99.0", &one), Step::Direct);
+        assert_eq!(
+            plan_step("v0.30.0", "v0.99.0", &one),
+            Step::Staged("v0.50.0".into())
+        );
+        // Eine doppelte Zeile darf keine Stufe auf sich selbst ergeben.
+        let twice = steps(&["v0.50.0", "v0.50.0", "v0.57.0"]);
+        assert_eq!(
+            plan_step("v0.50.0", "v0.99.0", &twice),
+            Step::Staged("v0.57.0".into())
+        );
+    }
+
+    #[test]
+    fn a_target_below_the_running_version_is_not_this_decision() {
+        // current ueber latest, aber unter dem Mindeststand: hier faellt kein
+        // Urteil ueber Downgrades, das gehoert dem Aufrufer.
+        let steps = steps(&["v0.50.0", "v0.57.0"]);
+        assert_eq!(plan_step("v0.40.0", "v0.30.0", &steps), Step::Direct);
+    }
+
+    #[test]
+    fn every_line_of_the_baselines_file_is_a_step() {
+        // Eine Zeile mit Tippfehler darf nicht lautlos verschwinden: sonst fehlt
+        // eine Stufe und niemand merkt es. Das Shell-Skript bricht in dem Fall ab,
+        // hier faellt es ebenfalls auf.
+        let lines: Vec<&str> = BASELINES
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert_eq!(
+            lines.len(),
+            baselines().len(),
+            "a line in upgrade-baselines.txt does not parse as a version: {lines:?}"
+        );
+        for line in lines {
+            assert!(
+                line.starts_with('v') && Release::parse(line).is_some_and(|r| r.rc.is_none()),
+                "upgrade-baselines.txt: '{line}' is not a vX.Y.Z release"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_or_stepless_version_does_not_brake() {
+        let steps = steps(&["v0.50.0", "v0.57.0"]);
+        assert_eq!(plan_step("dev", "v0.60.0", &steps), Step::Direct);
+        assert_eq!(plan_step("v0.30.0", "nonsense", &steps), Step::Direct);
+        assert_eq!(plan_step("v0.30.0", "v0.60.0", &[]), Step::Direct);
+    }
 
     /// Mini-HTTP-Server: beantwortet Anfragen der Reihe nach, merkt Header.
     fn mock_server(replies: Vec<String>) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {

@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Certificates: the picker in the dashboard-over-HTTPS card listed “Default” twice, once as the empty preselection and once as the certificate of that name. Both meant the same certificate. The empty entry is gone, and without a choice of your own the field shows the store default.
+- Updater: the volume holding the key for the encrypted files is now pinned down. Older compose files do not mention `/keys`, so Docker mounts an anonymous volume there, and a `docker compose down` followed by `up -d` swaps it for an empty one: the node then refused to start ("master.key missing ... but config.json is sealed with it"). The updater now copies the contents once into the named volume `justdns-keys`, overwriting nothing, and writes the mount into `docker-compose.override.yml`. The old volume is left untouched, and an override file you extended yourself is never changed.
+- Updater: a bind or a named volume at `/keys` that no compose file expresses is pinned down the same way, without a copy. Named volumes get their declaration in the override file, without which `docker compose` would refuse the whole project.
+- Updater: if the target volume already holds a different key, from a second instance on the same host for example, the change stops and writes nothing; the new `JUSTDNS_KEYS_VOLUME` gives that second instance a volume of its own.
+- Updater: rewriting the override file keeps every entry, including port forms of your own (host address, ranges) and mounts of your own.
+- Docs: the "encryption at rest" guide covers the change, quotes the error message verbatim and describes the manual route for a node that is already stopped.
+- Docs: the instructions for clusters on 0.57.12-rc1 to -rc3 named the wrong way out. A follower cannot update itself; its update card only points at the main node. The way is: all of it from the main node under Settings > High availability, **Update** per node there, followers first one at a time, then the main node. **Update now** on the main node is the cluster update and still stops on these three releases.
+
 ## [0.57.12-rc6] - 2026-12-10 (Beta)
 
 - The tag step in the updater test aborted without a word when no tag passed the filter: the loop then returns status 1 and `bash -e` ends the step before the actual message appears. The older filter line had the same trap.
