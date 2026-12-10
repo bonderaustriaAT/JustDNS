@@ -10,12 +10,17 @@ const DISMISS_KEY = "justdns.updateDismissed";
 
 /** A quiet, dismissible banner that appears for admins when a newer release is
  *  available, linking to the System page where the one-click update lives. The
- *  dismissal remembers the version, so the banner returns when a newer one ships.
+ *  dismissal remembers what an update would install, so the banner returns when a
+ *  newer one ships — and also after a staged step on a very old install, where the
+ *  newest release stays out of reach for one more update.
  *  Non-admins never see it (only an admin can update). */
 export function UpdateBanner() {
   const { t } = useI18n();
   const { isAdmin } = useAuth();
+  /** The newest release, for the text. */
   const [version, setVersion] = useState<string | null>(null);
+  /** What an update would install now: the tested step, else the newest release. */
+  const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -30,7 +35,14 @@ export function UpdateBanner() {
         } catch {
           dismissed = null;
         }
-        if (dismissed !== info.latestVersion) setVersion(info.latestVersion);
+        // Gemerkt wird, was ein Update wirklich installiert. Bei einem alten Stand
+        // ist das eine Zwischenstufe: wer nur die neueste Version merkt, sieht nach
+        // dem Schritt kein Banner mehr, obwohl die nächste Stufe schon fällig ist.
+        const next = info.nextStep?.trim() || info.latestVersion;
+        if (dismissed !== next) {
+          setVersion(info.latestVersion);
+          setTarget(next);
+        }
       })
       .catch(() => {
         /* No banner if the check is unavailable. */
@@ -42,7 +54,7 @@ export function UpdateBanner() {
 
   function dismiss() {
     try {
-      if (version) localStorage.setItem(DISMISS_KEY, version);
+      if (target) localStorage.setItem(DISMISS_KEY, target);
     } catch {
       /* A browser refusing storage simply re-shows the banner next load. */
     }
