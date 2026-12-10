@@ -702,6 +702,20 @@ pub struct Ha {
     diag: crate::ha_diag::HaDiag,
 }
 
+/// Pfad fuer die Peer-Pruefung vereinheitlichen: fuehrender Schraegstrich, und der
+/// Abfrageteil bleibt draussen. Der Aufrufer praegt oft einen Pfad mit Parametern
+/// (`api/ha/update-check?target=…`), der Endpunkt kennt aber nur seinen eigenen
+/// festen Pfad. Ohne das Abschneiden kann kein Vergleich passen, und beide Nodes
+/// antworten einander mit 401.
+fn norm_auth_path(path: &str) -> String {
+    let bare = path.split('?').next().unwrap_or(path);
+    if bare.starts_with('/') {
+        bare.to_owned()
+    } else {
+        format!("/{bare}")
+    }
+}
+
 impl Ha {
     /// Build the HA manager for the running `version`, taking the data dir,
     /// sync key and interval from the environment.
@@ -847,11 +861,7 @@ impl Ha {
                 state.joined_at_ms,
             )
         };
-        let norm_path = if path.starts_with('/') {
-            path.to_owned()
-        } else {
-            format!("/{path}")
-        };
+        let norm_path = norm_auth_path(path);
         let blob = serde_json::json!({
             "tsMs": now_ms(),
             "nodeId": node_id,
@@ -888,7 +898,9 @@ impl Ha {
             }
         }
         if let Some(ref path) = claim.path {
-            if path != expected_path {
+            // Auch die Gegenseite normalisieren: Nodes bis 0.57.12-rc3 praegen den
+            // Abfrageteil mit, und deren Token soll weiter gelten.
+            if norm_auth_path(path) != norm_auth_path(expected_path) {
                 return None;
             }
         }
@@ -2685,6 +2697,49 @@ mod tests {
             .expect("verifies");
         assert_eq!(auth.node_id, "caller");
         assert_eq!(auth.self_url.as_deref(), Some("http://caller:8080"));
+    }
+
+    #[test]
+    fn peer_auth_ignores_the_query_part_of_the_path() {
+        let caller = keyed_node("caller", "http://caller:8080", "cluster-key");
+        let verifier = keyed_node("verifier", "http://verifier:8080", "cluster-key");
+
+        // Der Aufrufer praegt den Pfad mit Parametern, der Endpunkt kennt nur
+        // seinen festen Pfad. Das muss passen, sonst steht der Cluster.
+        let header = caller
+            .peer_auth_header("GET", "api/ha/update-check?target=v1&token=cu1")
+            .expect("header built");
+        assert!(verifier
+            .verify_peer_auth(&header, "GET", "/api/ha/update-check")
+            .is_some());
+
+        let pull = caller
+            .peer_auth_header("GET", "/api/ha/queries?sinceMs=1&limit=10")
+            .expect("header built");
+        assert!(verifier
+            .verify_peer_auth(&pull, "GET", "/api/ha/queries")
+            .is_some());
+
+        // Ein Token einer Node bis 0.57.12-rc3 traegt den Abfrageteil im Siegel.
+        let old = serde_json::json!({
+            "tsMs": now_ms(),
+            "nodeId": "caller",
+            "selfUrl": "http://caller:8080",
+            "selfAtMs": 0,
+            "method": "GET",
+            "path": "/api/ha/update-check?target=v1&token=cu1",
+        })
+        .to_string();
+        let sealed = caller.seal_for_peer(old.as_bytes()).expect("sealed");
+        let legacy = base64::engine::general_purpose::STANDARD.encode(sealed);
+        assert!(verifier
+            .verify_peer_auth(&legacy, "GET", "/api/ha/update-check")
+            .is_some());
+
+        // Ein anderer Endpunkt bleibt trotzdem verwehrt.
+        assert!(verifier
+            .verify_peer_auth(&header, "GET", "/api/ha/snapshot")
+            .is_none());
     }
 
     #[test]

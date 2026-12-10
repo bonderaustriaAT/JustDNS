@@ -326,7 +326,12 @@ function WebHttpsCard({ certs, onError }: { certs: CertListItem[]; onError: (tex
           </a>
         ) : null}
       </div>
-      {tls.webHttpsRunning && !onHttps ? (
+      {tls.webHttpsRunning && !tls.webHttpsReachable ? (
+        <p className={styles.banner} role="alert">
+          {t("certs.webUnreachable", { port: tls.webHttpsPort })}
+        </p>
+      ) : null}
+      {tls.webHttpsRunning && tls.webHttpsReachable && !onHttps ? (
         <p className={styles.hint}>{t("certs.webPortHint", { port: tls.webHttpsPort })}</p>
       ) : null}
     </section>

@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Cluster: the update check and pulling other nodes' queries failed with 401. The hardening binds the peer token to method and path, but the caller minted the path including its query part (`?target=…`) while the endpoint only knows its own fixed path. This hit clusters where both nodes run 0.57.12-rc1 or newer: the cluster update was impossible there and the live feed showed only local queries. Tokens from older nodes keep working.
+- Certificates: when the HTTPS listener is running but no request has ever arrived over HTTPS, the page now says so plainly and names the missing published port. It used to show only a general question, and pressing Open led to "not available".
 ## [0.57.12-rc3] - 2026-12-10 (Beta)
 
 - Query log: searching for a device name finds matches again. Since the security hardening the search term went to the database, which knows domains and addresses but not the names you gave your devices, so a search by name came back empty unless a country or network filter was set as well.

@@ -133,7 +133,8 @@ through a proxy until `JUSTDNS_TRUST_PROXY_SETUP=true` is set.
 
 **The port has to be published.** *Running on port 9443* refers to the listener inside
 the container; whether the port is reachable from outside is something JustDNS cannot
-see. If the Open button leads to "not reachable", the port is not mapped. With Compose
+see. As long as no request has arrived over HTTPS yet, the page says so
+explicitly: that nearly always means the published port is missing. With Compose
 `"9443:9443/tcp"` belongs under `ports`, for a single container `-p 9443:9443/tcp`; a
 running container cannot gain a port afterwards, it has to be recreated. Updating through
 the dashboard adds the port on the next update; on a Compose install the sidecar also

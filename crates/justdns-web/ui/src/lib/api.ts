@@ -1246,6 +1246,8 @@ export interface TlsStatus {
   /** Port des HTTP-Listeners, fuer den Proxy-Hinweis. */
   webPort: number;
   webHttpsRunning: boolean;
+  /** Ob diese Node schon einmal selbst über HTTPS erreicht wurde. */
+  webHttpsReachable: boolean;
   webHttpsError: string | null;
 }
 

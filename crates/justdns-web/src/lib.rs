@@ -4327,6 +4327,9 @@ struct TlsStatus {
     web_https_port: u16,
     web_port: u16,
     web_https_running: bool,
+    /// Ob diese Node schon einmal selbst ueber HTTPS erreicht wurde. Falsch
+    /// heisst meist: der Port ist nach aussen nicht veroeffentlicht.
+    web_https_reachable: bool,
     web_https_error: Option<String>,
 }
 
@@ -4343,6 +4346,7 @@ fn tls_status(state: &AppState) -> TlsStatus {
         web_https_port: state.web_https.port(),
         web_port: state.web_port,
         web_https_running: live.running,
+        web_https_reachable: state.web_https.reachable(),
         web_https_error: live.error,
         available: state.certs.is_some(),
         dot_enabled: settings.dot_enabled,
