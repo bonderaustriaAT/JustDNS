@@ -844,20 +844,133 @@ decline_port() {
     | grep -E '^[0-9]+$' | sort -u | put_file "$PORTS_DECLINED" || true
 }
 
+# --- Override-Datei -----------------------------------------------------------
+
+# Das benannte Volume fuer den At-rest-Schluessel und sein Ziel im Container.
+KEYS_VOLUME="${JUSTDNS_KEYS_VOLUME:-justdns-keys}"
+KEYS_DEST="/keys"
+
+# Markerzeile unseres Overrides. Die erste Fassung schrieb nur Ports und hiess
+# danach; beide gelten als unsere.
+OVERRIDE_MARK="# justdns-updater:"
+OVERRIDE_MARK_OLD="# justdns-blockpage-ports:"
+# Dienstname aus dem Compose-Label des laufenden Containers, wenn bekannt.
+OVERRIDE_SERVICE=""
+
 # Our own override, recognised by its marker line.
 own_override() {
-  [ -f "$OVERRIDE_FILE" ] && head -n 1 "$OVERRIDE_FILE" 2>/dev/null | grep -q '^# justdns-blockpage-ports:'
+  [ -f "$OVERRIDE_FILE" ] || return 1
+  head -n 1 "$OVERRIDE_FILE" 2>/dev/null | grep -qE "^($OVERRIDE_MARK|$OVERRIDE_MARK_OLD)"
 }
 
-# Unser Override, so wie wir es geschrieben haben: Marker plus ausschliesslich
-# Kommentare, services, der Dienst, ports und Port-Eintraege. Steht noch etwas
-# anderes drin, hat jemand von Hand ergaenzt und wir fassen die Datei nicht an.
+# Unser Override, so wie wir es schreiben: Marker plus ausschliesslich
+# Kommentare, services/volumes, ein Dienst, ports/volumes, quotierte
+# Listeneintraege und `name:`. Steht noch etwas anderes drin (environment,
+# driver_opts, ein zweiter Dienst), hat jemand von Hand ergaenzt und wir fassen
+# die Datei nicht an.
 override_plain() {
   own_override || return 1
-  grep -qvE '^(#.*|services:|  [A-Za-z0-9._-]+:|    ports:|      - ".*"|)$' "$OVERRIDE_FILE" 2>/dev/null && return 1
-  # Genau ein Dienst: ein zweiter waere von Hand dazugekommen.
-  [ "$(grep -cE '^  [A-Za-z0-9._-]+:$' "$OVERRIDE_FILE" 2>/dev/null)" = 1 ] || return 1
+  grep -qvE '^(#.*|services:|volumes:|  [A-Za-z0-9._-]+:|    ports:|    volumes:|    name: [A-Za-z0-9._-]+|      - ".*"|)$' \
+    "$OVERRIDE_FILE" 2>/dev/null && return 1
+  # Genau ein Dienst unter services:: ein zweiter waere von Hand dazugekommen.
+  [ "$(awk '/^services:$/{s=1;next} /^[a-z]+:$/{s=0} s && /^  [A-Za-z0-9._-]+:$/{n++} END{print n+0}' \
+      "$OVERRIDE_FILE" 2>/dev/null)" = 1 ] || return 1
+  # Unter volumes: nur Deklarationen zu Mounts, die der Dienst auch nutzt; alles
+  # andere hat jemand selbst eingetragen.
+  for _ov in $(awk '/^volumes:$/{s=1;next} /^[a-z]+:$/{s=0} s && /^  [A-Za-z0-9._-]+:$/{sub(/^  /,""); sub(/:$/,""); print}' "$OVERRIDE_FILE" 2>/dev/null); do
+    override_section volumes | grep -Eq "^      - \"$_ov:" || return 1
+  done
   return 0
+}
+
+# Der Dienstname: der schon im Override steht, sonst der des laufenden
+# Containers, sonst der eingestellte.
+override_service() {
+  _os=''
+  [ -f "$OVERRIDE_FILE" ] && _os=$(awk '/^services:$/{s=1;next} /^[a-z]+:$/{s=0} s && /^  [A-Za-z0-9._-]+:$/{sub(/^  /,""); sub(/:$/,""); print; exit}' \
+    "$OVERRIDE_FILE" 2>/dev/null)
+  [ -n "$_os" ] || _os="$OVERRIDE_SERVICE"
+  [ -n "$_os" ] || _os="$SERVICE"
+  printf '%s' "$_os"
+}
+
+# Die Listeneintraege, die unter `ports:` oder `volumes:` des Dienstes schon in
+# unserem Override stehen. $1: ports oder volumes.
+override_section() {
+  [ -f "$OVERRIDE_FILE" ] || return 0
+  awk -v want="    $1:" '
+    /^services:$/ { s = 1; next }
+    /^[a-z]+:$/   { s = 0; sec = 0; next }
+    s && /^    [A-Za-z0-9._-]+:$/ { sec = ($0 == want); next }
+    s && sec && /^      - / { print }
+  ' "$OVERRIDE_FILE" 2>/dev/null || true
+}
+
+# Die /keys-Zeile(n) daraus, mit oder ohne Modus (:ro, :rw).
+override_keys() {
+  override_section volumes | grep -E "^      - \"[^\"]+:$KEYS_DEST(:[A-Za-z,]+)?\"\$" || true
+}
+
+# Quelle einer Mount-Zeile: alles vor dem ersten Doppelpunkt.
+mount_source() {
+  printf '%s' "$1" | sed 's/^      - "//; s/:.*//'
+}
+
+# Benanntes Volume (kein Pfad) und damit top-level zu deklarieren.
+named_volume() {
+  case "$1" in
+    ''|/*|./*|../*|~*|*/*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# Unser Override neu schreiben: was drinsteht bleibt, das Uebergebene kommt
+# dazu. $1 zusaetzliche Port-Zeilen (eine pro Zeile, darf leer sein), $2 die
+# Quelle fuer /keys (leer = die bestehende Zeile behalten).
+render_override() {
+  # Leer schreiben wuerde eine ungueltige Compose-Datei ergeben.
+  [ -n "${1:-}" ] || [ -n "${2:-}" ] || [ -n "$(override_section ports)" ] || [ -n "$(override_section volumes)" ] || return 1
+  _rp=$(printf '%s\n%s\n' "$(override_section ports)" "${1:-}" | grep -E '^      - ' | awk '!seen[$0]++' || true)
+  _rv=$(override_section volumes)
+  if [ -n "${2:-}" ]; then
+    case "$2" in
+      *'"'*|*'\'*) return 1 ;;
+    esac
+    _rv=$(printf '%s\n' "$_rv" | grep -E '^      - ' | grep -vE "^      - \"[^\"]+:$KEYS_DEST(:[A-Za-z,]+)?\"\$" || true)
+    _rv=$(printf '%s\n      - "%s:%s"\n' "$_rv" "$2" "$KEYS_DEST" | grep -E '^      - ' | awk '!seen[$0]++')
+  fi
+  _rs=$(override_service)
+  # Jedes benannte Volume braucht seine top-level Deklaration, sonst lehnt
+  # compose das ganze Projekt ab ("refers to undefined volume").
+  _rd=''
+  for _rl in $(printf '%s\n' "$_rv" | grep -E '^      - ' | sed 's/^      - "//; s/:.*//' | awk '!seen[$0]++'); do
+    named_volume "$_rl" || continue
+    _rd="$_rd  $_rl:
+    name: $_rl
+"
+  done
+  { printf '%s added automatically by justdns-updater, so an update or a later\n' "$OVERRIDE_MARK"
+    printf '# `docker compose up -d` keeps what the running container already has: the\n'
+    printf '# module web server (JustHome pages, JustPort reverse proxy) on 80/443, the\n'
+    printf '# dashboard over HTTPS on 9443, and the volume with the at-rest key, without\n'
+    printf '# which the sealed files (accounts, config) cannot be read. Delete this file\n'
+    printf '# and recreate the service if you need none of them.\n'
+    printf 'services:\n'
+    printf '  %s:\n' "$_rs"
+    [ -n "$_rp" ] && printf '    ports:\n%s\n' "$_rp"
+    [ -n "$_rv" ] && printf '    volumes:\n%s\n' "$_rv"
+    [ -n "$_rd" ] && printf 'volumes:\n%s' "$_rd"
+    true
+  } > "$OVERRIDE_FILE.tmp" 2>/dev/null || { rm -f "$OVERRIDE_FILE.tmp" 2>/dev/null; return 1; }
+  # Platte voll oder Schreibfehler: printf meldet das nicht, die Datei muss
+  # also nachgezaehlt werden, bevor sie das intakte Override ersetzt.
+  _rw=$(grep -cE '^      - ' "$OVERRIDE_FILE.tmp" 2>/dev/null || echo 0)
+  _rn=$(printf '%s\n%s\n' "$_rp" "$_rv" | grep -cE '^      - ' 2>/dev/null || echo 0)
+  if ! grep -q "^  $_rs:\$" "$OVERRIDE_FILE.tmp" 2>/dev/null || [ "$_rw" != "$_rn" ]; then
+    rm -f "$OVERRIDE_FILE.tmp" 2>/dev/null
+    return 1
+  fi
+  mv -f "$OVERRIDE_FILE.tmp" "$OVERRIDE_FILE" 2>/dev/null || { rm -f "$OVERRIDE_FILE.tmp" 2>/dev/null; return 1; }
 }
 
 # Die Ports, die dieser Lauf veroeffentlichen soll, einer pro Zeile: alle
@@ -923,23 +1036,201 @@ write_override() {
     ov_missing="$ov_missing $ov_port"
   done
   [ -z "$ov_missing" ] && return 0
-  if [ ! -f "$OVERRIDE_FILE" ]; then
-    cat > "$OVERRIDE_FILE" 2>/dev/null <<EOF || return 0
-# justdns-blockpage-ports: added automatically by justdns-updater so the module
-# web server (JustHome pages, JustPort reverse proxy) on 80/443 and the
-# dashboard over HTTPS on 9443 stay reachable after an update, with nothing for
-# you to do. Delete this file and recreate the service if you need none of them
-# (or if those ports are needed by something else on this host).
-services:
-  $SERVICE:
-    ports:
-EOF
-  fi
-  # Nur anhaengen: was jemand selbst eingetragen hat, bleibt stehen.
+  ov_lines=''
   for ov_port in $ov_missing; do
-    printf '      - "%s:%s/tcp"\n' "$ov_port" "$ov_port" >> "$OVERRIDE_FILE" 2>/dev/null || true
+    ov_lines="$ov_lines      - \"$ov_port:$ov_port/tcp\"
+"
   done
+  render_override "$ov_lines" '' || return 0
   echo "override: port(s)$ov_missing written to $OVERRIDE_FILE"
+}
+
+# --- Schluessel-Volume (/keys) ------------------------------------------------
+# Alte Installationen haben in der Compose-Datei kein /keys: das Image legt dort
+# ein anonymes Volume an. Ein `docker compose down && up -d` haengt dann ein
+# leeres /keys ein, der Schluessel bleibt im alten anonymen Volume liegen und
+# JustDNS startet nicht mehr ("master.key missing ... but config.json is sealed").
+# Darum einmal den Mount festschreiben. Anonymes Volume heisst dabei: Inhalt in
+# das benannte justdns-keys kopieren, ohne Bestehendes zu ueberschreiben; liegt
+# dort schon ein anderer Schluessel, wird nichts geschrieben.
+KEYS_RC=""
+KEYS_ERR=""
+# Kopieren im Container: busybox-cp kann kein `cp -a /from/. /to/`, also Datei
+# fuer Datei. master.key ueber eine Temp-Datei, damit ein Abbruch keine halbe
+# Datei hinterlaesst, und cmp als Beweis, dass die Kopie wirklich die unsere ist.
+# 3 = keine master.key in der Quelle, 4 = Ziel hat einen anderen Schluessel,
+# 5 = Kopie weicht ab, 6 = Schreibfehler.
+KEYS_COPY_CMD='set -u
+test -f /from/master.key || exit 3
+if [ -f /to/master.key ] && ! cmp -s /from/master.key /to/master.key; then exit 4; fi
+if [ ! -f /to/master.key ]; then
+  cp -a /from/master.key /to/.master.key.new || exit 6
+  mv -f /to/.master.key.new /to/master.key || exit 6
+fi
+cmp -s /from/master.key /to/master.key || exit 5
+for f in /from/.*.sealed /from/*.sealed; do
+  [ -f "$f" ] || continue
+  b=${f#/from/}
+  [ -f "/to/$b" ] || cp -a "$f" "/to/$b" || exit 6
+done
+exit 0'
+
+# "typ<TAB>quelle" des /keys-Mounts des Containers, leer wenn es keinen gibt.
+keys_mount() {
+  jq -r --arg d "$KEYS_DEST" '
+    [(.Mounts // [])[] | select((.Destination // "") == $d)][0]
+    | if . == null then empty
+      elif (.Type // "") == "volume" and ((.Name // "") != "") then "volume\t\(.Name)"
+      elif (.Type // "") == "bind" and ((.Source // "") != "") then "bind\t\(.Source)"
+      else empty end' "$1" 2>/dev/null || true
+}
+
+# Der Compose-Dienstname des Containers, falls er von Compose stammt.
+compose_service() {
+  jq -r '(.Config.Labels // {})["com.docker.compose.service"] // empty' "$1" 2>/dev/null || true
+}
+
+# Das Compose-Projekt des Containers.
+compose_project() {
+  jq -r '(.Config.Labels // {})["com.docker.compose.project"] // empty' "$1" 2>/dev/null || true
+}
+
+# Name eines anonymen Volumes: die 64 Hex-Zeichen, die Docker selbst vergibt.
+anon_volume() {
+  printf '%s' "$1" | grep -qE '^[0-9a-f]{64}$'
+}
+
+# Steht /keys schon in der Compose-Datei oder im Override, ist nichts zu tun.
+# Kurzform (`- vol:/keys[:mode]`), Langform (`target: /keys`) und volumes_from.
+keys_in_files() {
+  for _kf in "$COMPOSE_FILE" "$OVERRIDE_FILE"; do
+    [ -f "$_kf" ] || continue
+    grep -Eq "^[[:space:]]*-[[:space:]]+\"?[^#\"]+:$KEYS_DEST(:[A-Za-z,]+)?\"?[[:space:]]*\$" "$_kf" 2>/dev/null && return 0
+    grep -Eq "^[[:space:]]*(-[[:space:]]+)?target:[[:space:]]+\"?$KEYS_DEST\"?[[:space:]]*\$" "$_kf" 2>/dev/null && return 0
+    grep -Eq '^[[:space:]]*volumes_from:' "$_kf" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# Das benannte Volume anlegen, falls es fehlt.
+keys_volume_ready() {
+  api GET "/volumes/$(enc "$KEYS_VOLUME")" && return 0
+  jq -n --arg n "$KEYS_VOLUME" '{Name: $n, Labels: {"at.justdns.volume": "keys"}}' > "$WORK/keyvol.json" 2>/dev/null || return 1
+  api POST "/volumes/create" "$WORK/keyvol.json"
+}
+
+# $1 -> justdns-keys kopieren, ohne Bestehendes zu ueberschreiben. Laeuft in
+# einem kurzlebigen Container aus dem eigenen Image (ist da, braucht kein Netz).
+# Rueckgabe 0 kopiert, sonst KEYS_RC (siehe KEYS_COPY_CMD) und KEYS_ERR.
+copy_keys() {
+  KEYS_RC=""
+  KEYS_ERR=""
+  self_info || { KEYS_ERR="cannot read my own container"; return 1; }
+  _kn="${SELF_NAME:-justdns-updater}-keys-copy"
+  if ! remove_leftover "$_kn"; then
+    KEYS_ERR="a running container named $_kn is in the way"
+    return 1
+  fi
+  jq -n --arg img "$SELF_IMAGE_REF" --arg from "$1" --arg to "$KEYS_VOLUME" --arg cmd "$KEYS_COPY_CMD" '{
+    Image: $img,
+    Entrypoint: ["/bin/sh", "-c"],
+    Cmd: [$cmd],
+    HostConfig: {
+      Binds: [($from + ":/from:ro"), ($to + ":/to")],
+      NetworkMode: "none",
+      AutoRemove: false
+    }
+  }' > "$WORK/keycopy.json" 2>/dev/null || { KEYS_ERR="cannot build the copy definition"; return 1; }
+  if ! api POST "/containers/create?name=$(enc "$_kn")" "$WORK/keycopy.json"; then
+    KEYS_ERR=$(api_err)
+    return 1
+  fi
+  _kc=$(jq -r '.Id // empty' "$RESP")
+  if [ -z "$_kc" ]; then
+    KEYS_ERR="the daemon returned no container id"
+    return 1
+  fi
+  if ! api POST "/containers/$_kc/start"; then
+    KEYS_ERR=$(api_err)
+    remove_container "$_kc" || true
+    return 1
+  fi
+  # Laeuft der Kopierer in das curl-Limit, bleibt er stehen: nicht abwuergen,
+  # sonst entsteht eine halbe Datei. Der naechste Lauf raeumt ihn auf.
+  if ! api POST "/containers/$_kc/wait"; then
+    KEYS_ERR="the copy did not finish in time ($(api_err))"
+    return 1
+  fi
+  KEYS_RC=$(jq -r '.StatusCode // 1' "$RESP")
+  remove_container "$_kc" || keys_warn "keys: could not remove the helper container $_kn, remove it by hand"
+  [ "$KEYS_RC" = 0 ]
+}
+
+# Dieselbe Warnung nur einmal, nicht in jeder Runde.
+KEYS_WARNED=""
+keys_warn() {
+  [ "$KEYS_WARNED" = "$1" ] && return 0
+  KEYS_WARNED="$1"
+  echo "$1"
+}
+
+# Den /keys-Mount des laufenden Containers in unser Override schreiben, damit er
+# ein `docker compose down && up -d` uebersteht. 0 = erledigt, 1 = spaeter noch
+# einmal versuchen.
+migrate_keys_volume() {
+  has_compose || return 0
+  # Laufender Auftrag oder halber Tausch: nicht dazwischen.
+  [ -f "$UPDATE_DIR/request.json" ] && return 1
+  [ -f "$STATE_FILE" ] && return 1
+  # Schon ausgedrueckt: nichts zu tun.
+  keys_in_files && return 0
+  # Fremdes oder von Hand ergaenztes Override: nicht anfassen, aber sagen.
+  if [ -f "$OVERRIDE_FILE" ] && ! override_plain; then
+    keys_warn "keys: $KEYS_DEST is in no compose file and $OVERRIDE_FILE was edited by hand; add the mount yourself, see docs/guides/secrets-at-rest.md"
+    return 0
+  fi
+  _ksid=$(service_id 2>/dev/null || true)
+  [ -n "$_ksid" ] || return 1
+  api GET "/containers/$_ksid/json" || return 1
+  _km=$(keys_mount "$RESP")
+  _kproj=$(compose_project "$RESP")
+  _ksvc=$(compose_service "$RESP")
+  [ -n "$_km" ] || return 0
+  # Anderes Compose-Projekt als unser eigenes: nicht unsere Datei.
+  if [ -n "$_kproj" ] && [ -n "${SELF_PROJECT:-}" ] && [ "$_kproj" != "$SELF_PROJECT" ]; then
+    keys_warn "keys: the service runs in the compose project $_kproj, not in $SELF_PROJECT; leaving $OVERRIDE_FILE alone"
+    return 0
+  fi
+  [ -n "$_ksvc" ] && OVERRIDE_SERVICE="$_ksvc"
+  _kt=$(printf '%s' "$_km" | cut -f1)
+  _ks=$(printf '%s' "$_km" | cut -f2)
+  [ -n "$_ks" ] || return 0
+  # Bind oder benanntes Volume: nur festschreiben, nichts kopieren.
+  if [ "$_kt" = bind ] || ! anon_volume "$_ks"; then
+    render_override '' "$_ks" || return 1
+    echo "keys: the key mount $_ks:$KEYS_DEST written to $OVERRIDE_FILE"
+    return 0
+  fi
+  # Anonymes Volume: Inhalt in das benannte kopieren, dann festschreiben.
+  if ! keys_volume_ready; then
+    keys_warn "keys: cannot create the volume $KEYS_VOLUME: $(api_err)"
+    return 1
+  fi
+  if ! copy_keys "$_ks"; then
+    case "${KEYS_RC:-}" in
+      3) keys_warn "keys: $KEYS_DEST holds no master.key right now, leaving it alone" ;;
+      4) keys_warn "keys: the volume $KEYS_VOLUME already holds a different at-rest key (another JustDNS on this host?); set JUSTDNS_KEYS_VOLUME to a name of its own, nothing changed" ;;
+      5) keys_warn "keys: the copy into $KEYS_VOLUME does not match the original, nothing written" ;;
+      6) keys_warn "keys: could not write into the volume $KEYS_VOLUME, nothing written" ;;
+      *) keys_warn "keys: could not copy the at-rest key into $KEYS_VOLUME (${KEYS_ERR:-exit ${KEYS_RC:-?}}), nothing changed" ;;
+    esac
+    return 1
+  fi
+  if ! render_override '' "$KEYS_VOLUME"; then
+    keys_warn "keys: copied the at-rest key into $KEYS_VOLUME, but could not write $OVERRIDE_FILE"
+    return 1
+  fi
+  echo "keys: at-rest key copied into the volume $KEYS_VOLUME and written to $OVERRIDE_FILE; the old volume $_ks stays as it is"
 }
 
 # prune_repo <repo> <laufender Tag> [Vorgaenger]: laufendes Image + Vorgaenger
@@ -1147,7 +1438,9 @@ process_request() {
       write_override "$ports_live"
       # Kein Port veroeffentlicht (macvlan/ipvlan, host, alle abgelehnt):
       # eigenes Override weg, es wuerde dem naechsten `up` nur widersprechen.
-      [ -z "$ports_live" ] && override_plain && rm -f "$OVERRIDE_FILE"
+      # Kein Mount drin: dann ist die Datei ohne Ports leer und kann weg.
+      [ -z "$ports_live" ] && override_plain && [ -z "$(override_section volumes)" ] &&
+        rm -f "$OVERRIDE_FILE"
       update_done "$version" "$prev_tag" "$ips_before"
       self_update "$version"
       ;;
@@ -1410,6 +1703,20 @@ idle_ports() {
   write_override "$_add"
 }
 
+# Im Leerlauf, bis es sitzt: der Sidecar laeuft oft vor dem Dienst an.
+KEYS_NEXT=0
+KEYS_DONE=0
+idle_keys() {
+  [ "$KEYS_DONE" = 1 ] && return 0
+  _now=$(date +%s)
+  [ "$_now" -ge "$KEYS_NEXT" ] || return 0
+  KEYS_NEXT=$((_now + 60))
+  if migrate_keys_volume; then
+    KEYS_DONE=1
+  fi
+  return 0
+}
+
 # Beim Start eines neuen Sidecars: alten entfernen, dessen Namen uebernehmen.
 takeover() {
   [ -n "${JUSTDNS_UPDATER_TAKEOVER:-}" ] || return 0
@@ -1479,6 +1786,7 @@ while true; do
   process_request || true
   idle_sync || true
   idle_ports || true
+  idle_keys || true
   publish_log || true
   sleep "$INTERVAL"
 done

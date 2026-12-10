@@ -8411,9 +8411,11 @@ fn plan_follower(current: Option<&str>, target: &str) -> NodeUpdatePlan {
         None => NodeUpdatePlan::Unreachable,
         // Only update a node that is genuinely *behind* the target. A node already on
         // the target — or ahead of it — is skipped, so a cluster update can never
-        // downgrade a node that happens to run a newer build. If a version does not
-        // parse as semver, fall back to an exact string match.
-        Some(version) => match update::version_at_least(version, target) {
+        // downgrade a node that happens to run a newer build. The comparison must
+        // know pre-releases: a node on vX.Y.Z-rcN would otherwise read as
+        // unparseable and be "updated" to an older target. If a version does not
+        // parse at all, fall back to an exact string match.
+        Some(version) => match update::release_at_least(version, target) {
             Some(true) => NodeUpdatePlan::Skip,
             Some(false) => NodeUpdatePlan::Update,
             None if version == target => NodeUpdatePlan::Skip,
@@ -8449,6 +8451,10 @@ fn updater_hint_from_error(error: &str) -> Option<&'static str> {
         Some("noUpdater")
     } else if error.contains("too old for pre-release") {
         Some("updaterNoRc")
+    } else if error.contains("is not a tested path") {
+        Some("needsStep")
+    } else if error.contains("which is newer than") {
+        Some("alreadyNewer")
     } else {
         None
     }
@@ -8515,6 +8521,29 @@ async fn cluster_update_start(
             ));
         }
     };
+    // Der Cluster geht in denselben geprüften Stufen wie ein einzelner Node, nur
+    // gemeinsam: liegt ein Node unter dem Stand, von dem aus der direkte Sprung
+    // geprüft ist, wird das Ziel für alle auf die niedrigste nötige Stufe gesenkt.
+    // Ein Node, der dort schon steht, wird im Lauf übersprungen — ein Cluster mit
+    // weit auseinanderliegenden Nodes braucht deshalb mehrere Läufe. Grundlage ist
+    // der zuletzt gemeldete Stand der Peers; der Lauf selbst rechnet mit dem live
+    // gelesenen Stand nach, bevor er einen Node anfasst.
+    let versions: Vec<String> = std::iter::once(state.update.current_version().to_owned())
+        .chain(
+            state
+                .ha
+                .peers()
+                .into_iter()
+                .filter_map(|peer| peer.peer_version),
+        )
+        .collect();
+    let staged = update::cluster_target(versions.iter().map(String::as_str), &target);
+    let stepwise = staged != target;
+    let target = staged;
+
+    // Erst nach der Senkung prüfen: die Stufen sind Stable-Tags, für die auch ein
+    // älterer Sidecar reicht. Vorher hätte das neueste Vorabrelease den Lauf
+    // abgelehnt, obwohl das tatsächliche Ziel stabil ist.
     if update::is_prerelease(&target) && !state.update.updater_supports_rc() {
         return Err((
             StatusCode::CONFLICT,
@@ -8569,7 +8598,12 @@ async fn cluster_update_start(
         phase: ClusterUpdatePhase::Running,
         target: Some(target.clone()),
         started_at_ms: Some(now_ms()),
-        message: None,
+        message: stepwise.then(|| {
+            format!(
+                "a node in this cluster is too old for the jump straight to the \
+                 newest release; the cluster goes to the tested step {target} first"
+            )
+        }),
         nodes,
         now_ms: Some(now_ms()),
     };
@@ -8906,6 +8940,32 @@ fn run_cluster_precheck(
 /// followers are healthy updates the primary itself. Any failure, timeout or
 /// unreachable node aborts with the primary left running.
 fn run_cluster_update(state: &AppState, password: &str, target: &str, followers: &[FollowerWork]) {
+    // The handler picked the target from the last reported peer versions, which can
+    // be stale or missing for a freshly paired node. Recompute it from what the
+    // nodes say now, before anything is touched: a node that turns out to be older
+    // than assumed would otherwise refuse its own update and abort the run halfway
+    // through, with earlier followers already moved.
+    let live: Vec<String> = std::iter::once(state.update.current_version().to_owned())
+        .chain(
+            followers
+                .iter()
+                .filter_map(|follower| state.ha.peer_hello(&follower.url))
+                .map(|hello| hello.version),
+        )
+        .collect();
+    let lowered = update::cluster_target(live.iter().map(String::as_str), target);
+    let target = lowered.as_str();
+    {
+        let mut cluster = lock_cluster(state);
+        if cluster.target.as_deref() != Some(target) {
+            cluster.target = Some(target.to_owned());
+            cluster.message = Some(format!(
+                "a node in this cluster is older than last reported; the cluster goes \
+                 to the tested step {target} first"
+            ));
+        }
+    }
+
     // Pre-check: every follower that needs the update must be reachable and able
     // to run it, before any node is touched. Older nodes report no updater state
     // (unknown, checked again by their own refusal).
@@ -9047,8 +9107,26 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
     }
 
     // All followers healthy (or already current) → update the primary itself, last.
-    lock_cluster(state).phase = ClusterUpdatePhase::UpdatingPrimary;
     let self_id = state.ha.node_id();
+    // The primary gets the same check as a follower. The target can be *below* its
+    // own version (it is the lowest tested step any node in the cluster needs), and
+    // installing that would roll this node back onto data a release cannot read.
+    if plan_follower(Some(&state.update.current_version().to_owned()), target)
+        != NodeUpdatePlan::Update
+    {
+        set_cluster_node_phase(state, &self_id, NodeUpdatePhase::Skipped, None);
+        let mut cluster = lock_cluster(state);
+        cluster.phase = ClusterUpdatePhase::Done;
+        if cluster.message.is_none() {
+            cluster.message = Some(format!(
+                "this node already runs {} or newer, so only the older nodes were \
+                 updated to {target}",
+                target
+            ));
+        }
+        return;
+    }
+    lock_cluster(state).phase = ClusterUpdatePhase::UpdatingPrimary;
     set_cluster_node_phase(state, &self_id, NodeUpdatePhase::Updating, None);
     let backup_path = std::path::PathBuf::from(state.update.default_backup_path());
     match perform_update(state, &backup_path, password, "ha:cluster", Some(target)) {
@@ -9531,6 +9609,15 @@ struct UpdateView {
     /// GitHub-Limit erreicht: naechster Versuch ab (ms seit Epoch).
     #[serde(skip_serializing_if = "Option::is_none")]
     rate_limited_until_ms: Option<u64>,
+    /// Dieser Stand ist zu alt fuer den direkten Sprung: die geprüfte
+    /// Zwischenstufe, die ein Update statt der neuesten Version installiert.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_step: Option<String>,
+    /// Dasselbe fuer den ganzen Cluster: die niedrigste Stufe, die irgendein
+    /// Node braucht. Weicht von `next_step` ab, wenn ein *anderer* Node der
+    /// aelteste ist, und ist das Ziel, das ein Cluster-Update wirklich nimmt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cluster_next_step: Option<String>,
 }
 
 pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
@@ -9552,24 +9639,48 @@ pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
         progress: checker.progress(),
         channel: check.channel,
         rate_limited_until_ms: check.rate_limited_until_ms,
+        next_step: check.next_step,
+        cluster_next_step: None,
     }
 }
 
+/// Wie [`update_view`], aber mit dem Cluster-Ziel: die niedrigste geprüfte Stufe,
+/// die irgendein Node im Cluster braucht. Nur die Hauptnode kann das rechnen, weil
+/// nur sie die Stände aller Nodes kennt, und nur dort wird es gebraucht.
+pub(crate) fn update_view_with_cluster(state: &AppState) -> UpdateView {
+    let mut view = update_view(&state.update);
+    let Some(latest) = view.latest_version.clone().filter(|_| view.update_available) else {
+        return view;
+    };
+    let versions: Vec<String> = std::iter::once(state.update.current_version().to_owned())
+        .chain(
+            state
+                .ha
+                .peers()
+                .into_iter()
+                .filter_map(|peer| peer.peer_version),
+        )
+        .collect();
+    let target = update::cluster_target(versions.iter().map(String::as_str), &latest);
+    view.cluster_next_step = (target != latest).then_some(target);
+    view
+}
+
 /// The cached update status (no network call). Admin-only.
-async fn get_update(State(checker): State<Arc<UpdateChecker>>) -> Json<UpdateView> {
-    Json(update_view(&checker))
+async fn get_update(State(state): State<AppState>) -> Json<UpdateView> {
+    Json(update_view_with_cluster(&state))
 }
 
 /// Force a fresh check against GitHub now. The HTTP client is blocking, so the
 /// check runs on a blocking thread. Admin-only.
 async fn check_update(
-    State(checker): State<Arc<UpdateChecker>>,
+    State(state): State<AppState>,
 ) -> Result<Json<UpdateView>, (StatusCode, String)> {
-    let worker = checker.clone();
+    let worker = state.update.clone();
     tokio::task::spawn_blocking(move || worker.refresh())
         .await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    Ok(Json(update_view(&checker)))
+    Ok(Json(update_view_with_cluster(&state)))
 }
 
 #[derive(Deserialize)]
@@ -9648,10 +9759,44 @@ fn perform_update_steps(
         }
     };
 
+    // Von einem alten Stand aus wird nur ein geprüfter Sprung gestellt: liegt
+    // dieser Node unter der aeltesten geprüften Stufe fuer einen Direktsprung,
+    // geht es zuerst auf die naechste Stufe. Ein einzelner Node wird still
+    // umgelenkt (derselbe Knopf, kleineres Ziel). Im Verband ist das Ziel fest
+    // vorgegeben: dort wird abgelehnt statt umgelenkt, sonst stuende der Verband
+    // auf zwei Versionen.
+    let target = match checker.step_to(&target).staged() {
+        None => target,
+        Some(step) if target_override.is_none() => step.to_owned(),
+        Some(step) if step == target => target,
+        Some(step) => {
+            return Err((
+                StatusCode::CONFLICT,
+                format!(
+                    "this node runs {} and must be updated to {step} first; the jump \
+                     straight to {target} is not a tested path",
+                    checker.current_version()
+                ),
+            ));
+        }
+    };
+
     if !update::is_valid_release(&target) {
         return Err((
             StatusCode::BAD_REQUEST,
             format!("'{target}' is not a valid release version"),
+        ));
+    }
+
+    // Never install something that is not newer than what runs here. A pinned
+    // target comes from the managing node, which may have lowered it to the step
+    // an *older* node in the cluster needs; this node must refuse it instead of
+    // rolling itself back onto data the older release cannot read.
+    let current = checker.current_version().to_owned();
+    if update::release_at_least(&current, &target) == Some(true) && current != target {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("this node already runs {current}, which is newer than {target}"),
         ));
     }
 
@@ -9743,7 +9888,7 @@ async fn start_update(
         &state,
         AuditEntry::success(&identity.username, "update.start").target(&target),
     );
-    Ok(Json(update_view(&state.update)))
+    Ok(Json(update_view_with_cluster(&state)))
 }
 
 /// The body of `PUT /api/update/channel`: the channel to switch this node to.
@@ -9774,7 +9919,7 @@ async fn set_update_channel(
         &state,
         AuditEntry::success(&identity.username, "update.channel").target(body.channel.as_str()),
     );
-    Ok(Json(update_view(&state.update)))
+    Ok(Json(update_view_with_cluster(&state)))
 }
 
 /// A lighter poll than `GET /api/update`: just the running version (so the UI can
@@ -14435,6 +14580,40 @@ mod tests {
             peer.config.blocking_pause_until_ms().is_none(),
             "the peer resumes blocking too"
         );
+    }
+
+    #[test]
+    fn a_node_at_or_above_the_target_is_never_updated() {
+        // Das Cluster-Ziel kann die geprüfte Stufe eines *anderen*, aelteren Nodes
+        // sein und damit unter der Version dieses Nodes liegen. Wer schon dort oder
+        // darueber steht, wird uebersprungen, nie zurueckgebaut.
+        assert_eq!(
+            plan_follower(Some("v0.57.3"), "v0.50.0"),
+            NodeUpdatePlan::Skip
+        );
+        assert_eq!(
+            plan_follower(Some("v0.50.0"), "v0.50.0"),
+            NodeUpdatePlan::Skip
+        );
+        // Eine Vorabversion muss als "schon darueber" erkannt werden: ueber den
+        // reinen Semver-Vergleich fiele sie durch und wuerde zurueckgebaut.
+        assert_eq!(
+            plan_follower(Some("v0.57.6-rc5"), "v0.50.0"),
+            NodeUpdatePlan::Skip
+        );
+        // Wirklich zurueckliegende Nodes werden aktualisiert.
+        assert_eq!(
+            plan_follower(Some("v0.42.0"), "v0.50.0"),
+            NodeUpdatePlan::Update
+        );
+        assert_eq!(
+            plan_follower(Some("v0.50.0-rc1"), "v0.50.0"),
+            NodeUpdatePlan::Update
+        );
+        // Unlesbare Version: nur ein genauer Treffer gilt als "schon dort".
+        assert_eq!(plan_follower(Some("dev"), "v0.50.0"), NodeUpdatePlan::Update);
+        assert_eq!(plan_follower(Some("dev"), "dev"), NodeUpdatePlan::Skip);
+        assert_eq!(plan_follower(None, "v0.50.0"), NodeUpdatePlan::Unreachable);
     }
 
     #[tokio::test]
