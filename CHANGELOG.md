@@ -3,6 +3,14 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [0.57.12-rc9] - 2026-12-10 (Beta)
+
+- HA cluster: limit raised from 4 to 8 nodes (MAX_PEERS 3 to 7).
+- HA cluster: auto-eviction after 7 days without a successful sync. Peer is removed automatically via disconnect(), depart broadcast to all partners. The evicted node sees its tombstone on its next start and enters the detached state.
+- HA cluster: UI warning from day 3 offline with countdown to automatic removal.
+- HA cluster: home lab recommendation (2 nodes) in the AddNode panel.
+- Docs de+en: new 8-node limit, home lab recommendation, auto-eviction explained.
+
 ## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Restart from the UI: a node can be restarted directly on the Health page. In a cluster the primary can restart multiple nodes sequentially or in parallel.
