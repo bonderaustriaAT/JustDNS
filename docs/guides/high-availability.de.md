@@ -298,6 +298,18 @@ Einen Knopf, der die Festlegung löscht, ohne eine neue Hauptnode zu wählen, gi
 nicht; das Entfernen der Hauptnode löscht sie, ebenso die API (`POST /api/ha/primary`
 mit leerer `nodeId`).
 
+## Knoten neu starten
+
+Auf der **Hochverfügbarkeit**-Seite kann die Hauptnode mehrere Knoten auf einmal neu
+starten. Die Schaltfläche "Knoten neu starten" oeffnet eine Auswahl:
+
+- Folger werden zuerst angeboten, die Hauptnode steht immer zuletzt.
+- Nicht erreichbare Knoten sind ausgegraut.
+- **Nacheinander** startet einen nach dem anderen, der naechste erst, wenn der vorige
+  antwortet. **Gleichzeitig** startet alle auf einmal (kurz ohne Redundanz).
+
+Einzelne Knoten lassen sich auch direkt auf der **Zustand**-Seite neu starten.
+
 ## Verlauf, Diagnose und Werkzeuge
 
 Die Seite **Hochverfügbarkeit** hat die Reiter **Nodes**, **Verlauf & Diagnose** und

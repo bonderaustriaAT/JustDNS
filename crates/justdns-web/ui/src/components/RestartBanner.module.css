@@ -1,0 +1,169 @@
+/* Neustart-Hinweis: dieselbe Pille wie Update- und Install-Banner, warnender Ton. */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 2 * var(--page-pad));
+  margin: 12px auto 0;
+  padding: 6px 6px 6px 16px;
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  backdrop-filter: blur(22px) saturate(1.35);
+  animation: barIn 0.5s var(--ease) both;
+}
+
+.banner[data-tone="running"] {
+  border-color: var(--line);
+}
+
+.sig {
+  inline-size: 12px;
+  block-size: 12px;
+  flex: none;
+  overflow: visible;
+}
+
+.sig circle {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 2.4;
+}
+
+.sig .core {
+  fill: var(--warn);
+  stroke: none;
+}
+
+.banner[data-tone="running"] .sig circle {
+  stroke: var(--signal);
+}
+
+.banner[data-tone="running"] .sig .core {
+  fill: var(--signal);
+}
+
+.title {
+  min-inline-size: 0;
+  font-weight: 550;
+}
+
+.what {
+  color: var(--text-muted);
+  font-size: 0.867rem;
+}
+
+.actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.go,
+.later {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: 600 0.933rem var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.18s var(--ease), background 0.2s, color 0.2s;
+}
+
+.go {
+  color: var(--signal-ink);
+  background: var(--signal);
+}
+
+.go:hover {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.later {
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.later:hover {
+  color: var(--text);
+  background: var(--signal-soft);
+}
+
+.go:active,
+.later:active {
+  transform: scale(0.96);
+}
+
+.go:focus-visible,
+.later:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.spin {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+  animation: spin 1s linear infinite;
+}
+
+.spin circle {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 3;
+}
+
+.spin path {
+  fill: none;
+  stroke: var(--signal);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes barIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .banner {
+    inline-size: auto;
+    margin-inline: var(--page-pad);
+    max-inline-size: none;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding: 10px 10px 10px 16px;
+    border-radius: 22px;
+  }
+
+  .title {
+    flex: 1 1 0;
+  }
+
+  .actions {
+    margin-inline-start: auto;
+  }
+}

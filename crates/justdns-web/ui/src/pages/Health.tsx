@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { formatDuration } from "../components/HaInsights";
 import { CopyLine, UpdaterHint, containerHex, updaterNeed, type UpdaterHintNode } from "../components/UpdaterHint";
 import { api, type ClusterHealth, type HealthNode, type NodeHealth } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
+import { useAuth } from "../state/auth";
 import styles from "./Health.module.css";
 
 /** Abfrage alle 10 s. */
@@ -258,13 +260,17 @@ function UpdaterBlock({ node }: { node: HealthNode }) {
   );
 }
 
-function NodeCard({ node, nowMs }: { node: HealthNode; nowMs: number }) {
+function NodeCard({ node, nowMs, canRestart }: { node: HealthNode; nowMs: number; canRestart: boolean }) {
   const { t, locale } = useI18n();
   const tone = nodeTone(node);
   const h = node.health;
   const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const roleText = node.role === "primary" ? t("health.role.primary") : node.role === "follower" ? t("health.role.follower") : null;
   const short = (v?: string) => (v ? v.replace(/^v\d+\.\d+\.\d+-?/, "") || v : "");
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const name = nodeName(node, t);
+  const isHost = h?.runtime === "host";
   return (
     <article className={styles.card} data-tone={tone} aria-labelledby={`node-${node.nodeId}`}>
       <header className={styles.cardHead}>
@@ -341,6 +347,41 @@ function NodeCard({ node, nowMs }: { node: HealthNode; nowMs: number }) {
             </span>
           </footer>
         </>
+      )}
+
+      {canRestart && (
+        <div className={styles.restartRow}>
+          <button
+            type="button"
+            className={styles.restartBtn}
+            disabled={restarting}
+            onClick={() => setConfirmRestart(true)}
+          >
+            {node.isSelf ? t("health.restart") : t("health.restartOther", { name })}
+          </button>
+        </div>
+      )}
+
+      {confirmRestart && (
+        <ConfirmDialog
+          title={node.isSelf ? t("health.restart") : t("health.restartOther", { name })}
+          body={t("health.restartConfirm", { name })}
+          details={isHost ? <p className={styles.hostWarn}>{t("health.restartHostWarn")}</p> : undefined}
+          confirmLabel={t("restart.now")}
+          cancelLabel={t("restart.cancel")}
+          busy={restarting}
+          onCancel={() => setConfirmRestart(false)}
+          onConfirm={() => {
+            setRestarting(true);
+            void api
+              .restart(node.isSelf ? [] : [node.nodeId])
+              .then(() => {
+                setConfirmRestart(false);
+                if (node.isSelf) window.location.reload();
+              })
+              .catch(() => setRestarting(false));
+          }}
+        />
       )}
     </article>
   );
@@ -448,6 +489,7 @@ function buildHints(data: ClusterHealth, t: T, lang: string): Hint[] {
 
 export function Health() {
   const { t, lang } = useI18n();
+  const { isAdmin } = useAuth();
   const [data, setData] = useState<ClusterHealth | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -568,9 +610,11 @@ export function Health() {
       )}
 
       <div className={styles.cards} data-count={Math.min(data.nodes.length, 3)}>
-        {data.nodes.map((node) => (
-          <NodeCard key={node.nodeId} node={node} nowMs={data.nowMs} />
-        ))}
+        {data.nodes.map((node) => {
+          const selfIsPrimary = data.nodes.find((n) => n.isSelf)?.role === "primary";
+          const canRestart = isAdmin && (node.isSelf || (selfIsPrimary && node.failingSinceMs == null));
+          return <NodeCard key={node.nodeId} node={node} nowMs={data.nowMs} canRestart={canRestart} />;
+        })}
       </div>
 
       {(hints.length > 0 || updaterNodes.length > 0) && (

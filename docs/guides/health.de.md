@@ -83,6 +83,25 @@ auch wenn Docker in einem LXC läuft. Zustand misst den Balken dann an der Spitz
 
 Danach den Container neu anlegen (`docker compose up -d`).
 
+## Neustart
+
+Die Zustand-Seite zeigt je Knoten einen Neustart-Knopf.
+Nur Administratoren duerfen ihn nutzen.
+
+- **Eigener Knoten**: der Dienst wird beendet und vom Supervisor (Docker, Podman,
+  systemd, init) wieder gestartet. DNS pausiert kurz.
+- **Anderer Knoten**: nur die Hauptnode darf einen Peer neu starten. Der Befehl wird
+  ueber den verschluesselten HA-Kanal gesendet.
+- **Bare Host**: laeuft der Dienst direkt auf dem Host ohne Container, warnt ein
+  Hinweis, dass er nur zurueckkommt, wenn ein Supervisor ihn beobachtet.
+
+Braucht eine Einstellung einen Neustart, erscheint nach dem Speichern ein Hinweis
+oben in der Oberflaeche. Ein Klick auf "Jetzt neu starten" loest den Neustart aus,
+"Spaeter" blendet den Hinweis bis zum naechsten Besuch aus.
+
+Der Neustart ist ueber die Suche (Strg+K) als "Neustart" zu finden und oeffnet die
+Zustand-Seite.
+
 ## Woher die Werte kommen
 
 Jeder Knoten misst seine Werte selbst und schickt sie bei jedem Abgleich im Cluster

@@ -802,6 +802,12 @@ async fn run() -> ExitCode {
         _ = shutdown() => {
             info!("shutting down");
         }
+        _ = justdns_web::support::await_restart() => {
+            info!("restart requested, stopping for the supervisor to start us again");
+            justdns_journal::info(justdns_journal::Area::System, "restart")
+                .detail("requested from the web interface")
+                .record();
+        }
     }
 
     // Release our handle and let the query-log writer flush its final batch.

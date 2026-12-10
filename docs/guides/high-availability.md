@@ -269,6 +269,18 @@ If the old main node is gone for good, remove it from the cluster afterwards. Th
 no button to clear the designation without picking a new main node; removing the main
 node clears it, and so does the API (`POST /api/ha/primary` with an empty `nodeId`).
 
+## Restarting nodes
+
+On the **High availability** page, the primary can restart multiple nodes at once.
+The "Restart nodes" button opens a picker:
+
+- Followers are listed first; the primary is always last.
+- Unreachable nodes are greyed out.
+- **Sequential** restarts one at a time, waiting for each to respond before moving on.
+  **Parallel** restarts all at once (briefly without redundancy).
+
+Individual nodes can also be restarted directly from the **Health** page.
+
 ## History, diagnostics and tools
 
 The **High availability** page has the tabs **Nodes**, **History & diagnosis** and

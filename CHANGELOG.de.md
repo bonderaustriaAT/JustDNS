@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Neustart aus der Oberflaeche: ein Knoten laesst sich direkt auf der Zustand-Seite neu starten. Im Cluster kann die Hauptnode mehrere Knoten nacheinander oder gleichzeitig neu starten.
+- Braucht eine Einstellung (z. B. IPv6-Listener) einen Neustart, erscheint nach dem Speichern ein Hinweis oben in der Oberflaeche.
+- Die Suche (Strg+K) findet "Neustart" und oeffnet die Zustand-Seite.
+- Neuer API-Endpunkt `GET /api/restart` (offene Neustarts) und `POST /api/restart` (Neustart ausloesen, nur Admin).
+- Neuer Peer-Endpunkt `POST /api/ha/restart` (verschluesselt, nur von der Hauptnode).
 - Fehlende Ports zieht das Sidecar jetzt von selbst nach, statt auf das nächste Update zu warten: Fehlt 80, 443 oder 9443 und ist der Port auf dem Host frei, legt es den Container im Leerlauf damit neu an: gleiches Image, gleiche Version, derselbe Weg wie beim Update samt Rückrollen, wenn der neue nicht gesund wird. Bisher landete der Port nur in der Override-Datei und wartete auf ein `docker compose up -d`. Jeder Port wird einmal versucht; `JUSTDNS_UPDATER_PORTFIX_AUTO=0` schaltet es ab.
 - Der Hinweis zum Dashboard über HTTPS sagt jetzt ausdrücklich, dass ein Neustart nicht reicht, weder der des Containers noch der des Servers: Docker übernimmt Ports nur beim Anlegen. Dazu der Befehl `docker compose up -d` statt nur „neu anlegen“. Dieselbe Klarstellung in den Anleitungen.
 - Zertifikate: Die Auswahl in der Karte Dashboard über HTTPS führte „Standard“ zweimal, einmal als leere Vorauswahl und einmal als das Zertifikat dieses Namens. Beide standen für dasselbe Zertifikat. Die leere Zeile ist weg, ohne eigene Wahl steht der Speicher-Standard im Feld.

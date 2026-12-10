@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Restart from the UI: a node can be restarted directly on the Health page. In a cluster the primary can restart multiple nodes sequentially or in parallel.
+- When a setting (e.g. the IPv6 listener) needs a restart, a banner appears at the top after saving.
+- The search (Ctrl+K) finds "Restart" and opens the Health page.
+- New API endpoint `GET /api/restart` (pending restarts) and `POST /api/restart` (trigger restart, admin only).
+- New peer endpoint `POST /api/ha/restart` (sealed, primary only).
 - The sidecar now adds a missing port by itself instead of waiting for the next update: when 80, 443 or 9443 is missing and free on the host, it recreates the container with it while idle: same image, same version, the same path as an update, rollback included if the new one does not turn healthy. Before, the port only went into the override file and waited for a `docker compose up -d`. Each port is tried once; `JUSTDNS_UPDATER_PORTFIX_AUTO=0` turns it off.
 - The note about the dashboard over HTTPS now says plainly that a restart is not enough, neither of the container nor of the server: Docker only picks up ports when the container is created. It names `docker compose up -d` instead of just "recreate". Same clarification in the guides.
 - Certificates: the picker in the dashboard-over-HTTPS card listed “Default” twice, once as the empty preselection and once as the certificate of that name. Both meant the same certificate. The empty entry is gone, and without a choice of your own the field shows the store default.

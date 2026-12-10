@@ -325,7 +325,8 @@
 /* --- Buttons ------------------------------------------------------------ */
 
 .buttonPrimary,
-.buttonDanger {
+.buttonDanger,
+.buttonGhost {
   font: inherit;
   font-size: var(--step--1);
   font-weight: 500;
@@ -335,6 +336,14 @@
   align-self: start;
   border: 1px solid transparent;
 }
+
+.buttonGhost {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.buttonGhost:hover:not(:disabled) { background: var(--signal-soft); border-color: var(--signal-strong); }
+.buttonGhost:disabled { opacity: 0.5; cursor: default; }
 
 .buttonPrimary {
   margin-block-start: var(--space-2);
