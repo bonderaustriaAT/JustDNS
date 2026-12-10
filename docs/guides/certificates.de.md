@@ -104,7 +104,7 @@ einem JustZone-Eintrag verknüpft ist, lässt sich ebenfalls nicht löschen; die
 
 Unten auf der Seite steuert die Karte **Dashboard über HTTPS** den eigenen
 HTTPS-Port für das Dashboard, Standard `9443` (`JUSTDNS_WEB_HTTPS_LISTEN`). Wähle
-dazu ein Zertifikat aus dem Speicher, leer nimmt den Speicher-Standard. Der Port startet
+dazu ein Zertifikat aus dem Speicher; ohne eigene Wahl steht dort der Speicher-Standard. Der Port startet
 wenige Sekunden nach dem Einschalten, die Karte zeigt dann *Läuft auf Port 9443* und
 einen Knopf zum Öffnen. Ein erneuertes Zertifikat übernimmt der Port von selbst.
 

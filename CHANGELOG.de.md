@@ -6,6 +6,7 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Zertifikate: Die Auswahl in der Karte Dashboard über HTTPS führte „Standard“ zweimal, einmal als leere Vorauswahl und einmal als das Zertifikat dieses Namens. Beide standen für dasselbe Zertifikat. Die leere Zeile ist weg, ohne eigene Wahl steht der Speicher-Standard im Feld.
 - Updater: Das Volume mit dem Schlüssel für die verschlüsselten Dateien wird festgeschrieben. Ältere Compose-Dateien kennen `/keys` nicht, Docker hängt dort ein anonymes Volume ein, und ein `docker compose down` mit anschließendem `up -d` tauscht es gegen ein leeres: Der Knoten startete dann nicht mehr ("master.key missing ... but config.json is sealed with it"). Der Updater kopiert den Inhalt jetzt einmalig in das benannte Volume `justdns-keys`, ohne etwas zu überschreiben, und trägt den Mount in die `docker-compose.override.yml` ein. Das alte Volume bleibt unberührt liegen, eine selbst ergänzte Override-Datei wird nicht angefasst.
 - Updater: Ein Bind oder ein benanntes Volume auf `/keys`, das in keiner Compose-Datei steht, wird genauso festgeschrieben, ohne Kopie. Benannte Volumes bekommen dabei ihre Deklaration in der Override-Datei, sonst wiese `docker compose` das ganze Projekt ab.
 - Updater: Liegt im Zielvolumen schon ein anderer Schlüssel, etwa von einer zweiten Instanz auf demselben Host, bricht die Umstellung ab und schreibt nichts; der neue Schalter `JUSTDNS_KEYS_VOLUME` gibt der zweiten Instanz ein eigenes Volume.

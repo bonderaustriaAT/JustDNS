@@ -5,6 +5,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Certificates: the picker in the dashboard-over-HTTPS card listed “Default” twice, once as the empty preselection and once as the certificate of that name. Both meant the same certificate. The empty entry is gone, and without a choice of your own the field shows the store default.
 - Updater: the volume holding the key for the encrypted files is now pinned down. Older compose files do not mention `/keys`, so Docker mounts an anonymous volume there, and a `docker compose down` followed by `up -d` swaps it for an empty one: the node then refused to start ("master.key missing ... but config.json is sealed with it"). The updater now copies the contents once into the named volume `justdns-keys`, overwriting nothing, and writes the mount into `docker-compose.override.yml`. The old volume is left untouched, and an override file you extended yourself is never changed.
 - Updater: a bind or a named volume at `/keys` that no compose file expresses is pinned down the same way, without a copy. Named volumes get their declaration in the override file, without which `docker compose` would refuse the whole project.
 - Updater: if the target volume already holds a different key, from a second instance on the same host for example, the change stops and writes nothing; the new `JUSTDNS_KEYS_VOLUME` gives that second instance a volume of its own.
