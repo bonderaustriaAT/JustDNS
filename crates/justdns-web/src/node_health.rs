@@ -69,6 +69,8 @@ pub struct Listeners {
     pub tcp: bool,
     pub dot: bool,
     pub doh: bool,
+    #[serde(default)]
+    pub ipv6: bool,
 }
 
 /// Zustand eines Nodes, reist mit dem HA-Snapshot. Alle Felder optional (Versionsmix).
@@ -191,7 +193,7 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
             }),
         cpu_pct,
         disk: disk(state.update.data_dir()),
-        listeners: Listeners { udp, tcp, dot, doh },
+        listeners: Listeners { udp, tcp, dot, doh, ipv6: state.status.listen_ipv6() },
         upstream: report.upstream,
         failing: report.failing.iter().map(|s| (*s).to_owned()).collect(),
         qps,

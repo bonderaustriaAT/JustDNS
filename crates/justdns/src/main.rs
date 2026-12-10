@@ -233,10 +233,12 @@ async fn run() -> ExitCode {
     // Dual-stack: when the user turned IPv6 listening on in the UI and no
     // explicit JUSTDNS_*_LISTEN env var overrides the defaults, rebind every
     // listener on [::] so IPv6-only clients can reach the node.
-    if config_store.get().listen_ipv6 {
+    let ipv6_listen = config_store.get().listen_ipv6;
+    if ipv6_listen {
         config.apply_dual_stack();
         info!("IPv6 listen enabled — binding on dual-stack [::]");
     }
+    status.set_listen_ipv6(ipv6_listen);
 
     // The account list lives next to the config. On first run it is empty, and
     // the web UI's setup screen creates the single administrator; logins are

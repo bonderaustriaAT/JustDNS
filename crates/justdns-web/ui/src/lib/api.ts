@@ -2021,6 +2021,7 @@ export interface DiagListeners {
   tcp: boolean;
   dot: boolean;
   doh: boolean;
+  ipv6?: boolean;
 }
 
 /** The last subscribed-feed refresh: when it last ran and the error from that

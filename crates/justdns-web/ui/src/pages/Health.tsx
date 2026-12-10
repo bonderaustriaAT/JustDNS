@@ -328,6 +328,12 @@ function NodeCard({ node, nowMs }: { node: HealthNode; nowMs: number }) {
                 </span>
               </span>
             ))}
+            {h.listeners.ipv6 && (
+              <span className={styles.listener} data-up>
+                IPv6
+                <span className={styles.srOnly}>{": "}{t("health.listener.up")}</span>
+              </span>
+            )}
             <span className={styles.flex} />
             <span className={styles.faint}>
               {h.qps != null ? `${nf.format(h.qps)} /s · ` : ""}
@@ -411,6 +417,15 @@ function buildHints(data: ClusterHealth, t: T, lang: string): Hint[] {
         tone: diskTone(h),
         title: t("health.hint.disk", { name }),
         text: t("health.hint.diskText", { path: h.disk.path }),
+        action: { label: t("nav.settings"), to: "/einstellungen" },
+      });
+    }
+    if (h.listeners.ipv6 && h.net && h.net !== "host") {
+      hints.push({
+        key: `${node.nodeId}-ipv6net`,
+        tone: "warn",
+        title: t("health.hint.ipv6net", { name }),
+        text: t("health.hint.ipv6netText"),
         action: { label: t("nav.settings"), to: "/einstellungen" },
       });
     }

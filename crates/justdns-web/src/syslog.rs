@@ -266,6 +266,7 @@ pub struct RuntimeStatus {
     tcp: AtomicBool,
     dot: AtomicBool,
     doh: AtomicBool,
+    listen_ipv6: AtomicBool,
     feed: Mutex<FeedStatus>,
 }
 
@@ -280,6 +281,7 @@ impl RuntimeStatus {
             tcp: AtomicBool::new(false),
             dot: AtomicBool::new(false),
             doh: AtomicBool::new(false),
+            listen_ipv6: AtomicBool::new(false),
             feed: Mutex::new(FeedStatus::default()),
         })
     }
@@ -309,6 +311,16 @@ impl RuntimeStatus {
     /// Mark the DNS-over-HTTPS listener up or down.
     pub fn set_doh(&self, up: bool) {
         self.doh.store(up, Ordering::Relaxed);
+    }
+
+    /// Mark whether the listeners are bound on dual-stack `[::]`.
+    pub fn set_listen_ipv6(&self, on: bool) {
+        self.listen_ipv6.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the listeners are bound on dual-stack `[::]`.
+    pub fn listen_ipv6(&self) -> bool {
+        self.listen_ipv6.load(Ordering::Relaxed)
     }
 
     /// The listener state as `(udp, tcp, dot, doh)`.

@@ -11767,6 +11767,7 @@ struct Listeners {
     tcp: bool,
     dot: bool,
     doh: bool,
+    ipv6: bool,
 }
 
 /// When the subscribed feeds were last refreshed and whether it failed.
@@ -11825,7 +11826,7 @@ async fn diag(
     Json(DiagResponse {
         version: status.version().to_string(),
         uptime_secs: status.uptime_secs(),
-        listeners: Listeners { udp, tcp, dot, doh },
+        listeners: Listeners { udp, tcp, dot, doh, ipv6: status.listen_ipv6() },
         feeds: FeedsInfo {
             last_refresh: feed.last_refresh,
             last_error: feed.last_error,
