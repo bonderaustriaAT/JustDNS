@@ -84,6 +84,54 @@ Updates von der Hauptnode aus verwaltet: Die Karte eines Followers weist darauf 
 die Hauptnode kann einzelne Knoten oder den ganzen Cluster in sicherer Reihenfolge
 aktualisieren.
 
+### Große Versionssprünge (geprüfte Stufen)
+
+Wer lange nicht aktualisiert hat, springt nicht in einem Satz auf die neueste
+Version. JustDNS führt alte Installationen in Stufen nach oben, und diese Stufen
+werden geprüft.
+
+Die Stufen stehen als Liste im Quellcode
+(`crates/justdns-web/src/upgrade-baselines.txt`). Von jeder Stufe aus wird der
+Weg zur nächsten in der CI geprüft, soweit die alten Images noch in der Registry
+liegen: alte Version startet, legt Konten, Listen, Geräte und Einstellungen an,
+neue Version muss alles unverändert vorfinden. Vom letzten Eintrag aus wird
+zusätzlich der Sprung auf jedes neue Release geprüft, auf beiden Architekturen.
+
+Steht dein Stand unter einer Stufe, die selbst noch vor dem neuesten Release
+liegt, zeigt die Karte **Nächste Stufe: vX.Y.Z** und aktualisiert dorthin statt
+auf die neueste Version. Danach erscheint das nächste Update, bis du oben
+angekommen bist. Beim Ein-Klick-Update gilt dabei für jede Stufe dasselbe wie
+sonst: verschlüsseltes Backup vorher, automatischer Rückfall auf die alte
+Version, wenn die neue nicht gesund hochkommt.
+
+Beim Rückfall gibt es eine Grenze, die du kennen solltest: seit v0.37.0 sind
+Konfiguration, Konten und Backups verschlüsselt. Eine Version davor kann diese
+Daten nicht lesen und startet darauf nicht. Kommst du von einem Stand unter
+v0.37.0, ist der Weg zurück deshalb nicht der Container, sondern das Backup, das
+vor dem Update geschrieben wurde. Über dieser Grenze läuft der Rückfall normal,
+und die Prüfung fährt ihn bei jedem Release mit.
+
+Für die Wege im Einzelnen:
+
+- **Ein-Klick-Update:** Ziel ist die Stufe, der Dialog nennt sie.
+- **Von Hand** (Installation ohne Updater): Der angezeigte Befehl trägt die Stufe
+  als `JUSTDNS_TAG` ein, nicht die neueste Version. Backup und Rückfall gibt es
+  auf diesem Weg nicht, lade dir vorher die Wiederherstellungsdatei herunter.
+- **Cluster:** Das Ziel gibt der älteste Knoten vor; Knoten, die schon darüber
+  liegen, bleiben unberührt. Liegen die Knoten weit auseinander, braucht es
+  mehrere Läufe, und zwischen ihnen steht der Cluster auf mehreren Versionen.
+
+Eine Stufe wird nur ergänzt, nie entfernt: sonst verlören alte Installationen
+ihren geprüften Weg nach oben. Fehlt das Image einer Stufe in der Registry, kommt
+der Ein-Klick-Weg dort nicht weiter; dann hilft der Weg von Hand mit einem Tag,
+das es gibt, und ein Hinweis an uns, damit die Stufe wieder erreichbar wird.
+
+Zwei Dinge, die du nebenbei merkst: eine Version erscheint in der Update-Prüfung
+erst, wenn ihr Release-Lauf vollständig grün war, der Upgrade-Test eingeschlossen.
+Fällt er durch, bleibt die Version aus, auch wenn das Image schon existiert. Und
+die Sprünge werden wöchentlich nachgefahren, damit ein Weg nicht still verfällt,
+während niemand hinsieht.
+
 ### Nach dem Update
 
 Nichts zu tun. Nach einem erfolgreichen Update liegen auf dem Host genau zwei Images,
@@ -252,11 +300,22 @@ Compose-Datei nicht, und ein Image-Update ändert diese Datei nie. Das Sidecar e
 fehlenden Ports deshalb beim Anlegen des neuen Containers und schreibt sie zusätzlich in
 eine `docker-compose.override.yml` mit eigener Markerzeile, damit ein späteres
 `docker compose up` sie behält. Deine eigene `docker-compose.yml` wird dabei nie
-geschrieben, nur gelesen. In der Override-Datei wird ausschließlich angehängt: ein Port,
-den du dort selbst eingetragen hast, bleibt stehen. Enthält sie darüber hinaus etwas
-anderes, etwa `environment` oder einen zweiten Dienst, lässt das Sidecar sie komplett in
-Ruhe; dasselbe gilt für ein Override, das nicht von uns stammt. Heißt deine Datei
-`compose.yaml`, `compose.yml` oder `docker-compose.yaml`, wird auch sie gefunden.
+geschrieben, nur gelesen. Die Override-Datei schreibt das Sidecar neu, behält dabei aber
+jeden Eintrag, der schon drinsteht: ein Port, den du dort selbst eingetragen hast, bleibt
+stehen. Enthält sie darüber hinaus etwas anderes, etwa `environment` oder einen zweiten
+Dienst, lässt das Sidecar sie komplett in Ruhe; dasselbe gilt für ein Override, das nicht
+von uns stammt. Heißt deine Datei `compose.yaml`, `compose.yml` oder
+`docker-compose.yaml`, wird auch sie gefunden.
+
+**Das Schlüssel-Volume kommt dazu.** Dasselbe gilt für `/keys`, das Volume mit dem
+Schlüssel für die verschlüsselten Dateien. Fehlt es in der Compose-Datei, hängt Docker
+dort ein anonymes Volume ein, und ein `docker compose down && up -d` tauscht es gegen ein
+leeres: der Knoten startet dann nicht mehr. Das Sidecar schreibt den Mount deshalb in
+dieselbe Override-Datei. Bei einem anonymen Volume kopiert es den Inhalt vorher in das
+benannte Volume `justdns-keys`, ohne etwas zu überschreiben und mit Vergleich gegen das
+Original; ein Bind oder ein benanntes Volume wird nur festgeschrieben. Das alte Volume
+bleibt unberührt liegen. Einzelheiten und der Weg von Hand stehen in
+[Verschlüsselung im Ruhezustand](secrets-at-rest.de.md).
 
 **Ein belegter Port kostet nur sich selbst.** Startet der neue Container nicht, weil einer
 der Ports auf dem Host schon vergeben ist, versucht es das Sidecar ohne genau diesen Port

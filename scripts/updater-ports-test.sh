@@ -9,6 +9,9 @@ TMP=$(mktemp -d)
 UPDATE_DIR="$TMP/update"
 mkdir -p "$UPDATE_DIR"
 COMPOSE_FILE="$TMP/docker-compose.yml"
+# Der ausgeschnittene Block enthaelt auch die Override-Funktionen.
+OVERRIDE_FILE="$TMP/docker-compose.override.yml"
+SERVICE=justdns
 FAILS=0
 
 ok() { echo "ok   $1"; }
@@ -29,7 +32,11 @@ grep -q 'busy_port()' "$TMP/fns.sh" || { echo "cut failed: busy_port missing" >&
 
 # 1: ohne Ablehnungen alle drei, in der Reihenfolge der Wunschliste
 eq "1 all three wanted" "$(wanted_ports | tr '\n' ' ')" "80 443 9443 "
-eq "1 json" "$(ports_json)" '["80","443","9443"]'
+if command -v jq >/dev/null 2>&1; then
+  eq "1 json" "$(ports_json)" '["80","443","9443"]'
+else
+  echo "skip 1 json (no jq here)"
+fi
 
 # 2: abgelehnter Port fliegt raus, der Rest bleibt
 decline_port 80
@@ -42,7 +49,11 @@ eq "2 declining twice does not duplicate" "$(wc -l < "$UPDATE_DIR/ports-declined
 decline_port 443
 decline_port 9443
 eq "3 nothing left" "$(wanted_ports | tr '\n' ' ')" ""
-eq "3 empty json" "$(ports_json)" '[]'
+if command -v jq >/dev/null 2>&1; then
+  eq "3 empty json" "$(ports_json)" '[]'
+else
+  echo "skip 3 json (no jq here)"
+fi
 rm -f "$UPDATE_DIR/ports-declined"
 
 # 4: network_mode host in der Compose-Datei -> keine Ports
