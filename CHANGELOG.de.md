@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc24] - 2026-12-12 (Beta)
+
+- HA: NodeConfig Serde-Fehler beim Lesen entfernter Nodes behoben (#276).
+- HA: IP-Felder im Cluster schreibgeschuetzt, Aenderung nur nach Cluster-Aufloesung.
+- HA: Doku fuer IP-Aenderung einzelner Nodes und im Cluster ergaenzt.
+
 ## [0.57.12-rc23] - 2026-12-12 (Beta)
 
 - CI: Cluster-Test entfernt (8 Clone-Tests decken den Update-Pfad ab).
