@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc24] - 2026-12-12 (Beta)
+
+- HA: NodeConfig serde error when reading removed nodes fixed (#276).
+- HA: IP fields read-only in cluster, change only after leaving the cluster.
+- HA: docs for IP changes on single nodes and in cluster added.
+
 ## [0.57.12-rc23] - 2026-12-12 (Beta)
 
 - CI: cluster test removed (8 clone tests cover the update path).
