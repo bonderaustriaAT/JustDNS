@@ -6,9 +6,13 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-## [0.57.12-rc18] - 2026-12-11 (Beta)
+## [0.57.12-rc19] - 2026-12-11 (Beta)
 
 - Updater: Cluster-Test korrigiert (Registry-Host Voraussetzung).
+
+## [0.57.12-rc18] - 2026-12-11 (Beta)
+
+- Updater: Fehlrelease (Changelog fehlte).
 
 ## [0.57.12-rc17] - 2026-12-11 (Beta)
 
