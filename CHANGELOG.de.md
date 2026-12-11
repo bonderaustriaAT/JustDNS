@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc17] - 2026-12-11 (Beta)
+
+- Updater: Registry-Host aus JUSTDNS_UPDATE_IMAGE ableiten statt hardcoded ghcr.io.
+
 ## [0.57.12-rc16] - 2026-12-11 (Beta)
 
 - Statistik: Sparklines in allen KPI-Karten mit Gradient und Endpunkt.
