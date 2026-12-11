@@ -6,6 +6,16 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc13] - 2026-12-11 (Beta)
+
+- Statistik: KPI-Karten einheitlich (MiniDonut entfernt, Cache-Treffer wie andere Karten).
+- Statistik: Median-Latenz mit dynamischen Dezimalstellen statt fester 1 Stelle.
+- Statistik: Donut-Legende zeigt Prozentzahlen, Overflow bei langen Namen behoben.
+- Statistik: Zeitraum gilt jetzt fuer alle Bereiche (Zeitverlauf + Listentreffer).
+- Backend: /api/stats/clock und /api/lists/hits akzeptieren from/to, dynamische Slot-Groesse (15 min bis 6 h, max 31 Tage).
+- ACME: TXT::new auf TXT::try_new migriert (hickory-proto Deprecation).
+- Clippy: 6 pre-existing Warnings behoben (ha, restart, lib, update).
+
 ## [0.57.12-rc12] - 2026-12-11 (Beta)
 
 - IPv6-Dual-Stack: Container-Default auf `[::]:53` (Dual-Stack) geaendert, UDP funktioniert jetzt mit `network_mode: host` ohne manuelles `JUSTDNS_LISTEN`.

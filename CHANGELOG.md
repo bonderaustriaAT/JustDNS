@@ -5,6 +5,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc13] - 2026-12-11 (Beta)
+
+- Statistics: KPI cards unified (MiniDonut removed, cache hit card matches other cards).
+- Statistics: median latency with dynamic decimal places instead of fixed 1 digit.
+- Statistics: donut legend shows percentages, overflow on long names fixed.
+- Statistics: time range now applies to all sections (timeline + list hits).
+- Backend: /api/stats/clock and /api/lists/hits accept from/to, dynamic slot size (15 min to 6 h, max 31 days).
+- ACME: TXT::new migrated to TXT::try_new (hickory-proto deprecation).
+- Clippy: 6 pre-existing warnings fixed (ha, restart, lib, update).
+
 ## [0.57.12-rc12] - 2026-12-11 (Beta)
 
 - IPv6 dual-stack: container default changed to `[::]:53` (dual-stack), UDP now works with `network_mode: host` without manually setting `JUSTDNS_LISTEN`.
