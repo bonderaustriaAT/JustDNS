@@ -73,8 +73,14 @@ jobs:
         run: |
           # Wie die App: ein Tag zaehlt erst mit erfolgreichem image.yml-Lauf.
           key() { sed -E 's/^v//; s/-rc/ /' <<<"$1" | awk '{split($1,p,"."); rc=($2=="")?99999:$2; printf "k%05d%05d%05d%05d\n",p[1],p[2],p[3],rc}'; }
-          gh api "repos/$REPO/actions/workflows/image.yml/runs?event=push&status=success&per_page=100" \
-            --jq '.workflow_runs[].head_branch' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$' | sort -u > ok.txt || true
+          # Tags zaehlen wenn das Image in der Registry liegt (build+merge gruen),
+          # auch wenn spaetere Test-Jobs im selben Run fehlschlugen.
+          gh api "repos/$REPO/actions/workflows/image.yml/runs?event=push&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_branch | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$"))] | .[].head_branch' | sort -u > candidates.txt || true
+          > ok.txt
+          while read -r tag; do
+            docker manifest inspect "$SRC:$tag" >/dev/null 2>&1 && echo "$tag" >> ok.txt
+          done < candidates.txt
           sorted=$(while read -r t; do echo "$(key "$t") $t"; done < ok.txt | sort -r | awk '{print $2}')
           if [ -n "$IN_TO" ]; then
             to="$IN_TO"
@@ -94,9 +100,11 @@ jobs:
           # Das abschliessende `true`: ohne Treffer waere der Status der Schleife 1,
           # und `bash -e` beendet den Schritt wortlos, statt unten zu melden.
           ok_cluster=$(while read -r t; do [ -n "$t" ] && [[ ! "$(key "$t")" < "$floor" ]] && echo "$t"; done <<<"$rest"; true)
-          cluster_from=$(sed -n 2p <<<"$ok_cluster")
+          # Wenn nur ein Tag in ok_cluster, nutze diesen als cluster_from
+          # (der aktuelle $to ist der zweite Node).
+          cluster_from=$(sed -n 1p <<<"$ok_cluster")
           if [ -z "$cluster_from" ]; then
-            echo "cluster test skipped: needs two released tags at or above v0.57.12-rc4, have: $ok_cluster" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "cluster test skipped: needs at least one released tag at or above v0.57.12-rc17, have: $ok_cluster" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           docker manifest inspect "$SRC:$to" >/dev/null || { echo "$SRC:$to not in the registry"; exit 1; }
           echo "to=$to" >> "$GITHUB_OUTPUT"
