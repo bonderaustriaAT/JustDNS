@@ -6,6 +6,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 ## [Unreleased]
 
 - Update checker: Docker registry (ghcr.io) as primary source instead of GitHub tags API; GitHub is only queried for changelog and workflow status (0-1 instead of 4-6 calls per check).
+- Statistics page: "Block lists" donut chart shows which block list triggered how many blocks.
+- New Prometheus counter `justdns_blocked_by_list_total{list="..."}` (24 h, bounded cardinality).
 
 ## [0.57.12-rc10] - 2026-12-11 (Beta)
 

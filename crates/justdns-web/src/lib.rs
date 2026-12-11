@@ -12323,6 +12323,11 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response 
         .as_ref()
         .map(|_| feed.last_error.is_none());
 
+    let now_ms = crate::now_ms() as i64;
+    let list_hits_24h = state
+        .store
+        .list_hits(now_ms - 86_400_000, now_ms, 64)
+        .unwrap_or_default();
     let body = metrics::render(&metrics::Snapshot {
         version: state.status.version(),
         uptime_secs: state.status.uptime_secs(),
@@ -12338,6 +12343,7 @@ async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Response 
         listeners: (udp, tcp, dot, doh),
         feed_last_refresh_unix,
         feed_ok,
+        blocked_by_list: &list_hits_24h,
     });
 
     ([(header::CONTENT_TYPE, metrics::CONTENT_TYPE)], body).into_response()

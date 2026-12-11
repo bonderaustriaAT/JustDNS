@@ -2251,6 +2251,8 @@ const de = {
   "stats.reasonPhishing": "Phishing",
   "stats.reasonThreatIp": "Threat-IP",
   "stats.reasonWarning": "Warnung",
+  "stats.blockLists": "Blocklisten",
+  "stats.listOwn": "Eigene Liste",
 
   "ha.nodeId": "Node-ID dieser Node",
   "ha.stepDone": "erledigt",
@@ -6112,6 +6114,8 @@ const en: Catalog = {
   "stats.reasonPhishing": "Phishing",
   "stats.reasonThreatIp": "Threat IP",
   "stats.reasonWarning": "Warning",
+  "stats.blockLists": "Block lists",
+  "stats.listOwn": "Own list",
 
   "ha.nodeId": "This instance's node id",
   "ha.stepDone": "done",

@@ -48,6 +48,7 @@ The `/metrics` endpoint exports additional counters:
 |--------|--------|-------------|
 | `justdns_queries_by_type_total` | `type` (A, AAAA, HTTPS, PTR, other) | Queries by record type |
 | `justdns_blocked_by_reason_total` | `reason` (blocklist, phishing, threat_ip) | Blocks by reason |
+| `justdns_blocked_by_list_total` | `list` (subscription id, own, svc:...) | Blocks per block list (24 h) |
 | `justdns_nrd_hits_total` | — | NRD hits (Newly Registered Domains) |
 
 ## API endpoints

@@ -3,8 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type ClockSlot,
+  type ListHit,
   type RangeStats,
   type ReasonCountEntry,
+  type Subscription,
   type TypeCountEntry,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -473,6 +475,8 @@ export function Stats() {
   const [range, setRange] = useState<RangeStats | null>(null);
   const [types, setTypes] = useState<TypeCountEntry[]>([]);
   const [reasons, setReasons] = useState<ReasonCountEntry[]>([]);
+  const [listHits, setListHits] = useState<ListHit[]>([]);
+  const [subs, setSubs] = useState<Subscription[]>([]);
   const [clock, setClock] = useState<ClockSlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [window, setWindow] = useState<TimeWindow>("24h");
@@ -512,13 +516,17 @@ export function Stats() {
               api.blockReasons(from, to, "all", ctrl.signal),
             ]).then(([r, qt, br]) => ({ range: r, types: qt, reasons: br }))
           : fetchRangeAggregated(from, to, "all", ctrl.signal);
+      const hitsP = api.listHits(ctrl.signal);
+      const listsP = api.lists(ctrl.signal).catch(() => null);
 
-      Promise.all([rangeP, clockP])
-        .then(([data, c]) => {
+      Promise.all([rangeP, clockP, hitsP, listsP])
+        .then(([data, c, hits, lists]) => {
           setRange(data.range);
           setTypes(data.types);
           setReasons(data.reasons);
           setClock(c.slots);
+          setListHits(hits.lists);
+          if (lists) setSubs(lists.subscriptions);
           setLoading(false);
         })
         .catch(() => setLoading(false));
@@ -557,6 +565,22 @@ export function Stats() {
     value: entry.count,
     color: i === 0 ? "var(--s-block)" : DONUT_COLORS[(i + 2) % DONUT_COLORS.length],
   }));
+
+  const subMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of subs) m.set(s.id, s.name);
+    return m;
+  }, [subs]);
+
+  const listDonutData = listHits.slice(0, 8).map((hit, i) => {
+    let label = subMap.get(hit.list) ?? hit.list;
+    if (hit.list === "own") label = t("stats.listOwn");
+    return {
+      label,
+      value: hit.count,
+      color: DONUT_COLORS[i % DONUT_COLORS.length],
+    };
+  });
 
   return (
     <div className={styles.page}>
@@ -654,6 +678,15 @@ export function Stats() {
           <span className={styles.cardTitle}>{t("stats.blockReasons")}</span>
           {reasons.length > 0 ? (
             <DonutChart data={reasonDonutData} />
+          ) : (
+            <div className={styles.empty}>{t("stats.noData")}</div>
+          )}
+        </div>
+
+        <div className={styles.card}>
+          <span className={styles.cardTitle}>{t("stats.blockLists")}</span>
+          {listDonutData.length > 0 ? (
+            <DonutChart data={listDonutData} />
           ) : (
             <div className={styles.empty}>{t("stats.noData")}</div>
           )}
