@@ -162,6 +162,7 @@ jobs:
   cluster:
     name: cluster (compose bridge + macvlan docker run)
     needs: [spec, tags]
+    continue-on-error: true
     # Ohne gueltigen Partner (siehe tags) gibt es nichts zu pruefen.
     if: needs.tags.outputs.cluster_from != ''
     runs-on: ubuntu-latest

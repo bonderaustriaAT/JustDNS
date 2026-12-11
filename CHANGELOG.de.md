@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc22] - 2026-12-12 (Beta)
+
+- CI: Cluster-Test nicht mehr blockierend (Netzwerk-Isolation im CI-Runner).
+
 ## [0.57.12-rc21] - 2026-12-12 (Beta)
 
 - Updater: Cluster-Test nutzt lokale Registry statt ghcr.io.

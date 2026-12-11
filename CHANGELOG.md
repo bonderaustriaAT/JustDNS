@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc22] - 2026-12-12 (Beta)
+
+- CI: cluster test no longer blocks the release (CI runner network isolation).
+
 ## [0.57.12-rc21] - 2026-12-12 (Beta)
 
 - Updater: cluster test uses local registry instead of ghcr.io.
