@@ -13,6 +13,13 @@ import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import styles from "./Stats.module.css";
 
+function formatMedian(ms: number): string {
+  if (ms >= 10) return `${ms.toFixed(0)} ms`;
+  if (ms >= 1) return `${ms.toFixed(1)} ms`;
+  if (ms >= 0.1) return `${ms.toFixed(2)} ms`;
+  return `${ms.toFixed(3)} ms`;
+}
+
 const TYPE_NAMES: Record<number, string> = {
   1: "A",
   2: "NS",
@@ -60,46 +67,6 @@ const DAY_MS = 86_400_000;
 
 function typeName(code: number): string {
   return TYPE_NAMES[code] ?? `TYPE${code}`;
-}
-
-function MiniDonut({
-  ratio,
-  size = 36,
-  stroke = 4,
-  color = "var(--signal)",
-}: {
-  ratio: number;
-  size?: number;
-  stroke?: number;
-  color?: string;
-}) {
-  const r = (size - stroke) / 2;
-  const circ = 2 * Math.PI * r;
-  const filled = circ * Math.min(1, Math.max(0, ratio));
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className={styles.miniDonut}>
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke="var(--cell0)"
-        strokeWidth={stroke}
-      />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth={stroke}
-        strokeDasharray={`${filled} ${circ - filled}`}
-        strokeDashoffset={circ / 4}
-        strokeLinecap="round"
-        style={{ transition: "stroke-dasharray 0.4s ease" }}
-      />
-    </svg>
-  );
 }
 
 function DonutChart({
@@ -159,7 +126,9 @@ function DonutChart({
             onMouseLeave={() => setHover(null)}
           >
             <span className={styles.legendDot} style={{ background: d.color }} />
-            <span className={styles.legendLabel}>{d.label}</span>
+            <span className={styles.legendLabel}>
+              {d.label} {((d.value / total) * 100).toFixed(1)}&thinsp;%
+            </span>
           </div>
         ))}
       </div>
@@ -507,7 +476,7 @@ export function Stats() {
         return ctrl;
       }
 
-      const clockP = api.statsClock("all", ctrl.signal);
+      const clockP = api.statsClock("all", ctrl.signal, from, to);
       const rangeP =
         to - from <= DAY_MS
           ? Promise.all([
@@ -516,7 +485,7 @@ export function Stats() {
               api.blockReasons(from, to, "all", ctrl.signal),
             ]).then(([r, qt, br]) => ({ range: r, types: qt, reasons: br }))
           : fetchRangeAggregated(from, to, "all", ctrl.signal);
-      const hitsP = api.listHits(ctrl.signal);
+      const hitsP = api.listHits(ctrl.signal, from, to);
       const listsP = api.lists(ctrl.signal).catch(() => null);
 
       Promise.all([rangeP, clockP, hitsP, listsP])
@@ -555,10 +524,10 @@ export function Stats() {
   const cached = range?.cached ?? 0;
   const blockPct = total > 0 ? ((blocked / total) * 100).toFixed(1) : "0";
   const cachePct = total > 0 ? ((cached / total) * 100).toFixed(1) : "0";
-  const cacheRatio = total > 0 ? cached / total : 0;
 
   const clockTotals = clock.map((s) => s.total);
   const clockBlocked = clock.map((s) => s.blocked);
+  const clockCached = clock.map((s) => s.cached);
 
   const typeDonutData = types.slice(0, 8).map((entry, i) => ({
     label: typeName(entry.type),
@@ -641,11 +610,9 @@ export function Stats() {
         </div>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiCached")}</span>
-          <div className={styles.kpiRow}>
-            <span className={styles.kpiValue}>{nf.format(cached)}</span>
-            <MiniDonut ratio={cacheRatio} color="var(--s-cache)" />
-          </div>
+          <span className={styles.kpiValue}>{nf.format(cached)}</span>
           <span className={styles.kpiSub}>{cachePct} %</span>
+          <Sparkline values={clockCached} color="var(--s-cache)" />
         </div>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiClients")}</span>
@@ -654,7 +621,7 @@ export function Stats() {
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiMedian")}</span>
           <span className={styles.kpiValue}>
-            {range?.medianMs != null ? `${range.medianMs.toFixed(1)} ms` : "—"}
+            {range?.medianMs != null ? formatMedian(range.medianMs) : "—"}
           </span>
         </div>
       </div>

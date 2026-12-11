@@ -2794,9 +2794,13 @@ export const api = {
     }),
   stats: (signal?: AbortSignal) => getJson<Stats>("/api/stats", signal),
   statsDay: (signal?: AbortSignal) => getJson<DayStats>("/api/stats/day", signal),
-  /** 96 quarter-hour slots of the last 24 h. `node`: all, local or a node id. */
-  statsClock: (node = "all", signal?: AbortSignal) =>
-    getJson<ClockStats>(`/api/stats/clock?node=${encodeURIComponent(node)}`, signal),
+  /** Slot grid for a time window. Without from/to: last 24 h, 15 min slots. */
+  statsClock: (node = "all", signal?: AbortSignal, from?: number, to?: number) => {
+    const p = new URLSearchParams({ node });
+    if (from != null) p.set("from", String(from));
+    if (to != null) p.set("to", String(to));
+    return getJson<ClockStats>(`/api/stats/clock?${p}`, signal);
+  },
   /** Totals and top lists over `[from, to)`, at most 24 h. */
   statsRange: (from: number, to: number, node = "all", signal?: AbortSignal) =>
     getJson<RangeStats>(
@@ -3027,8 +3031,14 @@ export const api = {
   setPreset: (key: string, on: boolean) =>
     sendJson<ListsView>("PUT", `/api/lists/presets/${encodeURIComponent(key)}`, { on }),
   refreshLists: () => sendJson<RefreshResponse>("POST", "/api/lists/refresh"),
-  /** Blocked lookups per list over the last 24 h, all nodes (cached 60 s). */
-  listHits: (signal?: AbortSignal) => getJson<ListHitsView>("/api/lists/hits", signal),
+  /** Blocked lookups per list. Without from/to: last 24 h (cached 60 s). */
+  listHits: (signal?: AbortSignal, from?: number, to?: number) => {
+    const p = new URLSearchParams();
+    if (from != null) p.set("from", String(from));
+    if (to != null) p.set("to", String(to));
+    const qs = p.toString();
+    return getJson<ListHitsView>(`/api/lists/hits${qs ? `?${qs}` : ""}`, signal);
+  },
   /** Measure a catalogue preset or an existing subscription against the recorded
    *  query log, without activating it. `kind` is "preset" or "subscription",
    *  `key` the preset key or subscription id, `windowHours` 24 or 168. */
