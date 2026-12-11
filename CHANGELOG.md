@@ -11,6 +11,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - HA cluster: home lab recommendation (2 nodes) in the AddNode panel.
 - Docs de+en: new 8-node limit, home lab recommendation, auto-eviction explained.
 
+## [0.57.12-rc8] - 2026-12-10 (Beta)
+
+- One-way gate v0.48.1: ha.json is sealed from v0.48.1 on, rolling back to v0.40.0 is no longer possible. A warning is shown instead of an error.
+- Cargo.lock corrected, build with `--locked` failed.
+
 ## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Restart from the UI: a node can be restarted directly on the Health page. In a cluster the primary can restart multiple nodes sequentially or in parallel.

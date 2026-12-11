@@ -12,6 +12,11 @@ Format Jahr-Monat-Tag.
 - HA-Cluster: HomeLab-Empfehlung (2 Nodes) im AddNode-Panel.
 - Doku de+en: neues 8-Node-Limit, HomeLab-Empfehlung, Auto-Eviction erklaert.
 
+## [0.57.12-rc8] - 2026-12-10 (Beta)
+
+- Einbahn-Grenze v0.48.1: ha.json ist ab v0.48.1 versiegelt, ein Rollback auf v0.40.0 ist nicht mehr moeglich. Statt eines Fehlers erscheint eine Warnung.
+- Cargo.lock korrigiert, Build mit `--locked` schlug fehl.
+
 ## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Neustart aus der Oberflaeche: ein Knoten laesst sich direkt auf der Zustand-Seite neu starten. Im Cluster kann die Hauptnode mehrere Knoten nacheinander oder gleichzeitig neu starten.
