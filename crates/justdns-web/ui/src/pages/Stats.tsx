@@ -536,6 +536,12 @@ export function Stats() {
     [],
   );
 
+  const subMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of subs) m.set(s.id, s.name);
+    return m;
+  }, [subs]);
+
   useEffect(() => {
     const ctrl = fetchData(window, customFrom, customTo);
     return () => ctrl.abort();
@@ -565,12 +571,6 @@ export function Stats() {
     value: entry.count,
     color: i === 0 ? "var(--s-block)" : DONUT_COLORS[(i + 2) % DONUT_COLORS.length],
   }));
-
-  const subMap = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const s of subs) m.set(s.id, s.name);
-    return m;
-  }, [subs]);
 
   const listDonutData = listHits.slice(0, 8).map((hit, i) => {
     let label = subMap.get(hit.list) ?? hit.list;
