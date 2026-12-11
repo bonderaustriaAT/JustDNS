@@ -4,6 +4,13 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.12-rc10] - 2026-12-11 (Beta)
+
+- Statistik-Seite: Zeitfenster-Auswahl (24h, 7d, 14d, 30d, eigener Zeitraum).
+- Statistik-Seite: Flaechendiagramm mit Hover-Tooltips und Achsen.
+- Statistik-Seite: Donut-Charts fuer Abfragetypen, Blockierungsgruende und Cache-Ratio.
+- Statistik-Seite: Sparklines in KPI-Karten.
+
 ## [0.57.12-rc9] - 2026-12-11 (Beta)
 
 - Statistik-Seite: neue Seite unter Statistik mit KPI-Karten (Anfragen, Block-Rate, Cache-Quote, aktive Geraete, Median-Latenz), Zeitverlauf, Abfragetyp-Verteilung, Blockierungsgrund-Aufschluesselung, Top geblockte Domains und Top-Geraete.
