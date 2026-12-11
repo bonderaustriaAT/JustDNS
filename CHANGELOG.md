@@ -5,9 +5,13 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc20] - 2026-12-11 (Beta)
+
+- Updater: cluster test tag detection fixed.
+
 ## [0.57.12-rc19] - 2026-12-11 (Beta)
 
-- Updater: cluster test fixed (registry host prerequisite).
+- Updater: failed release (cluster test skipped).
 
 ## [0.57.12-rc18] - 2026-12-11 (Beta)
 
