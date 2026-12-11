@@ -262,7 +262,7 @@ wird beim Start über Umgebungsvariablen gesetzt:
 
 | Variable | Standard | Wirkung |
 |---|---|---|
-| `JUSTDNS_LISTEN` | `0.0.0.0:53` | Adresse/Port, auf dem der DNS-Server lauscht |
+| `JUSTDNS_LISTEN` | `[::]:53` | Adresse/Port, auf dem der DNS-Server lauscht (Dual-Stack im Container) |
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Adresse/Port für Weboberfläche und API (leitet auf HTTPS um) |
 | `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard über HTTPS, bei Neuinstallation an |
 | `JUSTDNS_IPV6` | `false` | AAAA-Anfragen (IPv6) beantworten |
@@ -274,12 +274,11 @@ wird beim Start über Umgebungsvariablen gesetzt:
 Alle unterstützten Variablen samt Standardwert stehen in
 [JustDNS in Docker betreiben](docs/docker.md#configuration) (Englisch).
 
-Der DNS-Server bindet eine einzelne Adresse. Der Standard `0.0.0.0:53` ist die
-IPv4-Wildcard, lauscht also bereits auf allen IPv4-Interfaces gleichzeitig und
-braucht keine Interface-Einstellung. Um ihn auf ein Interface zu beschränken,
-setze `JUSTDNS_LISTEN` auf dessen IPv4-Adresse, etwa `192.168.1.5:53`. Es wird
-eine Bind-Adresse unterstützt, also entweder die Wildcard (alle Interfaces) oder
-eine bestimmte Adresse.
+Der DNS-Server bindet eine einzelne Adresse. Das Image setzt `[::]:53`
+(Dual-Stack), lauscht also auf IPv4 und IPv6 gleichzeitig. Um ihn auf ein
+Interface zu beschränken, setze `JUSTDNS_LISTEN` auf dessen Adresse, etwa
+`192.168.1.5:53`. Es wird eine Bind-Adresse unterstützt, also entweder die
+Wildcard (alle Interfaces) oder eine bestimmte Adresse.
 
 Der dauerhafte Zustand liegt im Image unter `/data` (`JUSTDNS_DATA_DIR`): Datenbank,
 `config.json`, Konten, Listen, Geräte, Zeitpläne, Audit-Log, Berichte, Zertifikate und

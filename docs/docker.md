@@ -105,7 +105,7 @@ in the working directory.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `JUSTDNS_LISTEN` | `0.0.0.0:53` | DNS address and port to listen on. |
+| `JUSTDNS_LISTEN` | `[::]:53` | DNS address and port to listen on. The image sets `[::]:53` (dual-stack, IPv4 + IPv6); the built-in binary default without the image is `0.0.0.0:53`. |
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address and port for the web UI and API. |
 | `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, on for new installs. The HTTP port stays open and redirects here. |
 | `JUSTDNS_DOT_LISTEN` | `0.0.0.0:853` | DNS-over-TLS listener, used when DoT is switched on in the dashboard. |
@@ -216,19 +216,19 @@ updater after each update), `JUSTDNS_IMAGE`, `JUSTDNS_UPDATER_IMAGE` and
 `JUSTDNS_UPDATER_TAG` (default `latest`; the updater keeps itself current and does
 not write it).
 
-### Listening interfaces (IPv4)
+### Listening interfaces
 
-`JUSTDNS_LISTEN` takes one address and port. The default `0.0.0.0:53` is the
-IPv4 wildcard, so the server already accepts queries from every IPv4 interface
-at once; there is no separate per-interface setting to turn on. To restrict it
-to a single interface, give that interface's IPv4 address, for example
-`JUSTDNS_LISTEN=192.168.1.5:53`. Only one bind address is supported, so it is
-either the wildcard (all interfaces) or one specific address, not a hand-picked
-list of several.
+`JUSTDNS_LISTEN` takes one address and port. The image sets `[::]:53`
+(dual-stack), which listens on both IPv4 and IPv6 at once. The server splits
+this into separate IPv4 and IPv6 UDP sockets internally, so replies always
+carry the correct source address. To restrict it to a single interface, give
+that interface's address, for example `JUSTDNS_LISTEN=192.168.1.5:53`. Only
+one bind address is supported, so it is either the wildcard (all interfaces) or
+one specific address, not a hand-picked list of several.
 
-In Docker the address is seen from inside the container, so `0.0.0.0` is
-normally what you want: which host interfaces are actually reachable is decided
-by the port mapping (`-p`) or the container's network, not by this variable.
+In Docker the address is seen from inside the container, so `[::]` is normally
+what you want: which host interfaces are actually reachable is decided by the
+port mapping (`-p`) or the container's network, not by this variable.
 
 Point it at a plain upstream instead of the encrypted defaults:
 
