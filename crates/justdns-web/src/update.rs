@@ -40,8 +40,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Hard cap on a fetched body, so a hostile or broken endpoint cannot exhaust
 /// memory. Tags JSON and a changelog are both well under this.
 const MAX_FETCH_BYTES: u64 = 2 * 1024 * 1024;
-/// Registry the release images are pulled from (manifest list per tag).
-const REGISTRY: &str = "ghcr.io";
+/// Standard-Registry fuer Release-Images.
+const DEFAULT_REGISTRY: &str = "ghcr.io";
 /// Newest release tags checked for a published image per refresh.
 const MAX_IMAGE_PROBES: usize = 5;
 /// Release workflow; a tag is offered only after its run finished green.
@@ -853,11 +853,40 @@ impl UpdateChecker {
         }
     }
 
-    /// Anonymer Pull-Token der Registry.
+    /// Host und Image-Pfad aus `self.image` trennen. Enthaelt der Wert einen
+    /// Host-Teil (Punkt oder Doppelpunkt vor dem ersten `/`), wird dieser als
+    /// Registry verwendet; sonst Fallback auf `ghcr.io`.
+    fn registry_host_and_path(&self) -> (&str, &str) {
+        if let Some(pos) = self.image.find('/') {
+            let candidate = &self.image[..pos];
+            if candidate.contains('.') || candidate.contains(':') {
+                return (candidate, &self.image[pos + 1..]);
+            }
+        }
+        (DEFAULT_REGISTRY, &self.image)
+    }
+
+    /// `true` wenn die Registry lokal ist (kein Punkt im Host oder `localhost`).
+    fn registry_is_local(&self) -> bool {
+        let (host, _) = self.registry_host_and_path();
+        let name = host.split(':').next().unwrap_or(host);
+        !name.contains('.') || name == "localhost"
+    }
+
+    /// Schema-Prefix (`http` fuer lokale, `https` fuer oeffentliche Registries).
+    fn registry_scheme(&self) -> &'static str {
+        if self.registry_is_local() { "http" } else { "https" }
+    }
+
+    /// Anonymer Pull-Token der Registry. Lokale Registries brauchen keinen.
     fn registry_token(&self) -> Option<String> {
+        if self.registry_is_local() {
+            return Some(String::new());
+        }
         let agent = format!("justdns/{}", self.current_raw);
+        let (host, _) = self.registry_host_and_path();
         let token_url = format!(
-            "https://{REGISTRY}/token?scope=repository:{}:pull",
+            "https://{host}/token?scope=repository:{}:pull",
             self.image
         );
         let response = ureq::get(&token_url)
@@ -880,15 +909,18 @@ impl UpdateChecker {
     /// Tags aus der Registry (ohne GitHub-API-Limit). `None`: nicht erreichbar.
     fn registry_tags(&self) -> Option<Vec<String>> {
         let token = self.registry_token()?;
-        let url = format!("https://{REGISTRY}/v2/{}/tags/list?n=1000", self.image);
-        let response = ureq::get(&url)
+        let (host, path) = self.registry_host_and_path();
+        let scheme = self.registry_scheme();
+        let url = format!("{scheme}://{host}/v2/{path}/tags/list?n=1000");
+        let mut req = ureq::get(&url)
             .config()
             .timeout_global(Some(FETCH_TIMEOUT))
             .build()
-            .header("User-Agent", &format!("justdns/{}", self.current_raw))
-            .header("Authorization", &format!("Bearer {token}"))
-            .call()
-            .ok()?;
+            .header("User-Agent", &format!("justdns/{}", self.current_raw));
+        if !token.is_empty() {
+            req = req.header("Authorization", &format!("Bearer {token}"));
+        }
+        let response = req.call().ok()?;
         let mut body = String::new();
         response
             .into_body()
@@ -904,19 +936,23 @@ impl UpdateChecker {
     fn image_published(&self, tag: &str) -> Option<bool> {
         let agent = format!("justdns/{}", self.current_raw);
         let token = self.registry_token()?;
-        let manifest_url = format!("https://{REGISTRY}/v2/{}/manifests/{tag}", self.image);
-        let result = ureq::head(&manifest_url)
+        let (host, path) = self.registry_host_and_path();
+        let scheme = self.registry_scheme();
+        let manifest_url = format!("{scheme}://{host}/v2/{path}/manifests/{tag}");
+        let mut req = ureq::head(&manifest_url)
             .config()
             .timeout_global(Some(FETCH_TIMEOUT))
             .http_status_as_error(false)
             .build()
             .header("User-Agent", &agent)
-            .header("Authorization", &format!("Bearer {token}"))
             .header(
                 "Accept",
                 "application/vnd.oci.image.index.v1+json,                  application/vnd.docker.distribution.manifest.list.v2+json,                  application/vnd.oci.image.manifest.v1+json,                  application/vnd.docker.distribution.manifest.v2+json",
-            )
-            .call();
+            );
+        if !token.is_empty() {
+            req = req.header("Authorization", &format!("Bearer {token}"));
+        }
+        let result = req.call();
         match result {
             Ok(response) if response.status().is_success() => Some(true),
             Ok(response) if response.status().as_u16() == 404 => Some(false),
