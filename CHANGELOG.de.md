@@ -6,7 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-- Update-Prüfung: Docker-Registry (ghcr.io) als primäre Quelle statt GitHub-Tags-API; GitHub wird nur noch für Änderungsprotokoll und Workflow-Status gefragt (0-1 statt 4-6 Aufrufe pro Prüfung).
+## [0.57.12-rc11] - 2026-12-11 (Beta)
+
+- IPv6-Dual-Stack: UI-Schalter "IPv6 empfangen" funktioniert jetzt in Docker (Dockerfile-ENVs blockierten die Umschaltung).
+- IPv6-Dual-Stack: Erststart mit `JUSTDNS_IPV6=true` setzt `listenIpv6` korrekt im Seed.
+- IPv6-Dual-Stack: Start-Log zeigt den tatsaechlichen Listen-Status.
+- Update-Pruefung: Docker-Registry (ghcr.io) als primaere Quelle statt GitHub-Tags-API; GitHub wird nur noch fuer Aenderungsprotokoll und Workflow-Status gefragt (0-1 statt 4-6 Aufrufe pro Pruefung).
 - Statistik-Seite: Donut-Chart "Blocklisten" zeigt welche Blockliste wie oft gegriffen hat.
 - Neuer Prometheus-Counter `justdns_blocked_by_list_total{list="..."}` (24 h, begrenzte Kardinalitaet).
 
