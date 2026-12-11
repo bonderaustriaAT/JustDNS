@@ -10,6 +10,11 @@ Format Jahr-Monat-Tag.
 - Neue API-Endpunkte `GET /api/stats/query-types` und `GET /api/stats/block-reasons` fuer zeitfensterbasierte Aufschluesselungen.
 - Neue Prometheus-Counter `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total` und `justdns_nrd_hits_total`.
 
+## [0.57.12-rc8] - 2026-12-10 (Beta)
+
+- Einbahn-Grenze v0.48.1: ha.json ist ab v0.48.1 versiegelt, ein Rollback auf v0.40.0 ist nicht mehr moeglich. Statt eines Fehlers erscheint eine Warnung.
+- Cargo.lock korrigiert, Build mit `--locked` schlug fehl.
+
 ## [0.57.12-rc7] - 2026-12-10 (Beta)
 
 - Neustart aus der Oberflaeche: ein Knoten laesst sich direkt auf der Zustand-Seite neu starten. Im Cluster kann die Hauptnode mehrere Knoten nacheinander oder gleichzeitig neu starten.

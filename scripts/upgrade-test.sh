@@ -94,7 +94,12 @@ case "$cmd" in
     #   v0.37.0  Konfiguration, Konten und Backups verschluesselt (4032634).
     #            Eine aeltere Version liest die Datei als "expected value at
     #            line 1 column 1" und startet nicht.
+    #
+    #   v0.48.1  ha.json unter dem Machine-Key versiegelt (39f0d50).
+    #            Eine aeltere Version liest die Datei als JSON-Fehler und
+    #            erzeugt eine neue NodeId.
     echo v0.37.0
+    echo v0.48.1
     ;;
   rollback-possible)
     # 0 = Rueckfall von "to" auf "from" muss funktionieren, 1 = Einbahn.
