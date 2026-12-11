@@ -252,7 +252,7 @@ startup through environment variables:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `JUSTDNS_LISTEN` | `0.0.0.0:53` | Address/port the DNS server listens on |
+| `JUSTDNS_LISTEN` | `[::]:53` | Address/port the DNS server listens on (dual-stack in the container) |
 | `JUSTDNS_WEB_LISTEN` | `0.0.0.0:8080` | Address/port for the web UI and API (redirects to HTTPS) |
 | `JUSTDNS_WEB_HTTPS_LISTEN` | `0.0.0.0:9443` | Dashboard over HTTPS, on by default for new installs |
 | `JUSTDNS_IPV6` | `false` | Answer AAAA (IPv6) queries |
@@ -264,12 +264,11 @@ startup through environment variables:
 Every supported variable, with its default, is listed in
 [Running JustDNS in Docker](docs/docker.md#configuration).
 
-The DNS server binds a single address. The default `0.0.0.0:53` is the IPv4
-wildcard, so it already listens on every IPv4 interface at once and needs no
-per-interface setup. To restrict it to one interface, set `JUSTDNS_LISTEN` to
-that interface's IPv4 address, for example `192.168.1.5:53`. Only one bind
-address is supported, so it is either the wildcard (all interfaces) or one
-specific address.
+The DNS server binds a single address. The image sets `[::]:53` (dual-stack),
+which listens on both IPv4 and IPv6 at once. To restrict it to one interface,
+set `JUSTDNS_LISTEN` to that interface's address, for example
+`192.168.1.5:53`. Only one bind address is supported, so it is either the
+wildcard (all interfaces) or one specific address.
 
 Persistent state lives under `/data` in the image (`JUSTDNS_DATA_DIR`): database,
 `config.json`, accounts, lists, devices, schedules, audit log, reports, certificates

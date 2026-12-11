@@ -165,6 +165,7 @@ ENV APP_VERSION=$APP_VERSION
 RUN echo "$APP_VERSION" > /usr/share/justdns/version
 
 ENV JUSTDNS_IPV6=false \
+    JUSTDNS_LISTEN=[::]:53 \
     JUSTDNS_DATA_DIR=/data \
     JUSTDNS_DB_PATH=/data/queries.duckdb \
     JUSTDNS_CONFIG_PATH=/data/config.json \

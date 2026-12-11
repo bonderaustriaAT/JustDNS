@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- IPv6 dual-stack: container default changed to `[::]:53` (dual-stack), UDP now works with `network_mode: host` without manually setting `JUSTDNS_LISTEN`.
+
 ## [0.57.12-rc11] - 2026-12-11 (Beta)
 
 - IPv6 dual-stack: UI switch "receive IPv6" now works in Docker (Dockerfile ENVs were blocking the toggle).

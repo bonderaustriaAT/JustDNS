@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- IPv6-Dual-Stack: Container-Default auf `[::]:53` (Dual-Stack) geaendert, UDP funktioniert jetzt mit `network_mode: host` ohne manuelles `JUSTDNS_LISTEN`.
+
 ## [0.57.12-rc11] - 2026-12-11 (Beta)
 
 - IPv6-Dual-Stack: UI-Schalter "IPv6 empfangen" funktioniert jetzt in Docker (Dockerfile-ENVs blockierten die Umschaltung).
