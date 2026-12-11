@@ -454,13 +454,16 @@ const MAX_PEER_BYTES: u64 = 32 * 1024 * 1024;
 /// How long a tombstone is kept before pruning (30 days) — long enough that a
 /// peer offline for weeks still learns of a deletion instead of resurrecting it.
 pub const TOMBSTONE_RETAIN_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-/// The most peers a node may pair with: a JustDNS HA set is up to four nodes, so
-/// each node holds up to three others. A full mesh (every node paired with every
+/// The most peers a node may pair with: a JustDNS HA set is up to eight nodes, so
+/// each node holds up to seven others. A full mesh (every node paired with every
 /// other) means one node going down never breaks the sync among the rest.
-pub const MAX_PEERS: usize = 3;
+pub const MAX_PEERS: usize = 7;
+/// A peer that has not synced successfully for this long is automatically evicted
+/// from the cluster (7 days).
+pub const EVICT_OFFLINE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// A node we are meshed with, plus the last we know of it. A JustDNS HA set is up
-/// to four nodes, so a node holds up to [`MAX_PEERS`] of these. Most peers are
+/// to eight nodes, so a node holds up to [`MAX_PEERS`] of these. Most peers are
 /// discovered automatically: only the first one is entered by hand (the seed), and
 /// the rest are learned from the roster and connected to without user action.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1486,6 +1489,27 @@ impl Ha {
     /// cheaply. Stamped at `now`, so it wins over every existing live entry.
     pub fn disconnect(&self, node_id: &str) {
         self.tombstone_node(node_id, now_ms());
+    }
+
+    /// Collect peers that have been unreachable for longer than [`EVICT_OFFLINE_MS`]
+    /// and return their node ids + URLs. The caller evicts them (disconnect + depart
+    /// broadcast) outside the lock.
+    pub fn peers_due_for_eviction(&self) -> Vec<(String, String)> {
+        let now = now_ms();
+        let state = self.state.read().expect("ha state not poisoned");
+        state
+            .peers
+            .iter()
+            .filter_map(|peer| {
+                let node_id = peer.peer_node_id.as_deref()?;
+                let last = peer.last_sync_ms.unwrap_or(peer.added_at_ms);
+                if now.saturating_sub(last) >= EVICT_OFFLINE_MS {
+                    Some((node_id.to_owned(), peer.url.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     /// Record a node as removed: write (or advance) its roster tombstone and drop it

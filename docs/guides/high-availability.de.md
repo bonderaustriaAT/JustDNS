@@ -4,7 +4,7 @@
 
 Ein einzelner JustDNS ist ein einzelner Ausfallpunkt: Startet er neu, aktualisiert
 er sich oder stürzt er ab, steht die Namensauflösung im Netz. Mit der
-Hochverfügbarkeit betreibst du **bis zu vier JustDNS-Knoten**, die synchron bleiben —
+Hochverfügbarkeit betreibst du **bis zu acht JustDNS-Knoten**, die synchron bleiben —
 so kann jeder für sich antworten, und du kannst einen abschalten, ohne dass das Netz
 es merkt.
 
@@ -162,18 +162,35 @@ nicht nur-lesend zurückbleiben: Sie werden wieder beschreibbar, und du legst mi
 Hauptnode machen** eine neue Hauptnode fest.
 
 Einen nur **vorübergehend offline** stehenden Knoten lässt du stehen: Er holt von selbst
-auf, wenn er zurückkommt. Entferne ihn erst, wenn er dauerhaft weg ist. Ein Knoten, der
-**länger als 30 Tage** weg war, übernimmt bei seiner Rückkehr einmalig den Stand des
-Clusters, damit zwischenzeitlich gelöschte Einträge nicht zurückkommen.
+auf, wenn er zurückkommt. Ein Knoten, der **länger als 30 Tage** weg war, übernimmt bei
+seiner Rückkehr einmalig den Stand des Clusters, damit zwischenzeitlich gelöschte
+Einträge nicht zurückkommen.
 
-Für einen **dritten oder vierten** Knoten öffne in der Knotenliste **Weiteren Knoten
+### Automatische Entfernung nach 7 Tagen
+
+Ein Knoten, der **7 Tage** lang nicht erfolgreich synchronisiert hat, wird automatisch
+aus dem Cluster entfernt. Der entfernte Knoten bekommt einen Roster-Tombstone und alle
+verbleibenden Knoten werden benachrichtigt, genau wie bei einer manuellen Entfernung.
+Ab **Tag 3** zeigt die Karte des offline-Knotens eine Warnung mit den verbleibenden
+Tagen bis zur Entfernung.
+
+Wenn der entfernte Knoten wieder startet, sieht er seinen eigenen Tombstone und geht in
+den *abgelösten* Zustand: Er löscht seine Partner, sein Roster und seine Fremddaten. Um
+dem Cluster wieder beizutreten, muss der Admin den Beitritt ausdrücklich wiederholen
+(über den HA-Assistenten oder eine Seed-Adresse). Das verhindert, dass ein vergessener
+Knoten sich still mit veralteten Daten zurückmeldet.
+
+Für ein HomeLab sind **zwei Knoten** die empfohlene Größe: eine Hauptnode und ein
+Follower geben dir Redundanz ohne zusätzliche Komplexität.
+
+Für weitere Knoten öffne in der Knotenliste **Weiteren Knoten
 hinzufügen**. Der Assistent führt dich durch und zeigt einen Live-Knotenzähler (z. B.
-*2/4 Knoten*): Richte den neuen Knoten ein, schalte HA ein und setze dann am neuen
+*2/8 Knoten*): Richte den neuen Knoten ein, schalte HA ein und setze dann am neuen
 Knoten denselben **gemeinsamen Schlüssel** (**Schlüssel anzeigen** zeigt ihn hier zum
 Kopieren, sobald du dein aktuelles Passwort und, falls aktiv, deinen Zwei-Faktor-Code eingibst)
 und trage **eine** Seed-Adresse dieses Clusters ein (der Assistent bietet die Adresse
 dieses Knotens zum Kopieren an). Der neue Knoten vermascht sich dann von selbst mit
-allen, bis zu vier Knoten insgesamt; ab vier meldet der Assistent, dass der Cluster
+allen, bis zu acht Knoten insgesamt; ab acht meldet der Assistent, dass der Cluster
 voll ist.
 
 ### Wer beim Beitritt Vorrang hat
@@ -451,7 +468,7 @@ Knoten-ID bricht den Gleichstand, wenn zwei Uhren dieselbe Millisekunde zeigen.
 Knoten landen also bei identischer Konfiguration, egal wer zuerst und in welcher
 Reihenfolge gemergt hat. Weil der Snapshot auch die Ledger-Einträge des Partners
 trägt, propagiert eine Änderung **transitiv**: A's Änderung erreicht C über B, auch
-wenn A und C nie direkt sprachen — darum trägt dieselbe Engine zwei Knoten wie vier.
+wenn A und C nie direkt sprachen — darum trägt dieselbe Engine zwei Knoten wie acht.
 
 **Das Mesh baut sich aus einem gegossipten Roster selbst auf.** Neben der Konfiguration
 trägt jeder Snapshot einen *Roster* — Knoten-ID → Adresse —, zusammengeführt mit
@@ -459,7 +476,7 @@ demselben Last-Writer-Wins (für die eigene Adresse ist ein Knoten maßgeblich).
 ein Knoten von einem Partner, meldet er in den Request-Headern zugleich seine eigene ID
 und Adresse an — so wird selbst ein Knoten bekannt, der nur zieht. Jeden Zyklus
 verbindet sich ein Knoten mit jedem Roster-Mitglied, mit dem er noch nicht vermascht
-ist, bis zu drei Partner; **eine** Seed-Adresse genügt also, damit ein neuer Knoten den
+ist, bis zu sieben Partner; **eine** Seed-Adresse genügt also, damit ein neuer Knoten den
 ganzen Cluster findet und sich mit ihm vermascht. Der Roster trägt auch **Tombstones**:
 einen Knoten entfernen — oder ein Knoten, der geht — markiert seinen Roster-Eintrag als
 entfernt, auf diesen Moment gestempelt, und diese Markierung hat Vorrang und gossippt

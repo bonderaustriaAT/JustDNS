@@ -34,8 +34,8 @@ const REFRESH_MS = 5_000;
 const TABS = ["nodes", "diagnose", "tools"] as const;
 type Tab = (typeof TABS)[number];
 
-/** The most nodes a cluster holds (one node plus up to three peers). */
-const MAX_NODES = 4;
+/** The most nodes a cluster holds (one node plus up to seven peers). */
+const MAX_NODES = 8;
 
 /** The health of one peer, derived from the last sync and any error. */
 type Health = "ok" | "stale" | "error" | "pending";
@@ -642,6 +642,7 @@ function AddNodeGuide({ status }: { status: HaStatus }) {
               </li>
             </ol>
           )}
+          <p className={styles.hint}>{t("ha.addNode.recommend")}</p>
         </div>
       )}
     </div>
@@ -1204,7 +1205,27 @@ function PeerNode({
         </div>
       </dl>
       {peer.lastError && <p className={styles.fieldError}>{t("ha.lastError")}: {peer.lastError}</p>}
+      <EvictionWarning peer={peer} />
       {peer.peerNodeId && <NodeManage nodeId={peer.peerNodeId} status={status} reload={reload} />}
     </li>
+  );
+}
+
+const EVICT_WARN_MS = 3 * 24 * 60 * 60 * 1000;
+
+function EvictionWarning({ peer }: { peer: HaPeer }) {
+  const { t } = useI18n();
+  const last = peer.lastSyncMs ?? peer.addedAtMs;
+  const offlineMs = Date.now() - last;
+  if (offlineMs < EVICT_WARN_MS) return null;
+  const offlineDays = Math.floor(offlineMs / (24 * 60 * 60 * 1000));
+  const remainDays = Math.max(0, 7 - offlineDays);
+  if (remainDays <= 0) {
+    return <p className={styles.fieldError}>{t("ha.eviction.imminent")}</p>;
+  }
+  return (
+    <p className={styles.fieldError}>
+      {t("ha.eviction.warning", { days: offlineDays, remain: remainDays })}
+    </p>
   );
 }

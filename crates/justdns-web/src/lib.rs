@@ -7388,6 +7388,25 @@ fn sync_mesh(state: &AppState) {
     // meshed now. Each connection is isolated; an unreachable member is retried
     // next cycle. New peers are synced on the following cycle.
     state.ha.auto_mesh();
+
+    // Auto-evict peers that have been unreachable for 7+ days.
+    let evictees = state.ha.peers_due_for_eviction();
+    for (node_id, _url) in &evictees {
+        info!(node_id, "auto-evicting peer offline for 7+ days");
+        justdns_journal::warn(justdns_journal::Area::Ha, &format!("evict:{node_id}"))
+            .key("eviction")
+            .detail(format!(
+                "node {node_id} evicted after 7 days offline"
+            ))
+            .record();
+        state.ha.disconnect(node_id);
+    }
+    if !evictees.is_empty() {
+        let remaining_peers = state.ha.peers();
+        for (node_id, _url) in &evictees {
+            ha_broadcast_depart(state, node_id, now_ms(), &remaining_peers);
+        }
+    }
 }
 
 /// Best-effort: tell every listed peer that `node_id` has left, so the removal

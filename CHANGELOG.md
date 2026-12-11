@@ -9,6 +9,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - New API endpoints `GET /api/stats/query-types` and `GET /api/stats/block-reasons` for time-windowed breakdowns.
 - New Prometheus counters `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total` and `justdns_nrd_hits_total`.
 
+## [0.57.12-rc9] - 2026-12-10 (Beta)
+
+- HA cluster: limit raised from 4 to 8 nodes (MAX_PEERS 3 to 7).
+- HA cluster: auto-eviction after 7 days without a successful sync. Peer is removed automatically via disconnect(), depart broadcast to all partners. The evicted node sees its tombstone on its next start and enters the detached state.
+- HA cluster: UI warning from day 3 offline with countdown to automatic removal.
+- HA cluster: home lab recommendation (2 nodes) in the AddNode panel.
+- Docs de+en: new 8-node limit, home lab recommendation, auto-eviction explained.
+
 ## [0.57.12-rc8] - 2026-12-10 (Beta)
 
 - One-way gate v0.48.1: ha.json is sealed from v0.48.1 on, rolling back to v0.40.0 is no longer possible. A warning is shown instead of an error.
