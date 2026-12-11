@@ -10,9 +10,10 @@ rolls back to the previous one by itself.
 
 ## Seeing that an update is available
 
-Every instance quietly checks GitHub for the latest release tag every thirty minutes
-(no account or token needed, it only reads public tags; see [GitHub request limit](#github-request-limit)), and opening the System &
-diagnostics page triggers a fresh check too. When a newer version exists:
+Every instance quietly checks the Docker registry (ghcr.io) for the latest release tag
+every thirty minutes (no account or token needed, it only reads public tags; the GitHub
+API is only queried for the changelog; see [GitHub request limit](#github-request-limit)),
+and opening the System & diagnostics page triggers a fresh check too. When a newer version exists:
 
 - A **green banner** appears at the top of the dashboard for admins, with a link
   to the update.
@@ -26,13 +27,12 @@ background check can be switched off with the `updateChecks` setting (set it to
 
 ### GitHub request limit
 
-Without an account GitHub allows 60 API requests per hour per public IP address,
-shared by everything in your network. JustDNS needs about four per hour and node, but
-other tools in the same network can use up the rest. When the limit is reached the
-card says **GitHub request limit reached, next try at HH:MM** and keeps the last
-result. Until then JustDNS sends no further requests to the GitHub API, not even on
-**Check again** or a channel change; a new channel's versions come from the image
-registry meanwhile.
+The version check itself runs against the Docker registry (ghcr.io) and is not subject
+to any rate limit. GitHub is only queried for the changelog and workflow status (at most
+one call per check, down from four before). If the GitHub limit is still reached, the
+update is still detected and offered, just without the changelog; the card shows
+**GitHub request limit reached** with the time when the changelog will be available
+again.
 
 If this happens often, give JustDNS a GitHub token: set `JUSTDNS_GITHUB_TOKEN` on the
 JustDNS container (a fine-grained token with no permissions is enough, it only reads
@@ -424,19 +424,19 @@ so even a compromised web process cannot make it pull or delete an arbitrary ima
 The updater keeps running throughout, which is how it can report that the update
 finished or was rolled back.
 
-**Source and changelog.** The latest release is the highest version tag from the
-GitHub tags API that belongs to this node's channel (Stable ignores `-rcN`
-pre-releases, Beta includes them; non-version tags are always ignored); the changelog
-shown is the matching section of `CHANGELOG.md` at that tag. Both are public, so this
-works out of the box with no token. Override the repository with
-`JUSTDNS_UPDATE_REPO` for a fork.
+**Source and changelog.** The latest release is the highest version tag from the Docker
+registry (ghcr.io) that belongs to this node's channel (Stable ignores `-rcN`
+pre-releases, Beta includes them; non-version tags are always ignored). The changelog
+is read from `CHANGELOG.md` at that tag (one GitHub API call, only when a new release
+is found). Both are public, so this works out of the box with no token. Override the
+repository with `JUSTDNS_UPDATE_REPO` for a fork.
 
 **Only once the build is done.** A new tag is offered only after its image build on
 GitHub (workflow `image.yml`: image, updater, upgrade test, Docker Hub) has finished
-green and the image is in the registry. While the build runs or after it failed, the
-previous version stays the offer. If the GitHub API cannot be reached, only the image
-check decides, as before. While the GitHub request limit is reached, only tags whose
-build is already known to be green are offered.
+green. While the build runs or after it failed, the previous version stays the offer.
+If the GitHub API cannot be reached, what matters is whether the tag exists in the
+registry. While the GitHub request limit is reached, only tags whose build is already
+known to be green are offered.
 
 **All of it is admin-only and audited.** The `/api/update*` endpoints require the
 Admin role; starting an update is recorded in the [audit log](users-roles-mfa.md#the-audit-log-administrators). Pruning

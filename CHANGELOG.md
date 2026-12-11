@@ -3,6 +3,10 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Update checker: Docker registry (ghcr.io) as primary source instead of GitHub tags API; GitHub is only queried for changelog and workflow status (0-1 instead of 4-6 calls per check).
+
 ## [0.57.12-rc10] - 2026-12-11 (Beta)
 
 - Statistics page: time window selector (24h, 7d, 14d, 30d, custom range).

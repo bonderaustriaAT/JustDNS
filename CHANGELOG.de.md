@@ -4,6 +4,10 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Update-Prüfung: Docker-Registry (ghcr.io) als primäre Quelle statt GitHub-Tags-API; GitHub wird nur noch für Änderungsprotokoll und Workflow-Status gefragt (0-1 statt 4-6 Aufrufe pro Prüfung).
+
 ## [0.57.12-rc10] - 2026-12-11 (Beta)
 
 - Statistik-Seite: Zeitfenster-Auswahl (24h, 7d, 14d, 30d, eigener Zeitraum).
