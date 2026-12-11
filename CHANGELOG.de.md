@@ -6,7 +6,13 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc12] - 2026-12-11 (Beta)
+
 - IPv6-Dual-Stack: Container-Default auf `[::]:53` (Dual-Stack) geaendert, UDP funktioniert jetzt mit `network_mode: host` ohne manuelles `JUSTDNS_LISTEN`.
+- Update-Pruefung: Registry-first statt GitHub-Tags-API als primaere Versionsquelle.
+- Statistik-Seite: Blocklisten-Aufschluesselung im Donut-Chart.
+- Statistik-Seite: Re-Render-Loop behoben (React Error #310).
+- Build: verwaistes `#[derive(Deserialize)]` ueber Funktion entfernt.
 
 ## [0.57.12-rc11] - 2026-12-11 (Beta)
 
