@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Login via reverse proxy (JustPort): session cookie gets `Secure` flag automatically when `X-Forwarded-Proto: https` is present. `JUSTDNS_COOKIE_SECURE` remains as manual override.
+
 ## [0.57.12-rc12] - 2026-12-11 (Beta)
 
 - IPv6 dual-stack: container default changed to `[::]:53` (dual-stack), UDP now works with `network_mode: host` without manually setting `JUSTDNS_LISTEN`.

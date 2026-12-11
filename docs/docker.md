@@ -162,7 +162,7 @@ Switches count as on for any value except empty, `0` and `false`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `JUSTDNS_COOKIE_SECURE` | off | Mark the login cookie `Secure`. Set it when the dashboard is only reached over HTTPS (own certificate or reverse proxy). |
+| `JUSTDNS_COOKIE_SECURE` | off | Force the login cookie `Secure` flag. Usually not needed: the flag is set automatically when `X-Forwarded-Proto: https` is present. Use this override when HTTPS is in front but the proxy does not send the header. |
 | `JUSTDNS_TRUST_PROXY_SETUP` | off | Allow the first-run setup through a reverse proxy. By default a setup request with forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is refused; setup is only accepted directly from a local or private address. |
 | `JUSTDNS_ALLOW_PLAINTEXT_MIGRATION` | off | Load a plaintext `auth.json` although an encrypted one was seen before. Only for a deliberate manual migration. |
 | `JUSTDNS_METRICS_TOKEN` | *(empty)* | Bearer token for `GET /metrics`, used when no token is set in the dashboard. Empty leaves the endpoint off. |
