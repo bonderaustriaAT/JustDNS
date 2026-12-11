@@ -14,6 +14,7 @@ import type { MessageKey } from "../lib/messages";
 import styles from "./Stats.module.css";
 
 function formatMedian(ms: number): string {
+  if (ms === 0) return "< 1 ms";
   if (ms >= 10) return `${ms.toFixed(0)} ms`;
   if (ms >= 1) return `${ms.toFixed(1)} ms`;
   if (ms >= 0.1) return `${ms.toFixed(2)} ms`;
@@ -72,62 +73,77 @@ function typeName(code: number): string {
 function DonutChart({
   data,
   size = 180,
-  stroke = 32,
 }: {
   data: { label: string; value: number; color: string }[];
   size?: number;
-  stroke?: number;
 }) {
   const total = data.reduce((s, d) => s + d.value, 0);
   if (total === 0) return null;
-  const r = (size - stroke) / 2;
-  const circ = 2 * Math.PI * r;
-  let offset = 0;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = size * 0.37;
+  const sw = size * 0.17;
+  const totalPct = data.reduce((s, d) => s + d.value, 0);
   const [hover, setHover] = useState<number | null>(null);
+
+  let cum = 0;
+  const arcs = data.map((d, i) => {
+    const frac = d.value / totalPct;
+    const gap = 0.006;
+    const a0 = cum * Math.PI * 2 - Math.PI / 2 + gap;
+    cum += frac;
+    const a1 = cum * Math.PI * 2 - Math.PI / 2 - gap;
+    if (a1 <= a0) return null;
+    const large = frac > 0.5 ? 1 : 0;
+    const x1 = cx + r * Math.cos(a0);
+    const y1 = cy + r * Math.sin(a0);
+    const x2 = cx + r * Math.cos(a1);
+    const y2 = cy + r * Math.sin(a1);
+    return (
+      <path
+        key={i}
+        d={`M${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)}`}
+        fill="none"
+        stroke={d.color}
+        strokeWidth={sw}
+        style={{
+          cursor: "pointer",
+          transition: "opacity 0.15s",
+          opacity: hover != null && hover !== i ? 0.3 : 1,
+        }}
+        onMouseEnter={() => setHover(i)}
+        onMouseLeave={() => setHover(null)}
+      />
+    );
+  });
 
   return (
     <div className={styles.donutWrap}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        {data.map((d, i) => {
-          const pct = d.value / total;
-          const dash = circ * pct;
-          const o = offset;
-          offset += dash;
-          return (
-            <circle
-              key={i}
-              cx={size / 2}
-              cy={size / 2}
-              r={r}
-              fill="none"
-              stroke={d.color}
-              strokeWidth={hover === i ? stroke + 4 : stroke}
-              strokeDasharray={`${dash} ${circ - dash}`}
-              strokeDashoffset={-o + circ / 4}
-              style={{ transition: "stroke-width 0.15s ease", cursor: "pointer" }}
-              onMouseEnter={() => setHover(i)}
-              onMouseLeave={() => setHover(null)}
-            />
-          );
-        })}
-      </svg>
-      {hover != null && data[hover] && (
-        <div className={styles.donutTooltip}>
-          <span style={{ color: data[hover].color }}>{data[hover].label}</span>
-          <span>{((data[hover].value / total) * 100).toFixed(1)}%</span>
-        </div>
-      )}
+      <div className={styles.donutSvg}>
+        <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size}>
+          {arcs}
+        </svg>
+        {hover != null && data[hover] && (
+          <div className={styles.donutCenter}>
+            <div className={styles.dcName}>{data[hover].label}</div>
+            <div className={styles.dcVal}>
+              {((data[hover].value / total) * 100).toFixed(1)}%
+            </div>
+          </div>
+        )}
+      </div>
       <div className={styles.donutLegend}>
         {data.map((d, i) => (
           <div
             key={i}
-            className={styles.legendItem}
+            className={styles.legItem}
             onMouseEnter={() => setHover(i)}
             onMouseLeave={() => setHover(null)}
           >
-            <span className={styles.legendDot} style={{ background: d.color }} />
-            <span className={styles.legendLabel}>
-              {d.label} {((d.value / total) * 100).toFixed(1)}&thinsp;%
+            <span className={styles.legDot} style={{ background: d.color }} />
+            <span className={styles.legName}>{d.label}</span>
+            <span className={styles.legPct}>
+              {((d.value / total) * 100).toFixed(1)} %
             </span>
           </div>
         ))}
@@ -216,6 +232,16 @@ function AreaChart({
 
   return (
     <div className={styles.areaWrap}>
+      <div className={styles.areaLegend}>
+        <span className={styles.legendItem}>
+          <span className={styles.legendDot} style={{ background: "var(--signal)" }} />
+          Anfragen
+        </span>
+        <span className={styles.legendItem}>
+          <span className={styles.legendDot} style={{ background: "var(--s-block)" }} />
+          Geblockt
+        </span>
+      </div>
       <svg
         ref={ref}
         viewBox={`0 0 ${W} ${H}`}
@@ -305,30 +331,40 @@ function AreaChart({
           </span>
         </div>
       )}
-      <div className={styles.areaLegend}>
-        <span className={styles.legendItem}>
-          <span className={styles.legendDot} style={{ background: "var(--signal)" }} />
-          Anfragen
-        </span>
-        <span className={styles.legendItem}>
-          <span className={styles.legendDot} style={{ background: "var(--s-block)" }} />
-          Geblockt
-        </span>
-      </div>
     </div>
   );
 }
 
+let sparkUid = 0;
 function Sparkline({ values, color = "var(--signal)" }: { values: number[]; color?: string }) {
   if (values.length < 2) return null;
   const max = Math.max(1, ...values);
-  const w = 60;
-  const h = 20;
-  const step = w / (values.length - 1);
-  const pts = values.map((v, i) => `${i * step},${h - (v / max) * h}`).join(" ");
+  const min = Math.min(...values);
+  const range = max - min || 1;
+  const w = 200;
+  const h = 28;
+  const id = useMemo(() => `sp${++sparkUid}`, []);
+  const pts = values
+    .map((v, i) => {
+      const x = (i / (values.length - 1)) * w;
+      const y = h - ((v - min) / range) * (h * 0.78) - h * 0.11;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  const last = values[values.length - 1];
+  const lastX = w;
+  const lastY = h - ((last - min) / range) * (h * 0.78) - h * 0.11;
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className={styles.sparkline}>
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className={styles.sparkline}>
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.25" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <polygon points={`${pts} ${w},${h} 0,${h}`} fill={`url(#${id})`} />
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
+      <circle cx={lastX.toFixed(1)} cy={lastY.toFixed(1)} r="2.5" fill={color} />
     </svg>
   );
 }
@@ -600,7 +636,7 @@ export function Stats() {
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiTotal")}</span>
           <span className={styles.kpiValue}>{nf.format(total)}</span>
-          <Sparkline values={clockTotals} />
+          <Sparkline values={clockTotals} color="var(--signal)" />
         </div>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiBlocked")}</span>
@@ -617,12 +653,14 @@ export function Stats() {
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiClients")}</span>
           <span className={styles.kpiValue}>{nf.format(range?.activeClients ?? 0)}</span>
+          <Sparkline values={clockTotals} color="var(--rewrite)" />
         </div>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiMedian")}</span>
           <span className={styles.kpiValue}>
             {range?.medianMs != null ? formatMedian(range.medianMs) : "—"}
           </span>
+          <Sparkline values={clockTotals} color="#9673a6" />
         </div>
       </div>
 
@@ -631,7 +669,7 @@ export function Stats() {
         <AreaChart slots={clock} locale={locale} />
       </div>
 
-      <div className={styles.grid}>
+      <div className={styles.donutRow}>
         <div className={styles.card}>
           <span className={styles.cardTitle}>{t("stats.queryTypes")}</span>
           {types.length > 0 ? (
@@ -658,7 +696,9 @@ export function Stats() {
             <div className={styles.empty}>{t("stats.noData")}</div>
           )}
         </div>
+      </div>
 
+      <div className={styles.tablesRow}>
         <div className={styles.card}>
           <span className={styles.cardTitle}>{t("stats.topBlocked")}</span>
           <div className={styles.list}>
