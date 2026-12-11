@@ -121,6 +121,9 @@ Alle Namen tragen das Präfix `justdns_`.
 | `justdns_feed_last_refresh_success` | gauge | Ob die letzte Listenaktualisierung gelang, `1`/`0` (erst vorhanden, wenn eine gelaufen ist). |
 | `justdns_query_duration_avg_ms` | gauge | Mittlere Bearbeitungszeit über den letzten Tag. |
 | `justdns_query_duration_ms{quantile}` | gauge | Median und 95. Perzentil der Bearbeitungszeit über den letzten Tag. |
+| `justdns_queries_by_type_total{type}` | counter | DNS-Anfragen nach Record-Typ (`A`/`AAAA`/`HTTPS`/`PTR`/`other`). |
+| `justdns_blocked_by_reason_total{reason}` | counter | Blockierte Anfragen nach Grund (`blocklist`/`phishing`/`threat_ip`). |
+| `justdns_nrd_hits_total` | counter | Anfragen, die als neu registrierte Domains erkannt wurden. |
 | `justdns_resolver_queries_total{resolver}` | gauge | Antworten je Upstream-Server über den letzten Tag (bis zu 20 Upstream-Server; fehlt, solange kein Upstream-Server geantwortet hat). |
 | `justdns_resolver_duration_ms{resolver,quantile}` | gauge | Median/p95 der Bearbeitungszeit je Upstream über den letzten Tag. |
 
