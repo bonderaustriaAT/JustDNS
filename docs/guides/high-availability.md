@@ -576,3 +576,23 @@ the same moment, the older overall snapshot loses both. The module web server an
 designation travel as entries of their own, so an unrelated settings save cannot flip
 them. For a home or small-office cluster that is an acceptable trade; with a main node
 the question does not arise, because only the main node edits.
+
+## Changing a node's IP address
+
+The module web server IPv4/IPv6 addresses are tied to the node's network identity.
+While a node is part of a cluster, those fields are **read-only** in the UI and
+ignored by the API. This prevents accidental address mismatches between nodes.
+
+### Single node (no cluster)
+
+1. Change the IP in Docker / the host system.
+2. Open Settings in the JustDNS UI and update Server IPv4 / IPv6.
+3. If HA is enabled: update the Advertised URL to match the new address.
+
+### In a cluster
+
+1. On **every** node: leave the cluster (High availability > Leave cluster).
+2. On **every** node: change the IP in Docker / the host system.
+3. On **every** node: open Settings and update Server IPv4 / IPv6.
+4. Rebuild the cluster: enable HA on the first node, then join the others via
+   seed URL.
