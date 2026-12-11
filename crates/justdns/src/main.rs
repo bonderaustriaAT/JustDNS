@@ -182,6 +182,7 @@ async fn run() -> ExitCode {
     // pipeline reads per query.
     let seed = Settings {
         ipv6: config.ipv6_enabled,
+        listen_ipv6: config.ipv6_enabled,
         web_https: justdns_config::WebHttps {
             enabled: true,
             redirect_http: true,
