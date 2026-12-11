@@ -531,7 +531,7 @@ fn rfc2136(
     let record = Record::from_rdata(
         name.clone(),
         TXT_TTL,
-        RData::TXT(TXT::new(vec![value.to_owned()])),
+        RData::TXT(TXT::try_new(vec![value.as_bytes().to_vec().into_boxed_slice()].into_iter()).expect("valid TXT")),
     );
     let mut rrset = RecordSet::new(name, RecordType::TXT, 0);
     rrset.insert(record, 0);

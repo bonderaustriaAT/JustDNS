@@ -85,6 +85,7 @@ impl Semver {
 /// (a leading `v` is ignored). `None` when either side is not three dotted integers.
 /// Used by the cluster-update orchestrator to skip a node already at or beyond the
 /// target instead of downgrading it.
+#[cfg(test)]
 pub(crate) fn version_at_least(candidate: &str, baseline: &str) -> Option<bool> {
     Some(Semver::parse(candidate)? >= Semver::parse(baseline)?)
 }

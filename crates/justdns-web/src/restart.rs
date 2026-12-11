@@ -153,7 +153,7 @@ pub(crate) async fn start(
         .filter(|id| **id != own)
         .cloned()
         .collect();
-    let include_self = request.nodes.is_empty() || request.nodes.iter().any(|id| *id == own);
+    let include_self = request.nodes.is_empty() || request.nodes.contains(&own);
 
     if others.is_empty() {
         if !include_self {
@@ -300,7 +300,7 @@ pub(crate) async fn peer_restart(
 fn restart_self(state: &AppState, actor: &str) {
     record(
         state,
-        AuditEntry::success(actor, "node.restart").target(&state.ha.node_id()),
+        AuditEntry::success(actor, "node.restart").target(state.ha.node_id()),
     );
     info!(%actor, "restart requested");
     tokio::spawn(async {

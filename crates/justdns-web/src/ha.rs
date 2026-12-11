@@ -2005,7 +2005,7 @@ fn env_flag(name: &str) -> bool {
     std::env::var(name)
         .ok()
         .map(|v| v.trim().to_owned())
-        .is_some_and(|v| !v.is_empty() && v != "0" && v.to_ascii_lowercase() != "false")
+        .is_some_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
 }
 
 /// Load the HA state file, or `None` if it is absent or unreadable. A sealed

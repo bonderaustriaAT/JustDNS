@@ -7403,7 +7403,7 @@ fn sync_mesh(state: &AppState) {
     let evictees = state.ha.peers_due_for_eviction();
     for (node_id, _url) in &evictees {
         info!(node_id, "auto-evicting peer offline for 7+ days");
-        justdns_journal::warn(justdns_journal::Area::Ha, &format!("evict:{node_id}"))
+        justdns_journal::warn(justdns_journal::Area::Ha, format!("evict:{node_id}"))
             .key("eviction")
             .detail(format!(
                 "node {node_id} evicted after 7 days offline"
@@ -9164,7 +9164,7 @@ fn run_cluster_update(state: &AppState, password: &str, target: &str, followers:
     // The primary gets the same check as a follower. The target can be *below* its
     // own version (it is the lowest tested step any node in the cluster needs), and
     // installing that would roll this node back onto data a release cannot read.
-    if plan_follower(Some(&state.update.current_version().to_owned()), target)
+    if plan_follower(Some(state.update.current_version()), target)
         != NodeUpdatePlan::Update
     {
         set_cluster_node_phase(state, &self_id, NodeUpdatePhase::Skipped, None);

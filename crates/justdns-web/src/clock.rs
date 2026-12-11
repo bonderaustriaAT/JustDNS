@@ -156,11 +156,6 @@ impl Default for ClockCache {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct NodeParams {
-    node: Option<String>,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct RangeParams {
     from: Option<i64>,
     to: Option<i64>,
@@ -392,22 +387,53 @@ where
     Ok(value)
 }
 
-/// `GET /api/stats/clock`: 96 quarter-hour slots of the last 24 h.
+/// Pick a slot size that keeps roughly 96-168 slots for the given window.
+fn slot_ms_for_window(span_ms: i64) -> i64 {
+    if span_ms <= DAY_MS {
+        QUARTER_MS
+    } else if span_ms <= 7 * DAY_MS {
+        HOUR_MS
+    } else if span_ms <= 14 * DAY_MS {
+        2 * HOUR_MS
+    } else {
+        6 * HOUR_MS
+    }
+}
+
+const MAX_CLOCK_WINDOW: i64 = 31 * DAY_MS;
+
+/// `GET /api/stats/clock`: slot grid for a time window (default last 24 h).
+/// Optional `from`/`to` as Unix ms; without them: last 24 h with 15 min slots.
 /// `node=all` includes synced peer rows; unknown node ids answer 400.
 pub(crate) async fn stats_clock(
     State(state): State<AppState>,
-    Query(params): Query<NodeParams>,
+    Query(params): Query<RangeParams>,
 ) -> Result<Json<ClockResponse>, StatusCode> {
     let scope = resolve_scope(&state, params.node.as_deref()).await?;
-    if let Some(cached) = state.clock_cache.0.clock.get(&scope) {
-        return Ok(Json(cached));
-    }
     let now = wall_ms();
-    let to = floor_to(now, QUARTER_MS) + QUARTER_MS;
-    let from = to - QUARTER_MS * CLOCK_SLOTS as i64;
+    let custom = params.from.is_some() || params.to.is_some();
+    if !custom {
+        if let Some(cached) = state.clock_cache.0.clock.get(&scope) {
+            return Ok(Json(cached));
+        }
+    }
+    let (from, to, slot) = if custom {
+        let ceiling = now.saturating_add(MAX_CLOCK_WINDOW).max(0);
+        let t = params.to.unwrap_or(now).clamp(0, ceiling);
+        let floor = t.saturating_sub(MAX_CLOCK_WINDOW).max(0);
+        let f = params.from.unwrap_or(t.saturating_sub(DAY_MS)).clamp(floor, t);
+        let slot = slot_ms_for_window(t - f);
+        let t = floor_to(t, slot) + slot;
+        let f = floor_to(f, slot);
+        (f, t, slot)
+    } else {
+        let t = floor_to(now, QUARTER_MS) + QUARTER_MS;
+        let f = t - QUARTER_MS * CLOCK_SLOTS as i64;
+        (f, t, QUARTER_MS)
+    };
     let read_scope = scope.clone();
     let slots = blocking(&state.store, move |store| {
-        store.slot_counts(from, to, QUARTER_MS, &read_scope)
+        store.slot_counts(from, to, slot, &read_scope)
     })
     .await?;
     let first_data_ms = edges(&state).await?.first(&scope);
@@ -415,12 +441,14 @@ pub(crate) async fn stats_clock(
         node_scope: scope_label(&scope),
         from_ms: from,
         to_ms: to,
-        slot_minutes: QUARTER_MS / MINUTE_MS,
+        slot_minutes: slot / MINUTE_MS,
         first_data_ms,
         generated_ms: now,
         slots,
     };
-    state.clock_cache.0.clock.put(scope, response.clone());
+    if !custom {
+        state.clock_cache.0.clock.put(scope, response.clone());
+    }
     Ok(Json(response))
 }
 
@@ -668,20 +696,32 @@ pub(crate) struct ListHitsResponse {
     lists: Vec<ListHit>,
 }
 
-/// `GET /api/lists/hits`: blocked lookups per list over the last 24 h, all
-/// nodes. One grouped read, cached 60 s.
+/// `GET /api/lists/hits`: blocked lookups per list, all nodes.
+/// Optional `from`/`to` as Unix ms; without them: last 24 h (cached 60 s).
 pub(crate) async fn lists_hits(
     State(state): State<AppState>,
+    Query(params): Query<RangeParams>,
 ) -> Result<Json<ListHitsResponse>, StatusCode> {
-    if let Some(cached) = state.clock_cache.0.list_hits.get(&()) {
-        return Ok(Json(cached.as_ref().clone()));
+    let now = wall_ms();
+    let custom = params.from.is_some() || params.to.is_some();
+    if !custom {
+        if let Some(cached) = state.clock_cache.0.list_hits.get(&()) {
+            return Ok(Json(cached.as_ref().clone()));
+        }
+        let _scan = state.clock_cache.0.scan.lock().await;
+        if let Some(cached) = state.clock_cache.0.list_hits.get(&()) {
+            return Ok(Json(cached.as_ref().clone()));
+        }
     }
-    let _scan = state.clock_cache.0.scan.lock().await;
-    if let Some(cached) = state.clock_cache.0.list_hits.get(&()) {
-        return Ok(Json(cached.as_ref().clone()));
-    }
-    let to = wall_ms();
-    let from = to - DAY_MS;
+    let (from, to) = if custom {
+        let ceiling = now.saturating_add(MAX_CLOCK_WINDOW).max(0);
+        let t = params.to.unwrap_or(now).clamp(0, ceiling);
+        let floor = t.saturating_sub(MAX_CLOCK_WINDOW).max(0);
+        let f = params.from.unwrap_or(t.saturating_sub(DAY_MS)).clamp(floor, t);
+        (f, t)
+    } else {
+        (now - DAY_MS, now)
+    };
     let rows = blocking(&state.store, move |store| {
         store.list_hits(from, to, LIST_HITS_MAX)
     })
@@ -694,11 +734,13 @@ pub(crate) async fn lists_hits(
             .map(|(list, count)| ListHit { list, count })
             .collect(),
     };
-    state
-        .clock_cache
-        .0
-        .list_hits
-        .put((), Arc::new(response.clone()));
+    if !custom {
+        state
+            .clock_cache
+            .0
+            .list_hits
+            .put((), Arc::new(response.clone()));
+    }
     Ok(Json(response))
 }
 

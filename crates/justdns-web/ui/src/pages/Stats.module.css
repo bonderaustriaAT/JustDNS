@@ -20,9 +20,6 @@
 .kpiLabel { font-size: 0.8rem; font-weight: 600; color: var(--text-faint); }
 .kpiValue { font: 600 1.5rem/1.2 var(--font-display); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .kpiSub { font-size: 0.8rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.kpiRow { display: flex; align-items: center; gap: 10px; }
-
-.miniDonut { flex-shrink: 0; }
 .sparkline { display: block; margin-block-start: auto; opacity: 0.6; }
 
 .section { display: flex; flex-direction: column; gap: 12px; }
@@ -64,10 +61,9 @@
 .ttLine { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .ttDot { display: inline-block; inline-size: 8px; block-size: 8px; border-radius: 50%; flex-shrink: 0; }
 
-.donutWrap { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.donutWrap { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; position: relative; }
 .donutTooltip { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 2px; inset: 0; margin: auto; inline-size: fit-content; block-size: fit-content; pointer-events: none; font-size: 0.85rem; font-weight: 600; }
-.donutWrap { position: relative; }
-.donutLegend { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; }
+.donutLegend { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; min-width: 0; overflow: hidden; }
 .legendItem { display: flex; align-items: center; gap: 6px; cursor: default; }
 .legendDot { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: 50%; flex-shrink: 0; }
 .legendLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
