@@ -4,6 +4,14 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [0.57.12-rc9] - 2026-12-10 (Beta)
+
+- HA-Cluster: Limit von 4 auf 8 Nodes erhoeht (MAX_PEERS 3 auf 7).
+- HA-Cluster: Auto-Eviction nach 7 Tagen ohne erfolgreichen Sync. Peer wird automatisch per disconnect() entfernt, Depart-Broadcast an alle Partner. Der entfernte Knoten erkennt seinen Tombstone beim naechsten Start und geht in den abgeloesten Zustand.
+- HA-Cluster: UI-Warnung ab Tag 3 offline mit Countdown bis zur automatischen Entfernung.
+- HA-Cluster: HomeLab-Empfehlung (2 Nodes) im AddNode-Panel.
+- Doku de+en: neues 8-Node-Limit, HomeLab-Empfehlung, Auto-Eviction erklaert.
+
 ## [0.57.12-rc8] - 2026-12-10 (Beta)
 
 - Einbahn-Grenze v0.48.1: ha.json ist ab v0.48.1 versiegelt, ein Rollback auf v0.40.0 ist nicht mehr moeglich. Statt eines Fehlers erscheint eine Warnung.
