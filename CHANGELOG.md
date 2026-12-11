@@ -5,7 +5,13 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc12] - 2026-12-11 (Beta)
+
 - IPv6 dual-stack: container default changed to `[::]:53` (dual-stack), UDP now works with `network_mode: host` without manually setting `JUSTDNS_LISTEN`.
+- Update checker: registry-first instead of GitHub tags API as primary version source.
+- Statistics page: block list breakdown in donut chart.
+- Statistics page: re-render loop fixed (React Error #310).
+- Build: stray `#[derive(Deserialize)]` above function removed.
 
 ## [0.57.12-rc11] - 2026-12-11 (Beta)
 
