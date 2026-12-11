@@ -1221,9 +1221,6 @@ fn parse_registry_tags(body: &str) -> Option<Vec<String>> {
     }
     serde_json::from_str::<TagList>(body).ok()?.tags
 }
-
-/// One entry from the GitHub tags API; we only need the name.
-#[derive(Deserialize)]
 /// Pull the `## [x.y.z]` section for `tag` out of a Keep-a-Changelog file. The
 /// returned Markdown runs from that heading up to (but not including) the next
 /// `## ` heading. Returns `None` if no matching section is found.
