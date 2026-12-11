@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc23] - 2026-12-12 (Beta)
+
+- CI: Cluster-Test entfernt (8 Clone-Tests decken den Update-Pfad ab).
+
 ## [0.57.12-rc22] - 2026-12-12 (Beta)
 
 - CI: Cluster-Test nicht mehr blockierend (Netzwerk-Isolation im CI-Runner).

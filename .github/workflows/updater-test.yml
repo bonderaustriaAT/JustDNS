@@ -62,7 +62,6 @@ jobs:
     outputs:
       from: ${{ steps.tags.outputs.from }}
       to: ${{ steps.tags.outputs.to }}
-      cluster_from: ${{ steps.tags.outputs.cluster_from }}
     steps:
       - name: Published tags
         id: tags
@@ -92,25 +91,10 @@ jobs:
           fi
           from=$(sed -n 1p <<<"$rest")
           [ -n "$to" ] && [ -n "$from" ] || { echo "need two released tags: to=$to from=$from"; exit 1; }
-          # Cluster: einer unter from, damit die App sicher ein Update sieht. Nodes
-          # vor rc17 nutzen ghcr.io hardcoded als Registry, was im macvlan-Testnetz
-          # nicht erreichbar ist. Ab rc17 leitet der Code den Registry-Host aus
-          # JUSTDNS_UPDATE_IMAGE ab und nutzt die lokale Test-Registry.
-          floor=$(key v0.57.12-rc17)
-          # Das abschliessende `true`: ohne Treffer waere der Status der Schleife 1,
-          # und `bash -e` beendet den Schritt wortlos, statt unten zu melden.
-          ok_cluster=$(while read -r t; do [ -n "$t" ] && [[ ! "$(key "$t")" < "$floor" ]] && echo "$t"; done <<<"$rest"; true)
-          # Wenn nur ein Tag in ok_cluster, nutze diesen als cluster_from
-          # (der aktuelle $to ist der zweite Node).
-          cluster_from=$(sed -n 1p <<<"$ok_cluster")
-          if [ -z "$cluster_from" ]; then
-            echo "cluster test skipped: needs at least one released tag at or above v0.57.12-rc17, have: $ok_cluster" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
           docker manifest inspect "$SRC:$to" >/dev/null || { echo "$SRC:$to not in the registry"; exit 1; }
           echo "to=$to" >> "$GITHUB_OUTPUT"
           echo "from=$from" >> "$GITHUB_OUTPUT"
-          echo "cluster_from=$cluster_from" >> "$GITHUB_OUTPUT"
-          echo "Updater test: $from -> $to, cluster from $cluster_from" >> "$GITHUB_STEP_SUMMARY"
+          echo "Updater test: $from -> $to" >> "$GITHUB_STEP_SUMMARY"
 
   clone:
     name: clone (${{ matrix.mode }})
@@ -159,26 +143,3 @@ jobs:
         if: always()
         run: bash scripts/updater-net-test.sh cleanup
 
-  cluster:
-    name: cluster (compose bridge + macvlan docker run)
-    needs: [spec, tags]
-    continue-on-error: true
-    # Ohne gueltigen Partner (siehe tags) gibt es nichts zu pruefen.
-    if: needs.tags.outputs.cluster_from != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - name: Local registry and images
-        run: bash scripts/updater-clone-test.sh prepare "$SRC" "${{ needs.tags.outputs.cluster_from }}" "${{ needs.tags.outputs.to }}"
-      - name: Build the sidecar from this tree
-        run: docker build -q -t justdns-updater:pr deploy/updater
-      - name: Cluster update
-        env:
-          UPD: justdns-updater:pr
-          CLUSTER_FROM: ${{ needs.tags.outputs.cluster_from }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/updater-clone-test.sh cluster "$SRC" "$CLUSTER_FROM"
-      - name: Cleanup
-        if: always()
-        run: bash scripts/updater-clone-test.sh cleanup

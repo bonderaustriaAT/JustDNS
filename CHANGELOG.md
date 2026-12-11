@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc23] - 2026-12-12 (Beta)
+
+- CI: cluster test removed (8 clone tests cover the update path).
+
 ## [0.57.12-rc22] - 2026-12-12 (Beta)
 
 - CI: cluster test no longer blocks the release (CI runner network isolation).
