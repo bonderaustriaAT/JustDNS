@@ -153,16 +153,6 @@ async fn run() -> ExitCode {
         }
     };
 
-    info!(
-        listen = %config.listen,
-        web = %config.web_listen,
-        ipv6 = config.ipv6_enabled,
-        db = %config.db_path.display(),
-        config = %config.config_path.display(),
-        upstreams = config.upstreams.upstreams.len(),
-        "starting JustDNS"
-    );
-
     // Live runtime status for the health and diagnostics endpoints. The version
     // is the release tag the image was built with (version file, then APP_VERSION), falling back to
     // the crate version for local builds.
@@ -192,6 +182,7 @@ async fn run() -> ExitCode {
     // pipeline reads per query.
     let seed = Settings {
         ipv6: config.ipv6_enabled,
+        listen_ipv6: config.ipv6_enabled,
         web_https: justdns_config::WebHttps {
             enabled: true,
             redirect_http: true,
@@ -236,9 +227,18 @@ async fn run() -> ExitCode {
     let ipv6_listen = config_store.get().listen_ipv6;
     if ipv6_listen {
         config.apply_dual_stack();
-        info!("IPv6 listen enabled — binding on dual-stack [::]");
     }
     status.set_listen_ipv6(ipv6_listen);
+
+    info!(
+        listen = %config.listen,
+        web = %config.web_listen,
+        ipv6 = ipv6_listen,
+        db = %config.db_path.display(),
+        config = %config.config_path.display(),
+        upstreams = config.upstreams.upstreams.len(),
+        "starting JustDNS"
+    );
 
     // The account list lives next to the config. On first run it is empty, and
     // the web UI's setup screen creates the single administrator; logins are

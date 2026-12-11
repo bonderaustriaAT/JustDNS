@@ -164,9 +164,7 @@ ENV APP_VERSION=$APP_VERSION
 # im Container, die Datei kommt mit jedem Image neu.
 RUN echo "$APP_VERSION" > /usr/share/justdns/version
 
-ENV JUSTDNS_LISTEN=0.0.0.0:53 \
-    JUSTDNS_WEB_LISTEN=0.0.0.0:8080 \
-    JUSTDNS_IPV6=false \
+ENV JUSTDNS_IPV6=false \
     JUSTDNS_DATA_DIR=/data \
     JUSTDNS_DB_PATH=/data/queries.duckdb \
     JUSTDNS_CONFIG_PATH=/data/config.json \
@@ -178,8 +176,6 @@ ENV JUSTDNS_LISTEN=0.0.0.0:53 \
     JUSTDNS_SCHEDULES_PATH=/data/schedules.json \
     JUSTDNS_AUDIT_PATH=/data/audit.log \
     JUSTDNS_REPORTS_PATH=/data/reports.json \
-    JUSTDNS_DOT_LISTEN=0.0.0.0:853 \
-    JUSTDNS_DOH_LISTEN=0.0.0.0:8443 \
     JUSTDNS_TLS_DIR=/data/tls \
     JUSTDNS_CERTS_DIR=/data/certs \
     JUSTDNS_SYSLOG_DIR=/data/logs \
