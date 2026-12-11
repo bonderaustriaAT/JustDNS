@@ -168,6 +168,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - name: Local registry and images
+        run: bash scripts/updater-clone-test.sh prepare "$SRC" "${{ needs.tags.outputs.cluster_from }}" "${{ needs.tags.outputs.to }}"
       - name: Build the sidecar from this tree
         run: docker build -q -t justdns-updater:pr deploy/updater
       - name: Cluster update

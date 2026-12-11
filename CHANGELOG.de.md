@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc21] - 2026-12-12 (Beta)
+
+- Updater: Cluster-Test nutzt lokale Registry statt ghcr.io.
+
 ## [0.57.12-rc20] - 2026-12-11 (Beta)
 
 - Updater: Cluster-Test Tag-Erkennung korrigiert.

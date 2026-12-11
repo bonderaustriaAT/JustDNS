@@ -173,7 +173,7 @@ case "$MODE" in
     src="${1:?src image}"
     FROM="${2:?from}"
     TO="${3:?to}"
-    docker run -d --name jdreg --restart always -p 127.0.0.1:5000:5000 registry:2 >/dev/null
+    docker run -d --name jdreg --restart always -p 5000:5000 registry:2 >/dev/null
     for _ in $(seq 1 20); do curl -fs http://localhost:5000/v2/ >/dev/null && break; sleep 1; done
     for t in "$FROM" "$TO"; do
       # Einzel-Plattform neu bauen: Push eines halb geladenen Multi-Arch-Index scheitert.
@@ -503,28 +503,34 @@ EOF
     cleanup
     mkdir -p "$DIR/nodea/conf"
     macvlan_net
-    docker pull -q "$src:$FROM" >/dev/null
+    # Registry-Container ins macvlan haengen, damit macvlan-Nodes ihn erreichen.
+    REG_IP="$SUBNET.250"
+    docker network connect --ip "$REG_IP" "$NET" jdreg 2>/dev/null || true
+    # Bridge-Gateway = Host-IP aus Sicht der Bridge-Container.
+    BRIDGE_GW=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+    REG_BRIDGE="$BRIDGE_GW:5000"
+    REG_MACVLAN="$REG_IP:5000"
     # Node B: docker run, macvlan, dynamische IP, Sidecar per docker run.
     docker run -d --name nodeb --network "$NET" \
       -v nodeb-data:/data -v nodeb-keys:/keys \
       -e JUSTDNS_DATA_DIR=/data -e JUSTDNS_SECRET_KEY_PATH=/keys/master.key \
       -e JUSTDNS_SYNC_KEY="$KEY" -e JUSTDNS_UPDATE_CHANNEL=beta \
       -e JUSTDNS_GITHUB_TOKEN="${GH_TOKEN:-}" \
-      -e JUSTDNS_UPDATE_IMAGE="$REG/justdns" \
-      "$src:$FROM" >/dev/null
+      -e JUSTDNS_UPDATE_IMAGE="$REG_MACVLAN/justdns" \
+      "$IMAGE:$FROM" >/dev/null
     wait_healthy nodeb
     shift_allocator
     bip=$(ip_of nodeb)
     bmac=$(mac_of nodeb)
     docker run -d --name nodeb-updater --label jd.test=1 \
       -v /var/run/docker.sock:/var/run/docker.sock -v nodeb-data:/data \
-      -e JUSTDNS_IMAGE="$src" -e JUSTDNS_SERVICE=nodeb -e JUSTDNS_UPDATE_POLL=3 \
+      -e JUSTDNS_IMAGE="$REG_BRIDGE/justdns" -e JUSTDNS_SERVICE=nodeb -e JUSTDNS_UPDATE_POLL=3 \
       -e JUSTDNS_UPDATER_SELFUPDATE=0 "$UPD" >/dev/null
     # Node A: compose, eigener Projektname, Bridge, relativer Bind-Mount.
     cat > "$DIR/nodea/docker-compose.yml" <<EOF
 services:
   justdns:
-    image: $src:\${JUSTDNS_TAG}
+    image: $IMAGE:\${JUSTDNS_TAG}
     container_name: nodea
     ports:
       - "18080:8080/tcp"
@@ -537,14 +543,14 @@ services:
       JUSTDNS_SECRET_KEY_PATH: /keys/master.key
       JUSTDNS_SYNC_KEY: "$KEY"
       JUSTDNS_UPDATE_CHANNEL: beta
-      JUSTDNS_UPDATE_IMAGE: "$REG/justdns"
+      JUSTDNS_UPDATE_IMAGE: "$REG_BRIDGE/justdns"
       # Runner teilen sich IPs: mit Token kein GitHub-Limit (ab Version mit Token-Support).
       JUSTDNS_GITHUB_TOKEN: "\${GH_TOKEN:-}"
   updater:
     image: $UPD
     container_name: nodea-updater
     environment:
-      JUSTDNS_IMAGE: $src
+      JUSTDNS_IMAGE: "$REG_BRIDGE/justdns"
       JUSTDNS_SERVICE: justdns
       JUSTDNS_UPDATE_POLL: "3"
       # Sonst uebernimmt der veroeffentlichte Updater und der PR-Stand bleibt ungetestet.

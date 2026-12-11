@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc21] - 2026-12-12 (Beta)
+
+- Updater: cluster test uses local registry instead of ghcr.io.
+
 ## [0.57.12-rc20] - 2026-12-11 (Beta)
 
 - Updater: cluster test tag detection fixed.
