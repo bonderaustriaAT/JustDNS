@@ -5,15 +5,19 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc14] - 2026-12-11 (Beta)
+
+- Statistics: sparklines in all KPI cards with gradient fill and endpoint dot.
+- Statistics: donut charts redrawn, legend beside chart with percentage.
+- Statistics: median shows "< 1 ms" instead of "0.000 ms" for cached responses.
+- Statistics: donuts in 3-column row, lists in 2-column row, responsive breakpoints.
+
 ## [0.57.12-rc13] - 2026-12-11 (Beta)
 
-- Statistics: KPI cards unified (MiniDonut removed, cache hit card matches other cards).
-- Statistics: median latency with dynamic decimal places instead of fixed 1 digit.
-- Statistics: donut legend shows percentages, overflow on long names fixed.
-- Statistics: time range now applies to all sections (timeline + list hits).
-- Backend: /api/stats/clock and /api/lists/hits accept from/to, dynamic slot size (15 min to 6 h, max 31 days).
-- ACME: TXT::new migrated to TXT::try_new (hickory-proto deprecation).
-- Clippy: 6 pre-existing warnings fixed (ha, restart, lib, update).
+- Statistics: KPI cards unified, cache hit card now matches the other cards.
+- Statistics: median latency shows appropriate decimal places depending on value.
+- Statistics: donut legend shows percentages, long names are truncated cleanly.
+- Statistics: selected time range now applies to all sections (timeline, list hits).
 
 ## [0.57.12-rc12] - 2026-12-11 (Beta)
 

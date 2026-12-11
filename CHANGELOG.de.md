@@ -6,15 +6,19 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.57.12-rc14] - 2026-12-11 (Beta)
+
+- Statistik: Sparklines in allen KPI-Karten mit Gradient und Endpunkt.
+- Statistik: Donut-Charts neu gezeichnet, Legende seitlich mit Prozentzahl.
+- Statistik: Median zeigt "< 1 ms" statt "0.000 ms" bei Cache-Antworten.
+- Statistik: Donuts in 3er-Reihe, Listen in 2er-Reihe, responsive Umbrueche.
+
 ## [0.57.12-rc13] - 2026-12-11 (Beta)
 
-- Statistik: KPI-Karten einheitlich (MiniDonut entfernt, Cache-Treffer wie andere Karten).
-- Statistik: Median-Latenz mit dynamischen Dezimalstellen statt fester 1 Stelle.
-- Statistik: Donut-Legende zeigt Prozentzahlen, Overflow bei langen Namen behoben.
-- Statistik: Zeitraum gilt jetzt fuer alle Bereiche (Zeitverlauf + Listentreffer).
-- Backend: /api/stats/clock und /api/lists/hits akzeptieren from/to, dynamische Slot-Groesse (15 min bis 6 h, max 31 Tage).
-- ACME: TXT::new auf TXT::try_new migriert (hickory-proto Deprecation).
-- Clippy: 6 pre-existing Warnings behoben (ha, restart, lib, update).
+- Statistik: KPI-Karten einheitlich gestaltet, Cache-Treffer passt jetzt ins Gesamtbild.
+- Statistik: Median-Latenz zeigt passende Nachkommastellen je nach Wert.
+- Statistik: Donut-Legende zeigt Prozentzahlen, lange Namen werden sauber abgeschnitten.
+- Statistik: Gewaehlter Zeitraum gilt jetzt fuer alle Bereiche (Zeitverlauf, Listentreffer).
 
 ## [0.57.12-rc12] - 2026-12-11 (Beta)
 
