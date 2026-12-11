@@ -6,16 +6,16 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-## [0.57.12-rc15] - 2026-12-11 (Beta)
+## [0.57.12-rc16] - 2026-12-11 (Beta)
 
 - Statistik: Sparklines in allen KPI-Karten mit Gradient und Endpunkt.
 - Statistik: Donut-Charts neu gezeichnet, Legende seitlich mit Prozentzahl.
 - Statistik: Median zeigt "< 1 ms" statt "0.000 ms" bei Cache-Antworten.
 - Statistik: Donuts in 3er-Reihe, Listen in 2er-Reihe, responsive Umbrueche.
 
-## [0.57.12-rc14] - 2026-12-11 (Beta)
+## [0.57.12-rc14/rc15] - 2026-12-11 (Beta)
 
-- Fehlrelease: Statistik-Aenderungen fehlten im Image, siehe rc15.
+- Fehlrelease: rc14 fehlten die Statistik-Aenderungen, rc15 fehlten Docs/Screenshots. Beide durch rc16 ersetzt.
 
 ## [0.57.12-rc13] - 2026-12-11 (Beta)
 

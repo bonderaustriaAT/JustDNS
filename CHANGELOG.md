@@ -5,16 +5,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [0.57.12-rc15] - 2026-12-11 (Beta)
+## [0.57.12-rc16] - 2026-12-11 (Beta)
 
 - Statistics: sparklines in all KPI cards with gradient fill and endpoint dot.
 - Statistics: donut charts redrawn, legend beside chart with percentage.
 - Statistics: median shows "< 1 ms" instead of "0.000 ms" for cached responses.
 - Statistics: donuts in 3-column row, lists in 2-column row, responsive breakpoints.
 
-## [0.57.12-rc14] - 2026-12-11 (Beta)
+## [0.57.12-rc14/rc15] - 2026-12-11 (Beta)
 
-- Bad release: statistics changes were missing from the image, see rc15.
+- Bad releases: rc14 was missing the statistics changes, rc15 was missing docs/screenshots. Both superseded by rc16.
 
 ## [0.57.12-rc13] - 2026-12-11 (Beta)
 
