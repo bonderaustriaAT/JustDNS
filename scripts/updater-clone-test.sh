@@ -510,6 +510,7 @@ EOF
       -e JUSTDNS_DATA_DIR=/data -e JUSTDNS_SECRET_KEY_PATH=/keys/master.key \
       -e JUSTDNS_SYNC_KEY="$KEY" -e JUSTDNS_UPDATE_CHANNEL=beta \
       -e JUSTDNS_GITHUB_TOKEN="${GH_TOKEN:-}" \
+      -e JUSTDNS_UPDATE_IMAGE="$REG/justdns" \
       "$src:$FROM" >/dev/null
     wait_healthy nodeb
     shift_allocator
@@ -536,6 +537,7 @@ services:
       JUSTDNS_SECRET_KEY_PATH: /keys/master.key
       JUSTDNS_SYNC_KEY: "$KEY"
       JUSTDNS_UPDATE_CHANNEL: beta
+      JUSTDNS_UPDATE_IMAGE: "$REG/justdns"
       # Runner teilen sich IPs: mit Token kein GitHub-Limit (ab Version mit Token-Support).
       JUSTDNS_GITHUB_TOKEN: "\${GH_TOKEN:-}"
   updater:
