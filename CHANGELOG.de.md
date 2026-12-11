@@ -7,6 +7,8 @@ Format Jahr-Monat-Tag.
 ## [Unreleased]
 
 - Update-Prüfung: Docker-Registry (ghcr.io) als primäre Quelle statt GitHub-Tags-API; GitHub wird nur noch für Änderungsprotokoll und Workflow-Status gefragt (0-1 statt 4-6 Aufrufe pro Prüfung).
+- Statistik-Seite: Donut-Chart "Blocklisten" zeigt welche Blockliste wie oft gegriffen hat.
+- Neuer Prometheus-Counter `justdns_blocked_by_list_total{list="..."}` (24 h, begrenzte Kardinalitaet).
 
 ## [0.57.12-rc10] - 2026-12-11 (Beta)
 

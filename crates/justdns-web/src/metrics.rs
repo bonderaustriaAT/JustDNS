@@ -56,6 +56,8 @@ pub struct Snapshot<'a> {
     pub feed_last_refresh_unix: Option<i64>,
     /// Whether the last feed refresh succeeded, or `None` before the first.
     pub feed_ok: Option<bool>,
+    /// Blocked lookups per list key over the last 24 h (from DuckDB).
+    pub blocked_by_list: &'a [(String, u64)],
 }
 
 /// Escape a Prometheus label value: backslash, double-quote and newline, as the
@@ -223,6 +225,22 @@ pub fn render(snapshot: &Snapshot) -> String {
     let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"blocklist\"}} {}", s.blocked_by_blocklist);
     let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"phishing\"}} {}", s.blocked_by_phishing);
     let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"threat_ip\"}} {}", s.blocked_by_threat_ip);
+
+    if !snapshot.blocked_by_list.is_empty() {
+        header(
+            &mut out,
+            "justdns_blocked_by_list_total",
+            "counter",
+            "Blocked queries over the last 24 h, by list key.",
+        );
+        for (list, count) in snapshot.blocked_by_list {
+            let _ = writeln!(
+                out,
+                "justdns_blocked_by_list_total{{list=\"{}\"}} {count}",
+                escape_label(list)
+            );
+        }
+    }
 
     header(
         &mut out,
@@ -436,6 +454,7 @@ mod tests {
             listeners: (true, true, false, false),
             feed_last_refresh_unix: Some(1_700_000_000),
             feed_ok: Some(true),
+            blocked_by_list: &[],
         }
     }
 

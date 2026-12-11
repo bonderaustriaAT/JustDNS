@@ -49,6 +49,7 @@ Zusätzlich exportiert `/metrics` neue Counter:
 |--------|--------|-------------|
 | `justdns_queries_by_type_total` | `type` (A, AAAA, HTTPS, PTR, other) | Anfragen nach Record-Typ |
 | `justdns_blocked_by_reason_total` | `reason` (blocklist, phishing, threat_ip) | Blockierungen nach Grund |
+| `justdns_blocked_by_list_total` | `list` (Abo-ID, own, svc:...) | Blockierungen je Blockliste (24 h) |
 | `justdns_nrd_hits_total` | — | NRD-Treffer (Newly Registered Domains) |
 
 ## API-Endpunkte
