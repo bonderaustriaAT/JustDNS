@@ -78,10 +78,10 @@ auf Privatsphäre bedachtes Produkt.
 die Auth-Endpunkte und die eingebettete Oberfläche). Die DNS-Listener und die optionale
 Modul-Webserver, der anderswo ausgeliefert wird, berührt sie nicht.
 
-**Der `Secure`-Schalter fürs Cookie.** Das Sitzungs-Cookie ist bewusst standardmäßig *nicht*
+**Das `Secure`-Flag am Cookie.** Das Sitzungs-Cookie ist bewusst standardmäßig *nicht*
 als `Secure` markiert: Über einfaches HTTP – der übliche Weg zu einem Dashboard im Heimnetz –
 verwirft der Browser ein `Secure`-Cookie stillschweigend, und eine Anmeldung wäre gar nicht
-möglich. Stellst du HTTPS vor das Dashboard (ein eigenes Zertifikat oder ein Reverse Proxy,
-der es abschließt), setze `JUSTDNS_COOKIE_SECURE=1`, und das Cookie wird ab dann nur noch über
-die verschlüsselte Verbindung gesendet. Die Variable wird beim Start des Containers einmal
-gelesen.
+möglich. Schickt ein Reverse Proxy (z.B. JustPort) den Header `X-Forwarded-Proto: https`,
+wird das Flag automatisch gesetzt, ohne dass du etwas konfigurieren musst. Falls der Header
+nicht weitergeleitet wird, kannst du das Flag mit `JUSTDNS_COOKIE_SECURE=1` erzwingen
+(wird einmal beim Container-Start gelesen).

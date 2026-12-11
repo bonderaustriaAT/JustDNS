@@ -74,9 +74,9 @@ from talking to Google at all — a worthwhile follow-up for a privacy-minded pr
 the auth endpoints and the embedded UI). It does not touch the DNS listeners or the
 optional module web server, which are served elsewhere.
 
-**The `Secure` cookie switch.** The session cookie is deliberately *not* marked `Secure` by
+**The `Secure` cookie flag.** The session cookie is deliberately *not* marked `Secure` by
 default: over plain HTTP — the usual way to reach a LAN dashboard — a browser silently
-drops a `Secure` cookie, and you could not log in at all. If you put HTTPS in front of the
-dashboard (your own certificate, or a reverse proxy that terminates it), set
-`JUSTDNS_COOKIE_SECURE=1` and the cookie is sent only over the encrypted connection from
-then on. It is a startup variable, read once when the container starts.
+drops a `Secure` cookie, and you could not log in at all. When a reverse proxy (such as
+JustPort) sends the `X-Forwarded-Proto: https` header, the flag is set automatically and
+no configuration is needed. For setups where the header is not forwarded you can force the
+flag with `JUSTDNS_COOKIE_SECURE=1` (read once at container start).

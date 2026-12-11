@@ -1551,6 +1551,16 @@ async fn require_auth(
     response
 }
 
+/// `true` when the request reached us over HTTPS, either directly or through a
+/// reverse proxy that sets X-Forwarded-Proto.
+fn is_https(https: &Option<axum::Extension<web_https::ViaHttps>>, headers: &HeaderMap) -> bool {
+    https.is_some()
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
 /// Build the session cookie carrying `token`. Short-lived cookies are session
 /// cookies in the browser; the server-side expiry is what really bounds a login.
 fn session_cookie(token: String, secure: bool) -> Cookie<'static> {
@@ -2017,7 +2027,7 @@ async fn auth_setup(
     headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
-    let secure = state.cookie_secure || https.is_some();
+    let secure = state.cookie_secure || is_https(&https, &headers);
     if addr.is_some_and(|ip| !is_private_source(ip)) {
         return Err((
             StatusCode::FORBIDDEN,
@@ -2116,10 +2126,10 @@ async fn auth_login(
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
     https: Option<axum::Extension<web_https::ViaHttps>>,
+    headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
-    // Logged in over HTTPS: the cookie never travels over plain HTTP.
-    let secure = state.cookie_secure || https.is_some();
+    let secure = state.cookie_secure || is_https(&https, &headers);
     // Oversized input is refused before it costs anything.
     if creds.username.len() > MAX_USERNAME_BYTES || creds.password.len() > MAX_PASSWORD_BYTES {
         return Err((
