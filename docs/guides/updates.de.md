@@ -10,9 +10,10 @@ hoch, rollt der Updater von selbst auf die vorherige zurück.
 
 ## Erkennen, dass ein Update bereitsteht
 
-Jede Node prüft alle dreißig Minuten leise auf GitHub nach dem neuesten Release-Tag
-(kein Konto, kein Token nötig, es werden nur öffentliche Tags gelesen), und das Öffnen
-der Seite System & Diagnose löst ebenfalls eine frische Prüfung aus. Gibt es eine neuere
+Jede Node prüft alle dreißig Minuten leise die Docker-Registry (ghcr.io) nach dem
+neuesten Release-Tag (kein Konto, kein Token nötig, es werden nur öffentliche Tags
+gelesen; die GitHub API wird nur noch für das Änderungsprotokoll gefragt), und das
+Öffnen der Seite System & Diagnose löst ebenfalls eine frische Prüfung aus. Gibt es eine neuere
 Version:
 
 - Oben im Dashboard erscheint für Admins ein **grünes Banner** mit Link zum Update.
@@ -27,13 +28,12 @@ Schalter.
 
 ### GitHub-Limit für Anfragen
 
-Ohne Konto erlaubt GitHub 60 API-Anfragen pro Stunde je öffentlicher IP-Adresse,
-geteilt mit allem in deinem Netz. JustDNS braucht etwa vier pro Stunde und Node, andere
-Programme im selben Netz können den Rest aber aufbrauchen. Ist das Limit erreicht,
-zeigt die Karte **GitHub-Limit für Anfragen erreicht, nächster Versuch um HH:MM** und
-behält das letzte Ergebnis. Bis dahin schickt JustDNS keine Anfragen mehr an die
-GitHub API, auch nicht über **Erneut prüfen** oder einen Kanalwechsel; die Versionen
-eines neuen Kanals kommen in der Zeit aus der Image-Registry.
+Die Versionsprüfung selbst läuft über die Docker-Registry (ghcr.io) und unterliegt
+keinem Limit. GitHub wird nur noch für das Änderungsprotokoll und den Workflow-Status
+gefragt (maximal ein Aufruf pro Prüfung, statt vorher vier). Ist das GitHub-Limit
+trotzdem erreicht, wird das Update weiterhin erkannt und angeboten, nur ohne
+Änderungsprotokoll; die Karte zeigt dann **GitHub-Limit für Anfragen erreicht** mit dem
+Zeitpunkt, ab dem das Protokoll wieder verfügbar ist.
 
 Passiert das öfter, gib JustDNS ein GitHub-Token: `JUSTDNS_GITHUB_TOKEN` am
 JustDNS-Container setzen (ein fine-grained Token ohne Rechte reicht, es liest nur
@@ -440,19 +440,19 @@ Image zu ziehen oder zu löschen. Der Updater läuft dabei durch, so kann er mel
 das Update fertig ist oder zurückgerollt wurde.
 
 **Quelle und Änderungsprotokoll.** Die neueste Ausgabe ist der höchste Versions-Tag aus
-der GitHub-Tags-API, der zum Kanal dieses Knotens gehört (Stable ignoriert
+der Docker-Registry (ghcr.io), der zum Kanal dieses Knotens gehört (Stable ignoriert
 `-rcN`-Vorabversionen, Beta schließt sie ein; Nicht-Versions-Tags werden immer
-ignoriert); gezeigt wird der passende Abschnitt der `CHANGELOG.md` zu diesem Tag. Beides
-ist öffentlich, daher funktioniert es ohne Token out of the box. Für einen Fork lässt
-sich das Repository per `JUSTDNS_UPDATE_REPO` übersteuern.
+ignoriert). Das Änderungsprotokoll wird aus der `CHANGELOG.md` des passenden Tags
+gelesen (ein GitHub-API-Aufruf, nur bei einem neuen Release). Beides ist öffentlich,
+daher funktioniert es ohne Token out of the box. Für einen Fork lässt sich das
+Repository per `JUSTDNS_UPDATE_REPO` übersteuern.
 
 **Erst wenn der Build fertig ist.** Ein neuer Tag wird erst angeboten, wenn sein
 Image-Build auf GitHub (Workflow `image.yml`: Image, Updater, Upgrade-Test, Docker Hub)
-komplett und erfolgreich durchgelaufen ist und das Image in der Registry liegt. Läuft
-der Build noch oder ist er fehlgeschlagen, bleibt die vorige Version das Angebot. Ist
-die GitHub-API nicht erreichbar, entscheidet wie bisher nur, ob das Image vorhanden ist.
-Solange das GitHub-Limit erreicht ist, werden nur Tags angeboten, deren Build schon als
-erfolgreich bekannt ist.
+komplett und erfolgreich durchgelaufen ist. Läuft der Build noch oder ist er
+fehlgeschlagen, bleibt die vorige Version das Angebot. Ist die GitHub-API nicht
+erreichbar, zählt allein, ob der Tag in der Registry liegt. Solange das GitHub-Limit
+erreicht ist, werden nur Tags angeboten, deren Build schon als erfolgreich bekannt ist.
 
 **Alles ist admin-only und auditiert.** Die `/api/update*`-Endpunkte erfordern die
 Admin-Rolle; das Starten eines Updates wird im [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren)

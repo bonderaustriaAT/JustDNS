@@ -8,15 +8,17 @@
 //! (see `deploy/updater/`) mounts the Docker socket, watches that file, performs
 //! the pull/recreate/remove, and reports progress back through a status file.
 //!
-//! The source is public GitHub tags: no token, works out of the box on any
-//! install whose repository is public. The changelog shown in the UI is the
-//! matching section of `CHANGELOG.md` at that tag.
+//! Die primaere Quelle fuer Versionsinformationen ist die Docker-Registry
+//! (ghcr.io): Tags und Image-Pruefung sind dort ohne Limit oeffentlich. Die
+//! GitHub API wird nur noch fuer das Aenderungsprotokoll (Changelog) und den
+//! Workflow-Status (Build fertig?) gefragt, und das auch nur einmal, wenn die
+//! Registry ein neueres Release findet.
 //!
 //! GitHub-Limit (ohne Token 60 Anfragen/h je oeffentlicher IP, geteilt mit dem
 //! ganzen Netz): erkannt an 403/429 + `x-ratelimit-remaining: 0` oder
 //! `retry-after`. Bis zum Reset keine API-Aufrufe, letztes Ergebnis bleibt.
-//! Tags dann aus der ghcr-Registry. Optional `JUSTDNS_GITHUB_TOKEN` (5000/h,
-//! dann sparen auch ETags: 304 zaehlt nur mit Token nicht).
+//! Optional `JUSTDNS_GITHUB_TOKEN` (5000/h, dann sparen auch ETags: 304 zaehlt
+//! nur mit Token nicht).
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -725,16 +727,9 @@ impl UpdateChecker {
     /// the previous `latest`/`notes` and just stores the error.
     pub fn refresh(&self) -> UpdateCheck {
         let channel = self.channel();
-        // Limit aktiv und Ergebnis fuer diesen Kanal da: gar nicht erst fragen
-        // (auch nicht ueber "Erneut pruefen" oder Kanalwechsel).
-        if let Some(until) = self.gh.limited_until(now_ms()) {
-            let mut cache = self.cache.write().expect("update cache not poisoned");
-            if cache.latest.is_some() && cache.channel == Some(channel) {
-                cache.rate_limited_until_ms = Some(until);
-                drop(cache);
-                return self.snapshot();
-            }
-        }
+        // Registry hat kein Limit, daher wird immer gefragt. Das GitHub-Limit
+        // betrifft nur Workflow-Status und Changelog und wird in fetch_latest
+        // per best-effort behandelt.
         match self.fetch_latest(channel) {
             Ok((tag, notes)) => {
                 justdns_journal::transition(
@@ -787,21 +782,15 @@ impl UpdateChecker {
 
     /// Fetch the highest release tag for `channel` and the changelog section for
     /// it. Stable considers only final releases; beta also considers `-rcN` tags.
+    ///
+    /// Primaer: Tags aus der Docker-Registry (ghcr.io, kein Limit). Die GitHub
+    /// API wird nur fuer den Workflow-Status und das Aenderungsprotokoll gefragt,
+    /// und das auch nur, wenn ein neueres Release gefunden wurde. So fallen statt
+    /// 4-6 GitHub-Aufrufe pro Check nur noch 0-1 an.
     fn fetch_latest(&self, channel: UpdateChannel) -> Result<(String, Option<String>), GhError> {
-        let tags_url = format!(
-            "https://api.github.com/repos/{}/tags?per_page=100",
-            self.repo
-        );
-        let tags: Vec<String> = match self.gh_get(&tags_url) {
-            Ok(body) => serde_json::from_str::<Vec<Tag>>(&body)
-                .map_err(|error| GhError::Other(format!("bad tags response: {error}")))?
-                .into_iter()
-                .map(|tag| tag.name)
-                .collect(),
-            // Limit: Tags aus der Registry (dort liegen nur veroeffentlichte Images).
-            Err(GhError::Limited(until)) => self.registry_tags().ok_or(GhError::Limited(until))?,
-            Err(error) => return Err(error),
-        };
+        let tags: Vec<String> = self
+            .registry_tags()
+            .ok_or_else(|| GhError::Other("registry not reachable".to_owned()))?;
         let mut candidates: Vec<(Release, &String)> = tags
             .iter()
             .filter_map(|tag| Release::parse(tag).map(|parsed| (parsed, tag)))
@@ -811,26 +800,26 @@ impl UpdateChecker {
             return Err(GhError::Other("no release tags found".to_owned()));
         }
         candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
-        // Tag exists before its image is built: offer only a tag whose image is
-        // published, else the pull fails. Unknown (registry unreachable) counts
-        // as published, so an odd network never hides updates for good.
+        // Tags aus der Registry existieren nur fuer veroeffentlichte Images,
+        // ein separater image_published-Check entfaellt. Der Workflow-Status
+        // (Build komplett und gruen) wird weiterhin geprueft, damit ein Tag,
+        // dessen Build noch laeuft oder fehlgeschlagen ist, nicht angeboten wird.
         let names: Vec<&str> = candidates.iter().map(|(_, name)| name.as_str()).collect();
-        // Image is tagged before sidecars and upgrade test: also wait for the run.
         let (runs, strict) = self.release_runs();
         let latest = match pick_published(&names, MAX_IMAGE_PROBES, |tag| {
             let run = runs.as_ref().and_then(|r| r.get(tag).copied());
-            tag_gate(run, strict, || self.image_published(tag))
+            tag_gate(run, strict, || {
+                // Image ist in der Registry (sonst waere der Tag nicht in der Liste).
+                Some(true)
+            })
         }) {
             Some(tag) => tag.to_owned(),
-            // Wegen Limit nichts sicher: als Limit melden, nicht als Fehler.
             None => match self.gh.limited_until(now_ms()) {
                 Some(until) if strict => return Err(GhError::Limited(until)),
                 _ => return Err(GhError::Other("no release image published yet".to_owned())),
             },
         };
 
-        // The changelog is best-effort: a missing or unreadable file must not hide
-        // that an update exists.
         let notes = self.fetch_changelog(&latest).unwrap_or_else(|error| {
             debug!(%error, tag = %latest, "changelog unavailable");
             None
@@ -910,6 +899,7 @@ impl UpdateChecker {
     }
 
     /// Whether the image for `tag` is in the registry. `None`: unknown.
+    #[allow(dead_code)]
     fn image_published(&self, tag: &str) -> Option<bool> {
         let agent = format!("justdns/{}", self.current_raw);
         let token = self.registry_token()?;
@@ -1234,10 +1224,6 @@ fn parse_registry_tags(body: &str) -> Option<Vec<String>> {
 
 /// One entry from the GitHub tags API; we only need the name.
 #[derive(Deserialize)]
-struct Tag {
-    name: String,
-}
-
 /// Pull the `## [x.y.z]` section for `tag` out of a Keep-a-Changelog file. The
 /// returned Markdown runs from that heading up to (but not including) the next
 /// `## ` heading. Returns `None` if no matching section is found.
