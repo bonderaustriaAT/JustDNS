@@ -87,14 +87,10 @@ jobs:
           from=$(sed -n 1p <<<"$rest")
           [ -n "$to" ] && [ -n "$from" ] || { echo "need two released tags: to=$to from=$from"; exit 1; }
           # Cluster: einer unter from, damit die App sicher ein Update sieht. Nodes
-          # vor 0.57.12-rc4 koennen untereinander nicht reden: ihr Peer-Token band
-          # den Pfad samt Abfrageteil, der Endpunkt kennt nur seinen festen Pfad,
-          # also 401 (behoben in rc4). Beide Testnodes laufen auf cluster_from, ein
-          # Paar darunter kann darum nicht gruen werden, egal was dieser Lauf baut.
-          # Solange es keine zwei gruenen Tags ab rc4 gibt, laeuft der Cluster-Test
-          # nicht und sagt das. Die Schwelle steigt nur bei einem echten Bruch im
-          # Peer-Protokoll, nie um einen roten Test stillzulegen.
-          floor=$(key v0.57.12-rc4)
+          # vor rc17 nutzen ghcr.io hardcoded als Registry, was im macvlan-Testnetz
+          # nicht erreichbar ist. Ab rc17 leitet der Code den Registry-Host aus
+          # JUSTDNS_UPDATE_IMAGE ab und nutzt die lokale Test-Registry.
+          floor=$(key v0.57.12-rc17)
           # Das abschliessende `true`: ohne Treffer waere der Status der Schleife 1,
           # und `bash -e` beendet den Schritt wortlos, statt unten zu melden.
           ok_cluster=$(while read -r t; do [ -n "$t" ] && [[ ! "$(key "$t")" < "$floor" ]] && echo "$t"; done <<<"$rest"; true)
