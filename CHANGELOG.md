@@ -5,8 +5,6 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-- Login via reverse proxy (JustPort): session cookie gets `Secure` flag automatically when `X-Forwarded-Proto: https` is present. `JUSTDNS_COOKIE_SECURE` remains as manual override.
-
 ## [0.57.12-rc12] - 2026-12-11 (Beta)
 
 - IPv6 dual-stack: container default changed to `[::]:53` (dual-stack), UDP now works with `network_mode: host` without manually setting `JUSTDNS_LISTEN`.
@@ -14,6 +12,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Statistics page: block list breakdown in donut chart.
 - Statistics page: re-render loop fixed (React Error #310).
 - Build: stray `#[derive(Deserialize)]` above function removed.
+- Session cookie: Secure flag is now set when the reverse proxy signals HTTPS (`X-Forwarded-Proto: https`).
 
 ## [0.57.12-rc11] - 2026-12-11 (Beta)
 
