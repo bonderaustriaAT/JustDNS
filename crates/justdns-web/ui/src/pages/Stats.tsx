@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   api,
@@ -34,8 +34,436 @@ const REASON_KEYS: Record<string, MessageKey> = {
   warning: "stats.reasonWarning",
 };
 
+const DONUT_COLORS = [
+  "var(--signal)",
+  "var(--rewrite)",
+  "var(--s-cache)",
+  "#6c8ebf",
+  "#9673a6",
+  "#d6a756",
+  "#78b0a0",
+  "#c97070",
+];
+
+type TimeWindow = "24h" | "7d" | "14d" | "30d" | "custom";
+
+const WINDOW_MS: Record<Exclude<TimeWindow, "custom">, number> = {
+  "24h": 86_400_000,
+  "7d": 7 * 86_400_000,
+  "14d": 14 * 86_400_000,
+  "30d": 30 * 86_400_000,
+};
+
+const DAY_MS = 86_400_000;
+
 function typeName(code: number): string {
   return TYPE_NAMES[code] ?? `TYPE${code}`;
+}
+
+function MiniDonut({
+  ratio,
+  size = 36,
+  stroke = 4,
+  color = "var(--signal)",
+}: {
+  ratio: number;
+  size?: number;
+  stroke?: number;
+  color?: string;
+}) {
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const filled = circ * Math.min(1, Math.max(0, ratio));
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className={styles.miniDonut}>
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke="var(--cell0)"
+        strokeWidth={stroke}
+      />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke={color}
+        strokeWidth={stroke}
+        strokeDasharray={`${filled} ${circ - filled}`}
+        strokeDashoffset={circ / 4}
+        strokeLinecap="round"
+        style={{ transition: "stroke-dasharray 0.4s ease" }}
+      />
+    </svg>
+  );
+}
+
+function DonutChart({
+  data,
+  size = 180,
+  stroke = 32,
+}: {
+  data: { label: string; value: number; color: string }[];
+  size?: number;
+  stroke?: number;
+}) {
+  const total = data.reduce((s, d) => s + d.value, 0);
+  if (total === 0) return null;
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  const [hover, setHover] = useState<number | null>(null);
+
+  return (
+    <div className={styles.donutWrap}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        {data.map((d, i) => {
+          const pct = d.value / total;
+          const dash = circ * pct;
+          const o = offset;
+          offset += dash;
+          return (
+            <circle
+              key={i}
+              cx={size / 2}
+              cy={size / 2}
+              r={r}
+              fill="none"
+              stroke={d.color}
+              strokeWidth={hover === i ? stroke + 4 : stroke}
+              strokeDasharray={`${dash} ${circ - dash}`}
+              strokeDashoffset={-o + circ / 4}
+              style={{ transition: "stroke-width 0.15s ease", cursor: "pointer" }}
+              onMouseEnter={() => setHover(i)}
+              onMouseLeave={() => setHover(null)}
+            />
+          );
+        })}
+      </svg>
+      {hover != null && data[hover] && (
+        <div className={styles.donutTooltip}>
+          <span style={{ color: data[hover].color }}>{data[hover].label}</span>
+          <span>{((data[hover].value / total) * 100).toFixed(1)}%</span>
+        </div>
+      )}
+      <div className={styles.donutLegend}>
+        {data.map((d, i) => (
+          <div
+            key={i}
+            className={styles.legendItem}
+            onMouseEnter={() => setHover(i)}
+            onMouseLeave={() => setHover(null)}
+          >
+            <span className={styles.legendDot} style={{ background: d.color }} />
+            <span className={styles.legendLabel}>{d.label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AreaChart({
+  slots,
+  locale,
+}: {
+  slots: ClockSlot[];
+  locale: string;
+}) {
+  const ref = useRef<SVGSVGElement>(null);
+  const [tooltip, setTooltip] = useState<{
+    x: number;
+    y: number;
+    slot: ClockSlot;
+  } | null>(null);
+  const nf = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const tf = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+      }),
+    [locale],
+  );
+
+  if (slots.length === 0) return null;
+
+  const W = 800;
+  const H = 200;
+  const PAD_L = 50;
+  const PAD_R = 10;
+  const PAD_T = 10;
+  const PAD_B = 30;
+  const plotW = W - PAD_L - PAD_R;
+  const plotH = H - PAD_T - PAD_B;
+
+  const max = Math.max(1, ...slots.map((s) => s.total));
+  const xStep = plotW / Math.max(1, slots.length - 1);
+
+  const totalPoints = slots
+    .map((s, i) => `${PAD_L + i * xStep},${PAD_T + plotH - (s.total / max) * plotH}`)
+    .join(" ");
+  const blockedPoints = slots
+    .map((s, i) => `${PAD_L + i * xStep},${PAD_T + plotH - (s.blocked / max) * plotH}`)
+    .join(" ");
+
+  const totalArea =
+    `${PAD_L},${PAD_T + plotH} ` + totalPoints + ` ${PAD_L + (slots.length - 1) * xStep},${PAD_T + plotH}`;
+  const blockedArea =
+    `${PAD_L},${PAD_T + plotH} ` + blockedPoints + ` ${PAD_L + (slots.length - 1) * xStep},${PAD_T + plotH}`;
+
+  const yTicks = 5;
+  const yLines = Array.from({ length: yTicks + 1 }, (_, i) => {
+    const val = (max / yTicks) * i;
+    const y = PAD_T + plotH - (i / yTicks) * plotH;
+    return { val, y };
+  });
+
+  const xLabelEvery = Math.max(1, Math.floor(slots.length / 6));
+
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent<SVGSVGElement>) => {
+      const svg = ref.current;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      const mx = ((e.clientX - rect.left) / rect.width) * W;
+      const idx = Math.round((mx - PAD_L) / xStep);
+      if (idx >= 0 && idx < slots.length) {
+        setTooltip({
+          x: PAD_L + idx * xStep,
+          y: PAD_T + plotH - (slots[idx].total / max) * plotH,
+          slot: slots[idx],
+        });
+      }
+    },
+    [slots, max, xStep],
+  );
+
+  return (
+    <div className={styles.areaWrap}>
+      <svg
+        ref={ref}
+        viewBox={`0 0 ${W} ${H}`}
+        className={styles.areaSvg}
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setTooltip(null)}
+      >
+        <defs>
+          <linearGradient id="areaGradTotal" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="var(--signal)" stopOpacity="0.02" />
+          </linearGradient>
+          <linearGradient id="areaGradBlocked" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--s-block)" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="var(--s-block)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {yLines.map((yl, i) => (
+          <g key={i}>
+            <line
+              x1={PAD_L}
+              y1={yl.y}
+              x2={W - PAD_R}
+              y2={yl.y}
+              stroke="var(--line)"
+              strokeWidth="0.5"
+            />
+            <text
+              x={PAD_L - 6}
+              y={yl.y + 3}
+              textAnchor="end"
+              fill="var(--text-faint)"
+              fontSize="10"
+            >
+              {yl.val >= 1000 ? `${(yl.val / 1000).toFixed(0)}k` : Math.round(yl.val)}
+            </text>
+          </g>
+        ))}
+
+        {slots.map((s, i) =>
+          i % xLabelEvery === 0 ? (
+            <text
+              key={i}
+              x={PAD_L + i * xStep}
+              y={H - 4}
+              textAnchor="middle"
+              fill="var(--text-faint)"
+              fontSize="9"
+            >
+              {tf.format(new Date(s.slotMs))}
+            </text>
+          ) : null,
+        )}
+
+        <polygon points={totalArea} fill="url(#areaGradTotal)" />
+        <polyline points={totalPoints} fill="none" stroke="var(--signal)" strokeWidth="1.5" />
+
+        <polygon points={blockedArea} fill="url(#areaGradBlocked)" />
+        <polyline points={blockedPoints} fill="none" stroke="var(--s-block)" strokeWidth="1.5" />
+
+        {tooltip && (
+          <>
+            <line
+              x1={tooltip.x}
+              y1={PAD_T}
+              x2={tooltip.x}
+              y2={PAD_T + plotH}
+              stroke="var(--text-muted)"
+              strokeWidth="0.5"
+              strokeDasharray="3 3"
+            />
+            <circle cx={tooltip.x} cy={tooltip.y} r={3.5} fill="var(--signal)" />
+          </>
+        )}
+      </svg>
+      {tooltip && (
+        <div className={styles.chartTooltip}>
+          <span className={styles.ttDate}>{tf.format(new Date(tooltip.slot.slotMs))}</span>
+          <span className={styles.ttLine}>
+            <span className={styles.ttDot} style={{ background: "var(--signal)" }} />
+            {nf.format(tooltip.slot.total)}
+          </span>
+          <span className={styles.ttLine}>
+            <span className={styles.ttDot} style={{ background: "var(--s-block)" }} />
+            {nf.format(tooltip.slot.blocked)}
+          </span>
+        </div>
+      )}
+      <div className={styles.areaLegend}>
+        <span className={styles.legendItem}>
+          <span className={styles.legendDot} style={{ background: "var(--signal)" }} />
+          Anfragen
+        </span>
+        <span className={styles.legendItem}>
+          <span className={styles.legendDot} style={{ background: "var(--s-block)" }} />
+          Geblockt
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Sparkline({ values, color = "var(--signal)" }: { values: number[]; color?: string }) {
+  if (values.length < 2) return null;
+  const max = Math.max(1, ...values);
+  const w = 60;
+  const h = 20;
+  const step = w / (values.length - 1);
+  const pts = values.map((v, i) => `${i * step},${h - (v / max) * h}`).join(" ");
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className={styles.sparkline}>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+async function fetchRangeAggregated(
+  from: number,
+  to: number,
+  node: string,
+  signal: AbortSignal,
+): Promise<{
+  range: RangeStats;
+  types: TypeCountEntry[];
+  reasons: ReasonCountEntry[];
+}> {
+  const days: { from: number; to: number }[] = [];
+  let cursor = from;
+  while (cursor < to) {
+    const end = Math.min(cursor + DAY_MS, to);
+    days.push({ from: cursor, to: end });
+    cursor = end;
+  }
+
+  const results = await Promise.all(
+    days.map(async (d) => {
+      const [r, qt, br] = await Promise.all([
+        api.statsRange(d.from, d.to, node, signal),
+        api.queryTypes(d.from, d.to, node, signal),
+        api.blockReasons(d.from, d.to, node, signal),
+      ]);
+      return { range: r, types: qt, reasons: br };
+    }),
+  );
+
+  const merged: RangeStats = {
+    nodeScope: results[0]?.range.nodeScope ?? "all",
+    fromMs: from,
+    toMs: to,
+    total: 0,
+    blocked: 0,
+    cached: 0,
+    upstream: 0,
+    medianMs: null,
+    activeClients: 0,
+    topClients: [],
+    topBlocked: [],
+  };
+
+  const typeMap = new Map<number, number>();
+  const reasonMap = new Map<string, number>();
+  const clientMap = new Map<string, { name?: string; count: number; blocked: number }>();
+  const blockedMap = new Map<string, number>();
+
+  for (const r of results) {
+    merged.total += r.range.total;
+    merged.blocked += r.range.blocked;
+    merged.cached += r.range.cached;
+    merged.upstream += r.range.upstream;
+
+    for (const t of r.types) {
+      typeMap.set(t.type, (typeMap.get(t.type) ?? 0) + t.count);
+    }
+    for (const b of r.reasons) {
+      reasonMap.set(b.reason, (reasonMap.get(b.reason) ?? 0) + b.count);
+    }
+    for (const c of r.range.topClients) {
+      const existing = clientMap.get(c.client);
+      if (existing) {
+        existing.count += c.count;
+        existing.blocked += c.blocked;
+      } else {
+        clientMap.set(c.client, { name: c.name, count: c.count, blocked: c.blocked });
+      }
+    }
+    for (const b of r.range.topBlocked) {
+      blockedMap.set(b.name, (blockedMap.get(b.name) ?? 0) + b.count);
+    }
+  }
+
+  const medians = results.filter((r) => r.range.medianMs != null).map((r) => r.range.medianMs!);
+  if (medians.length > 0) {
+    merged.medianMs = medians.reduce((a, b) => a + b, 0) / medians.length;
+  }
+
+  const clientSet = new Set<string>();
+  for (const r of results) {
+    for (const c of r.range.topClients) clientSet.add(c.client);
+  }
+  merged.activeClients = clientSet.size;
+
+  merged.topClients = [...clientMap.entries()]
+    .map(([client, v]) => ({ client, ...v }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+  merged.topBlocked = [...blockedMap.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+
+  const types = [...typeMap.entries()]
+    .map(([type, count]) => ({ type, count }))
+    .sort((a, b) => b.count - a.count);
+  const reasons = [...reasonMap.entries()]
+    .map(([reason, count]) => ({ reason, count }))
+    .sort((a, b) => b.count - a.count);
+
+  return { range: merged, types, reasons };
 }
 
 export function Stats() {
@@ -47,63 +475,152 @@ export function Stats() {
   const [reasons, setReasons] = useState<ReasonCountEntry[]>([]);
   const [clock, setClock] = useState<ClockSlot[]>([]);
   const [loading, setLoading] = useState(true);
+  const [window, setWindow] = useState<TimeWindow>("24h");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+
+  const fetchData = useCallback(
+    (win: TimeWindow, cFrom?: string, cTo?: string) => {
+      const ctrl = new AbortController();
+      setLoading(true);
+
+      let from: number;
+      let to: number;
+      const now = Date.now();
+
+      if (win === "custom" && cFrom && cTo) {
+        from = new Date(cFrom).getTime();
+        to = new Date(cTo).getTime() + DAY_MS - 1;
+        if (Number.isNaN(from) || Number.isNaN(to) || from >= to) {
+          setLoading(false);
+          return ctrl;
+        }
+      } else if (win !== "custom") {
+        to = now;
+        from = now - WINDOW_MS[win];
+      } else {
+        setLoading(false);
+        return ctrl;
+      }
+
+      const clockP = api.statsClock("all", ctrl.signal);
+      const rangeP =
+        to - from <= DAY_MS
+          ? Promise.all([
+              api.statsRange(from, to, "all", ctrl.signal),
+              api.queryTypes(from, to, "all", ctrl.signal),
+              api.blockReasons(from, to, "all", ctrl.signal),
+            ]).then(([r, qt, br]) => ({ range: r, types: qt, reasons: br }))
+          : fetchRangeAggregated(from, to, "all", ctrl.signal);
+
+      Promise.all([rangeP, clockP])
+        .then(([data, c]) => {
+          setRange(data.range);
+          setTypes(data.types);
+          setReasons(data.reasons);
+          setClock(c.slots);
+          setLoading(false);
+        })
+        .catch(() => setLoading(false));
+
+      return ctrl;
+    },
+    [],
+  );
 
   useEffect(() => {
-    const ctrl = new AbortController();
-    const now = Date.now();
-    const from = now - 86_400_000;
-
-    setLoading(true);
-    Promise.all([
-      api.statsRange(from, now, "all", ctrl.signal),
-      api.queryTypes(from, now, "all", ctrl.signal),
-      api.blockReasons(from, now, "all", ctrl.signal),
-      api.statsClock("all", ctrl.signal),
-    ])
-      .then(([r, qt, br, c]) => {
-        setRange(r);
-        setTypes(qt);
-        setReasons(br);
-        setClock(c.slots);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-
+    const ctrl = fetchData(window, customFrom, customTo);
     return () => ctrl.abort();
-  }, []);
+  }, [window, customFrom, customTo, fetchData]);
 
   if (loading && !range)
-    return <div className={styles.empty}>{t("stats.last24h")}...</div>;
+    return <div className={styles.empty}>{t("stats.loading")}...</div>;
 
   const total = range?.total ?? 0;
   const blocked = range?.blocked ?? 0;
   const cached = range?.cached ?? 0;
   const blockPct = total > 0 ? ((blocked / total) * 100).toFixed(1) : "0";
   const cachePct = total > 0 ? ((cached / total) * 100).toFixed(1) : "0";
-  const maxType = types.length > 0 ? types[0].count : 1;
-  const maxReason = reasons.length > 0 ? reasons[0].count : 1;
-  const clockMax = Math.max(1, ...clock.map((s) => s.total));
+  const cacheRatio = total > 0 ? cached / total : 0;
+
+  const clockTotals = clock.map((s) => s.total);
+  const clockBlocked = clock.map((s) => s.blocked);
+
+  const typeDonutData = types.slice(0, 8).map((entry, i) => ({
+    label: typeName(entry.type),
+    value: entry.count,
+    color: DONUT_COLORS[i % DONUT_COLORS.length],
+  }));
+
+  const reasonDonutData = reasons.map((entry, i) => ({
+    label: REASON_KEYS[entry.reason] ? t(REASON_KEYS[entry.reason]) : entry.reason,
+    value: entry.count,
+    color: i === 0 ? "var(--s-block)" : DONUT_COLORS[(i + 2) % DONUT_COLORS.length],
+  }));
 
   return (
     <div className={styles.page}>
       <div className={styles.head}>
-        <h1 className={styles.title}>{t("stats.title")}</h1>
-        <p className={styles.lead}>{t("stats.lead")}</p>
+        <div className={styles.headRow}>
+          <div>
+            <h1 className={styles.title}>{t("stats.title")}</h1>
+            <p className={styles.lead}>{t("stats.lead")}</p>
+          </div>
+          <div className={styles.windowPicker}>
+            {(["24h", "7d", "14d", "30d"] as const).map((w) => (
+              <button
+                key={w}
+                className={`${styles.windowBtn} ${window === w ? styles.windowActive : ""}`}
+                onClick={() => setWindow(w)}
+              >
+                {t(`stats.window${w}` as MessageKey)}
+              </button>
+            ))}
+            <button
+              className={`${styles.windowBtn} ${window === "custom" ? styles.windowActive : ""}`}
+              onClick={() => setWindow("custom")}
+            >
+              {t("stats.windowCustom")}
+            </button>
+          </div>
+        </div>
+        {window === "custom" && (
+          <div className={styles.customRange}>
+            <input
+              type="date"
+              className={styles.dateInput}
+              value={customFrom}
+              onChange={(e) => setCustomFrom(e.target.value)}
+            />
+            <span className={styles.dateSep}>&ndash;</span>
+            <input
+              type="date"
+              className={styles.dateInput}
+              value={customTo}
+              onChange={(e) => setCustomTo(e.target.value)}
+            />
+          </div>
+        )}
       </div>
 
       <div className={styles.kpis}>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiTotal")}</span>
           <span className={styles.kpiValue}>{nf.format(total)}</span>
+          <Sparkline values={clockTotals} />
         </div>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiBlocked")}</span>
           <span className={styles.kpiValue}>{nf.format(blocked)}</span>
           <span className={styles.kpiSub}>{blockPct} %</span>
+          <Sparkline values={clockBlocked} color="var(--s-block)" />
         </div>
         <div className={styles.kpi}>
           <span className={styles.kpiLabel}>{t("stats.kpiCached")}</span>
-          <span className={styles.kpiValue}>{nf.format(cached)}</span>
+          <div className={styles.kpiRow}>
+            <span className={styles.kpiValue}>{nf.format(cached)}</span>
+            <MiniDonut ratio={cacheRatio} color="var(--s-cache)" />
+          </div>
           <span className={styles.kpiSub}>{cachePct} %</span>
         </div>
         <div className={styles.kpi}>
@@ -120,62 +637,26 @@ export function Stats() {
 
       <div className={styles.clock}>
         <span className={styles.sectionTitle}>{t("stats.timeline")}</span>
-        <div className={styles.clockBars}>
-          {clock.map((slot) => (
-            <div
-              key={slot.slotMs}
-              className={styles.clockBar}
-              style={{ blockSize: `${(slot.total / clockMax) * 100}%` }}
-              title={`${nf.format(slot.total)} (${nf.format(slot.blocked)} ${t("stats.kpiBlocked").toLowerCase()})`}
-            />
-          ))}
-        </div>
+        <AreaChart slots={clock} locale={locale} />
       </div>
 
       <div className={styles.grid}>
         <div className={styles.card}>
           <span className={styles.cardTitle}>{t("stats.queryTypes")}</span>
-          <div className={styles.bars}>
-            {types.slice(0, 8).map((entry) => (
-              <div key={entry.type} className={styles.barRow}>
-                <span className={styles.barLabel}>{typeName(entry.type)}</span>
-                <div className={styles.barTrack}>
-                  <div
-                    className={styles.barFill}
-                    style={{ inlineSize: `${(entry.count / maxType) * 100}%` }}
-                  />
-                </div>
-                <span className={styles.barCount}>{nf.format(entry.count)}</span>
-              </div>
-            ))}
-            {types.length === 0 && (
-              <div className={styles.empty}>{t("stats.noData")}</div>
-            )}
-          </div>
+          {types.length > 0 ? (
+            <DonutChart data={typeDonutData} />
+          ) : (
+            <div className={styles.empty}>{t("stats.noData")}</div>
+          )}
         </div>
 
         <div className={styles.card}>
           <span className={styles.cardTitle}>{t("stats.blockReasons")}</span>
-          <div className={styles.bars}>
-            {reasons.map((entry) => (
-              <div key={entry.reason} className={styles.barRow}>
-                <span className={styles.barLabel}>
-                  {REASON_KEYS[entry.reason] ? t(REASON_KEYS[entry.reason]) : entry.reason}
-                </span>
-                <div className={styles.barTrack}>
-                  <div
-                    className={styles.barFill}
-                    data-kind="blocked"
-                    style={{ inlineSize: `${(entry.count / maxReason) * 100}%` }}
-                  />
-                </div>
-                <span className={styles.barCount}>{nf.format(entry.count)}</span>
-              </div>
-            ))}
-            {reasons.length === 0 && (
-              <div className={styles.empty}>{t("stats.noData")}</div>
-            )}
-          </div>
+          {reasons.length > 0 ? (
+            <DonutChart data={reasonDonutData} />
+          ) : (
+            <div className={styles.empty}>{t("stats.noData")}</div>
+          )}
         </div>
 
         <div className={styles.card}>
