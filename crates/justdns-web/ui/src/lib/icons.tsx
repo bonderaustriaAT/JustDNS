@@ -188,6 +188,14 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M10 7h2.5a2 2 0 0 1 2 2v3M14 17h-2.5a2 2 0 0 1-2-2v-3" />
     </svg>
   ),
+  stats: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 20h16" />
+      <rect x="4" y="13" width="3" height="7" rx="0.5" />
+      <rect x="10.5" y="8" width="3" height="12" rx="0.5" />
+      <rect x="17" y="4" width="3" height="16" rx="0.5" />
+    </svg>
+  ),
   reports: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />

@@ -4,6 +4,12 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+- Statistik-Seite: neue Seite unter Statistik mit KPI-Karten (Anfragen, Block-Rate, Cache-Quote, aktive Geraete, Median-Latenz), Zeitverlauf, Abfragetyp-Verteilung, Blockierungsgrund-Aufschluesselung, Top geblockte Domains und Top-Geraete.
+- Neue API-Endpunkte `GET /api/stats/query-types` und `GET /api/stats/block-reasons` fuer zeitfensterbasierte Aufschluesselungen.
+- Neue Prometheus-Counter `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total` und `justdns_nrd_hits_total`.
+
 ## [0.57.12-rc9] - 2026-12-10 (Beta)
 
 - HA-Cluster: Limit von 4 auf 8 Nodes erhoeht (MAX_PEERS 3 auf 7).

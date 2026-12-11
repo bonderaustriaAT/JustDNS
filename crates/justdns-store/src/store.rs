@@ -700,6 +700,24 @@ impl Store {
     pub fn client_activity(&self) -> Vec<ClientActivity> {
         self.recorder.client_activity()
     }
+
+    pub fn query_type_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<(u16, u64)>, StoreError> {
+        self.reader().query_type_counts(start_ms, end_ms, scope)
+    }
+
+    pub fn block_reason_counts(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<Vec<(String, u64)>, StoreError> {
+        self.reader().block_reason_counts(start_ms, end_ms, scope)
+    }
 }
 
 /// Seed the hot view from the log. Each read is best-effort, so a damaged

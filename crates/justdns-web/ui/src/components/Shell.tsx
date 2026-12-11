@@ -62,6 +62,12 @@ function useAreas(): Area[] {
       pages: [{ to: "/protokoll", icon: "log", labelKey: "nav.log" }],
     },
     {
+      key: "stats",
+      labelKey: "nav.stats",
+      icon: "stats",
+      pages: [{ to: "/statistik", icon: "stats", labelKey: "nav.stats" }],
+    },
+    {
       key: "lists",
       labelKey: "nav.lists",
       icon: "lists",

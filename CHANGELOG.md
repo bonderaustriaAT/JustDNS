@@ -3,6 +3,12 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+- Statistics page: new page under Statistics with KPI cards (queries, block rate, cache ratio, active clients, median latency), timeline, query type distribution, block reason breakdown, top blocked domains and top clients.
+- New API endpoints `GET /api/stats/query-types` and `GET /api/stats/block-reasons` for time-windowed breakdowns.
+- New Prometheus counters `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total` and `justdns_nrd_hits_total`.
+
 ## [0.57.12-rc9] - 2026-12-10 (Beta)
 
 - HA cluster: limit raised from 4 to 8 nodes (MAX_PEERS 3 to 7).
