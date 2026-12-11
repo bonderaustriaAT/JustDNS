@@ -56,9 +56,6 @@ leaves your box: no accounts, no cloud.
   that resolves to a known-bad address (IPv4 and CIDR), so a name whose address is
   malicious is stopped even when the name itself is on no list. Ships the **JustDNS
   Threat-IPs** list from our own honeypot network, and takes your own IP lists by URL.
-- **Phishing protection.** Real-time detection flags phishing domains and blocks
-  them before the page loads. A page-analysis engine inspects landing pages on demand
-  and shows a risk breakdown.
 - **Runs as a cluster, not a single point of failure.** Mesh **up to four equal
   nodes** that stay in sync — change anything on any node and it flows to the rest.
   Take one down to reboot or update and the network never notices, and a **rolling
@@ -71,22 +68,10 @@ leaves your box: no accounts, no cloud.
   encrypted connections, keeps repeat lookups near-instant.
 - **Local rewrites.** Answer your own names from fixed addresses (A / AAAA) —
   handy for a NAS, a homelab box or split-horizon setups.
-- **Local DNS zones.** JustZone serves full forward and reverse zones from your
-  node, with SOA, NS, A, AAAA, CNAME, MX, TXT and SRV records.
 - **Safe Search.** Force Google, YouTube, Bing and DuckDuckGo to their filtered
   endpoints, network-wide.
-- **Conditional forwarding.** Route queries for selected domains to a different
-  resolver — useful for split-DNS with an internal Active Directory or VPN.
 - **See everything.** A live dashboard and a searchable query log (what was
   asked, by which device, how it was answered, and what it resolved to).
-  Statistics and reports break down traffic by hour, device, domain and answer
-  type. An audit log records every configuration change.
-- **Schedules.** Time-based rules that enable or disable protection, block lists
-  or services on a schedule — homework time, bedtime, office hours.
-- **Modules.** JustHome turns each device's start page into a customisable
-  launch pad. JustPort is a built-in reverse proxy with per-host TLS (local CA)
-  and access control. JustConnect opens SSH sessions in the browser.
-  JustACME obtains and renews certificates via ACME (DNS-01).
 - **Home Assistant.** A HACS integration shows queries, blocks and node state in Home
   Assistant and adds a protection switch, pause buttons and services for automations,
   signed in with a revocable API token. See [Home Assistant](docs/guides/home-assistant.md).
@@ -97,8 +82,6 @@ leaves your box: no accounts, no cloud.
   TOTP two-factor**, and every secret (password hashes, TOTP keys, recovery codes)
   **encrypted at rest**. A named TLS certificate store serves the dashboard, the
   module web server and encrypted DNS.
-- **Health & system page.** Live RAM, storage and uptime at a glance, with the
-  one-click updater and system logs.
 - **Guided setup.** A first-run wizard walks you through the admin account,
   resolvers and log retention. Interface in **German and English**.
 
@@ -115,46 +98,18 @@ leaves your box: no accounts, no cloud.
       <sub><b>Blocked services</b>: switch off whole services (TikTok, YouTube, …) globally or per device.</sub>
     </td>
     <td width="33%" valign="top">
-      <img src="docs/assets/devices.jpg" alt="The devices page with each device's blocked share of the last 24 hours"><br>
-      <sub><b>Devices</b>: every device with its lookups and its blocked share of the last 24 hours.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <img src="docs/assets/lists.jpg" alt="The curated block lists with today's hits per active list"><br>
-      <sub><b>Block lists</b>: curated lists switched on with one click, each active list shows its hits today.</sub>
-    </td>
-    <td width="33%" valign="top">
-      <img src="docs/assets/lists-presets.jpg" alt="The ready-made lists catalogue"><br>
-      <sub><b>Ready-made lists</b>: a curated catalogue of block lists — Hagezi, Threat-IPs, NRD, DACH — enabled with one click.</sub>
-    </td>
-    <td width="33%" valign="top">
-      <img src="docs/assets/rewrites.jpg" alt="DNS rewrites pointing local names to fixed addresses"><br>
-      <sub><b>DNS rewrites</b>: answer your own names from fixed addresses — NAS, printer, homelab.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <img src="docs/assets/modules.jpg" alt="The modules page listing JustHome, JustPort, JustZone, JustConnect and more"><br>
-      <sub><b>Modules</b>: JustHome, JustPort, JustZone, JustConnect and JustACME — each enabled when you need it.</sub>
-    </td>
-    <td width="33%" valign="top">
-      <img src="docs/assets/protection.jpg" alt="The protection page with Privacy, DNSSEC, Phishing and Blocked services tabs"><br>
-      <sub><b>Protection</b>: privacy dashboard, DNSSEC validation, phishing protection and blocked services in one place.</sub>
-    </td>
-    <td width="33%" valign="top">
       <img src="docs/assets/settings-notifications.jpg" alt="The notifications settings section"><br>
       <sub><b>Notifications</b>: webhook alerts for a node down, an update, an expiring certificate, a device spike or a watched country or network.</sub>
     </td>
   </tr>
   <tr>
     <td width="33%" valign="top">
-      <img src="docs/assets/health.jpg" alt="The system and diagnostics page"><br>
-      <sub><b>System & diagnostics</b>: update channel, version check and support bundle.</sub>
+      <img src="docs/assets/devices.jpg" alt="The devices page with each device's blocked share of the last 24 hours"><br>
+      <sub><b>Devices</b>: every device with its lookups and its blocked share of the last 24 hours.</sub>
     </td>
     <td width="33%" valign="top">
-      <img src="docs/assets/ha.jpg" alt="The high-availability settings"><br>
-      <sub><b>High availability</b>: mesh up to four equal nodes — change anything on any node and it flows to the rest.</sub>
+      <img src="docs/assets/lists.jpg" alt="The curated block lists with today's hits per active list"><br>
+      <sub><b>Block lists</b>: curated lists switched on with one click, each active list shows its hits today.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/dashboard-dark.jpg" alt="The overview in the dark theme"><br>
@@ -177,14 +132,7 @@ differs — honestly, parity included:
 | Encrypted upstream by default | ✅ DoT out of the box | ⚠️ add-on (cloudflared/unbound) | ✅ supported |
 | DNSSEC validation | ✅ | ✅ | ✅ |
 | Response-IP blocklists (answer IPs, IPv4 + CIDR) | ✅ | — | — |
-| Phishing protection + page analysis | ✅ | — | — |
 | Per-device & per-group policies | ✅ | ⚠️ client groups | ✅ clients |
-| Schedules (time-based rules) | ✅ | — | ✅ |
-| Conditional forwarding | ✅ | ✅ | ✅ |
-| Local DNS zones (SOA, MX, SRV, …) | ✅ JustZone | — | — |
-| Built-in reverse proxy | ✅ JustPort with local CA | — | — |
-| SSH in the browser | ✅ JustConnect | — | — |
-| ACME client (DNS-01) | ✅ JustACME | — | — |
 | Users, roles & TOTP 2FA | ✅ | ⚠️ single password + TOTP | — single login |
 | Secrets encrypted at rest | ✅ | — | — |
 | One-click in-app update | ✅ | ⚠️ CLI | ✅ |
@@ -360,10 +308,12 @@ live in the **[handbook](docs/README.md)** ([Deutsch](docs/README.de.md)). New t
 JustDNS? Start with [first-run setup](docs/guides/setup.md), then
 [the overview](docs/guides/overview.md).
 
-## Changelog
+## Roadmap & changelog
 
-What's new in each version: [CHANGELOG.md](CHANGELOG.md)
-([Deutsch](CHANGELOG.de.md)).
+- Where JustDNS is headed: [ROADMAP.md](ROADMAP.md)
+  ([Deutsch](ROADMAP.de.md)).
+- What's new in each version: [CHANGELOG.md](CHANGELOG.md)
+  ([Deutsch](CHANGELOG.de.md)).
 
 ## Community
 
@@ -382,6 +332,12 @@ contributions are very welcome. Browse the
 [open issues](https://github.com/bonderaustriaAT/JustDNS/issues), open a new one
 to float an idea, or read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. Not a
 coder? A star, a bug report or plain feedback helps just as much. 😉
+
+## Use of AI
+
+The UI was largely developed with AI, and the documentation was also largely generated with AI.
+We use AI in the rest of development as well. Every piece of code, whether just a snippet or a
+larger block, is **always** reviewed by the developers before it goes into the project.
 
 ## License
 
