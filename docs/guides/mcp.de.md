@@ -110,7 +110,7 @@ Den MCP Connector findest du auch per **Strg+K** (bzw. Cmd+K) in der Suchleiste.
 | `get_dnssec` | DNSSEC-Validierungsstatistik |
 | `get_phishing` | Phishing-Erkennung: Marken-Imitationen |
 | `get_forwarding` | Conditional-Forwarding-Regeln |
-| `get_rewrites` | DNS-Rewrites und Adressobjekte |
+| `get_rewrites` | Service-basierte Blockierung |
 | `get_settings` | Aktuelle Konfiguration |
 
 ### Cluster
