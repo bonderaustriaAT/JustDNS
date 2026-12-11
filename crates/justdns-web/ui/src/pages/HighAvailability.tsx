@@ -982,7 +982,9 @@ function NodeManage({
     }
   }
 
-  const field = (key: keyof NodeConfig, label: string, placeholder?: string) => (
+  const inCluster = status.peers.length > 0;
+
+  const field = (key: keyof NodeConfig, label: string, placeholder?: string, readOnly?: boolean) => (
     <label className={styles.nodeField}>
       <span>{label}</span>
       <input
@@ -990,10 +992,16 @@ function NodeManage({
         type="text"
         value={config?.[key] ?? ""}
         placeholder={placeholder}
+        readOnly={readOnly}
         onChange={(event) =>
           setConfig((prev) => (prev ? { ...prev, [key]: event.target.value } : prev))
         }
       />
+      {readOnly && (
+        <span className={styles.fieldHint}>
+          {t("ha.node.ipReadOnly")}
+        </span>
+      )}
     </label>
   );
 
@@ -1044,8 +1052,8 @@ function NodeManage({
         <form className={styles.nodeForm} onSubmit={saveConfig}>
           {field("instanceName", t("ha.node.name"))}
           {field("hostname", t("ha.node.hostname"), "dns.example.org")}
-          {field("serverIpv4", t("ha.node.serverIpv4"), "10.0.0.2")}
-          {field("serverIpv6", t("ha.node.serverIpv6"))}
+          {field("serverIpv4", t("ha.node.serverIpv4"), "10.0.0.2", inCluster)}
+          {field("serverIpv6", t("ha.node.serverIpv6"), undefined, inCluster)}
           {field("dotCertId", t("ha.node.dotCert"))}
           {field("dohCertId", t("ha.node.dohCert"))}
           <div className={styles.nodeFormActions}>

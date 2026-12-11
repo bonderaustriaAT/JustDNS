@@ -7843,12 +7843,6 @@ struct NodeConfig {
     server_ipv4: String,
     #[serde(alias = "blockPageIpv6")]
     server_ipv6: String,
-    /// Uebergangsweise mitgeschickt, damit ein aelterer Peer die Adresse findet.
-    /// Beim Lesen ungenutzt, der Alias oben nimmt den alten Namen auf.
-    #[serde(skip_deserializing)]
-    block_page_ipv4: String,
-    #[serde(skip_deserializing)]
-    block_page_ipv6: String,
 }
 
 /// Read this node's identity fields from its live settings.
@@ -7859,8 +7853,6 @@ fn read_node_config(state: &AppState) -> NodeConfig {
         hostname: settings.encrypted_dns.hostname,
         dot_cert_id: settings.encrypted_dns.dot_cert_id.unwrap_or_default(),
         doh_cert_id: settings.encrypted_dns.doh_cert_id.unwrap_or_default(),
-        block_page_ipv4: settings.portal.server_ipv4.clone(),
-        block_page_ipv6: settings.portal.server_ipv6.clone(),
         server_ipv4: settings.portal.server_ipv4,
         server_ipv6: settings.portal.server_ipv6,
     }
@@ -7890,8 +7882,20 @@ fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (Statu
             _ => Err(bad(format!("{field} is not a valid IP address"))),
         }
     };
-    parse_ip(&config.server_ipv4, "server IPv4 address", true)?;
-    parse_ip(&config.server_ipv6, "server IPv6 address", false)?;
+    // In a cluster, IP fields are read-only (changing them requires leaving first).
+    let in_cluster = !state.ha.peers().is_empty();
+    let effective_ipv4;
+    let effective_ipv6;
+    if in_cluster {
+        let current = state.config.get();
+        effective_ipv4 = current.portal.server_ipv4;
+        effective_ipv6 = current.portal.server_ipv6;
+    } else {
+        parse_ip(&config.server_ipv4, "server IPv4 address", true)?;
+        parse_ip(&config.server_ipv6, "server IPv6 address", false)?;
+        effective_ipv4 = config.server_ipv4.trim().to_owned();
+        effective_ipv6 = config.server_ipv6.trim().to_owned();
+    }
 
     // Certificate selections must name a certificate that exists in the store.
     let dot_cert_id = non_empty(&config.dot_cert_id);
@@ -7918,8 +7922,8 @@ fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (Statu
     settings.encrypted_dns.hostname = config.hostname.trim().to_owned();
     settings.encrypted_dns.dot_cert_id = dot_cert_id;
     settings.encrypted_dns.doh_cert_id = doh_cert_id;
-    settings.portal.server_ipv4 = config.server_ipv4.trim().to_owned();
-    settings.portal.server_ipv6 = config.server_ipv6.trim().to_owned();
+    settings.portal.server_ipv4 = effective_ipv4;
+    settings.portal.server_ipv6 = effective_ipv6;
     state
         .config
         .set(settings)

@@ -644,3 +644,24 @@ beide. Der Modul-Webserver und die Festlegung der Hauptnode reisen als eigene Ei
 unabhängiges Speichern von Einstellungen kann sie also nicht umkippen. Für einen Cluster
 im Heim- oder Kleinbüro-Einsatz ist das ein vertretbarer Kompromiss; mit einer Hauptnode
 stellt sich die Frage nicht, weil nur die Hauptnode bearbeitet.
+
+## IP-Adresse einer Node ändern
+
+Die IPv4/IPv6-Adressen des Modul-Webservers sind an die Netzwerk-Identität der Node
+gebunden. Solange eine Node Teil eines Clusters ist, sind diese Felder in der UI
+**schreibgeschützt** und werden von der API ignoriert. Das verhindert versehentliche
+Adress-Abweichungen zwischen den Nodes.
+
+### Einzelne Node (kein Cluster)
+
+1. IP im Docker / Host-System ändern.
+2. JustDNS UI > Einstellungen: Server IPv4 / IPv6 anpassen.
+3. Falls HA aktiviert: Eigene Adresse (Advertised URL) anpassen.
+
+### Im Cluster
+
+1. Auf **jeder** Node: Cluster verlassen (Hochverfügbarkeit > Cluster verlassen).
+2. Auf **jeder** Node: IP im Docker / Host-System ändern.
+3. Auf **jeder** Node: Einstellungen > Server IPv4 / IPv6 anpassen.
+4. Cluster neu aufbauen: Auf der ersten Node HA aktivieren, auf den anderen
+   per Seed-URL verbinden.
