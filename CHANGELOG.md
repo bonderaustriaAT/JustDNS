@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.57.12-rc11] - 2026-12-11 (Beta)
+
+- IPv6 dual-stack: UI switch "receive IPv6" now works in Docker (Dockerfile ENVs were blocking the toggle).
+- IPv6 dual-stack: first start with `JUSTDNS_IPV6=true` correctly sets `listenIpv6` in the seed.
+- IPv6 dual-stack: start log shows actual listen status.
 - Update checker: Docker registry (ghcr.io) as primary source instead of GitHub tags API; GitHub is only queried for changelog and workflow status (0-1 instead of 4-6 calls per check).
 - Statistics page: "Block lists" donut chart shows which block list triggered how many blocks.
 - New Prometheus counter `justdns_blocked_by_list_total{list="..."}` (24 h, bounded cardinality).
