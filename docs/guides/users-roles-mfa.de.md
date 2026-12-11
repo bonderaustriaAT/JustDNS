@@ -13,13 +13,14 @@ Menü-Knopf oben links aus).
 
 ## Rollen
 
-Jedes Konto hat eine von drei Rollen, von der mächtigsten zur eingeschränktesten:
+Jedes Konto hat eine von vier Rollen, von der mächtigsten zur eingeschränktesten:
 
 | Rolle | Darf |
 | --- | --- |
 | **Administrator** | Alles: Benutzer und Audit-Log, Einstellungen, TLS und Zertifikate, Backups, Updates, Hochverfügbarkeit, Berichte, Benachrichtigungen, Dienste blocken, die Schutz-Pause und System & Diagnose, plus alles darunter. |
 | **Bearbeiter** | Filterinhalte ändern: Block- und Freigabelisten, DNS-Rewrites, Geräte, Gruppen, Zeitpläne und Cache leeren. Keiner der Administrator-Bereiche. |
 | **Betrachter** | Nur lesen. Sieht Übersicht, Protokoll und die Inhaltsseiten, ändert nichts. Die Administrator-Seiten sind ausgeblendet. |
+| **Portal** | Nur JustHome. Kann die [JustHome](justhome.de.md)-Seite nutzen, hat aber keinen Zugriff auf Dashboard, Protokoll oder Einstellungen. |
 
 Eine höhere Rolle kann immer alles, was eine niedrigere kann. Auf einer Seite, die
 deine Rolle nur lesen darf, erscheint oben ein kurzer **Nur-Lese**-Hinweis, damit
