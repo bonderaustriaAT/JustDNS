@@ -9,7 +9,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 justdns-auth = { path = "../justdns-auth" }
 russh = { version = "0.66.1", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 zeroize = { version = "1", features = ["derive"] }

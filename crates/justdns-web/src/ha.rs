@@ -3532,7 +3532,7 @@ mod tests {
             "B survives the tombstone with equal timestamp"
         );
         assert!(
-            ha_b.peers().len() > 0,
+            !ha_b.peers().is_empty(),
             "B still has peers after the sync"
         );
 

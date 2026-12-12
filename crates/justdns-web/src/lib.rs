@@ -7884,18 +7884,17 @@ fn apply_node_config(state: &AppState, config: &NodeConfig) -> Result<(), (Statu
     };
     // In a cluster, IP fields are read-only (changing them requires leaving first).
     let in_cluster = !state.ha.peers().is_empty();
-    let effective_ipv4;
-    let effective_ipv6;
-    if in_cluster {
+    let (effective_ipv4, effective_ipv6) = if in_cluster {
         let current = state.config.get();
-        effective_ipv4 = current.portal.server_ipv4;
-        effective_ipv6 = current.portal.server_ipv6;
+        (current.portal.server_ipv4, current.portal.server_ipv6)
     } else {
         parse_ip(&config.server_ipv4, "server IPv4 address", true)?;
         parse_ip(&config.server_ipv6, "server IPv6 address", false)?;
-        effective_ipv4 = config.server_ipv4.trim().to_owned();
-        effective_ipv6 = config.server_ipv6.trim().to_owned();
-    }
+        (
+            config.server_ipv4.trim().to_owned(),
+            config.server_ipv6.trim().to_owned(),
+        )
+    };
 
     // Certificate selections must name a certificate that exists in the store.
     let dot_cert_id = non_empty(&config.dot_cert_id);
