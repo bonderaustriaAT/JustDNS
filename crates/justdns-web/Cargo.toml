@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 zeroize = "1"
 justdns-journal = { path = "../justdns-journal" }
 justdns-rewrite = { path = "../justdns-rewrite" }

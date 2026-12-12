@@ -2099,7 +2099,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "justdns-secret",
  "qrcode",
  "serde",
@@ -2136,7 +2136,7 @@ dependencies = [
 name = "justdns-connect"
 version = "0.1.0"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "justdns-auth",
  "justdns-secret",
  "russh",
@@ -2302,7 +2302,7 @@ dependencies = [
  "chrono-tz",
  "flate2",
  "futures-core",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "justdns-acme",
  "justdns-audit",
  "justdns-auth",
