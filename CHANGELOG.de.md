@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc2] - 2026-12-12 (Beta)
+
+- Protokoll: Live lässt sich jetzt auch mit gesetztem Filter einschalten. Neue Treffer erscheinen oben in der Liste, nachgeladene ältere Seiten bleiben stehen. Nur mit einem gesetzten Bis-Zeitpunkt bleibt Live aus, weil ein abgeschlossener Zeitraum nicht mehr wächst.
+
 ## [0.58.1-rc1] - 2026-12-12 (Beta)
 
 - Abhängigkeiten: rustls, tokio, hyper, serde, chrono, DuckDB und die Build-Werkzeuge der Oberfläche auf aktuellen Stand gebracht. Am Verhalten ändert sich nichts.

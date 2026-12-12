@@ -70,8 +70,10 @@ Behind **More filters** are the rarer ones:
 As soon as you set any filter or type a search (other than Country / network), the page switches from the live tail to the **full
 stored history**: it reads straight from the durable log on disk, so you are no longer
 limited to the most recent entries kept in memory. Because this view spans several days,
-the **Time** column here also shows the **date**. Live updating pauses while you filter
-(there is nothing to tail when you are looking at the past). Use **Load older** at the
+the **Time** column here also shows the **date**. **Live** still works with a filter: the
+switch refetches the filtered view every couple of seconds, new matches appear at the top
+of the list, and older pages you already loaded stay put. Live is only off once you set a
+**To** time, because a closed range cannot grow. Use **Load older** at the
 bottom to page further back through the history, and **Reset filters** to clear
 the filters (an entered search stays in the search box until you clear it) and return
 to the live view.
@@ -176,10 +178,11 @@ your device list, so renaming a device updates past rows too.
 recent events, which is what makes it instant and lets it poll every couple of seconds
 without touching the disk. The filtered view instead runs a real query against the
 DuckDB store, which holds the whole retained history, not just the ring. Those are two
-genuinely different sources, which is why setting a filter turns the live tail off: the
-ring cannot answer "every blocked AAAA lookup last Tuesday", and the store is up to a
+genuinely different sources, which is why setting a filter switches to the store: the
+ring cannot answer "every blocked AAAA lookup last Tuesday". The store is up to a
 couple of seconds behind the very latest events (the writer batches rows and flushes on
-a short interval), so it is the wrong source for an instant tail. A text search alone
+a short interval), so live on the filtered view refetches on that same beat instead of
+tailing the ring. A text search alone
 also uses the store, matching the name or the client address; the live tail with a geo
 filter is the only path that also matches device names. The filtered reads use
 a second, read-only database connection cloned off the writer's, so a long scan never

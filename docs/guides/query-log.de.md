@@ -78,8 +78,10 @@ Sobald du einen Filter setzt oder etwas suchst (außer Land / Netz), wechselt di
 gespeicherte Historie**: Sie liest direkt aus dem dauerhaften Protokoll auf der Platte,
 du bist also nicht mehr auf die jüngsten, im Arbeitsspeicher gehaltenen Einträge
 beschränkt. Weil diese Ansicht über mehrere Tage reicht, zeigt die **Zeit**-Spalte hier
-zusätzlich das **Datum**. Die Live-Aktualisierung pausiert, solange gefiltert wird (es
-gibt nichts zu tailen, wenn du in die Vergangenheit schaust). Mit **Ältere laden** unten
+zusätzlich das **Datum**. **Live** bleibt auch mit Filter möglich: Der Schalter fragt die
+gefilterte Ansicht alle paar Sekunden neu ab, neue Treffer erscheinen oben in der Liste,
+bereits nachgeladene ältere Seiten bleiben stehen. Nur mit einem gesetzten **Bis**-Zeitpunkt
+ist Live aus, denn ein abgeschlossener Zeitraum wächst nicht mehr. Mit **Ältere laden** unten
 blätterst du weiter zurück, mit **Filter zurücksetzen** löschst du die Filter (ein eingegebener
 Suchbegriff bleibt im Suchfeld, bis du ihn löschst) und kehrst zum Live-Verlauf zurück.
 
@@ -191,10 +193,11 @@ der jüngsten Ereignisse; das macht ihn sofort verfügbar und erlaubt das Pollin
 paar Sekunden, ohne die Platte anzufassen. Die gefilterte Ansicht führt stattdessen
 eine echte Abfrage gegen den DuckDB-Store aus, der die gesamte aufbewahrte Historie
 hält, nicht nur den Ring. Das sind zwei wirklich verschiedene Quellen — deshalb schaltet
-ein gesetzter Filter den Live-Verlauf ab: Der Ring kann „jede geblockte AAAA-Anfrage am
-letzten Dienstag“ nicht beantworten, und der Store hängt den allerneuesten Ereignissen
+ein gesetzter Filter auf den Store um: Der Ring kann „jede geblockte AAAA-Anfrage am
+letzten Dienstag“ nicht beantworten. Der Store hängt den allerneuesten Ereignissen
 um bis zu ein paar Sekunden hinterher (der Writer sammelt Zeilen und schreibt sie in
-kurzem Intervall gebündelt weg), ist also die falsche Quelle für einen sofortigen Tail. Auch eine reine Textsuche nutzt
+kurzem Intervall gebündelt weg); Live auf der gefilterten Ansicht holt deshalb in
+derselben Taktung nach, statt den Ring zu tailen. Auch eine reine Textsuche nutzt
 den Store und trifft Name oder Client-Adresse; nur die Live-Ansicht mit Geo-Filter trifft
 zusätzlich Gerätenamen.
 Die gefilterten Lesezugriffe nutzen eine zweite, nur lesende Datenbankverbindung, die

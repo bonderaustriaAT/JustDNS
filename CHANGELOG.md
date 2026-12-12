@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc2] - 2026-12-12 (Beta)
+
+- Query log: live can now be switched on with a filter set. New matches appear at the top of the list, older pages you already loaded stay put. Live stays off only with a To time set, because a closed range no longer grows.
+
 ## [0.58.1-rc1] - 2026-12-12 (Beta)
 
 - Dependencies: rustls, tokio, hyper, serde, chrono, DuckDB and the dashboard's build tooling brought up to date. No change in behaviour.
