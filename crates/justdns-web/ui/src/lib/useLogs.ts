@@ -113,6 +113,31 @@ function rcodeTone(responseCode: number, isBlocked: boolean): RcodeTone {
   return "neutral";
 }
 
+/** Stable identity of a row across polls, used to merge fresh live rows into a
+ *  list that is already on screen. */
+export function rowKeyBase(row: LogRow): string {
+  return `${row.at_ms}|${row.client}|${row.rawName}|${row.recordTypeNum}|${row.origin ?? ""}`;
+}
+
+/** Rows of `fresh` that `prev` does not hold yet, prepended. Returns `prev`
+ *  unchanged when nothing new arrived, so the list does not re-render. */
+function mergeNewest(prev: LogRow[], fresh: LogRow[]): LogRow[] {
+  const counts = new Map<string, number>();
+  for (const row of prev) {
+    const key = rowKeyBase(row);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const added: LogRow[] = [];
+  for (const row of fresh) {
+    const key = rowKeyBase(row);
+    const left = counts.get(key) ?? 0;
+    if (left > 0) counts.set(key, left - 1);
+    else added.push(row);
+  }
+  if (added.length === 0) return prev;
+  return [...added, ...prev];
+}
+
 export interface LogsState {
   rows: LogRow[] | null;
   error: string | null;
@@ -252,8 +277,12 @@ export interface HistoryState {
  *  hook off (and clears it) while the live ring view is the one on screen.
  *
  *  `filter` must be referentially stable between renders (memoise it in the
- *  caller), since its identity is what re-triggers the first-page load. */
-export function useHistory(filter: HistoryFilter, enabled: boolean): HistoryState {
+ *  caller), since its identity is what re-triggers the first-page load.
+ *
+ *  With `live` on, the first page is refetched on the live interval and new
+ *  rows are prepended, so a filtered view keeps growing at the top while
+ *  already loaded older pages stay put. */
+export function useHistory(filter: HistoryFilter, enabled: boolean, live = false): HistoryState {
   const { lang, t, locale } = useI18n();
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -300,6 +329,33 @@ export function useHistory(filter: HistoryFilter, enabled: boolean): HistoryStat
     })();
     return () => controller.abort();
   }, [filter, enabled, lang, locale, t]);
+
+  // Live refresh: poll the first page and prepend what is new. Only runs once
+  // the first page is there, so it never races the initial load.
+  useEffect(() => {
+    if (!enabled || !live) return;
+    let active = true;
+    let timer: number | undefined;
+    const controller = new AbortController();
+    const run = async () => {
+      const epoch = epochRef.current;
+      try {
+        const page = await api.queriesHistory(filter, null, LOG_LIMIT, controller.signal);
+        if (!active || epochRef.current !== epoch) return;
+        const fresh = page.rows.map((row) => toLogRow(row, lang, fmtRef.current));
+        setRows((prev) => (prev === null ? prev : mergeNewest(prev, fresh)));
+      } catch {
+        // A failed poll keeps the list; the next tick tries again.
+      }
+      if (active) timer = window.setTimeout(run, LIVE_REFRESH_MS);
+    };
+    timer = window.setTimeout(run, LIVE_REFRESH_MS);
+    return () => {
+      active = false;
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [enabled, live, filter, lang, locale]);
 
   const loadMore = useCallback(() => {
     if (!enabled || loading || loadingMore || !cursor) return;

@@ -24,7 +24,7 @@ import {
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { REASON_KEY } from "../lib/trace";
-import { LOG_LIMIT, useHistory, useLogs, type LogRow } from "../lib/useLogs";
+import { LOG_LIMIT, rowKeyBase, useHistory, useLogs, type LogRow } from "../lib/useLogs";
 import { LogDetail } from "./LogDetail";
 import { LogExport } from "./LogExport";
 import styles from "./Logs.module.css";
@@ -133,15 +133,10 @@ function toMs(local: string): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** Stable identity for a row across polls (index shifts as new rows arrive). */
-function baseKey(row: LogRow): string {
-  return `${row.at_ms}|${row.client}|${row.rawName}|${row.recordTypeNum}|${row.origin ?? ""}`;
-}
-
 function keyRows(rows: LogRow[]): { key: string; row: LogRow }[] {
   const seen = new Map<string, number>();
   return rows.map((row) => {
-    const base = baseKey(row);
+    const base = rowKeyBase(row);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return { key: n === 0 ? base : `${base}#${n}`, row };
@@ -456,14 +451,18 @@ export function Logs() {
     setSelected(null);
   }, [explore]);
 
+  // A closed time range cannot grow, so live is off for it.
+  const liveLocked = endMs !== null;
+  const liveRunning = live && !liveLocked;
+
   const liveState = useLogs(query, live, !explore, geoCountryVal, geoAsnVal);
-  const history = useHistory(historyFilter, explore);
+  const history = useHistory(historyFilter, explore, liveRunning);
 
   // The unfiltered ring feeds the per-minute sentence and the segment counts.
   // Reuses the live feed when that already is the unfiltered ring.
   const ringSeparate = explore || searching || geoActive;
   // Background ring for the sentence: slower poll than the visible feed.
-  const pulseState = useLogs("", live, ringSeparate, undefined, undefined, PULSE_REFRESH_MS);
+  const pulseState = useLogs("", liveRunning, ringSeparate, undefined, undefined, PULSE_REFRESH_MS);
   const ring = ringSeparate ? pulseState.rows : liveState.rows;
 
   const pulse = useMemo(() => {
@@ -549,11 +548,11 @@ export function Logs() {
   }, [selected, closeDetail]);
 
   const term = query.trim();
-  const liveOn = live && !explore;
+  const liveOn = liveRunning;
 
   let say: ReactNode;
   if (explore) {
-    say = t("logs.hz.sayHistory");
+    say = liveOn ? t("logs.hz.sayHistoryLive") : t("logs.hz.sayHistory");
   } else if (!live) {
     say = t("logs.hz.sayPaused");
   } else if (!pulse) {
@@ -573,6 +572,7 @@ export function Logs() {
   const results = explore ? (
     <HistoryResults
       state={history}
+      animate={liveOn}
       selectedKey={selected?.key ?? null}
       onSelect={select}
       searching={searching}
@@ -669,7 +669,7 @@ export function Logs() {
           </button>
         )}
 
-        <label className={styles.liveSwitch} title={explore ? t("logs.hz.liveHistoryHint") : undefined}>
+        <label className={styles.liveSwitch} title={liveLocked ? t("logs.hz.liveRangeHint") : undefined}>
           <span className={styles.liveLabel} data-on={liveOn || undefined}>
             <span className={styles.liveDot} aria-hidden="true" />
             {t("logs.live")}
@@ -678,7 +678,7 @@ export function Logs() {
             checked={liveOn}
             onChange={setLive}
             label={t("logs.liveToggle")}
-            disabled={explore}
+            disabled={liveLocked}
           />
         </label>
       </div>
@@ -1051,7 +1051,10 @@ function LiveResults({
 }
 
 /** The DuckDB-backed history view: filtered results with "load older" paging. */
-function HistoryResults({ state, ...props }: ResultsProps & { state: ReturnType<typeof useHistory> }) {
+function HistoryResults({
+  state,
+  ...props
+}: ResultsProps & { state: ReturnType<typeof useHistory>; animate: boolean }) {
   const { t } = useI18n();
   const { rows, error, loading, loadingMore, hasMore, loadMore } = state;
 
@@ -1097,7 +1100,7 @@ function HistoryResults({ state, ...props }: ResultsProps & { state: ReturnType<
         {error ? <span className={styles.captionWarn}>{t("logs.historyError", { error })}</span> : null}
       </p>
       <div className={styles.card} aria-busy={loading || undefined} data-busy={loading || undefined}>
-        <LogTable rows={rows} showDate animate={false} {...props} />
+        <LogTable rows={rows} showDate {...props} />
         <div className={styles.more}>
           {hasMore ? (
             <button
