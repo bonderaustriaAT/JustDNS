@@ -5,6 +5,40 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-12
+
+Everything from betas 0.57.11-rc1 and 0.57.12-rc1 through 0.57.12-rc24 in a single stable release.
+
+- **Security hardening**: 16 findings from security audit fixed (4 High, 12 Medium).
+- Auth: MFA re-enrollment requires password + TOTP + session binding. MFA disable requires TOTP code. API tokens record last-used timestamp. Token revocation deletes associated sessions.
+- DNS: SSRF protection for forwarding targets. EDNS amplification capped. Per-IP UDP buckets and TCP deadline against DNS flooding. Cache byte budget and RRset cap.
+- HA: only the primary node may trigger config push, update and drain. Sync key requires at least 32 characters with mixed character classes. Peer auth token now includes method and path (replay protection). Roster URLs validated against metadata/link-local addresses.
+- HA cluster: node limit raised from 4 to 8. Auto-eviction after 7 days without sync. UI warning from day 3 offline.
+- HA: NodeConfig serde error when reading removed nodes fixed. IP fields read-only in cluster mode.
+- HA: cluster rejoin works cleanly (tombstone comparison, handshake timestamp, roster tombstone cleanup).
+- HA: peer token binding (401 on path with query part) fixed, affected cluster update and live feed.
+- Restart from the UI: health page, cluster restart of multiple nodes, search (Ctrl+K) finds "restart".
+- Network: new *Receive IPv6* toggle under Settings > Network > Access. Dual-stack instead of IPv4 only.
+- IPv6 dual-stack: container default changed to `[::]:53`, UDP works with `network_mode: host`.
+- Updater: large version jumps now run in verified steps instead of a single jump.
+- Updater: `/keys` volume pinned, no key loss on `docker compose down && up`.
+- Updater: missing ports added at idle, even without a version jump.
+- Updater: compose variants (`compose.yaml`, `compose.yml`, `docker-compose.yaml`) detected.
+- Updater: registry host derived from `JUSTDNS_UPDATE_IMAGE` instead of hardcoded ghcr.io.
+- Update check: Docker registry as primary source instead of GitHub Tags API.
+- Notifications: multiple methods at once (webhook and email), individually toggleable. SMTP with STARTTLS/TLS, test email.
+- Statistics page: KPI cards with sparklines, time range selector, area chart, donut charts (query types, block reasons, blocklists, cache ratio), top lists.
+- Prometheus: new counters `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total`, `justdns_blocked_by_list_total`, `justdns_nrd_hits_total`.
+- Certificates: unified JustDNS CA display, fingerprint per certificate, download as `.crt` and `.pem` everywhere.
+- Query log: device name search works again. Read errors logged as warning.
+- Session cookie: Secure flag set when reverse proxy signals HTTPS (`X-Forwarded-Proto`).
+- Lists: subscription URL paths redacted in logs/API.
+- Overview: *Most active devices* shows PTR names from conditional forwarding.
+- Conditional forwarding: *Names* badge and network rule suggestion.
+- One-way gate v0.48.1: ha.json sealed from v0.48.1, warning instead of error on rollback.
+- Dependency: serde_json 1.0.157 (RUSTSEC-2026-0650).
+- CI: cluster test removed (8 clone tests cover the update path).
+
 ## [0.57.12-rc24] - 2026-12-12 (Beta)
 
 - HA: NodeConfig serde error when reading removed nodes fixed (#276).

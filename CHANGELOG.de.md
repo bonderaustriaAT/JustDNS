@@ -6,6 +6,40 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-12
+
+Alles aus den Betas 0.57.11-rc1 und 0.57.12-rc1 bis 0.57.12-rc24 in einer stabilen Version.
+
+- **Security-Haertung**: 16 Findings aus Security-Audit behoben (4 High, 12 Medium).
+- Auth: MFA-Neueinrichtung verlangt Passwort + TOTP + Session-Binding. MFA-Deaktivierung braucht TOTP-Code. API-Tokens erfassen letzten Verwendungszeitpunkt. Token-Widerruf loescht zugehoerige Sessions.
+- DNS: SSRF-Schutz fuer Forwarding-Ziele. EDNS-Amplification begrenzt. Per-IP UDP-Buckets und TCP-Deadline gegen DNS-Flooding. Cache Byte-Budget und RRset-Cap.
+- HA: Nur die Hauptnode darf Config-Push, Update und Drain ausloesen. Sync-Key braucht mindestens 32 Zeichen mit gemischten Zeichenklassen. Peer-Auth-Token enthaelt Methode und Pfad (Replay-Schutz). Roster-URLs gegen Metadata-/Link-Local-Adressen validiert.
+- HA-Cluster: Limit von 4 auf 8 Nodes erhoeht. Auto-Eviction nach 7 Tagen ohne Sync. UI-Warnung ab Tag 3 offline.
+- HA: NodeConfig Serde-Fehler beim Lesen entfernter Nodes behoben. IP-Felder im Cluster schreibgeschuetzt.
+- HA: Cluster-Rejoin sauber moeglich (Grabstein-Vergleich, Handshake-Zeitstempel, Roster-Tombstone-Aufraeum).
+- HA: Peer-Token-Bindung (401 bei Pfad mit Abfrageteil) behoben, betraf Cluster-Update und Live-Feed.
+- Neustart aus der Oberflaeche: Zustand-Seite, Cluster-Neustart mehrerer Knoten, Suche (Strg+K) findet "Neustart".
+- Netzwerk: neuer Schalter *IPv6 empfangen* unter Einstellungen > Netzwerk > Zugriff. Dual-Stack statt nur IPv4.
+- IPv6-Dual-Stack: Container-Default auf `[::]:53` geaendert, UDP funktioniert mit `network_mode: host`.
+- Updater: Grosse Versionsspruenge laufen in geprueften Stufen statt in einem Sprung.
+- Updater: Volume `/keys` wird festgeschrieben, kein Schluesselverlust bei `docker compose down && up`.
+- Updater: Fehlende Ports im Leerlauf nachziehen, auch ohne Versionssprung.
+- Updater: Compose-Varianten (`compose.yaml`, `compose.yml`, `docker-compose.yaml`) werden gefunden.
+- Updater: Registry-Host aus `JUSTDNS_UPDATE_IMAGE` ableiten statt hardcoded ghcr.io.
+- Update-Pruefung: Docker-Registry als primaere Quelle statt GitHub-Tags-API.
+- Benachrichtigungen: mehrere Methoden gleichzeitig (Webhook und E-Mail), einzeln ein-/ausschaltbar. SMTP mit STARTTLS/TLS, Testmail.
+- Statistik-Seite: KPI-Karten mit Sparklines, Zeitfenster-Auswahl, Flaechendiagramm, Donut-Charts (Abfragetypen, Blockierungsgruende, Blocklisten, Cache-Ratio), Top-Listen.
+- Prometheus: neue Counter `justdns_queries_by_type_total`, `justdns_blocked_by_reason_total`, `justdns_blocked_by_list_total`, `justdns_nrd_hits_total`.
+- Zertifikate: JustDNS-CA einheitlich angezeigt, Fingerabdruck je Zertifikat, Download als `.crt` und `.pem` ueberall.
+- Protokoll: Suche nach Geraetename funktioniert wieder. Lesefehler steht als Warnung im Journal.
+- Session-Cookie: Secure-Flag bei Reverse-Proxy mit HTTPS (`X-Forwarded-Proto`).
+- Listen: Subscription-URL-Pfade in Logs/API geschwaerzt.
+- Uebersicht: *Aktivste Geraete* zeigt PTR-Namen aus Conditional Forwarding.
+- Conditional Forwarding: Abzeichen *Namen* und Netz-Regel-Vorschlag.
+- Einbahn-Grenze v0.48.1: ha.json ist ab v0.48.1 versiegelt, Warnung statt Fehler bei Rollback.
+- Abhaengigkeit: serde_json 1.0.157 (RUSTSEC-2026-0650).
+- CI: Cluster-Test entfernt (8 Clone-Tests decken den Update-Pfad ab).
+
 ## [0.57.12-rc24] - 2026-12-12 (Beta)
 
 - HA: NodeConfig Serde-Fehler beim Lesen entfernter Nodes behoben (#276).
