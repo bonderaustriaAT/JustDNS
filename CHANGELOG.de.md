@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc1] - 2026-12-12 (Beta)
+
+- Abhängigkeiten: rustls, tokio, hyper, serde, chrono, DuckDB und die Build-Werkzeuge der Oberfläche auf aktuellen Stand gebracht. Am Verhalten ändert sich nichts.
+- CI: Actions auf aktuelle Hauptversionen (checkout v7, setup-node v7, login-action v4).
+- JustConnect: Sicherheitsmeldung in der Krypto-Bibliothek der SSH-Verbindungen behoben (RUSTSEC-2026-0662). In der alten Fassung konnten private Schlüssel über die Signatur-Schnittstelle preisgegeben werden.
+
 ## [0.58.0] - 2026-12-12
 
 Alles aus den Betas 0.57.11-rc1 und 0.57.12-rc1 bis 0.57.12-rc24 in einer stabilen Version.

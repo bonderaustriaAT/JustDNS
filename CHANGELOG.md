@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc1] - 2026-12-12 (Beta)
+
+- Dependencies: rustls, tokio, hyper, serde, chrono, DuckDB and the dashboard's build tooling brought up to date. No change in behaviour.
+- CI: actions moved to current majors (checkout v7, setup-node v7, login-action v4).
+- JustConnect: security advisory in the crypto library behind SSH connections fixed (RUSTSEC-2026-0662). The old version could leak private keys through its signing interface.
+
 ## [0.58.0] - 2026-12-12
 
 Everything from betas 0.57.11-rc1 and 0.57.12-rc1 through 0.57.12-rc24 in a single stable release.
