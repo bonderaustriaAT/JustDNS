@@ -246,7 +246,7 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
   }
 
   return (
-    <Modal open title={script ? "Script bearbeiten" : "Neues Script"} onClose={onClose} variant="wide">
+    <Modal open title={script ? "Script bearbeiten" : "Neues Script"} onClose={onClose} variant="full">
       <div className={styles.editorForm}>
         <label className={styles.full}>
           Name
@@ -370,7 +370,7 @@ interface ScriptRunPanelProps {
   onClose: () => void;
 }
 
-function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
+export function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
   const [selected, setSelected] = useState(0);
   const [tab, setTab] = useState<"stdout" | "stderr">("stdout");
   const result = run.results[selected];
@@ -456,15 +456,17 @@ function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
 interface HostRunDialogProps {
   script: ConnectScript;
   hosts: ConnectHost[];
+  /** Hosts already ticked when the dialog opens. */
+  preselect?: string[];
   onClose: () => void;
   onRun: (hostIds: string[], params: Record<string, string>) => void;
 }
 
-function HostRunDialog({ script, hosts, onClose, onRun }: HostRunDialogProps) {
-  const [selected, setSelected] = useState<string[]>([]);
+export function HostRunDialog({ script, hosts, preselect, onClose, onRun }: HostRunDialogProps) {
+  const [selected, setSelected] = useState<string[]>(preselect ?? []);
   const [paramValues, setParamValues] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
-    for (const p of script.parameters) out[p.key] = p.defaultValue ?? "";
+    for (const p of script.parameters ?? []) out[p.key] = p.defaultValue ?? "";
     return out;
   });
 
@@ -498,10 +500,10 @@ function HostRunDialog({ script, hosts, onClose, onRun }: HostRunDialogProps) {
             </label>
           ))}
         </div>
-        {script.parameters.length > 0 ? (
+        {(script.parameters?.length ?? 0) > 0 ? (
           <div style={{ marginTop: 16 }}>
             <b style={{ fontSize: "0.85rem" }}>Parameter</b>
-            {script.parameters.map((p) => (
+            {(script.parameters ?? []).map((p) => (
               <label key={p.key} style={{ display: "block", marginTop: 8, fontSize: "0.85rem" }}>
                 {p.label || p.key} {p.required ? "*" : ""}
                 <input
@@ -635,7 +637,7 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
             </div>
             <div className={styles.itemMeta}>
               {s.schedule ? <span className={`${styles.badge} ${styles.badgeCron}`}>Zeitplan</span> : null}
-              {s.parameters.length > 0 ? (
+              {(s.parameters?.length ?? 0) > 0 ? (
                 <span className={`${styles.badge} ${styles.badgeParams}`}>{s.parameters.length} Param.</span>
               ) : null}
             </div>

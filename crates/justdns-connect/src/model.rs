@@ -122,7 +122,8 @@ pub struct Script {
     /// Seconds before the command is killed on a host.
     #[serde(default = "default_script_timeout")]
     pub timeout_secs: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // immer senden, auch leer: die UI liest die Laenge direkt
+    #[serde(default)]
     pub parameters: Vec<ScriptParam>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<CronSchedule>,

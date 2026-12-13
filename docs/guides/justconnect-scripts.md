@@ -37,6 +37,10 @@ Each target host must have a stored credential (key or password).
 Click a script in the list. A dialog opens with host selection and parameter input.
 Select the hosts (or all) and click **Run**.
 
+For a single server there is a shortcut: right-click the server in the list on the left to open a
+menu with **Connect**, **Edit** and every script you have created. Clicking a script opens the same
+dialog with that server already selected.
+
 The result view shows a table on the left with host, status, and duration. Clicking a row
 opens the detail panel on the right with stdout and stderr.
 

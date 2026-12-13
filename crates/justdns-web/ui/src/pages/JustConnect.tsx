@@ -6,12 +6,13 @@ import { NavLink } from "react-router-dom";
 
 import { InfoHint } from "../components/InfoHint";
 import { Modal } from "../components/Modal";
-import { api, ApiError, apiErrorText, type ConnectFolder, type ConnectHost, type ConnectReach, type ConnectView } from "../lib/api";
+import { api, ApiError, apiErrorText, type ConnectFolder, type ConnectHost, type ConnectReach, type ConnectScript, type ConnectScriptRun, type ConnectView } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../state/settings";
 import { ConnectHostDialog } from "./ConnectHostDialog";
 import { ConnectManage } from "./ConnectManage";
-import { ConnectScripts } from "./ConnectScripts";
+import { ConnectScripts, HostRunDialog, ScriptRunPanel } from "./ConnectScripts";
+import scriptStyles from "./ConnectScripts.module.css";
 import type { SessionStatus } from "./ConnectTerminal";
 import styles from "./JustConnect.module.css";
 
@@ -46,6 +47,11 @@ export function JustConnect() {
   const [managing, setManaging] = useState(false);
   const [showScripts, setShowScripts] = useState(false);
   const [reach, setReach] = useState<Record<string, ConnectReach>>({});
+  // Rechtsklick am Host: Menue, danach Script-Dialog und Ergebnis
+  const [menu, setMenu] = useState<{ host: ConnectHost; x: number; y: number } | null>(null);
+  const [scripts, setScripts] = useState<ConnectScript[]>([]);
+  const [menuRun, setMenuRun] = useState<{ script: ConnectScript; host: ConnectHost } | null>(null);
+  const [menuResult, setMenuResult] = useState<ConnectScriptRun | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -100,6 +106,47 @@ export function JustConnect() {
   useEffect(() => {
     if (activeKey && !tabs.some((tab) => tab.key === activeKey)) setActiveKey(tabs[0]?.key ?? null);
   }, [tabs, activeKey]);
+
+  // Scripts fuer das Rechtsklick-Menue, nur fuer Administratoren
+  useEffect(() => {
+    if (!moduleOn || !view?.me.isAdmin) return;
+    let stale = false;
+    api
+      .listConnectScripts()
+      .then((res) => {
+        if (!stale) setScripts(res.scripts);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [moduleOn, view?.me.isAdmin, showScripts]);
+
+  // Menue schliesst bei Klick, Scrollen oder Escape
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  async function runFromMenu(script: ConnectScript, hostIds: string[], params: Record<string, string>) {
+    setMenuRun(null);
+    try {
+      setMenuResult(await api.runConnectScript(script.id, { hosts: hostIds, parameters: params }));
+    } catch (e) {
+      setLoadError(apiErrorText(e) ?? String(e));
+    }
+  }
 
   const hostsById = useMemo(
     () => new Map((view?.hosts ?? []).map((h) => [h.id, h])),
@@ -302,7 +349,16 @@ export function JustConnect() {
                   const s = hostStatus(host.id);
                   const on = activeHost?.id === host.id;
                   return (
-                    <div key={host.id} className={styles.node} data-on={on || undefined}>
+                    <div
+                      key={host.id}
+                      className={styles.node}
+                      data-on={on || undefined}
+                      onContextMenu={(event) => {
+                        if (!moduleOn || !view?.me.isAdmin) return;
+                        event.preventDefault();
+                        setMenu({ host, x: event.clientX, y: event.clientY });
+                      }}
+                    >
                       <button
                         type="button"
                         className={styles.nodeMain}
@@ -449,6 +505,66 @@ export function JustConnect() {
           onClose={() => setDialog(null)}
           onSaved={() => void saved("", false)}
         />
+      ) : null}
+
+      {menu ? (
+        <div
+          className={scriptStyles.contextMenu}
+          style={{ position: "fixed", top: Math.min(menu.y, window.innerHeight - 320), left: Math.min(menu.x, window.innerWidth - 240), zIndex: 60 }}
+          onClick={(event) => event.stopPropagation()}
+          role="menu"
+        >
+          <button
+            type="button"
+            className={scriptStyles.contextMenuItem}
+            onClick={() => { const host = menu.host; setMenu(null); open(host); }}
+            disabled={!menu.host.rights.connect}
+          >
+            {t("connect.menu.connect")}
+          </button>
+          {menu.host.rights.manage ? (
+            <button
+              type="button"
+              className={scriptStyles.contextMenuItem}
+              onClick={() => { const host = menu.host; setMenu(null); setDialog({ kind: "host", host }); }}
+            >
+              {t("connect.menu.edit")}
+            </button>
+          ) : null}
+          <div className={scriptStyles.contextMenuSub}>{t("connect.menu.scripts")}</div>
+          {scripts.length === 0 ? (
+            <div className={scriptStyles.contextMenuSub} style={{ textTransform: "none", letterSpacing: 0 }}>
+              {t("connect.menu.noScripts")}
+            </div>
+          ) : (
+            scripts.map((script) => (
+              <button
+                key={script.id}
+                type="button"
+                className={scriptStyles.contextMenuItem}
+                onClick={() => { const host = menu.host; setMenu(null); setMenuRun({ script, host }); }}
+              >
+                {script.name}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      {menuRun ? (
+        <HostRunDialog
+          script={menuRun.script}
+          hosts={[menuRun.host]}
+          preselect={[menuRun.host.id]}
+          onClose={() => setMenuRun(null)}
+          onRun={(hostIds, params) => void runFromMenu(menuRun.script, hostIds, params)}
+        />
+      ) : null}
+
+      {menuResult ? (
+        <Modal open title={menuResult.scriptName} onClose={() => setMenuResult(null)} variant="xwide">
+          <ScriptRunPanel run={menuResult} onClose={() => setMenuResult(null)} />
+        </Modal>
       ) : null}
     </div>
   );
