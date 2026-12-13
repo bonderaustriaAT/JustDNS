@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc5] - 2026-12-13 (Beta)
+
+- General: Long dialogs (e.g. script editor) were cut off on desktop, now scrollable.
+
 ## [0.58.1-rc4] - 2026-12-13 (Beta)
 
 - Lists: edit subscribed lists (name, URL, kind) without deleting and re-adding.

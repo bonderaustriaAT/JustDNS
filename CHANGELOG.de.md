@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc5] - 2026-12-13 (Beta)
+
+- Allgemein: Lange Dialoge (z.B. Script-Editor) wurden auf Desktop abgeschnitten, jetzt scrollbar.
+
 ## [0.58.1-rc4] - 2026-12-13 (Beta)
 
 - Listen: Abonnierte Listen (Name, URL, Art) nachtraeglich bearbeiten, ohne loeschen und neu anlegen.
