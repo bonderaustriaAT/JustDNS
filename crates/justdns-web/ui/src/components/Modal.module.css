@@ -59,6 +59,7 @@
   max-inline-size: min(1320px, 94vw);
   block-size: calc(100dvh - 12vh);
   max-block-size: none;
+  overflow-y: hidden;
 }
 
 .overlay:has(.fullsize) {
@@ -178,6 +179,7 @@
 
   .fullsize {
     block-size: auto;
+    overflow-y: auto;
   }
 
   .overlay:has(.palette) {
