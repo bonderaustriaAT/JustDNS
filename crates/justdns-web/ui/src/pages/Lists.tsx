@@ -968,7 +968,8 @@ export function Lists({ section }: { section: ListsSection }) {
 
   function openEdit(feed: Subscription) {
     setEditingFeed(feed);
-    setEditName(feed.name);
+    // Name leer lassen, wenn nur die URL als Platzhalter-Name gespeichert ist
+    setEditName(feed.name === feed.url ? "" : feed.name);
     setEditUrl(feed.url);
     setEditKind(feed.kind as ListKind);
     setEditUrlInvalid(null);

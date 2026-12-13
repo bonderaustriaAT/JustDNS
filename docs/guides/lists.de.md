@@ -92,8 +92,10 @@ beginnen, und ein angehängter ` # Kommentar` werden ignoriert.
 
 Um Name, URL oder Art eines Feeds nachtraeglich zu aendern, klick das
 **Stift-Symbol** neben dem Feed. Ein Dialog oeffnet sich mit den aktuellen
-Werten; aendern und **Speichern**. Bei URL-Aenderung wird der alte Cache
-geloescht und die neue URL sofort abgerufen.
+Werten; aendern und **Speichern**. Traegt ein Feed noch die URL als Namen,
+bleibt das Namensfeld leer, damit du gleich siehst, wo der Name hingehoert.
+Bei URL-Aenderung wird der alte Cache geloescht und die neue URL sofort
+abgerufen.
 
 Klick **Alle Listen aktualisieren**, um jetzt jeden Feed neu zu laden; sonst
 aktualisieren sie sich alle 12 Stunden. Ein Feed, dessen Download fehlgeschlagen ist,
