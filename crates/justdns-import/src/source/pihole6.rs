@@ -8,9 +8,10 @@
 use serde::Deserialize;
 
 use crate::model::{
-    Device, Import, ListKind, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription, Topic,
+    Device, Import, ListKind, Rule, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription,
+    Topic,
 };
-use crate::source::{check_status, read_capped};
+use crate::source::{check_status, enabled_default, read_capped};
 use crate::{ImportError, limits, rules, validate};
 
 /// Rohe Antworten einer Quelle, so wie sie gelesen wurden.
@@ -143,6 +144,8 @@ struct DomainEntry {
     /// `exact` oder `regex`.
     #[serde(rename = "kind")]
     form: String,
+    #[serde(default = "enabled_default")]
+    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +158,7 @@ struct ListEntry {
     address: String,
     #[serde(default)]
     comment: Option<String>,
-    #[serde(default)]
+    #[serde(default = "enabled_default")]
     enabled: bool,
     /// `block` oder `allow`.
     #[serde(rename = "type", default)]
@@ -198,16 +201,22 @@ pub fn parse(snapshot: &Snapshot) -> Result<Import, ImportError> {
         if entry.form.eq_ignore_ascii_case("regex") {
             // Pi-hole schreibt Wildcards als Regex, nur diese Form bleibt uebernehmbar.
             match validate::wildcard_from_regex(&entry.domain) {
-                Some(domain) if allow => import.allow.push(domain),
-                Some(domain) => import.block.push(domain),
+                Some(domain) if allow => import.allow.push(Rule {
+                    domain,
+                    enabled: entry.enabled,
+                }),
+                Some(domain) => import.block.push(Rule {
+                    domain,
+                    enabled: entry.enabled,
+                }),
                 None => rules::skip(&mut import, item, &entry.domain, SkipReason::Regex),
             }
             continue;
         }
         if allow {
-            rules::push_allow(&mut import, &entry.domain);
+            rules::push_allow(&mut import, &entry.domain, entry.enabled);
         } else {
-            rules::push_block(&mut import, &entry.domain);
+            rules::push_block(&mut import, &entry.domain, entry.enabled);
         }
     }
 
@@ -352,5 +361,60 @@ fn note_local_zone(import: &mut Import, body: &str) {
             .and_then(serde_json::Value::as_array)
             .map_or(0, Vec::len);
         import.note(topic, count, Vec::new());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(domains: &str) -> Snapshot {
+        Snapshot {
+            domains: domains.to_owned(),
+            lists: r#"{"lists":[]}"#.to_owned(),
+            clients: r#"{"clients":[]}"#.to_owned(),
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn a_switched_off_entry_arrives_switched_off() {
+        let import = parse(&snapshot(
+            r#"{"domains":[
+                {"domain":"aktiv.test","type":"deny","kind":"exact","enabled":true},
+                {"domain":"ruht.test","type":"deny","kind":"exact","enabled":false},
+                {"domain":"frei.test","type":"allow","kind":"exact","enabled":false},
+                {"domain":"(\\.|^)wild\\.test$","type":"deny","kind":"regex","enabled":false}
+            ]}"#,
+        ))
+        .expect("gelesen");
+        assert_eq!(
+            import
+                .block
+                .iter()
+                .map(|rule| (rule.domain.as_str(), rule.enabled))
+                .collect::<Vec<_>>(),
+            [
+                ("aktiv.test", true),
+                ("ruht.test", false),
+                ("wild.test", false)
+            ]
+        );
+        assert_eq!(
+            import.allow,
+            [crate::model::Rule {
+                domain: "frei.test".to_owned(),
+                enabled: false
+            }]
+        );
+    }
+
+    #[test]
+    fn a_missing_switch_counts_as_on() {
+        let import = parse(&snapshot(
+            r#"{"domains":[{"domain":"ohne.test","type":"deny","kind":"exact"}]}"#,
+        ))
+        .expect("gelesen");
+        assert!(import.block.iter().all(|rule| rule.enabled));
     }
 }

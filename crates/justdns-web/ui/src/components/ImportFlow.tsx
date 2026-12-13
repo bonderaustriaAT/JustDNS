@@ -395,6 +395,9 @@ function AreaCard({
       : [
           [t("import.figure.created"), figures.created],
           [t("import.figure.duplicate"), figures.duplicate],
+          ...(figures.disabled > 0
+            ? ([[t("import.figure.disabled"), figures.disabled]] as [string, number][])
+            : []),
           [t("import.figure.failed"), figures.failed],
         ];
   return (

@@ -69,14 +69,17 @@ anything already there then counts as a duplicate.
 | From the source | Becomes in JustDNS |
 |---|---|
 | Pi-hole `adlist`, AdGuard `filters` | blocklist subscriptions, disabled ones stay disabled |
-| Pi-hole exact deny, AdGuard block lines | block rules |
-| Pi-hole exact allow, AdGuard `@@` lines | allow rules |
+| Pi-hole exact deny, AdGuard block lines | block rules, entries disabled in the source stay disabled |
+| Pi-hole exact allow, AdGuard `@@` lines | allow rules, entries disabled in the source stay disabled |
 | `*.example.com` | `example.com`, since JustDNS matches subdomains by suffix anyway |
 | Pi-hole wildcard written as the regex `(\.\|^)name\.tld$` | a plain domain |
 | Pi-hole `client`, named AdGuard `clients` | devices, with the IP or CIDR as target |
 
-In Pi-hole the device name sits in the comment, not in the `name` field — that one is the
+In Pi-hole the device name sits in the comment, not in the `name` field; that one is the
 resolved hostname and often empty. Devices without a name are not created, they are listed.
+
+An entry the source keeps switched off arrives switched off: it sits in your list and does not
+apply until you switch it on. The report says per area how many those were.
 
 ## What is explicitly not taken over
 
@@ -90,18 +93,20 @@ These areas are only counted and named, so you know what to add by hand:
 | Local A and CNAME records (`custom.list`) | a different shape | [JustZone](justzone.md) or [DNS rewrites](rewrites.md) |
 | Resolvers, DoH/DoT, Safe Search, block mode, cache | settings of this instance | [Settings](settings.md) |
 | DHCP server | JustDNS hands out no addresses | in your router |
-| Statistics and query log | belong to the old instance | — |
+| Statistics and query log | belong to the old instance | nothing |
 | Free-form regex rules | JustDNS filters without a regex engine | rebuild as a domain in [Lists](lists.md) |
 | Rules with narrowing options (`$dnstype=`, `$client=`) | cannot be expressed | a device or a list, case by case |
 | Devices known by MAC address or ClientID only | JustDNS addresses by IP or CIDR | [Devices](devices.md) with a fixed IP |
 | Devices without a name | a device needs a name | [Devices](devices.md) |
+| Devices with several addresses in the source | a device in JustDNS has exactly one address | one [device](devices.md) per address |
+| Subscription addresses pointing at the node itself or into your own network | are not fetched | add the subscription by hand in [Lists](lists.md) |
 
 ## Adding the rest by hand
 
 The report is your worklist. Work through it top to bottom:
 
 1. **Regex lines**: check which ones you actually need. Usually it is a domain with its
-   subdomains, and that goes in as a plain block rule — JustDNS matches subdomains by itself.
+   subdomains, and that goes in as a plain block rule, JustDNS matches subdomains by itself.
 2. **Rewrites and local records**: name and target are in the report. Single names become a
    [DNS rewrite](rewrites.md), a whole zone with a wildcard belongs in [JustZone](justzone.md).
 3. **Groups**: the names are in the report. In JustDNS you rebuild them as

@@ -33,7 +33,9 @@ pub fn name(raw: Option<&str>) -> Option<String> {
 }
 
 /// Abo-URL pruefen: nur `http` und `https`, keine Zugangsdaten im Authority-Teil,
-/// Laenge begrenzt.
+/// Laenge begrenzt, und nicht auf den Knoten selbst oder ins eigene Netz. Die
+/// URL stammt aus einer Fremddatei, darum derselbe Guard wie fuer jeden anderen
+/// ausgehenden Weg; ein Hostname wird dafuer aufgeloest.
 pub fn subscription_url(raw: &str) -> Result<String, SkipReason> {
     let url = raw.trim();
     if url.is_empty() || url.len() > limits::MAX_URL {
@@ -50,6 +52,9 @@ pub fn subscription_url(raw: &str) -> Result<String, SkipReason> {
     // `user:pass@host` wuerde Zugangsdaten mitschleppen.
     if authority.is_empty() || authority.contains('@') {
         return Err(SkipReason::UnsupportedUrl);
+    }
+    if justdns_lists::host_is_ssrf_target(url) {
+        return Err(SkipReason::InternalAddress);
     }
     Ok(url.to_owned())
 }
@@ -161,6 +166,24 @@ mod tests {
             assert_eq!(
                 subscription_url(bad),
                 Err(SkipReason::UnsupportedUrl),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn urls_into_the_own_network_are_refused() {
+        for bad in [
+            "http://127.0.0.1/liste.txt",
+            "http://localhost:8080/liste.txt",
+            "http://192.168.20.1/liste.txt",
+            "http://10.0.0.5/x",
+            "http://[::1]/x",
+            "http://169.254.169.254/latest/meta-data/",
+        ] {
+            assert_eq!(
+                subscription_url(bad),
+                Err(SkipReason::InternalAddress),
                 "{bad}"
             );
         }

@@ -15,7 +15,7 @@ use crate::model::{
     Import, ListKind, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription, Topic,
 };
 use crate::source::pihole6::{fallback_name, push_device, transport_text};
-use crate::source::{check_status, read_capped};
+use crate::source::{check_status, enabled_default, read_capped};
 use crate::{ImportError, limits, rules, validate};
 
 /// Rohe Antworten der API.
@@ -41,7 +41,7 @@ struct Filter {
     url: String,
     #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
+    #[serde(default = "enabled_default")]
     enabled: bool,
 }
 
@@ -287,27 +287,45 @@ fn build(
             continue;
         }
         if trimmed.starts_with("@@") {
-            rules::push_allow(&mut import, trimmed);
+            rules::push_allow(&mut import, trimmed, true);
         } else {
-            rules::push_block(&mut import, trimmed);
+            rules::push_block(&mut import, trimmed, true);
         }
     }
 
     for client in &clients.clients {
         let name = validate::name(client.name.as_deref());
-        let mut usable = None;
-        for id in &client.ids {
-            match validate::device_target(id) {
-                Ok(target) if usable.is_none() => usable = Some((target, id.clone())),
-                Ok(_) => rules::skip(&mut import, SkippedItem::Device, id, SkipReason::OutOfScope),
-                Err(_) => {
-                    // Grund und Name kommen aus `push_device`.
-                    push_device(&mut import, id, name.clone());
+        let usable: Vec<&String> = client
+            .ids
+            .iter()
+            .filter(|id| validate::device_target(id).is_ok())
+            .collect();
+        // Mehrere Adressen lassen sich nicht auf ein Geraet abbilden, der
+        // ganze Client bleibt liegen und wird mit Grund gemeldet.
+        if usable.len() > 1 {
+            if import.skipped.len() < limits::MAX_SKIPPED {
+                let raw = usable
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                match &name {
+                    Some(name) => {
+                        import.skip_with(SkippedItem::Device, &raw, SkipReason::ManyAddresses, name)
+                    }
+                    None => import.skip(SkippedItem::Device, &raw, SkipReason::ManyAddresses),
                 }
             }
+            continue;
         }
-        match usable {
-            Some((_, raw)) => push_device(&mut import, &raw, name.clone()),
+        for id in &client.ids {
+            if validate::device_target(id).is_err() {
+                // Grund und Name kommen aus `push_device`.
+                push_device(&mut import, id, name.clone());
+            }
+        }
+        match usable.first() {
+            Some(raw) => push_device(&mut import, raw, name.clone()),
             None if client.ids.is_empty() => {
                 rules::skip(
                     &mut import,
@@ -331,4 +349,47 @@ fn build(
     import.note(Topic::Rewrites, rewrites.len(), rewrites);
     import.dedup();
     import
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_clients(body: &str) -> Import {
+        parse(&Snapshot {
+            filtering: r#"{}"#.to_owned(),
+            clients: body.to_owned(),
+            ..Snapshot::default()
+        })
+        .expect("gelesen")
+    }
+
+    #[test]
+    fn a_client_with_several_addresses_is_skipped_with_a_reason() {
+        let import = parse_clients(
+            r#"{"clients":[{"name":"Arbeitsplatz","ids":["192.168.20.10","192.168.20.11"]}]}"#,
+        );
+        assert!(import.devices.is_empty());
+        let skipped = import.skipped.first().expect("gemeldet");
+        assert_eq!(skipped.reason, SkipReason::ManyAddresses);
+        assert_eq!(skipped.raw, "192.168.20.10, 192.168.20.11");
+        assert_eq!(skipped.detail.as_deref(), Some("Arbeitsplatz"));
+    }
+
+    #[test]
+    fn a_client_with_one_address_beside_a_mac_still_comes_over() {
+        let import = parse_clients(
+            r#"{"clients":[{"name":"Laptop","ids":["aa:bb:cc:dd:ee:01","192.168.20.12"]}]}"#,
+        );
+        assert_eq!(import.devices.len(), 1);
+        assert_eq!(import.devices[0].target, "192.168.20.12");
+        assert_eq!(
+            import
+                .skipped
+                .iter()
+                .filter(|entry| entry.reason == SkipReason::MacAddress)
+                .count(),
+            1
+        );
+    }
 }

@@ -5,7 +5,7 @@
 //! braucht: Tabellen aus `sqlite_master` finden und ihre Zeilen durchlaufen.
 //! Keine Abfragesprache, kein Schreiben, keine Fremdbibliothek.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ImportError;
 
@@ -37,6 +37,10 @@ impl Value {
         }
     }
 }
+
+/// Hoechste Tiefe im B-Baum. Echte Baeume bleiben weit darunter, eine
+/// praeparierte Datei soll keinen Stapelueberlauf ausloesen.
+const MAX_DEPTH: usize = 64;
 
 /// Geoeffnete Datei samt Seitengroesse und Tabellenverzeichnis.
 pub(crate) struct Database {
@@ -84,8 +88,8 @@ impl Database {
             return Err(ImportError::BadFile(format!("Tabelle {table} fehlt")));
         };
         let mut rows = Vec::new();
-        let mut seen = 0usize;
-        self.walk(*root, &mut seen, &mut |payload| {
+        let mut visited = HashSet::new();
+        self.walk(*root, 0, &mut visited, &mut |payload| {
             let mut values = decode_record(payload)?;
             values.resize(columns.len(), Value::Null);
             rows.push(values);
@@ -97,8 +101,8 @@ impl Database {
     /// `sqlite_master` durchlaufen und jede Tabelle merken.
     fn read_master(&mut self) -> Result<(), ImportError> {
         let mut found = Vec::new();
-        let mut seen = 0usize;
-        self.walk(1, &mut seen, &mut |payload| {
+        let mut visited = HashSet::new();
+        self.walk(1, 0, &mut visited, &mut |payload| {
             let values = decode_record(payload)?;
             // sqlite_master: type, name, tbl_name, rootpage, sql
             if values.len() < 5 || values[0].text() != Some("table") {
@@ -134,16 +138,19 @@ impl Database {
             .ok_or_else(|| ImportError::BadFile("Seite fehlt".into()))
     }
 
-    /// Jede Nutzlast eines Tabellen-B-Baums besuchen. `seen` zaehlt Seiten und
-    /// bricht einen Zyklus ab.
+    /// Jede Nutzlast eines Tabellen-B-Baums besuchen. `depth` begrenzt die
+    /// Rekursion, `visited` bricht einen Zyklus ab.
     fn walk(
         &self,
         number: u32,
-        seen: &mut usize,
+        depth: usize,
+        visited: &mut HashSet<u32>,
         emit: &mut impl FnMut(&[u8]) -> Result<(), ImportError>,
     ) -> Result<(), ImportError> {
-        *seen += 1;
-        if *seen > self.bytes.len() / self.page_size + 1 {
+        if depth >= MAX_DEPTH {
+            return Err(ImportError::BadFile("B-Baum zu tief".into()));
+        }
+        if !visited.insert(number) {
             return Err(ImportError::BadFile("B-Baum laeuft im Kreis".into()));
         }
         let page = self.page(number)?;
@@ -184,14 +191,14 @@ impl Database {
                             .try_into()
                             .expect("4 Byte"),
                     );
-                    self.walk(child, seen, emit)?;
+                    self.walk(child, depth + 1, visited, emit)?;
                 }
             }
         }
         if kind == 0x05 {
             let right = u32::from_be_bytes(head[8..12].try_into().expect("4 Byte"));
             if right != 0 {
-                self.walk(right, seen, emit)?;
+                self.walk(right, depth + 1, visited, emit)?;
             }
         }
         Ok(())
@@ -201,6 +208,11 @@ impl Database {
     fn payload(&self, cell: &[u8], size: u64) -> Result<Vec<u8>, ImportError> {
         let size =
             usize::try_from(size).map_err(|_| ImportError::BadFile("Nutzlast zu gross".into()))?;
+        // Die Groesse kommt aus der Fremddatei: mehr als die ganze Datei kann
+        // keine Zeile sein, also nie so viel Speicher anfordern.
+        if size > self.bytes.len() {
+            return Err(ImportError::BadFile("Nutzlast zu gross".into()));
+        }
         let max_local = self.usable - 35;
         if size <= max_local {
             return cell
@@ -221,9 +233,15 @@ impl Database {
                 .try_into()
                 .expect("4 Byte"),
         );
+        let mut chain = HashSet::new();
         while out.len() < size {
             if next == 0 {
                 return Err(ImportError::BadFile("Ueberlaufkette bricht ab".into()));
+            }
+            if !chain.insert(next) {
+                return Err(ImportError::BadFile(
+                    "Ueberlaufkette laeuft im Kreis".into(),
+                ));
             }
             let page = self.page(next)?;
             next = u32::from_be_bytes(page[..4].try_into().expect("4 Byte"));
@@ -290,10 +308,11 @@ fn decode_record(payload: &[u8]) -> Result<Vec<Value>, ImportError> {
     let (header_len, _) = varint(payload)?;
     let header_len = usize::try_from(header_len)
         .map_err(|_| ImportError::BadFile("Satzkopf zu gross".into()))?;
-    if header_len > payload.len() {
-        return Err(ImportError::BadFile("Satzkopf zu lang".into()));
+    let start = varint_len(payload)?;
+    if header_len > payload.len() || header_len < start {
+        return Err(ImportError::BadFile("Satzkopf unbrauchbar".into()));
     }
-    let mut head = &payload[varint_len(payload)?..header_len];
+    let mut head = &payload[start..header_len];
     let mut body = &payload[header_len..];
     let mut values = Vec::new();
     while !head.is_empty() {
@@ -367,4 +386,105 @@ fn varint(bytes: &[u8]) -> Result<(u64, &[u8]), ImportError> {
 fn varint_len(bytes: &[u8]) -> Result<usize, ImportError> {
     let (_, rest) = varint(bytes)?;
     Ok(bytes.len() - rest.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: usize = 512;
+
+    /// Datei mit `pages` Seiten, Kopf gesetzt, alles andere null.
+    fn file(pages: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; pages * PAGE];
+        bytes[..16].copy_from_slice(b"SQLite format 3\0");
+        bytes[16] = 0x02;
+        bytes[17] = 0x00;
+        bytes
+    }
+
+    fn head_at(number: usize) -> usize {
+        (number - 1) * PAGE + if number == 1 { 100 } else { 0 }
+    }
+
+    /// Interior-Seite ohne Zellen, die nur auf `right` zeigt.
+    fn interior(bytes: &mut [u8], number: usize, right: u32) {
+        let at = head_at(number);
+        bytes[at] = 0x05;
+        bytes[at + 8..at + 12].copy_from_slice(&right.to_be_bytes());
+    }
+
+    /// Leaf-Seite mit einer Zelle, deren Nutzlast bei `cell` liegt.
+    fn leaf_with_cell(bytes: &mut [u8], number: usize, cell: usize) {
+        let at = head_at(number);
+        bytes[at] = 0x0d;
+        bytes[at + 3..at + 5].copy_from_slice(&1u16.to_be_bytes());
+        let pointer = at + 8;
+        bytes[pointer..pointer + 2].copy_from_slice(&(cell as u16).to_be_bytes());
+    }
+
+    fn message(bytes: Vec<u8>) -> String {
+        match Database::open(bytes) {
+            Ok(_) => panic!("Datei haette abgelehnt werden muessen"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_deep_chain_of_interior_pages_is_refused() {
+        let pages = MAX_DEPTH + 8;
+        let mut bytes = file(pages);
+        for number in 1..pages {
+            interior(&mut bytes, number, number as u32 + 1);
+        }
+        interior(&mut bytes, pages, 0);
+        assert!(message(bytes).contains("zu tief"));
+    }
+
+    #[test]
+    fn an_interior_page_pointing_at_itself_is_refused() {
+        let mut bytes = file(3);
+        interior(&mut bytes, 1, 2);
+        interior(&mut bytes, 2, 2);
+        assert!(message(bytes).contains("im Kreis"));
+    }
+
+    #[test]
+    fn a_payload_bigger_than_the_file_is_refused() {
+        let mut bytes = file(2);
+        leaf_with_cell(&mut bytes, 1, 200);
+        // Groessenangabe aus neun Bytes: weit mehr als die Datei hergibt.
+        for index in 0..8 {
+            bytes[200 + index] = 0xff;
+        }
+        bytes[208] = 0x7f;
+        assert!(message(bytes).contains("Nutzlast zu gross"));
+    }
+
+    #[test]
+    fn a_cyclic_overflow_chain_is_refused() {
+        let mut bytes = file(4);
+        leaf_with_cell(&mut bytes, 1, 200);
+        // Nutzlast 1500 Byte: passt in die Datei, aber nicht auf die Seite.
+        let at = 200;
+        bytes[at] = 0x8b;
+        bytes[at + 1] = 0x5c;
+        bytes[at + 2] = 0x01; // rowid
+        // Ueberlaufzeiger hinter den 39 lokalen Bytes, Seite 3 zeigt auf sich.
+        let pointer = at + 3 + 39;
+        bytes[pointer..pointer + 4].copy_from_slice(&3u32.to_be_bytes());
+        let page3 = 2 * PAGE;
+        bytes[page3..page3 + 4].copy_from_slice(&3u32.to_be_bytes());
+        assert!(message(bytes).contains("im Kreis"));
+    }
+
+    #[test]
+    fn a_record_header_of_zero_is_a_read_error_not_a_panic() {
+        let mut bytes = file(2);
+        leaf_with_cell(&mut bytes, 1, 200);
+        bytes[200] = 0x04; // Nutzlast vier Byte
+        bytes[201] = 0x01; // rowid
+        bytes[202] = 0x00; // Satzkopf der Laenge null
+        assert!(message(bytes).contains("Satzkopf unbrauchbar"));
+    }
 }

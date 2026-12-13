@@ -19,7 +19,7 @@ mod sqlite;
 pub mod validate;
 
 pub use model::{
-    Device, Import, ListKind, Note, SkipReason, Skipped, SkippedItem, SourceInfo, SourceKind,
+    Device, Import, ListKind, Note, Rule, SkipReason, Skipped, SkippedItem, SourceInfo, SourceKind,
     Subscription, Topic,
 };
 
@@ -69,14 +69,11 @@ pub(crate) fn normalise_base_url(raw: &str) -> Result<String, ImportError> {
     Ok(url.to_owned())
 }
 
-/// Agent ohne Weiterleitungen: eine Quelle, die auf eine andere Adresse zeigt,
-/// wird nicht verfolgt.
+/// Agent fuer jeden Zugriff nach draussen: ohne Weiterleitungen und ueber den
+/// geschuetzten Resolver der Listen, damit fuer alle ausgehenden Wege dieselbe
+/// Regel gilt.
 pub(crate) fn agent() -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .max_redirects(0)
-        .build();
-    config.into()
+    justdns_lists::guarded_agent_with(REQUEST_TIMEOUT)
 }
 
 #[cfg(test)]

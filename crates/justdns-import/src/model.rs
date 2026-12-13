@@ -60,6 +60,26 @@ pub struct Subscription {
     pub enabled: bool,
 }
 
+/// Eine Block- oder Allowzeile als normalisierter Domainname. `enabled` traegt
+/// den Schalter der Quelle: ein dort abgeschalteter Eintrag wird abgeschaltet
+/// uebernommen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rule {
+    pub domain: String,
+    pub enabled: bool,
+}
+
+impl Rule {
+    /// Eingeschalteter Eintrag.
+    pub fn on(domain: impl Into<String>) -> Self {
+        Self {
+            domain: domain.into(),
+            enabled: true,
+        }
+    }
+}
+
 /// Ein benanntes Geraet: `target` ist eine normalisierte IP oder ein CIDR.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,12 +115,16 @@ pub enum SkipReason {
     MacAddress,
     /// AdGuard-ClientID statt Adresse.
     ClientId,
+    /// Quelle fuehrt mehrere Adressen fuer ein Geraet.
+    ManyAddresses,
     /// Nur zur Laufzeit erkanntes Geraet, in der Quelle nicht angelegt.
     RuntimeClient,
     /// Zieladresse weder IP noch CIDR.
     UnknownTarget,
     /// Abo-URL weder `http` noch `https`, oder mit Zugangsdaten.
     UnsupportedUrl,
+    /// Abo-URL zeigt ins eigene Netz oder auf den Knoten selbst.
+    InternalAddress,
     /// Zeile ergibt keinen gueltigen Domainnamen.
     Invalid,
     /// Obergrenze des Bereichs erreicht.
@@ -118,9 +142,15 @@ impl SkipReason {
             Self::NoName => "Quelle liefert keinen Namen",
             Self::MacAddress => "MAC-Adresse laesst sich nicht abbilden",
             Self::ClientId => "ClientID laesst sich nicht abbilden",
+            Self::ManyAddresses => {
+                "Quelle fuehrt mehrere Adressen fuer dieses Geraet, ein Geraet in JustDNS hat genau eine; bitte von Hand je Adresse anlegen"
+            }
             Self::RuntimeClient => "nur zur Laufzeit erkannt, in der Quelle nicht angelegt",
             Self::UnknownTarget => "Zieladresse ist weder IP noch CIDR",
             Self::UnsupportedUrl => "nur http und https ohne Zugangsdaten",
+            Self::InternalAddress => {
+                "Adresse zeigt auf den Knoten selbst oder ins eigene Netz, Abo wird nicht angelegt"
+            }
             Self::Invalid => "ergibt keinen gueltigen Domainnamen",
             Self::LimitReached => "Obergrenze des Bereichs erreicht",
             Self::OutOfScope => "Bereich wird nicht uebernommen",
@@ -175,10 +205,10 @@ pub struct Import {
     pub subscriptions: Vec<Subscription>,
     /// Blockzeilen als normalisierte Domainnamen.
     #[serde(default)]
-    pub block: Vec<String>,
+    pub block: Vec<Rule>,
     /// Allowzeilen als normalisierte Domainnamen.
     #[serde(default)]
-    pub allow: Vec<String>,
+    pub allow: Vec<Rule>,
     #[serde(default)]
     pub devices: Vec<Device>,
     #[serde(default)]
@@ -244,10 +274,15 @@ impl Import {
             .count()
     }
 
+    /// Zahl der abgeschaltet uebernommenen Zeilen eines Bereichs.
+    pub fn disabled_rules(rules: &[Rule]) -> usize {
+        rules.iter().filter(|rule| !rule.enabled).count()
+    }
+
     /// Doppelte Domains und Abos entfernen, Reihenfolge der Quelle bleibt.
     pub fn dedup(&mut self) {
-        dedup_keep_order(&mut self.block);
-        dedup_keep_order(&mut self.allow);
+        dedup_rules(&mut self.block);
+        dedup_rules(&mut self.allow);
         let mut seen = std::collections::HashSet::new();
         self.subscriptions
             .retain(|entry| seen.insert(entry.url.clone()));
@@ -257,7 +292,19 @@ impl Import {
     }
 }
 
-fn dedup_keep_order(values: &mut Vec<String>) {
-    let mut seen = std::collections::HashSet::new();
-    values.retain(|value| seen.insert(value.clone()));
+/// Doppelte Domains entfernen. Kommt eine Domain ein- und abgeschaltet vor,
+/// gewinnt eingeschaltet.
+fn dedup_rules(rules: &mut Vec<Rule>) {
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut kept: Vec<Rule> = Vec::new();
+    for rule in rules.drain(..) {
+        match at.get(&rule.domain) {
+            Some(index) => kept[*index].enabled |= rule.enabled,
+            None => {
+                at.insert(rule.domain.clone(), kept.len());
+                kept.push(rule);
+            }
+        }
+    }
+    *rules = kept;
 }

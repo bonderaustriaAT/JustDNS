@@ -7,13 +7,16 @@
 //!
 //! `setupVars.conf` wird nie gelesen: dort steht das Webpasswort.
 
+use std::cell::Cell;
 use std::io::Read;
+use std::rc::Rc;
 
 use serde::Deserialize;
 
 use crate::model::{
-    Import, ListKind, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription, Topic,
+    Import, ListKind, Rule, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription, Topic,
 };
+use crate::source::enabled_default;
 use crate::source::pihole6::{fallback_name, push_device};
 use crate::sqlite::Database;
 use crate::{ImportError, limits, rules, validate};
@@ -28,6 +31,7 @@ const TYPE_DENY_REGEX: i64 = 3;
 struct DomainRow {
     kind: i64,
     domain: String,
+    enabled: bool,
 }
 
 /// Ein Abo aus `adlist`.
@@ -76,6 +80,9 @@ pub fn read_gravity_db(bytes: Vec<u8>, origin: Option<String>) -> Result<Import,
         raw.domains.push(DomainRow {
             kind,
             domain: domain.to_owned(),
+            enabled: pick("enabled")
+                .and_then(crate::sqlite::Value::int)
+                .is_none_or(|value| value != 0),
         });
     }
     for row in db.rows("adlist")? {
@@ -123,13 +130,31 @@ pub fn read_teleporter(bytes: &[u8], origin: Option<String>) -> Result<Import, I
     if bytes.len() as u64 > limits::MAX_UPLOAD_BYTES {
         return Err(ImportError::TooLarge);
     }
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
-    let entries = archive
-        .entries()
-        .map_err(|_| ImportError::BadFile("Archiv nicht lesbar".into()))?;
+    // Deckel auf den entpackten Strom: ein kleines Archiv aus Nullen darf nicht
+    // beliebig viel Speicher fuellen. `over` unterscheidet Deckel von Schrott.
+    let over = Rc::new(Cell::new(false));
+    let reader = Capped {
+        inner: flate2::read::GzDecoder::new(bytes),
+        left: limits::MAX_UPLOAD_BYTES,
+        over: Rc::clone(&over),
+    };
+    let too_large = |over: &Rc<Cell<bool>>| {
+        if over.get() {
+            ImportError::TooLarge
+        } else {
+            ImportError::BadFile("Archiv nicht lesbar".into())
+        }
+    };
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive.entries().map_err(|_| too_large(&over))?;
     let mut files: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut count = 0usize;
     for entry in entries {
-        let mut entry = entry.map_err(|_| ImportError::BadFile("Archiv nicht lesbar".into()))?;
+        count += 1;
+        if count > limits::MAX_ARCHIVE_ENTRIES {
+            return Err(ImportError::TooLarge);
+        }
+        let mut entry = entry.map_err(|_| too_large(&over))?;
         if entry.size() > limits::MAX_ARCHIVE_ENTRY_BYTES {
             return Err(ImportError::TooLarge);
         }
@@ -154,7 +179,11 @@ pub fn read_teleporter(bytes: &[u8], origin: Option<String>) -> Result<Import, I
             continue;
         }
         let mut text = String::new();
-        if entry.read_to_string(&mut text).is_err() {
+        if let Err(error) = entry.read_to_string(&mut text) {
+            if over.get() {
+                return Err(ImportError::TooLarge);
+            }
+            let _ = error;
             continue;
         }
         let key = if name.ends_with("05-pihole-custom-cname.conf") {
@@ -176,6 +205,8 @@ pub fn read_teleporter(bytes: &[u8], origin: Option<String>) -> Result<Import, I
         #[serde(rename = "type")]
         kind: Option<i64>,
         domain: String,
+        #[serde(default)]
+        enabled: Option<i64>,
     }
     #[derive(Deserialize)]
     struct ListFile {
@@ -212,6 +243,9 @@ pub fn read_teleporter(bytes: &[u8], origin: Option<String>) -> Result<Import, I
             raw.domains.push(DomainRow {
                 kind: entry.kind.unwrap_or(fallback),
                 domain: entry.domain,
+                enabled: entry
+                    .enabled
+                    .map_or_else(enabled_default, |value| value != 0),
             });
         }
     }
@@ -222,7 +256,9 @@ pub fn read_teleporter(bytes: &[u8], origin: Option<String>) -> Result<Import, I
             raw.lists.push(ListRow {
                 address: entry.address,
                 comment: entry.comment,
-                enabled: entry.enabled.is_none_or(|value| value != 0),
+                enabled: entry
+                    .enabled
+                    .map_or_else(enabled_default, |value| value != 0),
             });
         }
     }
@@ -257,6 +293,32 @@ pub fn read_teleporter(bytes: &[u8], origin: Option<String>) -> Result<Import, I
             .collect();
     }
     Ok(build(raw, origin))
+}
+
+/// Leser mit Deckel: ueber der Grenze bricht er mit einem Lesefehler ab und
+/// setzt `over`, damit der Aufrufer Deckel und Schrott auseinanderhaelt.
+struct Capped<R> {
+    inner: R,
+    left: u64,
+    over: Rc<Cell<bool>>,
+}
+
+impl<R: Read> Read for Capped<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            self.over.set(true);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Archiv groesser als erlaubt",
+            ));
+        }
+        let want = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        let read = self.inner.read(&mut buf[..want])?;
+        self.left -= read as u64;
+        Ok(read)
+    }
 }
 
 /// Schemaversion aus der Tabelle `info`, nur als Hinweis.
@@ -294,16 +356,22 @@ fn build(raw: Raw, origin: Option<String>) -> Import {
         };
         if matches!(row.kind, TYPE_ALLOW_REGEX | TYPE_DENY_REGEX) {
             match validate::wildcard_from_regex(&row.domain) {
-                Some(domain) if allow => import.allow.push(domain),
-                Some(domain) => import.block.push(domain),
+                Some(domain) if allow => import.allow.push(Rule {
+                    domain,
+                    enabled: row.enabled,
+                }),
+                Some(domain) => import.block.push(Rule {
+                    domain,
+                    enabled: row.enabled,
+                }),
                 None => rules::skip(&mut import, item, &row.domain, SkipReason::Regex),
             }
             continue;
         }
         if allow {
-            rules::push_allow(&mut import, &row.domain);
+            rules::push_allow(&mut import, &row.domain, row.enabled);
         } else {
-            rules::push_block(&mut import, &row.domain);
+            rules::push_block(&mut import, &row.domain, row.enabled);
         }
     }
 
@@ -349,4 +417,107 @@ fn build(raw: Raw, origin: Option<String>) -> Import {
     import.note(Topic::Rewrites, raw.cnames.len(), raw.cnames.clone());
     import.dedup();
     import
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Archiv aus `entries` Eintraegen der Groesse `size`, Inhalt Nullen.
+    fn archive(entries: usize, size: u64, name: &str) -> Vec<u8> {
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        for index in 0..entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(size);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(
+                    &mut header,
+                    format!("{name}{index}"),
+                    std::io::repeat(0).take(size),
+                )
+                .expect("geschrieben");
+        }
+        builder
+            .into_inner()
+            .expect("abgeschlossen")
+            .finish()
+            .expect("gepackt")
+    }
+
+    /// Kleines Archiv aus Name und Inhalt.
+    fn small_archive(files: &[(&str, &str)]) -> Vec<u8> {
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        for (name, body) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, name, body.as_bytes())
+                .expect("geschrieben");
+        }
+        builder
+            .into_inner()
+            .expect("abgeschlossen")
+            .finish()
+            .expect("gepackt")
+    }
+
+    #[test]
+    fn a_switched_off_entry_arrives_switched_off() {
+        let bytes = small_archive(&[(
+            "blacklist.exact.json",
+            r#"[{"domain":"aktiv.test","enabled":1},{"domain":"ruht.test","enabled":0}]"#,
+        )]);
+        let import = read_teleporter(&bytes, None).expect("gelesen");
+        assert_eq!(
+            import
+                .block
+                .iter()
+                .map(|rule| (rule.domain.as_str(), rule.enabled))
+                .collect::<Vec<_>>(),
+            [("aktiv.test", true), ("ruht.test", false)]
+        );
+    }
+
+    #[test]
+    fn an_archive_of_zeros_is_refused() {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::copy(&mut std::io::repeat(0).take(4 * 1024 * 1024), &mut encoder)
+            .expect("gepackt");
+        let bytes = encoder.finish().expect("gepackt");
+        assert!(read_teleporter(&bytes, None).is_err());
+    }
+
+    #[test]
+    fn too_many_entries_are_refused() {
+        let bytes = archive(limits::MAX_ARCHIVE_ENTRIES + 20, 1, "datei");
+        assert!(matches!(
+            read_teleporter(&bytes, None),
+            Err(ImportError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn more_unpacked_than_allowed_is_refused() {
+        // Fuenf Eintraege unter der Einzelgrenze, zusammen ueber der Gesamtgrenze.
+        let bytes = archive(5, 15 * 1024 * 1024, "fuellung");
+        assert!(matches!(
+            read_teleporter(&bytes, None),
+            Err(ImportError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn a_single_entry_over_the_limit_is_refused() {
+        let bytes = archive(1, limits::MAX_ARCHIVE_ENTRY_BYTES + 1, "gross");
+        assert!(matches!(
+            read_teleporter(&bytes, None),
+            Err(ImportError::TooLarge)
+        ));
+    }
 }

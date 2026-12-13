@@ -780,6 +780,8 @@ export interface ImportAreaReport {
   duplicate: number;
   rejected: number;
   created: number;
+  /** Davon abgeschaltet uebernommen, weil die Quelle sie abgeschaltet fuehrt. */
+  disabled: number;
   failed: number;
   samples: string[];
 }

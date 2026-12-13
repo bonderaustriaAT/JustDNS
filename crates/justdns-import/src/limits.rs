@@ -22,8 +22,12 @@ pub const MAX_TARGET: usize = 64;
 /// Hoechstlaenge eines Rohwerts in der Liste der nicht uebernommenen Posten.
 pub const MAX_RAW: usize = 256;
 /// Hoechstgroesse einer hochgeladenen Datei (Teleporter, YAML, gravity.db).
-pub const MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
+/// Derselbe Wert gilt in der Web-Schicht und fuer den entpackten Inhalt eines
+/// Archivs, damit der Spitzenbedarf je Anfrage berechenbar bleibt.
+pub const MAX_UPLOAD_BYTES: u64 = 64 * 1024 * 1024;
 /// Hoechstgroesse einer einzelnen Datei im Teleporter-Archiv.
-pub const MAX_ARCHIVE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_ARCHIVE_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+/// Hoechstzahl Eintraege in einem Teleporter-Archiv.
+pub const MAX_ARCHIVE_ENTRIES: usize = 200;
 /// Hoechstgroesse einer API-Antwort.
 pub const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;

@@ -90,6 +90,26 @@ pub fn is_ssrf_target(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether `url`'s host is an internal destination: everything
+/// [`host_is_disallowed`] refuses plus loopback and private/ULA ranges. For URLs
+/// the operator did not type — a subscription URL read out of a foreign Pi-hole
+/// or AdGuard backup — so a crafted backup cannot aim the node at its own LAN.
+/// A hostname is resolved and every address it maps to is checked; a host that
+/// cannot be resolved is allowed through, so the real request fails with its own
+/// error.
+pub fn host_is_ssrf_target(url: &str) -> bool {
+    let Some(host) = host_of(url) else {
+        return false;
+    };
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return is_ssrf_target(ip);
+    }
+    match (host.as_str(), 0u16).to_socket_addrs() {
+        Ok(addrs) => addrs.map(|addr| addr.ip()).any(is_ssrf_target),
+        Err(_) => false,
+    }
+}
+
 /// Resolver that fails when any resolved address is disallowed. The connector
 /// only dials what this returns, so a rebinding DNS answer between the URL
 /// check and the connect cannot reach a metadata address.
@@ -119,6 +139,17 @@ fn check_addrs(addrs: &[SocketAddr]) -> Result<(), ureq::Error> {
         )));
     }
     Ok(())
+}
+
+/// Agent for an outbound path outside this crate, with its own timeout: no
+/// redirects and only dials addresses checked by [`GuardedResolver`]. One policy
+/// for every outbound way out of the node.
+pub fn guarded_agent_with(timeout: Duration) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::new(), GuardedResolver::default())
 }
 
 /// Shared agent for outbound feed fetches: no redirects, global timeout, and

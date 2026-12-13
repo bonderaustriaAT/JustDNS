@@ -73,14 +73,17 @@ bereits Vorhandene gilt dann als Dublette.
 | Aus der Quelle | Wird in JustDNS |
 |---|---|
 | Pi-hole `adlist`, AdGuard `filters` | Blocklisten-Abos, abgeschaltete bleiben abgeschaltet |
-| Pi-hole Deny exakt, AdGuard Blockzeilen | Blockregeln |
-| Pi-hole Allow exakt, AdGuard `@@`-Zeilen | Freigaben |
+| Pi-hole Deny exakt, AdGuard Blockzeilen | Blockregeln, in der Quelle abgeschaltete bleiben abgeschaltet |
+| Pi-hole Allow exakt, AdGuard `@@`-Zeilen | Freigaben, in der Quelle abgeschaltete bleiben abgeschaltet |
 | `*.example.com` | `example.com`, denn JustDNS trifft Subdomains ohnehin per Suffix |
 | Pi-hole-Wildcard als Regex `(\.\|^)name\.tld$` | normale Domain |
 | Pi-hole `client`, AdGuard `clients` mit Namen | Geräte, Ziel ist die IP oder das CIDR |
 
-Bei Pi-hole steht der Gerätename im Kommentar, nicht im Feld `name` — das ist der aufgelöste
+Bei Pi-hole steht der Gerätename im Kommentar, nicht im Feld `name`, das ist der aufgelöste
 Hostname und oft leer. Geräte ohne Namen werden nicht angelegt, sondern aufgelistet.
+
+Ein Eintrag, den die Quelle abgeschaltet führt, kommt abgeschaltet an: er steht in deiner Liste
+und greift nicht, bis du ihn einschaltest. Der Bericht nennt je Bereich, wie viele das waren.
 
 ## Was ausdrücklich nicht übernommen wird
 
@@ -94,18 +97,20 @@ Diese Bereiche werden nur gezählt und benannt, damit du weißt, was von Hand na
 | Lokale A- und CNAME-Einträge (`custom.list`) | andere Form | [JustZone](justzone.de.md) oder [DNS-Rewrites](rewrites.de.md) |
 | Upstream-Server, DoH/DoT, Safe Search, Blockmodus, Cache | sind Einstellungen dieser Instanz | [Einstellungen](settings.de.md) |
 | DHCP-Server | JustDNS vergibt keine Adressen | im Router |
-| Statistik und Protokoll | gehören zur alten Instanz | — |
+| Statistik und Protokoll | gehören zur alten Instanz | nichts |
 | Freie Regex-Regeln | JustDNS filtert ohne Regex-Engine | als Domain in [Listen](lists.de.md) nachbauen |
 | Regeln mit einschränkenden Optionen (`$dnstype=`, `$client=`) | nicht abbildbar | je nach Fall Gerät oder Liste |
 | Geräte nur per MAC-Adresse oder ClientID | JustDNS adressiert über IP oder CIDR | [Geräte](devices.de.md) mit fester IP |
 | Geräte ohne Namen | ein Gerät braucht einen Namen | [Geräte](devices.de.md) |
+| Geräte mit mehreren Adressen in der Quelle | ein Gerät in JustDNS hat genau eine Adresse | je Adresse ein [Gerät](devices.de.md) |
+| Abo-Adressen, die auf den Knoten selbst oder ins eigene Netz zeigen | werden nicht abgerufen | Abo von Hand in [Listen](lists.de.md) |
 
 ## Nachtragen von Hand
 
 Der Bericht ist die Arbeitsliste. Geh ihn von oben nach unten durch:
 
 1. **Regex-Zeilen**: Prüfe, welche davon du wirklich brauchst. Meist ist es eine Domain mit
-   Subdomains, und die trägst du als normale Blockregel ein — JustDNS trifft Subdomains von
+   Subdomains, und die trägst du als normale Blockregel ein, JustDNS trifft Subdomains von
    selbst.
 2. **Rewrites und lokale Einträge**: Name und Ziel stehen im Bericht. Einzelne Namen legst du
    als [DNS-Rewrite](rewrites.de.md) an, eine ganze Zone mit Wildcard in

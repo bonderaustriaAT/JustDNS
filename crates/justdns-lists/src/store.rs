@@ -1023,19 +1023,39 @@ impl ListStore {
     /// the "block this company" action, which adds a whole catalogue of domains at
     /// once. `note` is attached to each newly added entry.
     pub fn add_blocks(&self, domains: &[&str], note: Option<&str>) -> Result<usize, ListError> {
-        self.add_many(domains, note, Which::Block)
+        self.add_many(domains, note, true, Which::Block)
+    }
+
+    /// Wie [`ListStore::add_blocks`], nur werden die Eintraege abgeschaltet
+    /// angelegt: fuer eine Uebernahme, die den Schalter der Quelle mitbringt.
+    pub fn add_blocks_disabled(
+        &self,
+        domains: &[&str],
+        note: Option<&str>,
+    ) -> Result<usize, ListError> {
+        self.add_many(domains, note, false, Which::Block)
     }
 
     /// Wie [`ListStore::add_blocks`], nur fuer die Allowliste. Vorhandene
     /// Eintraege bleiben unberuehrt.
     pub fn add_allows(&self, domains: &[&str], note: Option<&str>) -> Result<usize, ListError> {
-        self.add_many(domains, note, Which::Allow)
+        self.add_many(domains, note, true, Which::Allow)
+    }
+
+    /// Wie [`ListStore::add_allows`], nur abgeschaltet angelegt.
+    pub fn add_allows_disabled(
+        &self,
+        domains: &[&str],
+        note: Option<&str>,
+    ) -> Result<usize, ListError> {
+        self.add_many(domains, note, false, Which::Allow)
     }
 
     fn add_many(
         &self,
         domains: &[&str],
         note: Option<&str>,
+        enabled: bool,
         which: Which,
     ) -> Result<usize, ListError> {
         let note = clean_note(note);
@@ -1056,7 +1076,7 @@ impl ListStore {
             bucket.push(ListEntry {
                 domain: normalised,
                 note: note.clone(),
-                enabled: true,
+                enabled,
             });
             added += 1;
         }

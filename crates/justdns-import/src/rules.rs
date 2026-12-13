@@ -8,10 +8,10 @@
 use justdns_filter::{parse_allow_rule, parse_rule};
 
 use crate::limits;
-use crate::model::{Import, SkipReason, SkippedItem};
+use crate::model::{Import, Rule, SkipReason, SkippedItem};
 
 /// Blockzeile uebernehmen oder mit Grund vermerken.
-pub(crate) fn push_block(import: &mut Import, line: &str) {
+pub(crate) fn push_block(import: &mut Import, line: &str, enabled: bool) {
     if import.block.len() >= limits::MAX_RULES {
         skip(
             import,
@@ -22,13 +22,13 @@ pub(crate) fn push_block(import: &mut Import, line: &str) {
         return;
     }
     match parse_rule(line) {
-        Some(domain) => import.block.push(domain),
+        Some(domain) => import.block.push(Rule { domain, enabled }),
         None => skip(import, SkippedItem::BlockRule, line, reason_for(line)),
     }
 }
 
 /// Allowzeile uebernehmen oder mit Grund vermerken.
-pub(crate) fn push_allow(import: &mut Import, line: &str) {
+pub(crate) fn push_allow(import: &mut Import, line: &str, enabled: bool) {
     if import.allow.len() >= limits::MAX_RULES {
         skip(
             import,
@@ -39,7 +39,7 @@ pub(crate) fn push_allow(import: &mut Import, line: &str) {
         return;
     }
     match parse_allow_rule(line) {
-        Some(domain) => import.allow.push(domain),
+        Some(domain) => import.allow.push(Rule { domain, enabled }),
         None => skip(import, SkippedItem::AllowRule, line, reason_for(line)),
     }
 }
@@ -69,7 +69,11 @@ pub(crate) fn skip(import: &mut Import, item: SkippedItem, raw: &str, reason: Sk
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{SourceInfo, SourceKind};
+    use crate::model::{Rule, SourceInfo, SourceKind};
+
+    fn domains(rules: &[Rule]) -> Vec<&str> {
+        rules.iter().map(|rule| rule.domain.as_str()).collect()
+    }
 
     fn empty() -> Import {
         Import::new(SourceInfo {
@@ -82,16 +86,29 @@ mod tests {
     #[test]
     fn adblock_lines_split_into_rules_and_reasons() {
         let mut import = empty();
-        push_block(&mut import, "||werbung001.tracker1.com^");
-        push_block(&mut import, "||beispiel.de^");
-        push_block(&mut import, "||anzeigen.labor.test^$dnstype=AAAA");
-        push_block(&mut import, r"/^ads?[0-9]*\./");
-        push_allow(&mut import, "@@||freigabe01.beispiel.de^");
-        push_allow(&mut import, "@@||cdn.freigabe.beispiel.de^$important");
-        push_allow(&mut import, "@@||eingeschraenkt.test^$client=10.0.0.1");
-        assert_eq!(import.block, ["werbung001.tracker1.com", "beispiel.de"]);
+        push_block(&mut import, "||werbung001.tracker1.com^", true);
+        push_block(&mut import, "||beispiel.de^", true);
+        push_block(&mut import, "||anzeigen.labor.test^$dnstype=AAAA", true);
+        push_block(&mut import, r"/^ads?[0-9]*\./", true);
+        push_allow(&mut import, "@@||freigabe01.beispiel.de^", true);
+        push_allow(&mut import, "@@||cdn.freigabe.beispiel.de^$important", true);
+        push_allow(
+            &mut import,
+            "@@||eingeschraenkt.test^$client=10.0.0.1",
+            true,
+        );
+        push_block(&mut import, "||abgeschaltet.test^", false);
         assert_eq!(
-            import.allow,
+            domains(&import.block),
+            [
+                "werbung001.tracker1.com",
+                "beispiel.de",
+                "abgeschaltet.test"
+            ]
+        );
+        assert_eq!(Import::disabled_rules(&import.block), 1);
+        assert_eq!(
+            domains(&import.allow),
             ["freigabe01.beispiel.de", "cdn.freigabe.beispiel.de"]
         );
         assert_eq!(import.skipped_count(SkipReason::Regex), 1);

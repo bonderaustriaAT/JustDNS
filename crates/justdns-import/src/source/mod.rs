@@ -13,6 +13,12 @@ use std::io::Read;
 
 use crate::{ImportError, limits};
 
+/// Vorgabe fuer ein fehlendes `enabled`, in allen Quellen gleich: ein Posten,
+/// den die Quelle ohne Schalter fuehrt, gilt als eingeschaltet.
+pub(crate) const fn enabled_default() -> bool {
+    true
+}
+
 /// Antwort lesen, aber nie mehr als [`limits::MAX_RESPONSE_BYTES`].
 pub(crate) fn read_capped(reader: impl Read, path: &str) -> Result<String, ImportError> {
     let mut text = String::new();

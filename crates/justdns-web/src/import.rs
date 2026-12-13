@@ -22,7 +22,7 @@ use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::AuditEntry;
 use justdns_clients::DeviceKind;
 use justdns_import::{
-    Import, ImportError, ListKind as ImportListKind, SkipReason, SkippedItem, SourceInfo,
+    Import, ImportError, ListKind as ImportListKind, Rule, SkipReason, SkippedItem, SourceInfo,
     SourceKind, limits, source,
 };
 use justdns_lists::ListKind;
@@ -32,8 +32,9 @@ use zeroize::Zeroizing;
 
 use super::{AppState, Identity, record};
 
-/// Hoechstgroesse einer hochgeladenen Datei, roh gerechnet.
-pub(crate) const MAX_UPLOAD: usize = 64 * 1024 * 1024;
+/// Hoechstgroesse einer hochgeladenen Datei, roh gerechnet. Eine Grenze fuer
+/// Web-Schicht und Crate, damit der Spitzenbedarf je Anfrage feststeht.
+pub(crate) const MAX_UPLOAD: usize = limits::MAX_UPLOAD_BYTES as usize;
 /// Groesse des Anfragekoerpers: Datei in base64 plus Rahmen.
 pub(crate) const MAX_BODY: usize = 96 * 1024 * 1024;
 /// Zeitgrenze fuer den ganzen Zugriff auf eine Quelle.
@@ -132,6 +133,8 @@ pub struct AreaReport {
     pub rejected: usize,
     /// Tatsaechlich angelegt.
     pub created: usize,
+    /// Davon abgeschaltet uebernommen, weil die Quelle sie abgeschaltet fuehrt.
+    pub disabled: usize,
     /// Beim Anlegen fehlgeschlagen, Grund in `failures`.
     pub failed: usize,
     /// Erste Eintraege, fuer die Vorschau.
@@ -360,8 +363,8 @@ fn describe(info: &SourceInfo) -> String {
 fn summary(report: &Report) -> String {
     let area = |name: &str, a: &AreaReport| {
         format!(
-            "{name} {} neu/{} Dublette/{} abgelehnt/{} angelegt/{} fehlgeschlagen",
-            a.new, a.duplicate, a.rejected, a.created, a.failed
+            "{name} {} neu/{} Dublette/{} abgelehnt/{} angelegt/{} abgeschaltet/{} fehlgeschlagen",
+            a.new, a.duplicate, a.rejected, a.created, a.disabled, a.failed
         )
     };
     format!(
@@ -377,13 +380,19 @@ fn summary(report: &Report) -> String {
 
 /// Art und Version einer Quelle bestimmen, ohne Inhalte zu lesen.
 async fn detect(request: SourceRequest) -> Result<SourceInfo, ApiError> {
-    if let Some(file) = request.file.as_deref() {
-        let bytes = decode(file)?;
-        return file_kind(&bytes, request.file_name.as_deref()).map(|(kind, version)| SourceInfo {
-            kind,
-            version,
-            origin: request.file_name.clone().map(trim_name),
-        });
+    if let Some(file) = request.file.clone() {
+        let name = request.file_name.clone();
+        // Auch die Erkennung liest die Datei blockierend und unter Zeitgrenze.
+        return with_deadline(move || {
+            let bytes = decode_bytes(&file)?;
+            let (kind, version) = file_kind(&bytes, name.as_deref())?;
+            Ok(SourceInfo {
+                kind,
+                version,
+                origin: name.map(trim_name),
+            })
+        })
+        .await;
     }
     let url = request.url.clone().ok_or(bad("Adresse der Quelle fehlt"))?;
     let user = request.username.clone().unwrap_or_default();
@@ -406,26 +415,17 @@ async fn detect(request: SourceRequest) -> Result<SourceInfo, ApiError> {
 
 /// Quelle lesen und in das Zwischenformat uebersetzen.
 async fn read(request: SourceRequest) -> Result<Import, ApiError> {
-    if let Some(file) = request.file.as_deref() {
-        let bytes = decode(file)?;
+    if let Some(file) = request.file.clone() {
         let origin = request.file_name.clone().map(trim_name);
-        let (kind, _) = file_kind(&bytes, request.file_name.as_deref())?;
-        let mut import = match kind {
-            SourceKind::PiHole5 if is_sqlite(&bytes) => {
-                source::pihole5::read_gravity_db(bytes, origin).map_err(source_error)?
-            }
-            SourceKind::PiHole5 => {
-                source::pihole5::read_teleporter(&bytes, origin).map_err(source_error)?
-            }
-            SourceKind::AdGuardHome => {
-                let text = String::from_utf8(bytes)
-                    .map_err(|_| bad("Datei ist keine lesbare AdGuardHome.yaml"))?;
-                source::adguard::read_yaml(&text, origin).map_err(source_error)?
-            }
-            SourceKind::PiHole6 => return Err(bad("Pi-hole v6 wird ueber die API gelesen")),
-        };
-        import.dedup();
-        return Ok(import);
+        // Auch der Dateiweg laeuft blockierend und unter derselben Zeitgrenze
+        // wie der Netzweg, und die Datei wird dabei nur einmal geparst.
+        return with_deadline(move || {
+            let bytes = decode_bytes(&file)?;
+            let mut import = read_file(bytes, origin)?;
+            import.dedup();
+            Ok(import)
+        })
+        .await;
     }
     let url = request.url.clone().ok_or(bad("Adresse der Quelle fehlt"))?;
     let user = request.username.clone().unwrap_or_default();
@@ -485,25 +485,32 @@ where
     }
 }
 
-fn decode(file: &str) -> Result<Vec<u8>, ApiError> {
+/// Hochgeladene Datei einmal lesen: Art am Inhalt, dann der passende Weg.
+fn read_file(bytes: Vec<u8>, origin: Option<String>) -> Result<Import, ImportError> {
+    if is_sqlite(&bytes) {
+        return source::pihole5::read_gravity_db(bytes, origin);
+    }
+    if is_archive(&bytes) {
+        return source::pihole5::read_teleporter(&bytes, origin);
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| ImportError::BadFile("Dateiart nicht erkannt".into()))?;
+    source::adguard::read_yaml(&text, origin)
+}
+
+fn decode_bytes(file: &str) -> Result<Vec<u8>, ImportError> {
     let trimmed = file.trim();
     // base64 ist rund ein Drittel groesser als der Inhalt.
     if trimmed.len() / 4 * 3 > MAX_UPLOAD {
-        return Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Datei ist groesser als erlaubt".to_owned(),
-        ));
+        return Err(ImportError::TooLarge);
     }
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, trimmed)
-        .map_err(|_| bad("Datei ist unlesbar"))?;
+        .map_err(|_| ImportError::BadFile("Datei ist unlesbar".into()))?;
     if bytes.len() > MAX_UPLOAD {
-        return Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Datei ist groesser als erlaubt".to_owned(),
-        ));
+        return Err(ImportError::TooLarge);
     }
     if bytes.is_empty() {
-        return Err(bad("Datei ist leer"));
+        return Err(ImportError::BadFile("Datei ist leer".into()));
     }
     Ok(bytes)
 }
@@ -512,21 +519,25 @@ fn is_sqlite(bytes: &[u8]) -> bool {
     bytes.starts_with(b"SQLite format 3\0")
 }
 
-fn is_gzip(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0x1f, 0x8b])
+fn is_archive(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1f, 0x8b]) || bytes.len() > 262 && &bytes[257..262] == b"ustar"
 }
 
 /// Art einer hochgeladenen Datei am Inhalt erkennen, nicht am Namen.
-fn file_kind(bytes: &[u8], name: Option<&str>) -> Result<(SourceKind, Option<String>), ApiError> {
+fn file_kind(
+    bytes: &[u8],
+    name: Option<&str>,
+) -> Result<(SourceKind, Option<String>), ImportError> {
     if is_sqlite(bytes) {
         return Ok((SourceKind::PiHole5, None));
     }
-    if is_gzip(bytes) || bytes.len() > 262 && &bytes[257..262] == b"ustar" {
+    if is_archive(bytes) {
         return Ok((SourceKind::PiHole5, None));
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| bad("Dateiart nicht erkannt"))?;
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| ImportError::BadFile("Dateiart nicht erkannt".into()))?;
     let info = source::adguard::read_yaml(text, name.map(trim_name))
-        .map_err(|_| bad("Dateiart nicht erkannt"))?;
+        .map_err(|_| ImportError::BadFile("Dateiart nicht erkannt".into()))?;
     Ok((SourceKind::AdGuardHome, info.source.version))
 }
 
@@ -604,6 +615,35 @@ fn count_area<'a>(
     (report, fresh)
 }
 
+/// Wie [`count_area`], nur fuer Zeilen mit Schalter: `disabled` zaehlt, wie
+/// viele der neuen Zeilen abgeschaltet uebernommen werden.
+fn count_rules(
+    rules: &[Rule],
+    existing: &HashSet<String>,
+    rejected: usize,
+) -> (AreaReport, Vec<Rule>) {
+    let mut report = AreaReport {
+        rejected,
+        ..AreaReport::default()
+    };
+    let mut fresh = Vec::new();
+    for rule in rules {
+        if existing.contains(&rule.domain) {
+            report.duplicate += 1;
+            continue;
+        }
+        report.new += 1;
+        if !rule.enabled {
+            report.disabled += 1;
+        }
+        if report.samples.len() < SAMPLES {
+            report.samples.push(rule.domain.clone());
+        }
+        fresh.push(rule.clone());
+    }
+    (report, fresh)
+}
+
 fn rejected_for(import: &Import, item: SkippedItem) -> usize {
     import
         .skipped
@@ -624,13 +664,13 @@ fn plan(import: &Import, selected: Selection, existing: &Existing, phase: &'stat
         &existing.subscriptions,
         rejected_for(import, SkippedItem::Subscription),
     );
-    let (block, _) = count_area(
-        import.block.iter().map(String::as_str),
+    let (block, _) = count_rules(
+        &import.block,
         &existing.block,
         rejected_for(import, SkippedItem::BlockRule),
     );
-    let (allow, _) = count_area(
-        import.allow.iter().map(String::as_str),
+    let (allow, _) = count_rules(
+        &import.allow,
         &existing.allow,
         rejected_for(import, SkippedItem::AllowRule),
     );
@@ -688,6 +728,7 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
     report.areas.allow.rejected = rejected_for(import, SkippedItem::AllowRule);
     report.areas.devices.rejected = rejected_for(import, SkippedItem::Device);
 
+    let mut fetch_pending = false;
     if selected.subscriptions {
         let existing = Existing::read(state);
         for sub in &import.subscriptions {
@@ -708,13 +749,11 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
                         report.areas.subscriptions.samples.push(sub.url.clone());
                     }
                     if sub.enabled {
-                        let lists = state.lists.clone();
-                        let id = id.clone();
-                        std::thread::spawn(move || {
-                            let _ = lists.refresh_subscription(&id);
-                        });
+                        fetch_pending = true;
                     } else if let Err(error) = state.lists.set_subscription_enabled(&id, false) {
                         warn!(%error, "Abo liess sich nicht deaktiviert uebernehmen");
+                    } else {
+                        report.areas.subscriptions.disabled += 1;
                     }
                 }
                 Err(error) => {
@@ -731,46 +770,30 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
 
     if selected.block {
         let existing = Existing::read(state);
-        let (mut counts, fresh) = count_area(
-            import.block.iter().map(String::as_str),
-            &existing.block,
-            report.areas.block.rejected,
+        let (counts, fresh) =
+            count_rules(&import.block, &existing.block, report.areas.block.rejected);
+        report.areas.block = write_rules(
+            state,
+            counts,
+            &fresh,
+            &note,
+            SkippedItem::BlockRule,
+            &mut report.failures,
         );
-        let refs: Vec<&str> = fresh.iter().map(String::as_str).collect();
-        match state.lists.add_blocks(&refs, Some(&note)) {
-            Ok(added) => counts.created = added,
-            Err(error) => {
-                counts.failed = refs.len();
-                report.failures.push(Failure {
-                    item: SkippedItem::BlockRule,
-                    value: format!("{} Zeilen", refs.len()),
-                    error: error.to_string(),
-                });
-            }
-        }
-        report.areas.block = counts;
     }
 
     if selected.allow {
         let existing = Existing::read(state);
-        let (mut counts, fresh) = count_area(
-            import.allow.iter().map(String::as_str),
-            &existing.allow,
-            report.areas.allow.rejected,
+        let (counts, fresh) =
+            count_rules(&import.allow, &existing.allow, report.areas.allow.rejected);
+        report.areas.allow = write_rules(
+            state,
+            counts,
+            &fresh,
+            &note,
+            SkippedItem::AllowRule,
+            &mut report.failures,
         );
-        let refs: Vec<&str> = fresh.iter().map(String::as_str).collect();
-        match state.lists.add_allows(&refs, Some(&note)) {
-            Ok(added) => counts.created = added,
-            Err(error) => {
-                counts.failed = refs.len();
-                report.failures.push(Failure {
-                    item: SkippedItem::AllowRule,
-                    value: format!("{} Zeilen", refs.len()),
-                    error: error.to_string(),
-                });
-            }
-        }
-        report.areas.allow = counts;
     }
 
     if selected.devices {
@@ -817,8 +840,63 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
         report.areas.devices = counts;
     }
 
+    // Ein einziger Sammel-Abruf fuer alle neuen Abos, statt eines Threads und
+    // eines vollen Neubaus je Abo.
+    if fetch_pending {
+        let lists = state.lists.clone();
+        std::thread::spawn(move || {
+            lists.refresh_failed();
+        });
+    }
+
     report.complete = true;
     report
+}
+
+/// Zeilen eines Bereichs schreiben: erst die eingeschalteten, dann die in der
+/// Quelle abgeschalteten, je ein Schreibvorgang.
+fn write_rules(
+    state: &AppState,
+    mut counts: AreaReport,
+    fresh: &[Rule],
+    note: &str,
+    item: SkippedItem,
+    failures: &mut Vec<Failure>,
+) -> AreaReport {
+    let on: Vec<&str> = fresh
+        .iter()
+        .filter(|rule| rule.enabled)
+        .map(|rule| rule.domain.as_str())
+        .collect();
+    let off: Vec<&str> = fresh
+        .iter()
+        .filter(|rule| !rule.enabled)
+        .map(|rule| rule.domain.as_str())
+        .collect();
+    let block = item == SkippedItem::BlockRule;
+    for (domains, enabled) in [(&on, true), (&off, false)] {
+        if domains.is_empty() {
+            continue;
+        }
+        let written = match (block, enabled) {
+            (true, true) => state.lists.add_blocks(domains, Some(note)),
+            (true, false) => state.lists.add_blocks_disabled(domains, Some(note)),
+            (false, true) => state.lists.add_allows(domains, Some(note)),
+            (false, false) => state.lists.add_allows_disabled(domains, Some(note)),
+        };
+        match written {
+            Ok(added) => counts.created += added,
+            Err(error) => {
+                counts.failed += domains.len();
+                failures.push(Failure {
+                    item,
+                    value: format!("{} Zeilen", domains.len()),
+                    error: error.to_string(),
+                });
+            }
+        }
+    }
+    counts
 }
 
 /// Bericht als Text, so wie er heruntergeladen wird.
@@ -836,8 +914,8 @@ fn render(report: &Report) -> String {
     let mut area = |name: &str, a: &AreaReport| {
         let _ = writeln!(
             out,
-            "{name}: {} neu, {} Dublette, {} abgelehnt, {} angelegt, {} fehlgeschlagen",
-            a.new, a.duplicate, a.rejected, a.created, a.failed
+            "{name}: {} neu, {} Dublette, {} abgelehnt, {} angelegt ({} davon abgeschaltet), {} fehlgeschlagen",
+            a.new, a.duplicate, a.rejected, a.created, a.disabled, a.failed
         );
     };
     area("Abos", &report.areas.subscriptions);
@@ -910,7 +988,7 @@ mod tests {
     #[test]
     fn oversized_uploads_are_refused() {
         let big = "A".repeat(MAX_UPLOAD / 3 * 4 + 8);
-        assert_eq!(decode(&big).unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(decode("").unwrap_err().0, StatusCode::BAD_REQUEST);
+        assert!(matches!(decode_bytes(&big), Err(ImportError::TooLarge)));
+        assert!(matches!(decode_bytes(""), Err(ImportError::BadFile(_))));
     }
 }

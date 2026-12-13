@@ -31,6 +31,11 @@ fn count(import: &Import, item: SkippedItem, reason: SkipReason) -> usize {
         .count()
 }
 
+/// Ob eine Domain in einem Bereich steht.
+fn has(rules: &[justdns_import::Rule], domain: &str) -> bool {
+    rules.iter().any(|rule| rule.domain == domain)
+}
+
 fn note(import: &Import, topic: Topic) -> usize {
     import
         .notes
@@ -69,10 +74,10 @@ fn pihole6_api_matches_the_lab() {
     assert_eq!(import.source.version.as_deref(), Some("v6.6"));
     // 200 Deny exakt plus 4 Wildcards, die Pi-hole als Regex fuehrt.
     assert_eq!(import.block.len(), 204);
-    assert!(import.block.contains(&"werbung001.tracker1.com".to_owned()));
-    assert!(import.block.contains(&"beispiel.de".to_owned()));
+    assert!(has(&import.block, "werbung001.tracker1.com"));
+    assert!(has(&import.block, "beispiel.de"));
     assert_eq!(import.allow.len(), 20);
-    assert!(import.allow.contains(&"freigabe01.beispiel.de".to_owned()));
+    assert!(has(&import.allow, "freigabe01.beispiel.de"));
     // 5 freie Regex bleiben liegen.
     assert_eq!(count(&import, SkippedItem::BlockRule, SkipReason::Regex), 5);
 
@@ -127,11 +132,7 @@ fn pihole5_teleporter_matches_the_lab() {
     assert_eq!(import.block.len(), 204);
     // 20 Allow exakt plus die eine Allow-Wildcard.
     assert_eq!(import.allow.len(), 21);
-    assert!(
-        import
-            .allow
-            .contains(&"freigabe-ausnahme.beispiel.de".to_owned())
-    );
+    assert!(has(&import.allow, "freigabe-ausnahme.beispiel.de"));
     assert_eq!(count(&import, SkippedItem::BlockRule, SkipReason::Regex), 5);
     assert_eq!(count(&import, SkippedItem::AllowRule, SkipReason::Regex), 0);
 
@@ -206,7 +207,7 @@ fn adguard_api_matches_the_lab() {
     assert_eq!(import.source.version.as_deref(), Some("1.0.2"));
     // 200 Blockzeilen plus 4 Wildcards in Adblock-Schreibweise.
     assert_eq!(import.block.len(), 204);
-    assert!(import.block.contains(&"beispiel.de".to_owned()));
+    assert!(has(&import.block, "beispiel.de"));
     // 20 Ausnahmen plus die eine mit `$important`, die den Umfang nicht einschraenkt.
     assert_eq!(import.allow.len(), 21);
     assert_eq!(count(&import, SkippedItem::BlockRule, SkipReason::Regex), 5);
