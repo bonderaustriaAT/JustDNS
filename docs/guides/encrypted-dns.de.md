@@ -212,6 +212,13 @@ curl --http2 -H 'content-type: application/dns-message' \
   --data-binary @query.bin https://dein-hostname:8443/dns-query | xxd
 ```
 
+**DDR-Schutz (RFC 9462).** Manche Clients (z.B. iOS) fragen beim WLAN-Beitritt
+`_dns.resolver.arpa` per SVCB ab, um automatisch auf verschluesseltes DNS
+umzusteigen (Discovery of Designated Resolvers). JustDNS faengt diese Anfragen
+ab und beantwortet sie lokal mit einer leeren Antwort (NODATA). Ohne diesen
+Schutz wuerde der Upstream seine eigenen DoT/DoH-Adressen zurueckgeben und der
+Client wuerde JustDNS umgehen.
+
 **Sicherheitshinweise.** Der private Schlüssel wird nur für den Eigentümer lesbar
 geschrieben (`0600`). Ein hochgeladenes Zertifikat/Schlüssel-Paar wird vor der
 Übernahme geprüft, und eine Erneuerung wird zuerst in temporäre Dateien geschrieben
