@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc7] - 2026-12-13 (Beta)
+
+- JustConnect: Nach dem Anlegen eines Scripts brach die Seite ab, behoben.
+- JustConnect: Der Script-Dialog nutzt jetzt die Displayflaeche, das Code-Feld waechst mit.
+- JustConnect: Rechtsklick auf einen Server oeffnet ein Menue mit Verbinden, Bearbeiten und allen Scripts.
+
 ## [0.58.1-rc6] - 2026-12-13 (Beta)
 
 - Listen: Beim Bearbeiten einer Liste bleibt das Namensfeld leer, wenn bisher nur die URL als Name gespeichert war.
