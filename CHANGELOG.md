@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc7] - 2026-12-13 (Beta)
+
+- JustConnect: the page crashed after creating a script, fixed.
+- JustConnect: the script dialog now uses the display area, the code field grows with it.
+- JustConnect: right-clicking a server opens a menu with connect, edit and every script.
+
 ## [0.58.1-rc6] - 2026-12-13 (Beta)
 
 - Lists: when editing a list, the name field starts empty if only the URL was stored as the name.
