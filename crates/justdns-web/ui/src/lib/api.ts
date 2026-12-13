@@ -621,6 +621,71 @@ export type ConnectSecretInput =
   | { mode: "generateKey" }
   | { mode: "password"; password: string };
 
+/** Shell type for script execution. */
+export type ConnectScriptShell = "bash" | "sh";
+
+/** A user-defined parameter for a script. */
+export interface ConnectScriptParam {
+  key: string;
+  label: string;
+  defaultValue?: string;
+  required?: boolean;
+}
+
+/** Recurring schedule for a script. */
+export interface ConnectCronSchedule {
+  expression: string;
+  enabled: boolean;
+  targetHosts: string[];
+}
+
+/** A reusable script stored in JustConnect. */
+export interface ConnectScript {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+  shell: ConnectScriptShell;
+  timeoutSecs: number;
+  parameters: ConnectScriptParam[];
+  schedule?: ConnectCronSchedule | null;
+}
+
+/** Body for creating or updating a script. */
+export interface ConnectScriptInput {
+  name: string;
+  description?: string;
+  content: string;
+  shell?: ConnectScriptShell;
+  timeoutSecs?: number;
+  parameters?: ConnectScriptParam[];
+  schedule?: ConnectCronSchedule | null;
+}
+
+export type ConnectRunStatus = "success" | "error" | "timeout" | "unreachable" | "running";
+
+/** Result of running a script on one host. */
+export interface ConnectScriptHostResult {
+  hostId: string;
+  hostname: string;
+  address: string;
+  status: ConnectRunStatus;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+}
+
+/** A completed or running script execution. */
+export interface ConnectScriptRun {
+  runId: string;
+  scriptId: string;
+  scriptName: string;
+  startedAt: string;
+  finishedAt?: string | null;
+  results: ConnectScriptHostResult[];
+}
+
 /** The JustConnect module switch. Matches the Rust `JustConnectModule`. */
 export interface JustConnectModuleSettings {
   enabled: boolean;
@@ -2759,6 +2824,22 @@ export const api = {
   /** One-time ticket for `/api/connect/ws`. 428 = TOTP code needed. */
   openConnectSession: (body: { host: string; cols: number; rows: number; code?: string }) =>
     sendJson<{ ticket: string }>("POST", "/api/connect/sessions", body, { noAuthBounce: true }),
+  listConnectScripts: () =>
+    getJson<{ scripts: ConnectScript[] }>("/api/connect/scripts"),
+  createConnectScript: (body: ConnectScriptInput) =>
+    sendJson<{ id: string }>("POST", "/api/connect/scripts", body),
+  updateConnectScript: (id: string, body: ConnectScriptInput) =>
+    sendJson<void>("PUT", `/api/connect/scripts/${encodeURIComponent(id)}`, body),
+  deleteConnectScript: (id: string) =>
+    sendJson<void>("DELETE", `/api/connect/scripts/${encodeURIComponent(id)}`),
+  runConnectScript: (id: string, body: { hosts: string[]; parameters?: Record<string, string> }) =>
+    sendJson<ConnectScriptRun>("POST", `/api/connect/scripts/${encodeURIComponent(id)}/run`, body),
+  getConnectScriptRuns: (id: string) =>
+    getJson<{ runs: ConnectScriptRun[] }>(`/api/connect/scripts/${encodeURIComponent(id)}/runs`),
+  getConnectScriptRun: (scriptId: string, runId: string) =>
+    getJson<ConnectScriptRun>(
+      `/api/connect/scripts/${encodeURIComponent(scriptId)}/runs/${encodeURIComponent(runId)}`,
+    ),
   /** JustHome: availability, the detected server address and all portals. */
   home: (signal?: AbortSignal) => getJson<HomeView>("/api/home", signal),
   createHomePortal: (portal: Omit<HomePortal, "id">) =>

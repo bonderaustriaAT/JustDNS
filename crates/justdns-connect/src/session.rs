@@ -203,7 +203,7 @@ pub async fn probe(address: &str, port: u16, allow: fn(IpAddr) -> bool) -> Reach
 }
 
 /// First allowed address of the target, after DNS.
-async fn resolve(target: &Target, allow: fn(IpAddr) -> bool) -> Result<SocketAddr, ServerMsg> {
+pub async fn resolve(target: &Target, allow: fn(IpAddr) -> bool) -> Result<SocketAddr, ServerMsg> {
     let host = target.address.trim_start_matches('[').trim_end_matches(']').to_owned();
     let addrs: Vec<SocketAddr> = match timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((host, target.port))).await {
         Ok(Ok(addrs)) => addrs.collect(),

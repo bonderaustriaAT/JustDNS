@@ -1,0 +1,597 @@
+/* JustConnect Scripts: Verwaltung, Editor, Ergebnisse. */
+.scripts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.headTitle {
+  font: 600 1.35rem/1.2 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.headActions {
+  display: flex;
+  gap: 8px;
+}
+
+.empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.emptyTitle {
+  font: 600 1.1rem var(--font-display);
+  color: var(--text);
+  margin-bottom: 6px;
+}
+
+/* Script-Liste */
+.list {
+  display: grid;
+  gap: 6px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface-sunken);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.item:hover {
+  background: var(--line);
+}
+
+.itemIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+}
+
+.itemIcon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.itemBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.itemName {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.itemDesc {
+  color: var(--text-faint);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.itemMeta {
+  display: flex;
+  gap: 10px;
+  flex: none;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.badgeCron {
+  background: color-mix(in srgb, var(--violet) 16%, transparent);
+  color: var(--violet);
+}
+
+.badgeParams {
+  background: color-mix(in srgb, var(--rewrite) 16%, transparent);
+  color: var(--rewrite);
+}
+
+.itemActions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.iconBtn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.iconBtn:hover {
+  background: var(--line-strong);
+  color: var(--text);
+}
+
+.iconBtn svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Editor */
+.editorForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.full {
+  grid-column: 1 / -1;
+}
+
+.codeArea {
+  width: 100%;
+  min-height: 200px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  font: 400 0.82rem/1.5 var(--font-mono);
+  resize: vertical;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.codeArea:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+/* Parameter-Liste im Editor */
+.paramList {
+  display: grid;
+  gap: 8px;
+}
+
+.paramRow {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.paramRow input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.paramRow input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+/* Cron-Builder */
+.cronBuilder {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface-sunken);
+}
+
+.cronRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cronLabel {
+  color: var(--text-muted);
+  font-size: 0.867rem;
+  font-weight: 600;
+  min-width: 100px;
+}
+
+.cronSelect {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.cronSelect:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.cronDays {
+  display: flex;
+  gap: 4px;
+}
+
+.cronDay {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.cronDay[data-on] {
+  background: var(--signal-soft);
+  border-color: var(--signal-strong);
+  color: var(--signal-strong);
+}
+
+.cronDay:hover {
+  border-color: var(--signal-strong);
+}
+
+.cronPreview {
+  color: var(--text-faint);
+  font: 400 0.8rem var(--font-mono);
+}
+
+/* Ergebnis-Panel (Tabelle + Detail) */
+.runPanel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 360px;
+  border-radius: var(--radius-lg);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.runLeft {
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+
+.runHead {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  padding: 10px 16px;
+  font: 650 0.72rem var(--font-body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  background: var(--surface-sunken);
+}
+
+.runRow {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.runRow:hover {
+  background: var(--line);
+}
+
+.runRow[data-on] {
+  background: var(--signal-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 30%, transparent);
+}
+
+.runHostName {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.runHostAddr {
+  color: var(--text-faint);
+  font: 400 0.75rem var(--font-mono);
+}
+
+.runDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.runDot[data-status="success"] {
+  background: var(--signal-strong);
+}
+
+.runDot[data-status="error"] {
+  background: var(--danger);
+}
+
+.runDot[data-status="timeout"] {
+  background: var(--warn);
+}
+
+.runDot[data-status="running"] {
+  background: var(--warn);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.runDot[data-status="unreachable"] {
+  background: var(--danger);
+}
+
+.runDur {
+  color: var(--text-faint);
+  font-size: 0.85rem;
+}
+
+/* Detail rechts */
+.runRight {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.runDetailHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.runDetailHost {
+  font: 600 1.1rem var(--font-display);
+}
+
+.runDetailBadge {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.runDetailBadge[data-status="success"] {
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+}
+
+.runDetailBadge[data-status="error"],
+.runDetailBadge[data-status="unreachable"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.runDetailBadge[data-status="timeout"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.runTabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.runTab {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font: 550 0.82rem var(--font-body);
+  cursor: pointer;
+}
+
+.runTab[data-on] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.runOutput {
+  flex: 1;
+  background: var(--surface-sunken);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font: 400 0.8rem/1.5 var(--font-mono);
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-y: auto;
+  min-height: 200px;
+  scrollbar-color: rgba(215, 230, 224, 0.25) transparent;
+}
+
+.runOutputErr {
+  color: var(--danger);
+}
+
+.runEmpty {
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  font-size: 0.9rem;
+  padding: 40px;
+}
+
+.runSummary {
+  display: flex;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  font-size: 0.85rem;
+}
+
+.runSummary b {
+  font-weight: 600;
+}
+
+/* Host-Auswahl-Dialog */
+.hostPicker {
+  display: grid;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.hostPickerItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.hostPickerItem:hover {
+  background: var(--line);
+}
+
+.hostPickerItem input[type="checkbox"] {
+  flex: none;
+}
+
+.hostPickerName {
+  font-weight: 550;
+}
+
+.hostPickerAddr {
+  color: var(--text-faint);
+  font: 400 0.78rem var(--font-mono);
+  margin-left: auto;
+}
+
+/* Kontextmenu */
+.contextMenu {
+  position: absolute;
+  z-index: 10;
+  min-width: 200px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-strong);
+  overflow: hidden;
+  animation: rise 0.15s var(--ease) both;
+}
+
+.contextMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.contextMenuItem:first-child {
+  border-top: 0;
+}
+
+.contextMenuItem:hover {
+  background: var(--line);
+}
+
+.contextMenuItem svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+
+.contextMenuSub {
+  font: 650 0.72rem var(--font-body);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  padding: 8px 14px 4px;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (max-width: 860px) {
+  .runPanel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .runLeft {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    max-height: 240px;
+    overflow-y: auto;
+  }
+
+  .editorForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .paramRow {
+    grid-template-columns: 1fr 1fr auto;
+  }
+}

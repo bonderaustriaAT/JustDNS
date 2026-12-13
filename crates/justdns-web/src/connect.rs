@@ -23,7 +23,7 @@ use justdns_auth::Role;
 use justdns_connect::credentials::{self, NewSecret};
 use justdns_connect::session::{self, Auth, ClientMsg, HostKeyPolicy, Params, ServerMsg, Target};
 use justdns_connect::{
-    ConnectError, ConnectStore, Credential, CredentialKind, Data, Folder, Grant, Host, Rights, Secret,
+    ConnectError, ConnectStore, Credential, CredentialKind, Data, Folder, Grant, Host, Rights, Script, Secret,
     SecretStore, can_own_private, folder_rights, host_rights,
 };
 use serde::{Deserialize, Serialize};
@@ -1395,6 +1395,229 @@ fn save_host_key(state: &AppState, identity: &Identity, host: &Host, key: &str) 
         ),
         Err(error) => warn!(%error, "JustConnect: host key not saved"),
     }
+}
+
+// --- Scripts ---
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScriptBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    content: String,
+    #[serde(default)]
+    shell: justdns_connect::ScriptShell,
+    #[serde(default = "default_timeout")]
+    timeout_secs: u32,
+    #[serde(default)]
+    parameters: Vec<justdns_connect::ScriptParam>,
+    #[serde(default)]
+    schedule: Option<justdns_connect::CronSchedule>,
+}
+
+fn default_timeout() -> u32 {
+    60
+}
+
+pub(crate) async fn list_scripts(State(state): State<AppState>, identity: Identity) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let data = state.connect.store.snapshot();
+    Json(serde_json::json!({ "scripts": data.scripts })).into_response()
+}
+
+pub(crate) async fn create_script(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(body): Json<ScriptBody>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let script = Script {
+        id: justdns_connect::store::new_id(),
+        name: body.name,
+        description: body.description,
+        content: body.content,
+        shell: body.shell,
+        timeout_secs: body.timeout_secs,
+        parameters: body.parameters,
+        schedule: body.schedule,
+    };
+    let id = script.id.clone();
+    let name = script.name.clone();
+    let res = state.connect.store.update(|d| {
+        d.scripts.push(script.clone());
+        Ok(())
+    });
+    match res {
+        Ok(()) => {
+            audit(&state, &identity, "connect.script.create", &name);
+            (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response()
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+pub(crate) async fn update_script(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(id): Path<String>,
+    Json(body): Json<ScriptBody>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let res = state.connect.store.update(|d| {
+        let s = d.scripts.iter_mut().find(|s| s.id == id).ok_or(ConnectError::NotFound)?;
+        s.name = body.name.clone();
+        s.description = body.description.clone();
+        s.content = body.content.clone();
+        s.shell = body.shell;
+        s.timeout_secs = body.timeout_secs;
+        s.parameters = body.parameters.clone();
+        s.schedule = body.schedule.clone();
+        Ok(())
+    });
+    match res {
+        Ok(()) => {
+            audit(&state, &identity, "connect.script.update", &body.name);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+pub(crate) async fn delete_script(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(id): Path<String>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let name = state.connect.store.snapshot().scripts.iter().find(|s| s.id == id).map(|s| s.name.clone());
+    let res = state.connect.store.update(|d| {
+        let before = d.scripts.len();
+        d.scripts.retain(|s| s.id != id);
+        if d.scripts.len() == before {
+            return Err(ConnectError::NotFound);
+        }
+        Ok(())
+    });
+    match res {
+        Ok(()) => {
+            audit(&state, &identity, "connect.script.delete", name.as_deref().unwrap_or(&id));
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RunScriptBody {
+    hosts: Vec<String>,
+    #[serde(default)]
+    parameters: HashMap<String, String>,
+}
+
+pub(crate) async fn run_script(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(id): Path<String>,
+    Json(body): Json<RunScriptBody>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let data = state.connect.store.snapshot();
+    let Some(script) = data.scripts.iter().find(|s| s.id == id) else {
+        return store_error(ConnectError::NotFound);
+    };
+
+    if body.hosts.is_empty() || body.hosts.len() > 50 {
+        return (StatusCode::BAD_REQUEST, "1..50 hosts").into_response();
+    }
+
+    let mut targets = Vec::new();
+    for host_id in &body.hosts {
+        let Some(host) = data.hosts.iter().find(|h| h.id == *host_id) else {
+            return (StatusCode::BAD_REQUEST, format!("unknown host {host_id}")).into_response();
+        };
+        let auth = match &host.credential {
+            Some(cred_id) => {
+                match credentials::secret_for(&state.connect.store, &state.connect.secrets, cred_id) {
+                    Ok(Secret::Key { ref openssh }) => {
+                        match justdns_connect::keys::load(openssh) {
+                            Ok(key) => justdns_connect::script_runner::ScriptAuth::Key(Box::new(key)),
+                            Err(e) => {
+                                return (StatusCode::BAD_REQUEST, format!("bad key for host {}: {e}", host.name)).into_response();
+                            }
+                        }
+                    }
+                    Ok(Secret::Password { ref password }) => {
+                        justdns_connect::script_runner::ScriptAuth::Password(Zeroizing::new(password.clone()))
+                    }
+                    Err(e) => {
+                        return (StatusCode::BAD_REQUEST, format!("no credential for host {}: {e}", host.name)).into_response();
+                    }
+                }
+            }
+            None => {
+                return (StatusCode::BAD_REQUEST, format!("host {} has no credential", host.name)).into_response();
+            }
+        };
+        let target = Target {
+            address: host.address.clone(),
+            port: host.port,
+            username: host.username.clone(),
+        };
+        targets.push(justdns_connect::script_runner::ScriptTarget {
+            host_id: host.id.clone(),
+            hostname: host.name.clone(),
+            target,
+            auth,
+            host_key: host.host_key.clone(),
+            allow: session::is_private_target,
+        });
+    }
+
+    let script_name = script.name.clone();
+    let script_id = script.id.clone();
+    let script_clone = script.clone();
+    drop(data);
+
+    let results = justdns_connect::script_runner::run_script(&script_clone, targets, &body.parameters).await;
+
+    let run_id = justdns_connect::store::new_id();
+    let run = serde_json::json!({
+        "runId": run_id,
+        "scriptId": script_id,
+        "scriptName": script_name,
+        "startedAt": chrono::Utc::now().to_rfc3339(),
+        "results": results,
+    });
+
+    audit(&state, &identity, "connect.script.run", &script_name);
+    Json(run).into_response()
 }
 
 #[cfg(test)]

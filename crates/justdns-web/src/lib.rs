@@ -1051,6 +1051,12 @@ fn router(state: AppState) -> Router {
         .route("/api/connect/suggestions", get(connect::suggestions))
         .route(CONNECT_PROBE_PATH, post(connect::probe))
         .route(CONNECT_UNLOCK_PATH, post(connect::unlock))
+        .route("/api/connect/scripts", get(connect::list_scripts).post(connect::create_script))
+        .route(
+            "/api/connect/scripts/{id}",
+            put(connect::update_script).delete(connect::delete_script),
+        )
+        .route("/api/connect/scripts/{id}/run", post(connect::run_script))
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))
@@ -6751,6 +6757,7 @@ fn ha_apply(
             folders: ha_collect(collections, "connectFolder")?,
             hosts: ha_collect(collections, "connectHost")?,
             credentials: Vec::new(),
+            scripts: Vec::new(),
         },
         secrets: BTreeMap::new(),
     };

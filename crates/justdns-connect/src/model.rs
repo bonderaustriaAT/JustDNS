@@ -11,9 +11,15 @@ pub const MAX_FOLDERS: usize = 100;
 pub const MAX_HOSTS: usize = 1000;
 pub const MAX_CREDENTIALS: usize = 500;
 pub const MAX_GRANTS: usize = 200;
+pub const MAX_SCRIPTS: usize = 100;
+pub const MAX_SCRIPT_CONTENT: usize = 64_000;
+pub const MAX_SCRIPT_PARAMS: usize = 20;
 const MAX_NAME: usize = 64;
+const MAX_DESCRIPTION: usize = 256;
 const MAX_ADDRESS: usize = 253;
 const MAX_HOST_KEY: usize = 512;
+const MAX_CRON_EXPRESSION: usize = 128;
+const MAX_PARAM_KEY: usize = 32;
 
 /// Everything in `justconnect.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +28,8 @@ pub struct Data {
     pub folders: Vec<Folder>,
     pub hosts: Vec<Host>,
     pub credentials: Vec<Credential>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<Script>,
 }
 
 /// Shared folder. Its grants apply to every host in it.
@@ -90,6 +98,60 @@ pub struct Credential {
     pub owner: Option<String>,
     /// OpenSSH public key line, keys only.
     pub public_key: Option<String>,
+}
+
+/// Shell for script execution.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptShell {
+    #[default]
+    Bash,
+    Sh,
+}
+
+/// A reusable script that can run on one or more hosts via SSH.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Script {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub content: String,
+    pub shell: ScriptShell,
+    /// Seconds before the command is killed on a host.
+    #[serde(default = "default_script_timeout")]
+    pub timeout_secs: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<ScriptParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<CronSchedule>,
+}
+
+fn default_script_timeout() -> u32 {
+    60
+}
+
+/// A user-defined parameter that is substituted into the script content
+/// as `{{key}}` before execution.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScriptParam {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_value: String,
+    #[serde(default)]
+    pub required: bool,
+}
+
+/// Recurring execution schedule for a script.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CronSchedule {
+    pub expression: String,
+    pub enabled: bool,
+    pub target_hosts: Vec<String>,
 }
 
 fn check_name(what: &str, name: &str) -> Result<(), String> {
@@ -220,6 +282,10 @@ impl Data {
         self.credentials.iter().find(|c| c.id == id)
     }
 
+    pub fn script(&self, id: &str) -> Option<&Script> {
+        self.scripts.iter().find(|s| s.id == id)
+    }
+
     /// Full consistency check, run before every write.
     pub fn validate(&self) -> Result<(), String> {
         if self.folders.len() > MAX_FOLDERS {
@@ -257,6 +323,59 @@ impl Data {
             }
             if cred.kind == CredentialKind::Password && cred.public_key.is_some() {
                 return Err("credential: password with public key".into());
+            }
+        }
+
+        if self.scripts.len() > MAX_SCRIPTS {
+            return Err(format!("at most {MAX_SCRIPTS} scripts"));
+        }
+        let mut script_names: HashSet<String> = HashSet::new();
+        for script in &self.scripts {
+            check_id(&script.id)?;
+            check_name("script", &script.name)?;
+            if !ids.insert(script.id.as_str()) {
+                return Err(format!("duplicate id {:?}", script.id));
+            }
+            if !script_names.insert(script.name.to_lowercase()) {
+                return Err(format!("script {:?} exists twice", script.name));
+            }
+            if script.content.len() > MAX_SCRIPT_CONTENT {
+                return Err(format!("script {:?}: content too large", script.name));
+            }
+            if script.description.len() > MAX_DESCRIPTION {
+                return Err(format!("script {:?}: description too long", script.name));
+            }
+            if script.timeout_secs == 0 || script.timeout_secs > 3600 {
+                return Err(format!("script {:?}: timeout must be 1..3600", script.name));
+            }
+            if script.parameters.len() > MAX_SCRIPT_PARAMS {
+                return Err(format!("script {:?}: too many parameters", script.name));
+            }
+            let mut param_keys = HashSet::new();
+            for param in &script.parameters {
+                if param.key.is_empty()
+                    || param.key.len() > MAX_PARAM_KEY
+                    || !param.key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    return Err(format!("script {:?}: invalid parameter key {:?}", script.name, param.key));
+                }
+                if !param_keys.insert(param.key.as_str()) {
+                    return Err(format!("script {:?}: duplicate parameter {:?}", script.name, param.key));
+                }
+                check_name("parameter", &param.label)?;
+            }
+            if let Some(schedule) = &script.schedule {
+                if schedule.expression.is_empty() || schedule.expression.len() > MAX_CRON_EXPRESSION {
+                    return Err(format!("script {:?}: invalid cron expression", script.name));
+                }
+                for host_id in &schedule.target_hosts {
+                    if self.host(host_id).is_none() {
+                        return Err(format!(
+                            "script {:?}: schedule references unknown host {:?}",
+                            script.name, host_id
+                        ));
+                    }
+                }
             }
         }
 
@@ -328,9 +447,11 @@ impl Data {
         self.folders.sort_by(|a, b| a.id.cmp(&b.id));
         self.hosts.sort_by(|a, b| a.id.cmp(&b.id));
         self.credentials.sort_by(|a, b| a.id.cmp(&b.id));
+        self.scripts.sort_by(|a, b| a.id.cmp(&b.id));
         self.folders.dedup_by(|b, a| a.id == b.id);
         self.hosts.dedup_by(|b, a| a.id == b.id);
         self.credentials.dedup_by(|b, a| a.id == b.id);
+        self.scripts.dedup_by(|b, a| a.id == b.id);
 
         // Same name: keep the lowest id, move hosts and grants over.
         let mut moved: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -388,6 +509,17 @@ impl Data {
                 host.grants = Some(merge_grants(grants));
             }
         }
+        // Schedule-Targets: entferne Hosts die es nicht mehr gibt.
+        let host_ids: HashSet<&str> = self.hosts.iter().map(|h| h.id.as_str()).collect();
+        for script in &mut self.scripts {
+            if let Some(schedule) = &mut script.schedule {
+                schedule.target_hosts.retain(|id| host_ids.contains(id.as_str()));
+            }
+            if script.timeout_secs == 0 {
+                script.timeout_secs = default_script_timeout();
+            }
+        }
+
         *self != before
     }
 
@@ -463,6 +595,7 @@ pub(crate) mod tests {
                     public_key: None,
                 },
             ],
+            scripts: Vec::new(),
         }
     }
 
