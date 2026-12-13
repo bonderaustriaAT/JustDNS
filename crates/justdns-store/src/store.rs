@@ -562,6 +562,17 @@ impl Store {
         self.reader().window_summary(start_ms, end_ms, scope, top_n)
     }
 
+    /// Clients and median handling time over `[start_ms, end_ms)` for `scope`.
+    /// Both approximated. Blocking read.
+    pub fn window_figures(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<(u64, Option<f64>), StoreError> {
+        self.reader().window_figures(start_ms, end_ms, scope)
+    }
+
     /// Total and blocked lookups per client over `[start_ms, end_ms)`, all
     /// origins, up to `limit` clients. Blocking read.
     pub fn client_tallies(

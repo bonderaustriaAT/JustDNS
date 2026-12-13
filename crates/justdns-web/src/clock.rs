@@ -127,8 +127,9 @@ type RangeKey = (OriginScope, i64, i64);
 pub(crate) struct ClockCache(Arc<Caches>);
 
 struct Caches {
-    clock: TtlCache<OriginScope, ClockResponse>,
+    clock: TtlCache<RangeKey, ClockResponse>,
     range: TtlCache<RangeKey, RangeResponse>,
+    figures: TtlCache<RangeKey, WindowFiguresResponse>,
     cluster: TtlCache<(i64, i64), ClusterResponse>,
     edges: TtlCache<(), Arc<Edges>>,
     /// Window plus raw tallies.
@@ -145,6 +146,7 @@ impl Default for ClockCache {
         Self(Arc::new(Caches {
             clock: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
             range: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
+            figures: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
             cluster: TtlCache::new(RESULT_TTL, RESULT_CACHE_MAX),
             edges: TtlCache::new(EDGES_TTL, 1),
             tallies: TtlCache::new(RESULT_TTL, 1),
@@ -209,6 +211,18 @@ pub(crate) struct RangeResponse {
     active_clients: u64,
     top_clients: Vec<TopClient>,
     top_blocked: Vec<TopName>,
+}
+
+/// Zwei Kennzahlen ueber das ganze Fenster, beide genaehert.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WindowFiguresResponse {
+    node_scope: String,
+    /// Effective window after clamping, `[fromMs, toMs)`.
+    from_ms: i64,
+    to_ms: i64,
+    active_clients: u64,
+    median_ms: Option<f64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -412,11 +426,6 @@ pub(crate) async fn stats_clock(
     let scope = resolve_scope(&state, params.node.as_deref()).await?;
     let now = wall_ms();
     let custom = params.from.is_some() || params.to.is_some();
-    if !custom {
-        if let Some(cached) = state.clock_cache.0.clock.get(&scope) {
-            return Ok(Json(cached));
-        }
-    }
     let (from, to, slot) = if custom {
         let ceiling = now.saturating_add(MAX_CLOCK_WINDOW).max(0);
         let t = params.to.unwrap_or(now).clamp(0, ceiling);
@@ -431,6 +440,11 @@ pub(crate) async fn stats_clock(
         let f = t - QUARTER_MS * CLOCK_SLOTS as i64;
         (f, t, QUARTER_MS)
     };
+    let (key_from, key_to) = window_key(from, to);
+    let key = (scope.clone(), key_from, key_to);
+    if let Some(cached) = state.clock_cache.0.clock.get(&key) {
+        return Ok(Json(cached));
+    }
     let read_scope = scope.clone();
     let slots = blocking(&state.store, move |store| {
         store.slot_counts(from, to, slot, &read_scope)
@@ -446,9 +460,7 @@ pub(crate) async fn stats_clock(
         generated_ms: now,
         slots,
     };
-    if !custom {
-        state.clock_cache.0.clock.put(scope, response.clone());
-    }
+    state.clock_cache.0.clock.put(key, response.clone());
     Ok(Json(response))
 }
 
@@ -506,6 +518,48 @@ pub(crate) async fn stats_range(
             .collect(),
     };
     state.clock_cache.0.range.put(key, response.clone());
+    Ok(Json(response))
+}
+
+/// Window `[from, to)` of at most [`MAX_CLOCK_WINDOW`]; defaults to the last 24 h.
+fn clamp_long_window(from: Option<i64>, to: Option<i64>, now: i64) -> (i64, i64) {
+    let ceiling = now.saturating_add(MAX_CLOCK_WINDOW).max(0);
+    let to = to.unwrap_or(now).clamp(0, ceiling);
+    let floor = to.saturating_sub(MAX_CLOCK_WINDOW).max(0);
+    let from = from
+        .unwrap_or_else(|| to.saturating_sub(DAY_MS))
+        .clamp(floor, to);
+    (from, to)
+}
+
+/// `GET /api/stats/window-figures`: active clients and median handling time over
+/// all of `[from, to)`, at most 31 days. `node=all` includes synced peer rows;
+/// unknown node ids answer 400. Cached 30 s per scope and minute.
+/// Both figures are approximated (constant-state aggregates).
+pub(crate) async fn stats_window_figures(
+    State(state): State<AppState>,
+    Query(params): Query<RangeParams>,
+) -> Result<Json<WindowFiguresResponse>, StatusCode> {
+    let scope = resolve_scope(&state, params.node.as_deref()).await?;
+    let (from, to) = clamp_long_window(params.from, params.to, wall_ms());
+    let (key_from, key_to) = window_key(from, to);
+    let key = (scope.clone(), key_from, key_to);
+    if let Some(cached) = state.clock_cache.0.figures.get(&key) {
+        return Ok(Json(cached));
+    }
+    let read_scope = scope.clone();
+    let (active_clients, median_ms) = blocking(&state.store, move |store| {
+        store.window_figures(from, to, &read_scope)
+    })
+    .await?;
+    let response = WindowFiguresResponse {
+        node_scope: scope_label(&scope),
+        from_ms: from,
+        to_ms: to,
+        active_clients,
+        median_ms,
+    };
+    state.clock_cache.0.figures.put(key, response.clone());
     Ok(Json(response))
 }
 

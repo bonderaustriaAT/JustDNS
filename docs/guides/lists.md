@@ -75,8 +75,8 @@ reach-measurement trackers and *JustDNS Threat-IPs* (see
 [Response-IP lists](#response-ip-lists-block-by-answer-address)).
 
 You can also add your own feed by URL under **Your own lists by URL**: a name
-(optional), the URL (`http://` or `https://`) and its kind (**Block list**,
-**Allow** or **IP block list**), then **Subscribe**. JustDNS downloads it right
+(required, blank spaces do not count), the URL (`http://` or `https://`) and its
+kind (**Block list**, **Allow** or **IP block list**), then **Subscribe**. JustDNS downloads it right
 away. A feed may be a plain list with one domain per line, a hosts file
 (`0.0.0.0 ads.example.com tracker.example.com`, every name on the line counts) or
 Adblock-style host rules (`||ads.example.com^`). Lines starting with `#` or `!` and
