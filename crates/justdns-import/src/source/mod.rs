@@ -45,10 +45,24 @@ pub(crate) fn transport_error(error: &ureq::Error, path: &str) -> ImportError {
         ureq::Error::StatusCode(status) => check_status(*status, path)
             .err()
             .unwrap_or_else(|| ImportError::Unreachable("Verbindung abgebrochen".to_owned())),
+        ureq::Error::Tls(_) => ImportError::Unreachable(CERT_TEXT.to_owned()),
+        ureq::Error::Io(inner) if is_certificate_error(inner) => {
+            ImportError::Unreachable(CERT_TEXT.to_owned())
+        }
         ureq::Error::Io(_) => ImportError::Unreachable("Verbindung fehlgeschlagen".to_owned()),
         ureq::Error::Timeout(_) => ImportError::Unreachable("Zeitgrenze erreicht".to_owned()),
         _ => ImportError::Unreachable("Verbindung abgebrochen".to_owned()),
     }
+}
+
+/// Hinweis beim Zertifikat der Quelle: Pi-hole und AdGuard bringen im Heimnetz
+/// oft ein eigenes mit, das hier niemand kennt.
+const CERT_TEXT: &str = "Zertifikat der Quelle wird nicht anerkannt, Pi-hole und AdGuard bringen im Heimnetz oft ein eigenes mit; dann http:// statt https:// angeben";
+
+/// Gescheiterter TLS-Aufbau: rustls reicht seinen Grund als `io::Error` durch.
+fn is_certificate_error(error: &std::io::Error) -> bool {
+    let text = error.to_string().to_lowercase();
+    text.contains("certificate") || text.contains("zertifikat")
 }
 
 /// HTTP-Status auf einen Fehler ohne Zugangsdaten abbilden.
@@ -90,6 +104,28 @@ mod tests {
         let broken = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
         match transport_error(&broken, "/api/auth") {
             ImportError::Unreachable(text) => assert_eq!(text, "Verbindung fehlgeschlagen"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_certificate_of_its_own_is_named() {
+        // rustls reicht den gescheiterten Aufbau als io::Error durch; der Fall
+        // bekommt seinen eigenen Text, jede andere Stoerung behaelt ihren.
+        let refused = ureq::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid peer certificate: UnknownIssuer",
+        ));
+        match transport_error(&refused, "/api/auth") {
+            ImportError::Unreachable(text) => {
+                assert!(text.contains("Zertifikat"), "{text}");
+                assert!(text.contains("http://"), "{text}");
+                assert!(!text.contains("/api/auth"), "{text}");
+            }
+            other => panic!("{other:?}"),
+        }
+        match transport_error(&ureq::Error::Tls("handshake"), "/api/auth") {
+            ImportError::Unreachable(text) => assert!(text.contains("Zertifikat"), "{text}"),
             other => panic!("{other:?}"),
         }
     }

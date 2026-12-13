@@ -23,7 +23,7 @@ use justdns_audit::AuditEntry;
 use justdns_clients::DeviceKind;
 use justdns_import::{
     Import, ImportError, ListKind as ImportListKind, Rule, SkipReason, SkippedItem, SourceInfo,
-    SourceKind, limits, source,
+    SourceKind, Subscription as ImportSubscription, limits, source,
 };
 use justdns_lists::ListKind;
 use serde::{Deserialize, Serialize};
@@ -741,6 +741,34 @@ fn count_rules(
     (report, fresh)
 }
 
+/// Wie [`count_rules`], nur fuer Abos: auch sie tragen einen Schalter, die
+/// Vorschau muss die abgeschaltet uebernommenen also mitzaehlen.
+fn count_subscriptions(
+    subscriptions: &[ImportSubscription],
+    existing: &HashSet<String>,
+    rejected: usize,
+) -> AreaReport {
+    let mut report = AreaReport {
+        rejected,
+        ..AreaReport::default()
+    };
+    for sub in subscriptions {
+        let url = sub.url.trim().to_lowercase();
+        if existing.contains(&url) {
+            report.duplicate += 1;
+            continue;
+        }
+        report.new += 1;
+        if !sub.enabled {
+            report.disabled += 1;
+        }
+        if report.samples.len() < SAMPLES {
+            report.samples.push(url);
+        }
+    }
+    report
+}
+
 fn rejected_for(import: &Import, item: SkippedItem) -> usize {
     import
         .skipped
@@ -757,13 +785,8 @@ fn plan(
     phase: &'static str,
     owner: &str,
 ) -> Report {
-    let urls: Vec<String> = import
-        .subscriptions
-        .iter()
-        .map(|sub| sub.url.trim().to_lowercase())
-        .collect();
-    let (subscriptions, _) = count_area(
-        urls.iter().map(String::as_str),
+    let subscriptions = count_subscriptions(
+        &import.subscriptions,
         &existing.subscriptions,
         rejected_for(import, SkippedItem::Subscription),
     );
@@ -1109,6 +1132,36 @@ mod tests {
             SourceKind::PiHole5
         );
         assert!(file_kind(b"\x00\x01\x02binary", None).is_err());
+    }
+
+    #[test]
+    fn vorschau_zaehlt_abgeschaltete_abos() {
+        let subscriptions = vec![
+            ImportSubscription {
+                url: "https://example.invalid/aus.txt".to_owned(),
+                name: "aus".to_owned(),
+                kind: ImportListKind::Block,
+                enabled: false,
+            },
+            ImportSubscription {
+                url: "https://example.invalid/an.txt".to_owned(),
+                name: "an".to_owned(),
+                kind: ImportListKind::Block,
+                enabled: true,
+            },
+            ImportSubscription {
+                url: "https://example.invalid/schon.txt".to_owned(),
+                name: "schon".to_owned(),
+                kind: ImportListKind::Block,
+                enabled: false,
+            },
+        ];
+        let existing: HashSet<String> =
+            HashSet::from(["https://example.invalid/schon.txt".to_owned()]);
+        let report = count_subscriptions(&subscriptions, &existing, 0);
+        assert_eq!(report.new, 2);
+        assert_eq!(report.duplicate, 1);
+        assert_eq!(report.disabled, 1);
     }
 
     #[test]

@@ -90,7 +90,8 @@ widening, so the preview says so explicitly and it is worth walking through the 
 entries afterwards.
 
 An entry the source keeps switched off arrives switched off: it sits in your list and does not
-apply until you switch it on. The report says per area how many those were.
+apply until you switch it on. The preview already says per area how many those are, and so does
+the report.
 
 ## What is explicitly not taken over
 
@@ -154,6 +155,7 @@ The message says what went wrong and tells three cases apart:
 |---|---|---|
 | Login at the source was refused | The source answered and refused the password | Check the password, and the user name for AdGuard Home |
 | Source cannot be reached | Nobody answered, or the connection broke | Check address, port and firewall |
+| The source's certificate is not accepted | `https://` against a certificate of its own, as Pi-hole and AdGuard often carry on a home network | Use `http://`, or upload the source's file instead |
 | `/api/domains` answered with HTTP 500 | The login worked, a single request did not | Path and status name the endpoint, so look at the source's log |
 
 ## Running it twice

@@ -94,7 +94,8 @@ Freigaben ist es eine Ausweitung: Die Vorschau nennt das ausdrücklich, geh die 
 Freigaben danach einmal durch.
 
 Ein Eintrag, den die Quelle abgeschaltet führt, kommt abgeschaltet an: er steht in deiner Liste
-und greift nicht, bis du ihn einschaltest. Der Bericht nennt je Bereich, wie viele das waren.
+und greift nicht, bis du ihn einschaltest. Schon die Vorschau nennt je Bereich, wie viele das
+sind, der Bericht ebenso.
 
 ## Was ausdrücklich nicht übernommen wird
 
@@ -161,6 +162,7 @@ Die Meldung sagt, woran es liegt, und unterscheidet drei Faelle:
 |---|---|---|
 | Anmeldung an der Quelle abgelehnt | Die Quelle hat geantwortet und das Passwort abgelehnt | Passwort prüfen, bei AdGuard Home auch den Benutzernamen |
 | Quelle nicht erreichbar | Niemand hat geantwortet, oder die Verbindung brach ab | Adresse, Port und Firewall prüfen |
+| Zertifikat der Quelle wird nicht anerkannt | `https://` gegen ein eigenes Zertifikat, wie Pi-hole und AdGuard es im Heimnetz oft mitbringen | `http://` angeben oder die Datei der Quelle hochladen |
 | `/api/domains` antwortete mit HTTP 500 | Die Anmeldung hat geklappt, ein einzelner Abruf nicht | Pfad und Statuswert nennen den Endpunkt, Protokoll der Quelle ansehen |
 
 ## Zweimal laufen lassen
