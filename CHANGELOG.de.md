@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc12] - 2026-12-13 (Beta)
+
+- Login: Checkbox "30 Tage angemeldet bleiben", signierter Remember-Token ueberlebt Neustarts. Nur ohne Zwei-Faktor-Anmeldung, Passwort-Wechsel invalidiert automatisch.
+
 ## [0.58.1-rc11] - 2026-12-13 (Beta)
 
 - JustConnect: Script-Editor-Dialog war abgeschnitten, Inhalt fuellt jetzt den ganzen Dialog.

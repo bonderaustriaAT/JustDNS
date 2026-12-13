@@ -99,6 +99,9 @@ use update::{UpdateChannel, UpdateChecker, UpdateProgress};
 /// plain HTTP on the LAN, where a Secure cookie would never be sent back.
 const SESSION_COOKIE: &str = "justdns_session";
 
+/// Name of the persistent remember-me cookie (30 days, signed HMAC token).
+const REMEMBER_COOKIE: &str = "justdns_remember";
+
 /// Default number of recent queries returned by `/api/queries`.
 const DEFAULT_QUERY_LIMIT: usize = 50;
 /// Upper bound on how many recent queries a caller may request at once.
@@ -433,6 +436,8 @@ struct AppState {
     connect: Arc<connect::ConnectService>,
     /// JustACME providers, orders, renewal.
     acme: Arc<justacme::AcmeService>,
+    /// Signed remember-me tokens (30d device cookie).
+    remember_key: Arc<justdns_auth::remember::RememberKey>,
     /// Dashboard HTTPS listener state.
     web_https: Arc<web_https::WebHttps>,
     /// Port des HTTP-Listeners, fuer den Proxy-Hinweis in der Oberflaeche.
@@ -627,6 +632,12 @@ pub async fn serve(
     // Generated summary reports, loaded from the data volume (empty on first run).
     let reports = ReportStore::load(&reports_path);
 
+    let remember_key = Arc::new(
+        justdns_auth::remember::RememberKey::load_or_create(
+            update.data_dir().join("remember.key"),
+        )?,
+    );
+
     let app_state = AppState {
         store,
         config,
@@ -675,6 +686,7 @@ pub async fn serve(
         zones,
         connect,
         acme,
+        remember_key,
         web_https: web_https::WebHttps::new(web_https_addr.port()),
         web_port: addr.port(),
         clock_cache: clock::ClockCache::default(),
@@ -1610,6 +1622,34 @@ fn session_cookie(token: String, secure: bool) -> Cookie<'static> {
     cookie
 }
 
+/// Build the remember-me cookie (30 days, persistent).
+fn remember_cookie(token: String, secure: bool) -> Cookie<'static> {
+    let mut cookie = Cookie::new(REMEMBER_COOKIE, token);
+    cookie.set_http_only(true);
+    cookie.set_same_site(SameSite::Strict);
+    cookie.set_path("/");
+    cookie.set_max_age(time::Duration::seconds(
+        justdns_auth::remember::REMEMBER_TTL_SECS as i64,
+    ));
+    if secure {
+        cookie.set_secure(true);
+    }
+    cookie
+}
+
+/// Clear the remember-me cookie.
+fn forget_cookie(secure: bool) -> Cookie<'static> {
+    let mut cookie = Cookie::new(REMEMBER_COOKIE, "");
+    cookie.set_http_only(true);
+    cookie.set_same_site(SameSite::Strict);
+    cookie.set_path("/");
+    cookie.set_max_age(time::Duration::ZERO);
+    if secure {
+        cookie.set_secure(true);
+    }
+    cookie
+}
+
 /// Whether the box has an admin yet, and who (if anyone) the caller is logged in
 /// as. The UI reads this on load to choose between first-run setup, the login
 /// screen and the dashboard.
@@ -1632,36 +1672,63 @@ struct AuthState {
     primary_url: Option<String>,
 }
 
-async fn auth_state(State(state): State<AppState>, jar: CookieJar) -> Json<AuthState> {
-    let username = jar
+async fn auth_state(
+    State(state): State<AppState>,
+    https: Option<axum::Extension<web_https::ViaHttps>>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> (CookieJar, Json<AuthState>) {
+    let secure = state.cookie_secure || is_https(&https, &headers);
+    let mut username = jar
         .get(SESSION_COOKIE)
         .and_then(|cookie| state.sessions.username_for(cookie.value()));
+
+    // Kein aktive Session, aber Remember-Cookie: Token pruefen, neue Session.
+    let mut jar = jar;
+    if username.is_none() {
+        if let Some(cookie) = jar.get(REMEMBER_COOKIE) {
+            let users = state.users.clone();
+            if let Some(name) = state.remember_key.verify(cookie.value(), |u| {
+                users.password_hash_of(u)
+            }) {
+                // Portal-Konten nicht automatisch einloggen.
+                if state.users.role_of(&name) != Some(Role::Portal) {
+                    let token = state.sessions.create(&name);
+                    jar = jar.add(session_cookie(token, secure));
+                    username = Some(name);
+                }
+            }
+        }
+    }
+
     let role = username
         .as_deref()
         .and_then(|name| state.users.role_of(name));
     let cluster = cluster_role(&state);
-    // `is_primary` drives the UI's read-only state, which only matters once signed
-    // in, but it is a harmless boolean. The primary's URL, however, is an internal
-    // cluster address: only hand it to an authenticated caller, never pre-login.
     let authenticated = username.is_some();
-    Json(AuthState {
-        configured: state.users.is_configured(),
-        authenticated,
-        username,
-        role,
-        is_primary: cluster.is_primary,
-        primary_url: if authenticated {
-            cluster.primary_url
-        } else {
-            None
-        },
-    })
+    (
+        jar,
+        Json(AuthState {
+            configured: state.users.is_configured(),
+            authenticated,
+            username,
+            role,
+            is_primary: cluster.is_primary,
+            primary_url: if authenticated {
+                cluster.primary_url
+            } else {
+                None
+            },
+        }),
+    )
 }
 
 #[derive(Deserialize)]
 struct Credentials {
     username: String,
     password: String,
+    #[serde(default)]
+    remember: bool,
 }
 
 /// Where a login stands after a step. `authenticated` means done; `mfa` means
@@ -2244,8 +2311,15 @@ async fn auth_login(
         &state,
         AuditEntry::success(&username, "login.success").target(&username),
     );
+    let mut jar = jar.add(session_cookie(token, secure));
+    if creds.remember {
+        if let Some(hash) = state.users.password_hash_of(&username) {
+            let rt = state.remember_key.mint(&username, &hash);
+            jar = jar.add(remember_cookie(rt, secure));
+        }
+    }
     Ok((
-        jar.add(session_cookie(token, secure)),
+        jar,
         Json(LoginResponse {
             username,
             status: LoginStatus::Authenticated,
@@ -2406,7 +2480,8 @@ async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> (CookieJa
         state.sessions.remove(&token);
     }
     (
-        jar.remove(Cookie::from(SESSION_COOKIE)),
+        jar.remove(Cookie::from(SESSION_COOKIE))
+            .remove(Cookie::from(REMEMBER_COOKIE)),
         StatusCode::NO_CONTENT,
     )
 }
@@ -13005,6 +13080,16 @@ mod tests {
             zones,
             connect: test_connect(),
             acme: test_acme(config_for_acme),
+            remember_key: Arc::new(
+                justdns_auth::remember::RememberKey::load_or_create(
+                    std::env::temp_dir().join(format!(
+                        "justdns-web-remember-{}-{}.key",
+                        std::process::id(),
+                        PORT_COUNTER.fetch_add(1, Ordering::Relaxed),
+                    )),
+                )
+                .unwrap(),
+            ),
             web_https: web_https::WebHttps::new(9443),
             web_port: 8080,
             clock_cache: clock::ClockCache::default(),

@@ -9,6 +9,7 @@ license.workspace = true
 argon2 = "0.6.0"
 base64 = "0.23"
 getrandom = "0.4"
+ring = "0.17"
 justdns-secret = { path = "../justdns-secret" }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 serde = { version = "1.0.229", features = ["derive"] }

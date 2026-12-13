@@ -210,7 +210,8 @@ Use it to answer "who changed this, and when".
 ## Good to know
 
 - Sessions are not stored on disk, so **restarting JustDNS signs everyone out** —
-  they log straight back in. MFA and accounts themselves do persist.
+  they log straight back in, unless **Stay signed in for 30 days** was active
+  (see below). MFA and accounts themselves do persist.
 - Changing your own password (or turning your own MFA off) keeps the session you
   made the change from and **signs out every other device** of that account.
 - Repeated wrong passwords or codes are **rate-limited** for five minutes, to slow
@@ -269,6 +270,15 @@ later code must belong to a newer step, so a code cannot be used twice (RFC 6238
 the current password or a current code. The new secret and its recovery codes wait as
 *pending*; the active factor stays in force until the new one is confirmed with a code,
 so an abandoned re-setup never leaves the account without a second factor.
+
+**Stay signed in for 30 days.** The login page offers a **Stay signed in for 30 days**
+checkbox. When checked, the server stores a signed remember token alongside the
+session cookie (`HttpOnly`, `SameSite=Strict`, 30 days). When the session expires or
+the container restarts, the server verifies the token and creates a fresh session
+automatically, without asking for the password again. The checkbox is only available
+for accounts **without MFA**. Changing the password invalidates all existing remember
+tokens for that account. Signing out deletes the token. The signing key lives on the
+`/data` volume and is generated on first start.
 
 **Sign-in flow.** The password check mints a short-lived *pending* session. If the
 user has MFA, the session waits in `PendingMfa` until a valid TOTP or recovery code

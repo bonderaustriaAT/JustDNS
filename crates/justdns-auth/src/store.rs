@@ -328,6 +328,14 @@ impl UserStore {
         self.verify(username, password).is_some()
     }
 
+    /// The Argon2 PHC hash of `username`'s password, or `None`.
+    pub fn password_hash_of(&self, username: &str) -> Option<String> {
+        self.read()
+            .iter()
+            .find(|u| u.username == username)
+            .map(|u| u.password_hash.clone())
+    }
+
     // ---- Roles & user management -----------------------------------------
 
     /// The role of `username`, or `None` if no such account exists. Looked up
