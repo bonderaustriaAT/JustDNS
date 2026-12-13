@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc6] - 2026-12-13 (Beta)
+
+- Listen: Beim Bearbeiten einer Liste bleibt das Namensfeld leer, wenn bisher nur die URL als Name gespeichert war.
+
 ## [0.58.1-rc5] - 2026-12-13 (Beta)
 
 - Allgemein: Lange Dialoge (z.B. Script-Editor) wurden auf Desktop abgeschnitten, jetzt scrollbar.
