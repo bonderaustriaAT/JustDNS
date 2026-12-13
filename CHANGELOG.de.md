@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc8] - 2026-12-13 (Beta)
+
+- DNS: DDR-Erkennung (SVCB-Anfragen) konnte genutzt werden, um Filterlisten zu umgehen, behoben.
+- JustConnect: Scripts gaben immer Exit-Code null zurueck, behoben.
+- JustConnect: Script-Ausfuehrung zeigt Output live Zeile fuer Zeile (SSE-Streaming).
+
 ## [0.58.1-rc7] - 2026-12-13 (Beta)
 
 - JustConnect: Nach dem Anlegen eines Scripts brach die Seite ab, behoben.

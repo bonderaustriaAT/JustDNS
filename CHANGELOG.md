@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc8] - 2026-12-13 (Beta)
+
+- DNS: DDR discovery (SVCB queries) could be used to bypass filter lists, fixed.
+- JustConnect: scripts always returned exit code null, fixed.
+- JustConnect: script execution now shows output live line by line (SSE streaming).
+
 ## [0.58.1-rc7] - 2026-12-13 (Beta)
 
 - JustConnect: the page crashed after creating a script, fixed.
