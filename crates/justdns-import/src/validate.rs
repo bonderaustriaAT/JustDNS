@@ -10,7 +10,9 @@ use std::net::IpAddr;
 use crate::limits;
 use crate::model::SkipReason;
 
-/// Text ohne Steuerzeichen, auf `max` Zeichen gekuerzt.
+/// Text ohne Steuer- und Formatzeichen, auf `max` Zeichen gekuerzt. Auch
+/// unsichtbare Formatzeichen fallen weg: mit ihnen laesst sich ein Name optisch
+/// faelschen, etwa eine Leserichtung umdrehen.
 pub fn safe_text(raw: &str, max: usize) -> String {
     let mut out = String::with_capacity(raw.len().min(max));
     for ch in raw.chars() {
@@ -19,11 +21,35 @@ pub fn safe_text(raw: &str, max: usize) -> String {
         }
         if ch.is_control() {
             out.push(' ');
+        } else if is_format_char(ch) {
+            continue;
         } else {
             out.push(ch);
         }
     }
     out.trim().to_owned()
+}
+
+/// Unsichtbare Formatzeichen (Unicode Cf) samt der Leerzeichen, die wie
+/// Formatzeichen wirken.
+fn is_format_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x00AD
+            | 0x061C
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
 }
 
 /// Name aus der Quelle, oder `None` wenn die Quelle keinen liefert.
@@ -53,7 +79,7 @@ pub fn subscription_url(raw: &str) -> Result<String, SkipReason> {
     if authority.is_empty() || authority.contains('@') {
         return Err(SkipReason::UnsupportedUrl);
     }
-    if justdns_lists::host_is_ssrf_target(url) {
+    if justdns_netguard::host_is_ssrf_target(url) {
         return Err(SkipReason::InternalAddress);
     }
     Ok(url.to_owned())
@@ -71,17 +97,45 @@ pub fn device_target(raw: &str) -> Result<String, SkipReason> {
     }
     if let Some((address, prefix)) = value.split_once('/') {
         let address: IpAddr = address.parse().map_err(|_| SkipReason::ClientId)?;
-        let bits: u8 = prefix.parse().map_err(|_| SkipReason::UnknownTarget)?;
+        let mut bits: u8 = prefix.parse().map_err(|_| SkipReason::UnknownTarget)?;
         let width = if address.is_ipv4() { 32 } else { 128 };
         if bits > width {
             return Err(SkipReason::UnknownTarget);
         }
+        // Ein abgebildetes Netz wird erst ab den letzten 32 Bit zu einem
+        // IPv4-Netz, darueber bleibt es ein IPv6-Netz.
+        let address = match unmap(address) {
+            IpAddr::V4(v4) if bits >= 96 => {
+                bits -= 96;
+                IpAddr::V4(v4)
+            }
+            _ => address,
+        };
+        let width = if address.is_ipv4() { 32 } else { 128 };
+        // Ein Praefix ueber die ganze Breite ist dieselbe einzelne Adresse,
+        // sonst stuende dasselbe Geraet zweimal in der Liste.
+        if bits == width {
+            return Ok(mask(address, bits).to_string());
+        }
         return Ok(format!("{}/{bits}", mask(address, bits)));
     }
     match value.parse::<IpAddr>() {
-        Ok(address) => Ok(address.to_string()),
+        Ok(address) => Ok(unmap(address).to_string()),
         // Buchstaben ohne Trenner sind bei AdGuard eine ClientID.
         Err(_) => Err(SkipReason::ClientId),
+    }
+}
+
+/// IPv4-abgebildetes IPv6 (`::ffff:1.2.3.4`) auf die IPv4-Form zurueckfuehren:
+/// Anfragen kommen mit der IPv4-Adresse an, beide Formen waeren sonst zwei
+/// Geraete.
+fn unmap(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        other => other,
     }
 }
 
@@ -200,6 +254,18 @@ mod tests {
             Ok("192.168.30.0/24")
         );
         assert_eq!(device_target("2001:db8::1").as_deref(), Ok("2001:db8::1"));
+        // IPv4-abgebildetes IPv6 ergibt dieselbe Adresse wie die IPv4-Form.
+        assert_eq!(
+            device_target("::ffff:192.168.20.184").as_deref(),
+            Ok("192.168.20.184")
+        );
+        assert_eq!(
+            device_target("::ffff:192.168.20.184/128").as_deref(),
+            Ok("192.168.20.184")
+        );
+        // Volle Praefixbreite ist dieselbe einzelne Adresse.
+        assert_eq!(device_target("1.2.3.4/32").as_deref(), Ok("1.2.3.4"));
+        assert_eq!(device_target("2001:db8::1/128").as_deref(), Ok("2001:db8::1"));
         assert_eq!(
             device_target("aa:bb:cc:dd:ee:01"),
             Err(SkipReason::MacAddress)
@@ -242,6 +308,9 @@ mod tests {
     fn text_loses_control_characters_and_is_cut() {
         assert_eq!(safe_text("a\nb\tc", 32), "a b c");
         assert_eq!(safe_text("abcdef", 3), "abc");
+        // Unsichtbare Formatzeichen fallen weg, der Name bleibt lesbar.
+        assert_eq!(safe_text("Bue\u{202e}orech\u{200b}ner", 32), "Bueorechner");
+        assert_eq!(safe_text("\u{feff}Gast", 32), "Gast");
         assert_eq!(name(Some("  ")), None);
         assert_eq!(name(None), None);
     }

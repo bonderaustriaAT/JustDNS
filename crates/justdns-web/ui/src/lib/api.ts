@@ -806,6 +806,8 @@ export interface ImportNote {
 /** Ein Posten, den das Anlegen zurueckgewiesen hat. */
 export interface ImportFailure {
   item: string;
+  /** Grund als Schluessel, damit der Text der Sprachwahl folgt. */
+  kind: string;
   value: string;
   error: string;
 }
@@ -821,6 +823,8 @@ export interface ImportReport {
   skipped: ImportSkipped[];
   notes: ImportNote[];
   failures: ImportFailure[];
+  /** Posten ueber der Obergrenze, nicht einzeln aufgefuehrt. */
+  skippedOverLimit: number;
   /** Falsch, wenn der Lauf nicht alle Bereiche abschliessen konnte. */
   complete: boolean;
 }

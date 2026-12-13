@@ -171,7 +171,13 @@ pub fn read_yaml(text: &str, origin: Option<String>) -> Result<Import, ImportErr
         clients: Option<ClientsSection>,
         #[serde(default)]
         schema_version: Option<u32>,
+        /// Nur gezaehlt. `Account` nimmt keine Werte auf, damit Name und
+        /// Passwort-Hash gar nicht erst im Speicher landen.
+        #[serde(default)]
+        users: Vec<Account>,
     }
+    #[derive(Deserialize)]
+    struct Account {}
     #[derive(Deserialize)]
     struct FilteringSection {
         #[serde(default)]
@@ -183,8 +189,12 @@ pub fn read_yaml(text: &str, origin: Option<String>) -> Result<Import, ImportErr
         persistent: Vec<Client>,
     }
 
+    yaml_guard(text)?;
     let config: Config = serde_yaml_ng::from_str(text)
         .map_err(|_| ImportError::BadFile("AdGuardHome.yaml unverstaendlich".into()))?;
+    // Nur die Zahl der Konten, nie Name oder Hash: der Posten gehoert in den
+    // Bericht, damit sichtbar bleibt, was von Hand anzulegen ist.
+    let accounts = config.users.len();
     let rewrites = config
         .filtering
         .map(|section| {
@@ -202,7 +212,7 @@ pub fn read_yaml(text: &str, origin: Option<String>) -> Result<Import, ImportErr
             .unwrap_or_default(),
         auto_clients: Vec::new(),
     };
-    Ok(build(
+    let mut import = build(
         config
             .schema_version
             .map(|version| format!("Schema {version}")),
@@ -214,7 +224,81 @@ pub fn read_yaml(text: &str, origin: Option<String>) -> Result<Import, ImportErr
         },
         clients,
         rewrites,
-    ))
+    );
+    import.note(Topic::Accounts, accounts, Vec::new());
+    Ok(import)
+}
+
+/// Kosmetikregel von AdGuard: blendet Teile einer Seite aus. Die Trenner
+/// stehen am Zeilenanfang oder nach dem Geltungsbereich (`example.com##.ad`).
+fn is_cosmetic(line: &str) -> bool {
+    for marker in ["##", "#%#", "#@#", "#?#", "#$#", "#@$#", "#@%#", "#@?#"] {
+        if let Some(at) = line.find(marker) {
+            // Vor dem Trenner darf nur ein Geltungsbereich stehen, kein `!`.
+            if !line[..at].contains(['!', ' ']) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Ob an `at` ein Anker oder Verweis beginnt: davor Wertanfang, danach ein
+/// Namenszeichen.
+fn starts_a_name(bytes: &[u8], at: usize) -> bool {
+    let before = at
+        .checked_sub(1)
+        .map(|index| bytes[index])
+        .unwrap_or(b' ');
+    let after = bytes.get(at + 1).copied().unwrap_or(b' ');
+    matches!(before, b' ' | b'[' | b'{' | b',' | b'-')
+        && (after.is_ascii_alphanumeric() || after == b'_')
+}
+
+/// Grenzen gegen eine praeparierte YAML-Datei: zu tiefe Verschachtelung und zu
+/// viele Alias-Verweise, die beim Aufloesen beliebig viel Speicher kosten.
+fn yaml_guard(text: &str) -> Result<(), ImportError> {
+    let bad = || ImportError::BadFile("AdGuardHome.yaml ist zu tief verschachtelt".into());
+    let mut aliases = 0usize;
+    let mut anchors = 0usize;
+    for line in text.lines() {
+        let body = line.trim_start();
+        // Einrueckung in Leerzeichen: jede Ebene kostet mindestens eines.
+        let indent = line.len() - body.len();
+        if indent > limits::MAX_YAML_DEPTH {
+            return Err(bad());
+        }
+        // Fluss-Form zaehlt eigene Ebenen, in einer Zeile.
+        let mut depth = 0usize;
+        let bytes = body.as_bytes();
+        for (at, byte) in bytes.iter().enumerate() {
+            match byte {
+                b'[' | b'{' => {
+                    depth += 1;
+                    if depth > limits::MAX_YAML_DEPTH {
+                        return Err(bad());
+                    }
+                }
+                b']' | b'}' => depth = depth.saturating_sub(1),
+                // Anker und Verweis stehen am Anfang eines Werts und tragen
+                // einen Namen; ein Stern in einer Regel ist keiner.
+                b'*' | b'&' if starts_a_name(bytes, at) => {
+                    if *byte == b'*' {
+                        aliases += 1;
+                    } else {
+                        anchors += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if anchors > limits::MAX_YAML_ANCHORS || aliases > limits::MAX_YAML_ALIASES {
+        return Err(ImportError::BadFile(
+            "AdGuardHome.yaml hat zu viele Verweise".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -283,7 +367,21 @@ fn build(
 
     for line in &filtering.user_rules {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('#') {
+        if trimmed.is_empty() || trimmed.starts_with('!') {
+            continue;
+        }
+        // Kosmetikregeln beginnen mit `#` wie ein Kommentar, sind aber Regeln:
+        // sie werden mit Grund gemeldet statt stillschweigend verworfen.
+        if is_cosmetic(trimmed) {
+            rules::skip(
+                &mut import,
+                SkippedItem::BlockRule,
+                trimmed,
+                SkipReason::CosmeticRule,
+            );
+            continue;
+        }
+        if trimmed.starts_with('#') {
             continue;
         }
         if trimmed.starts_with("@@") {
@@ -303,18 +401,25 @@ fn build(
         // Mehrere Adressen lassen sich nicht auf ein Geraet abbilden, der
         // ganze Client bleibt liegen und wird mit Grund gemeldet.
         if usable.len() > 1 {
-            if import.skipped.len() < limits::MAX_SKIPPED {
-                let raw = usable
-                    .iter()
-                    .map(|id| id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                match &name {
-                    Some(name) => {
-                        import.skip_with(SkippedItem::Device, &raw, SkipReason::ManyAddresses, name)
-                    }
-                    None => import.skip(SkippedItem::Device, &raw, SkipReason::ManyAddresses),
-                }
+            let raw = usable
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            match &name {
+                Some(name) => rules::skip_with(
+                    &mut import,
+                    SkippedItem::Device,
+                    &raw,
+                    SkipReason::ManyAddresses,
+                    name,
+                ),
+                None => rules::skip(
+                    &mut import,
+                    SkippedItem::Device,
+                    &raw,
+                    SkipReason::ManyAddresses,
+                ),
             }
             continue;
         }
@@ -341,9 +446,13 @@ fn build(
     for auto in &clients.auto_clients {
         let raw = auto.ip.as_deref().unwrap_or_default();
         let detail = validate::name(auto.name.as_deref()).unwrap_or_default();
-        if import.skipped.len() < limits::MAX_SKIPPED {
-            import.skip_with(SkippedItem::Device, raw, SkipReason::RuntimeClient, &detail);
-        }
+        rules::skip_with(
+            &mut import,
+            SkippedItem::Device,
+            raw,
+            SkipReason::RuntimeClient,
+            &detail,
+        );
     }
 
     import.note(Topic::Rewrites, rewrites.len(), rewrites);
@@ -362,6 +471,23 @@ mod tests {
             ..Snapshot::default()
         })
         .expect("gelesen")
+    }
+
+    #[test]
+    fn wildcards_in_rules_are_no_alias_bomb() {
+        // Viele Sterne in Regeln, kein einziger Verweis: die Datei bleibt gut.
+        let mut text = String::from("filters: []\nuser_rules:\n");
+        for index in 0..500 {
+            text.push_str(&format!("  - '||werbung{index}*.test^'\n"));
+        }
+        assert!(read_yaml(&text, None).is_ok());
+
+        // Wenige Anker, viele Verweise: die Datei wird abgewiesen.
+        let mut bomb = String::from("a: &a [x, x, x]\n");
+        for index in 0..30 {
+            bomb.push_str(&format!("k{index}: [*a, *a, *a]\n"));
+        }
+        assert!(read_yaml(&bomb, None).is_err());
     }
 
     #[test]

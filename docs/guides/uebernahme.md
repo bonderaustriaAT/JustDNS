@@ -33,7 +33,10 @@ There are two ways in.
 `http://pi.hole:3000`, plus the password. AdGuard Home also needs the user name of its web
 interface; for Pi-hole that field stays empty. The kind of source is detected, or you pick it.
 **Check source** reports kind and version without reading or writing anything. Only that exact
-address is contacted, no redirect is followed.
+address is contacted, no redirect is followed. If the address starts with `http://`, the user
+name and password travel the network in the clear; on your own network that is usually
+acceptable, across someone else's use `https://` or upload the source's file instead. The
+interface says so as soon as you type an `http://` address.
 
 **Upload a file.** Pi-hole v5 has no usable interface, but it has a Teleporter archive under
 **Settings → Teleporter**. A directly uploaded `gravity.db` works as well. From AdGuard Home,
@@ -71,6 +74,7 @@ anything already there then counts as a duplicate.
 | Pi-hole `adlist`, AdGuard `filters` | blocklist subscriptions, disabled ones stay disabled |
 | Pi-hole exact deny, AdGuard block lines | block rules, entries disabled in the source stay disabled |
 | Pi-hole exact allow, AdGuard `@@` lines | allow rules, entries disabled in the source stay disabled |
+| the allow entry `shop.example.com` | an allow for `shop.example.com` **and every subdomain** |
 | `*.example.com` | `example.com`, since JustDNS matches subdomains by suffix anyway |
 | Pi-hole wildcard written as the regex `(\.\|^)name\.tld$` | a plain domain |
 | Pi-hole `client`, named AdGuard `clients` | devices, with the IP or CIDR as target |
@@ -78,27 +82,53 @@ anything already there then counts as a duplicate.
 In Pi-hole the device name sits in the comment, not in the `name` field; that one is the
 resolved hostname and often empty. Devices without a name are not created, they are listed.
 
+**An imported allow entry reaches further in JustDNS than in the source.** JustDNS matches by
+suffix, so an exact entry covers every subdomain as well. In Pi-hole and AdGuard Home an exact
+allow covers only the name itself. `shop.example.com` therefore also allows
+`ads.shop.example.com`. For block rules that is what you want; for allow entries it is a
+widening, so the preview says so explicitly and it is worth walking through the imported allow
+entries afterwards.
+
 An entry the source keeps switched off arrives switched off: it sits in your list and does not
 apply until you switch it on. The report says per area how many those were.
 
 ## What is explicitly not taken over
 
-These areas are only counted and named, so you know what to add by hand:
+Some of it lands in the report, with a count and the names, so you know what to add by hand.
+What is reported depends on where it was read from: not every source hands over every area.
+
+| Area | Pi-hole v6 (API) | Pi-hole v5 (Teleporter) | Pi-hole v5 (`gravity.db`) | AdGuard (API) | AdGuard (`.yaml`) | Where you add it |
+|---|---|---|---|---|---|---|
+| Groups | names | names | names | no | no | [Policies](policies.md) |
+| DNS rewrites and CNAME | names | names | no | names | names | [DNS rewrites](rewrites.md) |
+| Local A records | names | names | no | no | no | [JustZone](justzone.md) |
+| Resolvers | count only | no | no | no | no | [Settings](settings.md) |
+| Reverse servers | count only | no | no | no | no | [Settings](settings.md) |
+| Accounts of the source | no | no | no | no | count only | [Users & roles](users-roles-mfa.md) |
+
+"Names" means the report lists the items one by one, up to 50 per area. "Count only" means the
+report says how many there are. "No" means the source does not hand that area over on this
+path, and the area does not appear in the report at all.
+
+These areas are never read, and therefore never reported:
 
 | Area | Why | Where you add it |
 |---|---|---|
-| Users, passwords, tokens | never taken over | [Users & roles](users-roles-mfa.md) |
-| Groups and their assignments | a different shape in JustDNS | [Policies](policies.md) |
-| DNS rewrites | need a look first | [DNS rewrites](rewrites.md) |
-| Local A and CNAME records (`custom.list`) | a different shape | [JustZone](justzone.md) or [DNS rewrites](rewrites.md) |
-| Resolvers, DoH/DoT, Safe Search, block mode, cache | settings of this instance | [Settings](settings.md) |
+| Users, passwords, tokens | never taken over and never read | [Users & roles](users-roles-mfa.md) |
+| DoH/DoT, Safe Search, block mode, cache | settings of this instance | [Settings](settings.md) |
 | DHCP server | JustDNS hands out no addresses | in your router |
 | Statistics and query log | belong to the old instance | nothing |
+
+These individual items are in the report line by line, each with its reason:
+
+| Item | Why | Where you add it |
+|---|---|---|
 | Free-form regex rules | JustDNS filters without a regex engine | rebuild as a domain in [Lists](lists.md) |
 | Rules with narrowing options (`$dnstype=`, `$client=`) | cannot be expressed | a device or a list, case by case |
 | Devices known by MAC address or ClientID only | JustDNS addresses by IP or CIDR | [Devices](devices.md) with a fixed IP |
 | Devices without a name | a device needs a name | [Devices](devices.md) |
 | Devices with several addresses in the source | a device in JustDNS has exactly one address | one [device](devices.md) per address |
+| AdGuard cosmetic rules (`##`, `#%#`, `#@#`) | they hide parts of a page and have nothing to do with name resolution | nothing, an ad blocker in the browser |
 | Subscription addresses pointing at the node itself or into your own network | are not fetched | add the subscription by hand in [Lists](lists.md) |
 
 ## Adding the rest by hand

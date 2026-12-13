@@ -22329,12 +22329,15 @@ mod tests {
             serde_json::from_slice(&bytes).unwrap()
         }
 
-        /// Die AdGuard-Datei des Labors, um ein Konto samt Passwort erweitert:
-        /// Konten werden nie uebernommen, das Passwort darf nirgends landen.
+        /// Die AdGuard-Datei des Labors. Sie fuehrt einen `users`-Block mit
+        /// erfundenem Konto: Konten werden nie uebernommen, weder Name noch
+        /// Hash duerfen irgendwo landen.
         fn adguard_yaml() -> String {
-            let base = include_str!("../../justdns-import/tests/fixtures/AdGuardHome.yaml");
-            format!("users:\n  - name: admin\n    password: {LAB_PASSWORD}\n{base}")
+            include_str!("../../justdns-import/tests/fixtures/AdGuardHome.yaml").to_owned()
         }
+
+        /// Name und Hash des Kontos aus der Datei.
+        const LAB_ACCOUNT: [&str; 2] = ["laborweb", "$2a$10$AAAAAAAAAAAA"];
 
         fn file_body(selected: &str) -> String {
             let file = base64::engine::general_purpose::STANDARD.encode(adguard_yaml());
@@ -22563,6 +22566,12 @@ mod tests {
                 !seen.contains(LAB_PASSWORD),
                 "Zugangsdaten tauchen in Antwort, Bericht oder Audit auf"
             );
+            for secret in LAB_ACCOUNT {
+                assert!(
+                    !seen.contains(secret),
+                    "Konto der Quelle taucht in Antwort, Bericht oder Audit auf"
+                );
+            }
             assert!(
                 state
                     .audit
@@ -22571,6 +22580,34 @@ mod tests {
                     .any(|entry| entry.action == "import.apply"),
                 "Audit haelt den Lauf fest"
             );
+        }
+
+        #[tokio::test]
+        async fn a_report_belongs_to_the_one_who_ran_it() {
+            let (state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+
+            // Ein zweiter Administrator bekommt den fremden Bericht nicht.
+            state
+                .users
+                .add_user("zweite", "adminpass1234", Role::Admin, false)
+                .unwrap();
+            let other = cookie_for(&state, "zweite");
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &other))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            // Der Ersteller schon.
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &admin))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
         }
     }
 }

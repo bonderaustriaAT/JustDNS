@@ -76,6 +76,17 @@
       "id": 7,
       "date_added": 1797176367,
       "date_modified": 1797176367
+    },
+    {
+      "client": "192.168.20.184/32",
+      "name": "",
+      "comment": "Laborclient dig als Praefix",
+      "groups": [
+        0
+      ],
+      "id": 8,
+      "date_added": 1797176619,
+      "date_modified": 1797176619
     }
   ],
   "took": 0.0026395320892333984

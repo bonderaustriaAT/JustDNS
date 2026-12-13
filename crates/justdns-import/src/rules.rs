@@ -21,10 +21,23 @@ pub(crate) fn push_block(import: &mut Import, line: &str, enabled: bool) {
         );
         return;
     }
-    match parse_rule(line) {
+    match parse_rule(line).or_else(|| parse_rule(&without_harmless_options(line))) {
         Some(domain) => import.block.push(Rule { domain, enabled }),
         None => skip(import, SkippedItem::BlockRule, line, reason_for(line)),
     }
+}
+
+/// Optionen abschneiden, die den Geltungsbereich nicht einschraenken. Eine
+/// Sperre mit `$important` ist dieselbe Sperre; bei Freigaben laesst
+/// `parse_allow_rule` sie schon durch, hier gilt dasselbe fuer Sperren.
+fn without_harmless_options(line: &str) -> String {
+    let Some((rule, options)) = line.trim().split_once('$') else {
+        return String::new();
+    };
+    let harmless = options
+        .split(',')
+        .all(|option| matches!(option.trim(), "important" | "all"));
+    if harmless { rule.to_owned() } else { String::new() }
 }
 
 /// Allowzeile uebernehmen oder mit Grund vermerken.
@@ -61,9 +74,25 @@ fn reason_for(line: &str) -> SkipReason {
 /// nicht sprengt.
 pub(crate) fn skip(import: &mut Import, item: SkippedItem, raw: &str, reason: SkipReason) {
     if import.skipped.len() >= limits::MAX_SKIPPED {
+        import.skipped_over_limit += 1;
         return;
     }
     import.skip(item, raw, reason);
+}
+
+/// Wie [`skip`], mit Zusatz.
+pub(crate) fn skip_with(
+    import: &mut Import,
+    item: SkippedItem,
+    raw: &str,
+    reason: SkipReason,
+    detail: &str,
+) {
+    if import.skipped.len() >= limits::MAX_SKIPPED {
+        import.skipped_over_limit += 1;
+        return;
+    }
+    import.skip_with(item, raw, reason, detail);
 }
 
 #[cfg(test)]
@@ -92,6 +121,7 @@ mod tests {
         push_block(&mut import, r"/^ads?[0-9]*\./", true);
         push_allow(&mut import, "@@||freigabe01.beispiel.de^", true);
         push_allow(&mut import, "@@||cdn.freigabe.beispiel.de^$important", true);
+        push_block(&mut import, "||wichtig.test^$important", true);
         push_allow(
             &mut import,
             "@@||eingeschraenkt.test^$client=10.0.0.1",
@@ -103,6 +133,7 @@ mod tests {
             [
                 "werbung001.tracker1.com",
                 "beispiel.de",
+                "wichtig.test",
                 "abgeschaltet.test"
             ]
         );

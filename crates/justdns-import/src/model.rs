@@ -43,7 +43,7 @@ pub struct SourceInfo {
 }
 
 /// Wirkung eines Abos.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ListKind {
     Block,
@@ -89,7 +89,7 @@ pub struct Device {
 }
 
 /// Bereich eines nicht uebernommenen Postens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SkippedItem {
     Subscription,
@@ -102,7 +102,7 @@ pub enum SkippedItem {
 }
 
 /// Grund, warum ein Posten nicht uebernommen wird.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SkipReason {
     /// Freie Regex, JustDNS filtert ohne Regex-Engine.
@@ -131,6 +131,9 @@ pub enum SkipReason {
     LimitReached,
     /// Zielbereich wird bewusst nicht uebernommen.
     OutOfScope,
+    /// Kosmetikregel von AdGuard (`##`, `#%#`, `#@#`): blendet Teile einer
+    /// Seite aus, hat mit Namensaufloesung nichts zu tun.
+    CosmeticRule,
 }
 
 impl SkipReason {
@@ -154,6 +157,9 @@ impl SkipReason {
             Self::Invalid => "ergibt keinen gueltigen Domainnamen",
             Self::LimitReached => "Obergrenze des Bereichs erreicht",
             Self::OutOfScope => "Bereich wird nicht uebernommen",
+            Self::CosmeticRule => {
+                "Kosmetikregel wirkt im Browser, nicht im DNS, und laesst sich nicht abbilden"
+            }
         }
     }
 }
@@ -172,16 +178,16 @@ pub struct Skipped {
 }
 
 /// Bereich, der nur gezaehlt und benannt wird.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Topic {
+    // DHCP, Statistik und Protokoll werden nirgends gelesen und darum auch nie
+    // gemeldet, sie haben hier keinen Posten.
     Groups,
     Rewrites,
     LocalRecords,
     Upstreams,
     DnsOptions,
-    Dhcp,
-    Statistics,
     Accounts,
 }
 
@@ -215,6 +221,11 @@ pub struct Import {
     pub skipped: Vec<Skipped>,
     #[serde(default)]
     pub notes: Vec<Note>,
+    /// Posten, die ueber [`crate::limits::MAX_SKIPPED`] hinaus anfielen und
+    /// darum nicht einzeln aufgefuehrt sind. Die Zahl bleibt im Bericht, damit
+    /// nichts spurlos verschwindet.
+    #[serde(default)]
+    pub skipped_over_limit: usize,
 }
 
 impl Import {
@@ -228,6 +239,7 @@ impl Import {
             devices: Vec::new(),
             skipped: Vec::new(),
             notes: Vec::new(),
+            skipped_over_limit: 0,
         }
     }
 

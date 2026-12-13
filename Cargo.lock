@@ -2223,7 +2223,7 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "justdns-filter",
- "justdns-lists",
+ "justdns-netguard",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -2249,11 +2249,19 @@ version = "0.1.0"
 dependencies = [
  "justdns-filter",
  "justdns-journal",
+ "justdns-netguard",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "justdns-netguard"
+version = "0.1.0"
+dependencies = [
  "ureq",
 ]
 

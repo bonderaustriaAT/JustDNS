@@ -128,6 +128,9 @@ whitelist_filters:
     name: Anudeep Allowliste
     id: 1797176403
 user_rules:
+  - '||wichtig.test^$important'
+  - '##.werbebanner'
+  - 'beispiel.de#@#.hinweis'
   - '||werbung001.tracker1.com^'
   - '||werbung002.tracker2.net^'
   - '||werbung003.tracker3.at^'
@@ -614,6 +617,21 @@ clients:
       upstreams_cache_enabled: false
       use_global_blocked_services: false
       use_global_settings: false
+    - name: Arbeitsplatz zwei Adressen
+      ids:
+        - 192.168.20.196
+        - 192.168.20.197
+      tags: []
+      upstreams: []
+      uid: 01a27010-1524-7381-b767-c6d254f32cdd
+      use_global_settings: true
+    - name: Konsole
+      ids:
+        - '::ffff:192.168.20.195'
+      tags: []
+      upstreams: []
+      uid: 01a27010-1524-7381-b767-c6d254f32cde
+      use_global_settings: true
 log:
   file: ""
   max_age: 3
@@ -627,4 +645,7 @@ os:
   group: ""
   user: ""
   rlimit_nofile: 0
+users:
+  - name: laborweb
+    password: $2a$10$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 schema_version: 35

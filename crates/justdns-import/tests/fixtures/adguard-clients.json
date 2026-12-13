@@ -196,6 +196,55 @@
       "ignore_statistics": false,
       "upstreams_cache_size": 0,
       "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Arbeitsplatz zwei Adressen",
+      "blocked_services": [],
+      "ids": [
+        "192.168.20.196",
+        "192.168.20.197"
+      ],
+      "tags": [],
+      "upstreams": null,
+      "filtering_enabled": false,
+      "parental_enabled": false,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": true,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Konsole",
+      "blocked_services": [],
+      "ids": [
+        "::ffff:192.168.20.195"
+      ],
+      "tags": [],
+      "upstreams": null,
+      "filtering_enabled": false,
+      "parental_enabled": false,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": true,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
     }
   ],
   "auto_clients": [

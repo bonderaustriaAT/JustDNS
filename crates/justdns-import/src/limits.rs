@@ -31,3 +31,12 @@ pub const MAX_ARCHIVE_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_ARCHIVE_ENTRIES: usize = 200;
 /// Hoechstgroesse einer API-Antwort.
 pub const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
+/// Hoechste Verschachtelungstiefe einer YAML-Datei, in Ebenen wie in Spalten
+/// der Einrueckung.
+pub const MAX_YAML_DEPTH: usize = 64;
+/// Hoechstzahl Anker in einer YAML-Datei.
+pub const MAX_YAML_ANCHORS: usize = 32;
+/// Hoechstzahl Alias-Verweise in einer YAML-Datei. Eine Alias-Bombe baut aus
+/// wenigen Ankern exponentiell viele Knoten, darum eine knappe Grenze: eine
+/// echte `AdGuardHome.yaml` fuehrt keinen einzigen Verweis.
+pub const MAX_YAML_ALIASES: usize = 64;

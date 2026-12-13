@@ -1818,7 +1818,7 @@ fn open_feed(url: &str) -> Result<ureq::BodyReader<'static>, String> {
     // refuse one that aims at the cloud metadata endpoint or another link-local
     // address before any connection is made. The agent's resolver checks again
     // on the addresses it actually dials (DNS rebinding).
-    if crate::net_guard::host_is_disallowed(url) {
+    if justdns_netguard::host_is_disallowed(url) {
         return Err(
             "feed URL points at a link-local/metadata address and is not allowed".to_owned(),
         );
@@ -1826,7 +1826,7 @@ fn open_feed(url: &str) -> Result<ureq::BodyReader<'static>, String> {
     // Redirects are not followed: otherwise a public URL could 302 to the metadata
     // endpoint and slip past the host guard above. A feed that redirects surfaces
     // as a fetch error (shown in the UI) and the operator uses the final URL.
-    let response = crate::net_guard::guarded_agent(FETCH_TIMEOUT)
+    let response = justdns_netguard::guarded_agent(FETCH_TIMEOUT)
         .get(url)
         .call()
         .map_err(|error| error.to_string())?;

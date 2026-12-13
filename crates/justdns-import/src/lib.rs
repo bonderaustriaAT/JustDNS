@@ -73,7 +73,7 @@ pub(crate) fn normalise_base_url(raw: &str) -> Result<String, ImportError> {
 /// geschuetzten Resolver der Listen, damit fuer alle ausgehenden Wege dieselbe
 /// Regel gilt.
 pub(crate) fn agent() -> ureq::Agent {
-    justdns_lists::guarded_agent_with(REQUEST_TIMEOUT)
+    justdns_netguard::guarded_agent_with(REQUEST_TIMEOUT)
 }
 
 #[cfg(test)]

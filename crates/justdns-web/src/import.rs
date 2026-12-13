@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use zeroize::Zeroizing;
 
-use super::{AppState, Identity, record};
+use super::{AppState, Identity, cluster_role, record};
 
 /// Hoechstgroesse einer hochgeladenen Datei, roh gerechnet. Eine Grenze fuer
 /// Web-Schicht und Crate, damit der Spitzenbedarf je Anfrage feststeht.
@@ -54,6 +54,19 @@ fn bad(message: &str) -> ApiError {
     (StatusCode::BAD_REQUEST, message.to_owned())
 }
 
+/// Die Uebernahme laeuft nur auf der Hauptnode: ein Follower bekommt seine
+/// Listen und Geraete ohnehin von dort. Die Pruefung steht hier zusaetzlich zum
+/// allgemeinen Schreibschutz, damit sie nicht an einer Pfadliste haengt.
+fn require_primary(state: &AppState) -> Result<(), ApiError> {
+    if cluster_role(state).is_primary {
+        return Ok(());
+    }
+    Err((
+        StatusCode::FORBIDDEN,
+        "Uebernahme laeuft nur auf der Hauptnode".to_owned(),
+    ))
+}
+
 /// Fehler der Quelle auf HTTP abbilden. Die Texte des Crates nennen nie
 /// Zugangsdaten.
 fn source_error(error: ImportError) -> ApiError {
@@ -65,6 +78,37 @@ fn source_error(error: ImportError) -> ApiError {
         ImportError::BadFile(_) | ImportError::BadEndpoint => StatusCode::BAD_REQUEST,
     };
     (status, error.to_string())
+}
+
+/// Zugangsdatum der Quelle: Benutzername oder Passwort. Der Wert wird beim
+/// Verwerfen genullt, schon im Feld selbst und nicht erst auf einer Kopie, die
+/// serde sonst im Klartext liegen liesse.
+#[derive(Clone, Default)]
+pub struct Secret(Zeroizing<String>);
+
+impl Secret {
+    fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl serde::de::Visitor<'_> for Visit {
+            type Value = Secret;
+            fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+                out.write_str("Zeichenkette")
+            }
+            fn visit_str<E>(self, value: &str) -> Result<Secret, E> {
+                Ok(Secret(Zeroizing::new(value.to_owned())))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Secret, E> {
+                Ok(Secret(Zeroizing::new(value)))
+            }
+        }
+        deserializer.deserialize_string(Visit)
+    }
 }
 
 /// Quelle und Zugang, wie der Assistent sie schickt. Entweder Adresse samt
@@ -79,9 +123,9 @@ pub struct SourceRequest {
     url: Option<String>,
     /// Benutzername, nur AdGuard Home.
     #[serde(default)]
-    username: Option<String>,
+    username: Option<Secret>,
     #[serde(default)]
-    password: Option<String>,
+    password: Option<Secret>,
     /// Hochgeladene Datei, base64 (Teleporter, `gravity.db`, `AdGuardHome.yaml`).
     #[serde(default)]
     file: Option<String>,
@@ -172,11 +216,26 @@ pub struct NoteOut {
     pub items: Vec<String>,
 }
 
+/// Warum ein Posten beim Anlegen fehlschlug. Der Schluessel traegt den Grund,
+/// damit die Oberflaeche ihn in der gewaehlten Sprache ausgibt; `error` bleibt
+/// als Diagnose daneben stehen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FailureKind {
+    /// Der Store hat den Eintrag abgelehnt.
+    Rejected,
+    /// Angelegt, liess sich aber nicht abgeschaltet uebernehmen.
+    StaysActive,
+    /// Schreibvorgang fehlgeschlagen.
+    WriteFailed,
+}
+
 /// Ein Posten, den das Anlegen zurueckgewiesen hat.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Failure {
     pub item: SkippedItem,
+    pub kind: FailureKind,
     pub value: String,
     pub error: String,
 }
@@ -186,6 +245,10 @@ pub struct Failure {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub id: String,
+    /// Wer den Lauf ausgeloest hat. Nur dieser Konto-Name bekommt den Bericht
+    /// wieder, damit ein zweiter Administrator keine fremden Laeufe liest.
+    #[serde(skip)]
+    pub owner: String,
     /// `analyze` oder `apply`.
     pub phase: &'static str,
     pub source: SourceInfo,
@@ -195,6 +258,9 @@ pub struct Report {
     pub skipped: Vec<SkippedOut>,
     pub notes: Vec<NoteOut>,
     pub failures: Vec<Failure>,
+    /// Posten, die ueber die Obergrenze hinaus anfielen und darum nicht
+    /// einzeln aufgefuehrt sind.
+    pub skipped_over_limit: usize,
     /// Falsch, wenn der Lauf nicht alle ausgewaehlten Bereiche abschliessen
     /// konnte; die Zahlen nennen dann den Stand bis zum Abbruch.
     pub complete: bool,
@@ -214,18 +280,34 @@ fn keep(report: &Report) {
     }
 }
 
-fn stored(id: &str) -> Option<Report> {
+/// Bericht zu `id`, aber nur fuer den Ersteller und nur solange er gilt. Die
+/// Ablaufzeit wird auch beim Abruf geprueft, nicht nur beim Anlegen.
+fn stored(id: &str, actor: &str, now_ms: u64) -> Option<Report> {
     REPORTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .find(|report| report.id == id)
+        .find(|report| {
+            report.id == id
+                && report.owner == actor
+                && now_ms.saturating_sub(report.at_ms) < REPORT_TTL_MS
+        })
         .cloned()
 }
 
+/// Kennung eines Berichts. Faellt die Zufallsquelle aus, kommt die Kennung aus
+/// Uhrzeit und einem laufenden Zaehler, nie aus lauter Nullen: zwei Laeufe
+/// haetten sonst dieselbe Kennung.
 fn new_id() -> String {
     let mut bytes = [0u8; 8];
-    getrandom::fill(&mut bytes).ok();
+    if getrandom::fill(&mut bytes).is_err() {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let step = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos() as u64);
+        bytes = (now ^ step.rotate_left(32) ^ 0x9e37_79b9_7f4a_7c15).to_be_bytes();
+    }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -236,6 +318,7 @@ pub(crate) async fn probe(
     identity: Identity,
     Json(request): Json<SourceRequest>,
 ) -> Result<Json<SourceInfo>, ApiError> {
+    require_primary(&state)?;
     let actor = identity.username.clone();
     let result = detect(request).await;
     match &result {
@@ -259,6 +342,7 @@ pub(crate) async fn analyze(
     identity: Identity,
     Json(request): Json<SourceRequest>,
 ) -> Result<Json<Report>, ApiError> {
+    require_primary(&state)?;
     let actor = identity.username.clone();
     let selected = request.selected;
     let result = read(request).await;
@@ -274,7 +358,7 @@ pub(crate) async fn analyze(
         }
     };
     let existing = Existing::read(&state);
-    let mut report = plan(&import, selected, &existing, "analyze");
+    let mut report = plan(&import, selected, &existing, "analyze", &actor);
     report.complete = true;
     keep(&report);
     record(
@@ -294,6 +378,7 @@ pub(crate) async fn apply(
     identity: Identity,
     Json(request): Json<SourceRequest>,
 ) -> Result<Json<Report>, ApiError> {
+    require_primary(&state)?;
     let actor = identity.username.clone();
     let selected = request.selected;
     let import = match read(request).await {
@@ -308,8 +393,9 @@ pub(crate) async fn apply(
         }
     };
     let state_for_write = state.clone();
+    let owner = actor.clone();
     let report =
-        tokio::task::spawn_blocking(move || write_all(&state_for_write, &import, selected))
+        tokio::task::spawn_blocking(move || write_all(&state_for_write, &import, selected, &owner))
             .await
             .map_err(|_| {
                 (
@@ -328,8 +414,11 @@ pub(crate) async fn apply(
 }
 
 /// Bericht als Textdatei, fuer die Posten zum Nachtragen.
-pub(crate) async fn download(Path(id): Path<String>) -> Result<Response, ApiError> {
-    let report = stored(&id).ok_or((
+pub(crate) async fn download(
+    identity: Identity,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let report = stored(&id, &identity.username, super::now_ms()).ok_or((
         StatusCode::NOT_FOUND,
         "kein Bericht unter dieser Kennung".to_owned(),
     ))?;
@@ -396,19 +485,25 @@ async fn detect(request: SourceRequest) -> Result<SourceInfo, ApiError> {
     }
     let url = request.url.clone().ok_or(bad("Adresse der Quelle fehlt"))?;
     let user = request.username.clone().unwrap_or_default();
-    let password = Zeroizing::new(request.password.clone().unwrap_or_default());
+    let password = request.password.clone().unwrap_or_default();
     let kind = request.kind;
     with_deadline(move || match kind {
-        Some(SourceKind::AdGuardHome) => source::adguard::probe(&url, &user, &password),
-        Some(SourceKind::PiHole6) => source::pihole6::probe(&url, &password),
+        Some(SourceKind::AdGuardHome) => {
+            source::adguard::probe(&url, user.as_str(), password.as_str())
+        }
+        Some(SourceKind::PiHole6) => source::pihole6::probe(&url, password.as_str()),
         Some(SourceKind::PiHole5) => Err(ImportError::BadFile(
             "Pi-hole v5 hat keine API, bitte Teleporter-Archiv oder gravity.db hochladen".into(),
         )),
         // Ohne Angabe: der Benutzername deutet auf AdGuard, sonst erst Pi-hole.
-        None if !user.is_empty() => source::adguard::probe(&url, &user, &password)
-            .or_else(|first| source::pihole6::probe(&url, &password).map_err(|_| first)),
-        None => source::pihole6::probe(&url, &password)
-            .or_else(|first| source::adguard::probe(&url, &user, &password).map_err(|_| first)),
+        None if !user.as_str().is_empty() => {
+            source::adguard::probe(&url, user.as_str(), password.as_str()).or_else(|first| {
+                source::pihole6::probe(&url, password.as_str()).map_err(|_| first)
+            })
+        }
+        None => source::pihole6::probe(&url, password.as_str()).or_else(|first| {
+            source::adguard::probe(&url, user.as_str(), password.as_str()).map_err(|_| first)
+        }),
     })
     .await
 }
@@ -429,7 +524,7 @@ async fn read(request: SourceRequest) -> Result<Import, ApiError> {
     }
     let url = request.url.clone().ok_or(bad("Adresse der Quelle fehlt"))?;
     let user = request.username.clone().unwrap_or_default();
-    let password = Zeroizing::new(request.password.clone().unwrap_or_default());
+    let password = request.password.clone().unwrap_or_default();
     let kind = match request.kind {
         Some(kind) => kind,
         None => {
@@ -442,8 +537,10 @@ async fn read(request: SourceRequest) -> Result<Import, ApiError> {
         }
     };
     let mut import = with_deadline(move || match kind {
-        SourceKind::AdGuardHome => source::adguard::read(&url, &user, &password),
-        SourceKind::PiHole6 => source::pihole6::read(&url, &password),
+        SourceKind::AdGuardHome => {
+            source::adguard::read(&url, user.as_str(), password.as_str())
+        }
+        SourceKind::PiHole6 => source::pihole6::read(&url, password.as_str()),
         SourceKind::PiHole5 => Err(ImportError::BadFile(
             "Pi-hole v5 hat keine API, bitte Teleporter-Archiv oder gravity.db hochladen".into(),
         )),
@@ -653,7 +750,13 @@ fn rejected_for(import: &Import, item: SkippedItem) -> usize {
 }
 
 /// Vorschau: was neu waere, was Dublette, was abgelehnt. Schreibt nichts.
-fn plan(import: &Import, selected: Selection, existing: &Existing, phase: &'static str) -> Report {
+fn plan(
+    import: &Import,
+    selected: Selection,
+    existing: &Existing,
+    phase: &'static str,
+    owner: &str,
+) -> Report {
     let urls: Vec<String> = import
         .subscriptions
         .iter()
@@ -681,6 +784,7 @@ fn plan(import: &Import, selected: Selection, existing: &Existing, phase: &'stat
     );
     Report {
         id: new_id(),
+        owner: owner.to_owned(),
         phase,
         source: import.source.clone(),
         at_ms: super::now_ms(),
@@ -712,6 +816,7 @@ fn plan(import: &Import, selected: Selection, existing: &Existing, phase: &'stat
             })
             .collect(),
         failures: Vec::new(),
+        skipped_over_limit: import.skipped_over_limit,
         complete: false,
     }
 }
@@ -719,9 +824,9 @@ fn plan(import: &Import, selected: Selection, existing: &Existing, phase: &'stat
 /// Ausgewaehltes ergaenzen. Jeder Bereich liest den Stand direkt vor dem
 /// Schreiben erneut, damit eine Aenderung zwischendurch nichts verliert.
 /// Laeuft blockierend, die Stores schreiben ihre Dateien selbst.
-fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
+fn write_all(state: &AppState, import: &Import, selected: Selection, owner: &str) -> Report {
     let note = format!("{NOTE_PREFIX} {}", import.source.kind.label());
-    let mut report = plan(import, selected, &Existing::read(state), "apply");
+    let mut report = plan(import, selected, &Existing::read(state), "apply", owner);
     report.areas = Areas::default();
     report.areas.subscriptions.rejected = rejected_for(import, SkippedItem::Subscription);
     report.areas.block.rejected = rejected_for(import, SkippedItem::BlockRule);
@@ -751,7 +856,16 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
                     if sub.enabled {
                         fetch_pending = true;
                     } else if let Err(error) = state.lists.set_subscription_enabled(&id, false) {
+                        // Das Abo steht jetzt da und ist entgegen der Quelle
+                        // aktiv. Das gehoert in den Bericht, nicht nur ins Log.
                         warn!(%error, "Abo liess sich nicht deaktiviert uebernehmen");
+                        report.areas.subscriptions.failed += 1;
+                        report.failures.push(Failure {
+                            item: SkippedItem::Subscription,
+                            kind: FailureKind::StaysActive,
+                            value: sub.url.clone(),
+                            error: error.to_string(),
+                        });
                     } else {
                         report.areas.subscriptions.disabled += 1;
                     }
@@ -760,6 +874,7 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
                     report.areas.subscriptions.failed += 1;
                     report.failures.push(Failure {
                         item: SkippedItem::Subscription,
+                        kind: FailureKind::Rejected,
                         value: sub.url.clone(),
                         error: error.to_string(),
                     });
@@ -823,6 +938,7 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
                 if counts.failed > 0 {
                     report.failures.push(Failure {
                         item: SkippedItem::Device,
+                        kind: FailureKind::Rejected,
                         value: format!("{} Geraete", counts.failed),
                         error: "Adresse oder Name wurde zurueckgewiesen".to_owned(),
                     });
@@ -832,6 +948,7 @@ fn write_all(state: &AppState, import: &Import, selected: Selection) -> Report {
                 counts.failed = fresh.len();
                 report.failures.push(Failure {
                     item: SkippedItem::Device,
+                    kind: FailureKind::WriteFailed,
                     value: format!("{} Geraete", fresh.len()),
                     error: error.to_string(),
                 });
@@ -885,11 +1002,18 @@ fn write_rules(
             (false, false) => state.lists.add_allows_disabled(domains, Some(note)),
         };
         match written {
-            Ok(added) => counts.created += added,
+            Ok(added) => {
+                counts.created += added;
+                // Der Store legt nichts doppelt an. Was er weniger anlegt, als
+                // gezaehlt wurde, gab es dort schon; sonst bliebe die Differenz
+                // zwischen neu und angelegt unerklaert.
+                counts.duplicate += domains.len().saturating_sub(added);
+            }
             Err(error) => {
                 counts.failed += domains.len();
                 failures.push(Failure {
                     item,
+                    kind: FailureKind::WriteFailed,
                     value: format!("{} Zeilen", domains.len()),
                     error: error.to_string(),
                 });
@@ -931,6 +1055,14 @@ fn render(report: &Report) -> String {
                 let _ = writeln!(out, "    {item}");
             }
         }
+    }
+    if report.skipped_over_limit > 0 {
+        let _ = writeln!(
+            out,
+            "\nDazu {} weitere nicht uebernommene Posten, die ueber der Obergrenze von {} liegen und darum nicht einzeln aufgefuehrt sind.",
+            report.skipped_over_limit,
+            limits::MAX_SKIPPED
+        );
     }
     if !report.skipped.is_empty() {
         let _ = writeln!(out, "\nNicht uebernommene Posten:");

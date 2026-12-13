@@ -3210,7 +3210,77 @@
       "id": 229,
       "date_added": 1797176367,
       "date_modified": 1797176367
+    },
+    {
+      "domain": "ruht001.tracker.test",
+      "unicode": "ruht001.tracker.test",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Deny abgeschaltet",
+      "groups": [
+        0
+      ],
+      "enabled": false,
+      "id": 230,
+      "date_added": 1797176619,
+      "date_modified": 1797176619
+    },
+    {
+      "domain": "ruht-frei.beispiel.de",
+      "unicode": "ruht-frei.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Allow abgeschaltet",
+      "groups": [
+        0
+      ],
+      "enabled": false,
+      "id": 231,
+      "date_added": 1797176619,
+      "date_modified": 1797176619
+    },
+    {
+      "domain": "(\\.|^)ruht-wild\\.test$",
+      "unicode": "(\\.|^)ruht-wild\\.test$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Wildcard abgeschaltet",
+      "groups": [
+        0
+      ],
+      "enabled": false,
+      "id": 232,
+      "date_added": 1797176619,
+      "date_modified": 1797176619
+    },
+    {
+      "domain": "(\\.|^)freigabe-ausnahme\\.beispiel\\.de$",
+      "unicode": "(\\.|^)freigabe-ausnahme\\.beispiel\\.de$",
+      "type": "allow",
+      "kind": "regex",
+      "comment": "Allow Regex",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 233,
+      "date_added": 1797176619,
+      "date_modified": 1797176619
+    },
+    {
+      "domain": "^frei[0-9]+\\.",
+      "unicode": "^frei[0-9]+\\.",
+      "type": "allow",
+      "kind": "regex",
+      "comment": "Allow Regex frei",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 234,
+      "date_added": 1797176619,
+      "date_modified": 1797176619
     }
   ],
-  "took": 0.0016496181488037109
+  "took": 0.001649618148803711
 }

@@ -10,8 +10,9 @@ crates/justdns-web/ui/dist/
 *.db-wal
 *.db-shm
 *.duckdb
-# Testdaten der Uebernahme, kein Laufzeitbestand
-!crates/justdns-import/tests/fixtures/*.db
+# Testdaten der Uebernahme, kein Laufzeitbestand. Nur diese Datei, damit eine
+# echte pihole-FTL.db mit Session-Eintraegen nicht unbemerkt mitkommt.
+!crates/justdns-import/tests/fixtures/pihole5-gravity.db
 /backups/
 
 # Local

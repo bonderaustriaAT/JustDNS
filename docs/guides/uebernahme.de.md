@@ -32,7 +32,10 @@ Beide Wege führen durch dieselben drei Schritte: **Quelle**, **Vorschau**, **Fe
 Du hast zwei Wege.
 
 **Live verbinden.** Du gibst die Adresse der laufenden Quelle an, etwa `http://192.168.1.2`
-oder `http://pi.hole:3000`, dazu das Passwort. Bei AdGuard Home kommt der Benutzername der
+oder `http://pi.hole:3000`, dazu das Passwort. Beginnt die Adresse mit `http://`, gehen
+Benutzername und Passwort im Klartext über das Netz; im eigenen Netz ist das meist hinnehmbar,
+über fremde Netze nimm `https://` oder lade die Datei der Quelle hoch. Die Oberfläche weist
+darauf hin, sobald du eine `http://`-Adresse einträgst. Bei AdGuard Home kommt der Benutzername der
 Oberfläche dazu, bei Pi-hole bleibt das Feld leer. Die Art der Quelle lässt du erkennen oder
 wählst sie aus. **Quelle prüfen** meldet Art und Version, ohne etwas zu lesen oder zu
 schreiben. Angesprochen wird nur genau diese Adresse, einer Weiterleitung wird nicht gefolgt.
@@ -75,6 +78,7 @@ bereits Vorhandene gilt dann als Dublette.
 | Pi-hole `adlist`, AdGuard `filters` | Blocklisten-Abos, abgeschaltete bleiben abgeschaltet |
 | Pi-hole Deny exakt, AdGuard Blockzeilen | Blockregeln, in der Quelle abgeschaltete bleiben abgeschaltet |
 | Pi-hole Allow exakt, AdGuard `@@`-Zeilen | Freigaben, in der Quelle abgeschaltete bleiben abgeschaltet |
+| Freigabe `shop.beispiel.de` | Freigabe für `shop.beispiel.de` **und alle Subdomains** |
 | `*.example.com` | `example.com`, denn JustDNS trifft Subdomains ohnehin per Suffix |
 | Pi-hole-Wildcard als Regex `(\.\|^)name\.tld$` | normale Domain |
 | Pi-hole `client`, AdGuard `clients` mit Namen | Geräte, Ziel ist die IP oder das CIDR |
@@ -82,27 +86,54 @@ bereits Vorhandene gilt dann als Dublette.
 Bei Pi-hole steht der Gerätename im Kommentar, nicht im Feld `name`, das ist der aufgelöste
 Hostname und oft leer. Geräte ohne Namen werden nicht angelegt, sondern aufgelistet.
 
+**Eine übernommene Freigabe wirkt in JustDNS weiter als in der Quelle.** JustDNS trifft
+Einträge per Suffix, ein exakter Eintrag gilt also auch für alle Subdomains. In Pi-hole und
+AdGuard Home gilt eine exakte Freigabe nur für den genannten Namen. Aus `shop.beispiel.de` wird
+damit auch `werbung.shop.beispiel.de` freigegeben. Für Blockregeln ist das erwünscht, bei
+Freigaben ist es eine Ausweitung: Die Vorschau nennt das ausdrücklich, geh die übernommenen
+Freigaben danach einmal durch.
+
 Ein Eintrag, den die Quelle abgeschaltet führt, kommt abgeschaltet an: er steht in deiner Liste
 und greift nicht, bis du ihn einschaltest. Der Bericht nennt je Bereich, wie viele das waren.
 
 ## Was ausdrücklich nicht übernommen wird
 
-Diese Bereiche werden nur gezählt und benannt, damit du weißt, was von Hand nachzutragen ist:
+Ein Teil davon steht im Bericht, mit Zahl und Namen, damit du weißt, was von Hand nachzutragen
+ist. Was dort gemeldet wird, hängt davon ab, woher gelesen wurde: nicht jede Quelle gibt jeden
+Bereich her.
+
+| Bereich | Pi-hole v6 (API) | Pi-hole v5 (Teleporter) | Pi-hole v5 (`gravity.db`) | AdGuard (API) | AdGuard (`.yaml`) | Wo du es nachträgst |
+|---|---|---|---|---|---|---|
+| Gruppen | Name | Name | Name | nein | nein | [Richtlinien](policies.de.md) |
+| DNS-Rewrites und CNAME | Name | Name | nein | Name | Name | [DNS-Rewrites](rewrites.de.md) |
+| Lokale A-Einträge | Name | Name | nein | nein | nein | [JustZone](justzone.de.md) |
+| Upstream-Server | nur Zahl | nein | nein | nein | nein | [Einstellungen](settings.de.md) |
+| Reverse-Server | nur Zahl | nein | nein | nein | nein | [Einstellungen](settings.de.md) |
+| Konten der Quelle | nein | nein | nein | nein | nur Zahl | [Benutzer & Rollen](users-roles-mfa.de.md) |
+
+„Name" heißt: der Bericht nennt die Posten einzeln, bis zu 50 je Bereich. „Nur Zahl" heißt: der
+Bericht nennt, wie viele es sind. „Nein" heißt: die Quelle gibt den Bereich auf diesem Weg
+nicht her, der Bereich taucht im Bericht gar nicht auf.
+
+Diese Bereiche werden nirgends gelesen und darum auch nicht gemeldet:
 
 | Bereich | Warum | Wo du es nachträgst |
 |---|---|---|
-| Benutzer, Passwörter, Token | wird nie übernommen | [Benutzer & Rollen](users-roles-mfa.de.md) |
-| Gruppen und ihre Zuordnungen | andere Form in JustDNS | [Richtlinien](policies.de.md) |
-| DNS-Rewrites | müssen geprüft werden | [DNS-Rewrites](rewrites.de.md) |
-| Lokale A- und CNAME-Einträge (`custom.list`) | andere Form | [JustZone](justzone.de.md) oder [DNS-Rewrites](rewrites.de.md) |
-| Upstream-Server, DoH/DoT, Safe Search, Blockmodus, Cache | sind Einstellungen dieser Instanz | [Einstellungen](settings.de.md) |
+| Benutzer, Passwörter, Token | wird nie übernommen und nie gelesen | [Benutzer & Rollen](users-roles-mfa.de.md) |
+| DoH/DoT, Safe Search, Blockmodus, Cache | sind Einstellungen dieser Instanz | [Einstellungen](settings.de.md) |
 | DHCP-Server | JustDNS vergibt keine Adressen | im Router |
 | Statistik und Protokoll | gehören zur alten Instanz | nichts |
+
+Diese einzelnen Posten stehen mit Grund im Bericht, Zeile für Zeile:
+
+| Posten | Warum | Wo du es nachträgst |
+|---|---|---|
 | Freie Regex-Regeln | JustDNS filtert ohne Regex-Engine | als Domain in [Listen](lists.de.md) nachbauen |
 | Regeln mit einschränkenden Optionen (`$dnstype=`, `$client=`) | nicht abbildbar | je nach Fall Gerät oder Liste |
 | Geräte nur per MAC-Adresse oder ClientID | JustDNS adressiert über IP oder CIDR | [Geräte](devices.de.md) mit fester IP |
 | Geräte ohne Namen | ein Gerät braucht einen Namen | [Geräte](devices.de.md) |
 | Geräte mit mehreren Adressen in der Quelle | ein Gerät in JustDNS hat genau eine Adresse | je Adresse ein [Gerät](devices.de.md) |
+| AdGuard-Kosmetikregeln (`##`, `#%#`, `#@#`) | blenden Teile einer Seite aus, haben mit Namensauflösung nichts zu tun | nichts, ein Werbeblocker im Browser |
 | Abo-Adressen, die auf den Knoten selbst oder ins eigene Netz zeigen | werden nicht abgerufen | Abo von Hand in [Listen](lists.de.md) |
 
 ## Nachtragen von Hand

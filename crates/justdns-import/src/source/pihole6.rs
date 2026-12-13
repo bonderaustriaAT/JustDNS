@@ -276,7 +276,6 @@ pub fn parse(snapshot: &Snapshot) -> Result<Import, ImportError> {
     if let Some(body) = &snapshot.dns {
         note_local_zone(&mut import, body);
     }
-    import.note(Topic::Accounts, 0, Vec::new());
     import.dedup();
     Ok(import)
 }
@@ -293,11 +292,7 @@ pub(crate) fn push_device(import: &mut Import, raw: &str, name: Option<String>) 
     }
     match validate::device_target(raw) {
         Ok(target) => import.devices.push(Device { target, name }),
-        Err(reason) => {
-            if import.skipped.len() < limits::MAX_SKIPPED {
-                import.skip_with(SkippedItem::Device, raw, reason, &name);
-            }
-        }
+        Err(reason) => rules::skip_with(import, SkippedItem::Device, raw, reason, &name),
     }
 }
 

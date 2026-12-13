@@ -265,6 +265,9 @@ export function ImportSourceStep({ flow }: { flow: ImportFlowState }) {
   return (
     <div className={styles.step}>
       <ImportSafetyNote />
+      <p className={styles.addOnly} role="note">
+        {t("import.addOnly")}
+      </p>
 
       <div className={styles.ways} role="group" aria-label={t("import.wayLabel")}>
         {(["live", "file"] as const).map((option) => (
@@ -311,6 +314,11 @@ export function ImportSourceStep({ flow }: { flow: ImportFlowState }) {
             />
             <span className={styles.hint}>{t("import.urlHint")}</span>
           </label>
+          {flow.url.trim().toLowerCase().startsWith("http://") ? (
+            <p className={styles.incomplete} role="note">
+              {t("import.plainHttp")}
+            </p>
+          ) : null}
           <label className={styles.field}>
             <span className={styles.label}>{t("import.userLabel")}</span>
             <input
@@ -449,11 +457,16 @@ function SkippedGroups({ report }: { report: ImportReport }) {
     return [...byReason.entries()].sort((a, b) => b[1].count - a[1].count);
   }, [report.skipped]);
 
-  if (groups.length === 0) return null;
+  if (groups.length === 0 && report.skippedOverLimit === 0) return null;
   return (
     <section className={styles.block}>
       <h3 className={styles.blockTitle}>{t("import.skipped.title")}</h3>
       <p className={styles.blockText}>{t("import.skipped.lede")}</p>
+      {report.skippedOverLimit > 0 ? (
+        <p className={styles.blockText}>
+          {t("import.skipped.overLimit", { count: report.skippedOverLimit })}
+        </p>
+      ) : null}
       <ul className={styles.groups}>
         {groups.map(([reason, group]) => (
           <li key={reason} className={styles.group}>
@@ -517,6 +530,7 @@ export function ImportPreviewStep({ flow }: { flow: ImportFlowState }) {
   if (!report) return null;
   return (
     <div className={styles.step}>
+      <ImportSafetyNote />
       <p className={styles.addOnly} role="note">
         {t("import.addOnly")}
       </p>
@@ -538,9 +552,13 @@ export function ImportPreviewStep({ flow }: { flow: ImportFlowState }) {
           />
         ))}
       </div>
+      {report.areas.allow.new > 0 ? (
+        <p className={styles.addOnly} role="note">
+          {t("import.allowWidening")}
+        </p>
+      ) : null}
       <SkippedGroups report={report} />
       <NoteGroups report={report} />
-      <ImportSafetyNote />
     </div>
   );
 }
@@ -593,7 +611,7 @@ export function ImportDoneStep({ flow }: { flow: ImportFlowState }) {
           <ul className={styles.samples}>
             {report.failures.slice(0, 20).map((failure, index) => (
               <li key={`${failure.value}-${index}`} title={failure.error}>
-                {failure.value} · {failure.error}
+                {failure.value} · {textFor(t, `import.failure.${failure.kind}`, failure.error)}
               </li>
             ))}
           </ul>

@@ -274,7 +274,10 @@
     "/^(pixel|beacon)\\.[a-z]+\\.(net|io)$/",
     "/analytics?[-_.].*\\.cloud$/",
     "@@||cdn.freigabe.beispiel.de^$important",
-    "||anzeigen.labor.test^$dnstype=AAAA"
+    "||anzeigen.labor.test^$dnstype=AAAA",
+    "||wichtig.test^$important",
+    "##.werbebanner",
+    "beispiel.de#@#.hinweis"
   ],
   "interval": 24,
   "enabled": true

@@ -155,7 +155,7 @@ pub fn guarded_agent_with(timeout: Duration) -> ureq::Agent {
 /// Shared agent for outbound feed fetches: no redirects, global timeout, and
 /// only dials addresses checked by [`GuardedResolver`]. The timeout of the
 /// first call wins.
-pub(crate) fn guarded_agent(timeout: Duration) -> &'static ureq::Agent {
+pub fn guarded_agent(timeout: Duration) -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         let config = ureq::Agent::config_builder()
