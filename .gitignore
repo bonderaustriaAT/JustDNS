@@ -10,6 +10,8 @@ crates/justdns-web/ui/dist/
 *.db-wal
 *.db-shm
 *.duckdb
+# Testdaten der Uebernahme, kein Laufzeitbestand
+!crates/justdns-import/tests/fixtures/*.db
 /backups/
 
 # Local

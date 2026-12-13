@@ -1,0 +1,82 @@
+{
+  "clients": [
+    {
+      "client": "192.168.20.184",
+      "name": "",
+      "comment": "Laborclient dig",
+      "groups": [
+        0
+      ],
+      "id": 1,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "client": "192.168.20.191",
+      "name": "",
+      "comment": "Tablet Kind 1",
+      "groups": [
+        1
+      ],
+      "id": 2,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "client": "192.168.20.192",
+      "name": "",
+      "comment": "Laptop Kind 2",
+      "groups": [
+        1
+      ],
+      "id": 3,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "client": "192.168.30.0/24",
+      "name": "",
+      "comment": "Gastnetz gesamt",
+      "groups": [
+        2
+      ],
+      "id": 4,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "client": "192.168.20.193",
+      "name": "",
+      "comment": null,
+      "groups": [
+        0
+      ],
+      "id": 5,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "client": "192.168.20.194",
+      "name": "",
+      "comment": null,
+      "groups": [
+        0
+      ],
+      "id": 6,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "client": "aa:bb:cc:dd:ee:01",
+      "name": "",
+      "comment": "Drucker per MAC",
+      "groups": [
+        2
+      ],
+      "id": 7,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    }
+  ],
+  "took": 0.0026395320892333984
+}

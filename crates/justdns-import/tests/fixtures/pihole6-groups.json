@@ -1,0 +1,29 @@
+{
+  "groups": [
+    {
+      "name": "Default",
+      "comment": "The default group",
+      "enabled": true,
+      "id": 0,
+      "date_added": 1797176312,
+      "date_modified": 1797176312
+    },
+    {
+      "name": "Kinder",
+      "comment": "Geraete der Kinder",
+      "enabled": true,
+      "id": 1,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "name": "Gaeste",
+      "comment": "Gastnetz",
+      "enabled": true,
+      "id": 2,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    }
+  ],
+  "took": 0.0000851154327392578
+}

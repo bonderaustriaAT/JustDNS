@@ -11,6 +11,7 @@ members = [
     "crates/justdns-filter",
     "crates/justdns-geoip",
     "crates/justdns-harvester",
+    "crates/justdns-import",
     "crates/justdns-journal",
     "crates/justdns-lists",
     "crates/justdns-rewrite",

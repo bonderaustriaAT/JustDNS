@@ -1,0 +1,108 @@
+{
+  "lists": [
+    {
+      "address": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+      "comment": "Migrated from /etc/pihole/adlists.list",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 1,
+      "date_added": 1797176312,
+      "date_modified": 1797176312,
+      "type": "block",
+      "date_updated": 1797176313,
+      "number": 87680,
+      "invalid_domains": 1,
+      "abp_entries": 0,
+      "status": 1
+    },
+    {
+      "address": "https://adaway.org/hosts.txt",
+      "comment": "AdAway",
+      "groups": [
+        0,
+        1
+      ],
+      "enabled": true,
+      "id": 2,
+      "date_added": 1797176384,
+      "date_modified": 1797176384,
+      "type": "block",
+      "date_updated": 0,
+      "number": 0,
+      "invalid_domains": 0,
+      "abp_entries": 0,
+      "status": 0
+    },
+    {
+      "address": "https://v.firebog.net/hosts/AdguardDNS.txt",
+      "comment": "AdGuard DNS",
+      "groups": [
+        1
+      ],
+      "enabled": true,
+      "id": 3,
+      "date_added": 1797176384,
+      "date_modified": 1797176384,
+      "type": "block",
+      "date_updated": 0,
+      "number": 0,
+      "invalid_domains": 0,
+      "abp_entries": 0,
+      "status": 0
+    },
+    {
+      "address": "https://v.firebog.net/hosts/Easyprivacy.txt",
+      "comment": "EasyPrivacy",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 4,
+      "date_added": 1797176384,
+      "date_modified": 1797176384,
+      "type": "block",
+      "date_updated": 0,
+      "number": 0,
+      "invalid_domains": 0,
+      "abp_entries": 0,
+      "status": 0
+    },
+    {
+      "address": "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt",
+      "comment": "Nocoin stillgelegt",
+      "groups": [
+        0
+      ],
+      "enabled": false,
+      "id": 5,
+      "date_added": 1797176385,
+      "date_modified": 1797176385,
+      "type": "block",
+      "date_updated": 0,
+      "number": 0,
+      "invalid_domains": 0,
+      "abp_entries": 0,
+      "status": 0
+    },
+    {
+      "address": "https://raw.githubusercontent.com/anudeepND/whitelist/master/domains/whitelist.txt",
+      "comment": "Anudeep Allowliste",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 6,
+      "date_added": 1797176385,
+      "date_modified": 1797176385,
+      "type": "allow",
+      "date_updated": 0,
+      "number": 0,
+      "invalid_domains": 0,
+      "abp_entries": 0,
+      "status": 0
+    }
+  ],
+  "took": 0.00014805793762207031
+}

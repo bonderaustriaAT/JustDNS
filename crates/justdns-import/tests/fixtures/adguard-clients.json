@@ -1,0 +1,262 @@
+{
+  "clients": [
+    {
+      "safe_search": {
+        "enabled": false,
+        "bing": false,
+        "duckduckgo": false,
+        "ecosia": false,
+        "google": false,
+        "pixabay": false,
+        "yandex": false,
+        "youtube": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Drucker per MAC",
+      "blocked_services": [],
+      "ids": [
+        "aa:bb:cc:dd:ee:01"
+      ],
+      "tags": [],
+      "upstreams": null,
+      "filtering_enabled": false,
+      "parental_enabled": false,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": true,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": false,
+        "bing": false,
+        "duckduckgo": false,
+        "ecosia": false,
+        "google": false,
+        "pixabay": false,
+        "yandex": false,
+        "youtube": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Gastnetz gesamt",
+      "blocked_services": [],
+      "ids": [
+        "192.168.30.0/24"
+      ],
+      "tags": [
+        "user_regular"
+      ],
+      "upstreams": null,
+      "filtering_enabled": false,
+      "parental_enabled": false,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": true,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": false,
+        "bing": false,
+        "duckduckgo": false,
+        "ecosia": false,
+        "google": false,
+        "pixabay": false,
+        "yandex": false,
+        "youtube": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Handy per ClientID",
+      "blocked_services": [],
+      "ids": [
+        "handy-kind1"
+      ],
+      "tags": [
+        "user_child"
+      ],
+      "upstreams": null,
+      "filtering_enabled": true,
+      "parental_enabled": false,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": false,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": false,
+        "bing": false,
+        "duckduckgo": false,
+        "ecosia": false,
+        "google": false,
+        "pixabay": false,
+        "yandex": false,
+        "youtube": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Laborclient dig",
+      "blocked_services": [],
+      "ids": [
+        "192.168.20.184"
+      ],
+      "tags": [],
+      "upstreams": null,
+      "filtering_enabled": true,
+      "parental_enabled": false,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": true,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": false,
+        "bing": false,
+        "duckduckgo": false,
+        "ecosia": false,
+        "google": false,
+        "pixabay": false,
+        "yandex": false,
+        "youtube": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Laptop Kind 2",
+      "blocked_services": [],
+      "ids": [
+        "192.168.20.192"
+      ],
+      "tags": [
+        "user_child"
+      ],
+      "upstreams": null,
+      "filtering_enabled": true,
+      "parental_enabled": true,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": true,
+      "use_global_settings": false,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    },
+    {
+      "safe_search": {
+        "enabled": true,
+        "bing": false,
+        "duckduckgo": false,
+        "ecosia": false,
+        "google": false,
+        "pixabay": false,
+        "yandex": false,
+        "youtube": false
+      },
+      "blocked_services_schedule": {
+        "time_zone": "Local"
+      },
+      "name": "Tablet Kind 1",
+      "blocked_services": [
+        "tiktok",
+        "youtube"
+      ],
+      "ids": [
+        "192.168.20.191"
+      ],
+      "tags": [
+        "user_child"
+      ],
+      "upstreams": null,
+      "filtering_enabled": true,
+      "parental_enabled": true,
+      "safebrowsing_enabled": false,
+      "use_global_blocked_services": false,
+      "use_global_settings": false,
+      "ignore_querylog": false,
+      "ignore_statistics": false,
+      "upstreams_cache_size": 0,
+      "upstreams_cache_enabled": false
+    }
+  ],
+  "auto_clients": [
+    {
+      "whois_info": {},
+      "ip": "ff02::2",
+      "name": "ip6-allrouters",
+      "source": "etc/hosts"
+    },
+    {
+      "whois_info": {},
+      "ip": "192.168.20.182",
+      "name": "importlab-adguard.proxmox.local",
+      "source": "etc/hosts"
+    },
+    {
+      "whois_info": {},
+      "ip": "192.168.20.1",
+      "name": "",
+      "source": "ARP"
+    },
+    {
+      "whois_info": {},
+      "ip": "127.0.0.1",
+      "name": "localhost",
+      "source": "etc/hosts"
+    },
+    {
+      "whois_info": {},
+      "ip": "::1",
+      "name": "localhost",
+      "source": "etc/hosts"
+    },
+    {
+      "whois_info": {},
+      "ip": "ff02::1",
+      "name": "ip6-allnodes",
+      "source": "etc/hosts"
+    }
+  ],
+  "supported_tags": [
+    "device_audio",
+    "device_camera",
+    "device_gameconsole",
+    "device_laptop",
+    "device_nas",
+    "device_other",
+    "device_pc",
+    "device_phone",
+    "device_printer",
+    "device_securityalarm",
+    "device_tablet",
+    "device_tv",
+    "os_android",
+    "os_ios",
+    "os_linux",
+    "os_macos",
+    "os_other",
+    "os_windows",
+    "user_admin",
+    "user_child",
+    "user_regular"
+  ]
+}

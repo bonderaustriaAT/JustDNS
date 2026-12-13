@@ -1,0 +1,3216 @@
+{
+  "domains": [
+    {
+      "domain": "werbung001.tracker1.com",
+      "unicode": "werbung001.tracker1.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 1,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung002.tracker2.net",
+      "unicode": "werbung002.tracker2.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 2,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung003.tracker3.at",
+      "unicode": "werbung003.tracker3.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 3,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung004.tracker4.io",
+      "unicode": "werbung004.tracker4.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 4,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung005.tracker5.org",
+      "unicode": "werbung005.tracker5.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 5,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung006.tracker6.de",
+      "unicode": "werbung006.tracker6.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 6,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung007.tracker7.com",
+      "unicode": "werbung007.tracker7.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 7,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung008.tracker8.net",
+      "unicode": "werbung008.tracker8.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 8,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung009.tracker9.at",
+      "unicode": "werbung009.tracker9.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 9,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung010.tracker10.io",
+      "unicode": "werbung010.tracker10.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 10,
+      "date_added": 1797176361,
+      "date_modified": 1797176361
+    },
+    {
+      "domain": "werbung011.tracker11.org",
+      "unicode": "werbung011.tracker11.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 11,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung012.tracker12.de",
+      "unicode": "werbung012.tracker12.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 12,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung013.tracker13.com",
+      "unicode": "werbung013.tracker13.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 13,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung014.tracker14.net",
+      "unicode": "werbung014.tracker14.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 14,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung015.tracker15.at",
+      "unicode": "werbung015.tracker15.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 15,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung016.tracker16.io",
+      "unicode": "werbung016.tracker16.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 16,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung017.tracker0.org",
+      "unicode": "werbung017.tracker0.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 17,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung018.tracker1.de",
+      "unicode": "werbung018.tracker1.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 18,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung019.tracker2.com",
+      "unicode": "werbung019.tracker2.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 19,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung020.tracker3.net",
+      "unicode": "werbung020.tracker3.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 20,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung021.tracker4.at",
+      "unicode": "werbung021.tracker4.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 21,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung022.tracker5.io",
+      "unicode": "werbung022.tracker5.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 22,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung023.tracker6.org",
+      "unicode": "werbung023.tracker6.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 23,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung024.tracker7.de",
+      "unicode": "werbung024.tracker7.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 24,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung025.tracker8.com",
+      "unicode": "werbung025.tracker8.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 25,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung026.tracker9.net",
+      "unicode": "werbung026.tracker9.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 26,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung027.tracker10.at",
+      "unicode": "werbung027.tracker10.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 27,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung028.tracker11.io",
+      "unicode": "werbung028.tracker11.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 28,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung029.tracker12.org",
+      "unicode": "werbung029.tracker12.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 29,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung030.tracker13.de",
+      "unicode": "werbung030.tracker13.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 30,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung031.tracker14.com",
+      "unicode": "werbung031.tracker14.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 31,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung032.tracker15.net",
+      "unicode": "werbung032.tracker15.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 32,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung033.tracker16.at",
+      "unicode": "werbung033.tracker16.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 33,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung034.tracker0.io",
+      "unicode": "werbung034.tracker0.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 34,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung035.tracker1.org",
+      "unicode": "werbung035.tracker1.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 35,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung036.tracker2.de",
+      "unicode": "werbung036.tracker2.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 36,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung037.tracker3.com",
+      "unicode": "werbung037.tracker3.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 37,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung038.tracker4.net",
+      "unicode": "werbung038.tracker4.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 38,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung039.tracker5.at",
+      "unicode": "werbung039.tracker5.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 39,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung040.tracker6.io",
+      "unicode": "werbung040.tracker6.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 40,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung041.tracker7.org",
+      "unicode": "werbung041.tracker7.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 41,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung042.tracker8.de",
+      "unicode": "werbung042.tracker8.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 42,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung043.tracker9.com",
+      "unicode": "werbung043.tracker9.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 43,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung044.tracker10.net",
+      "unicode": "werbung044.tracker10.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 44,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung045.tracker11.at",
+      "unicode": "werbung045.tracker11.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 45,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung046.tracker12.io",
+      "unicode": "werbung046.tracker12.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 46,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung047.tracker13.org",
+      "unicode": "werbung047.tracker13.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 47,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung048.tracker14.de",
+      "unicode": "werbung048.tracker14.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 48,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung049.tracker15.com",
+      "unicode": "werbung049.tracker15.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 49,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung050.tracker16.net",
+      "unicode": "werbung050.tracker16.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 50,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung051.tracker0.at",
+      "unicode": "werbung051.tracker0.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 51,
+      "date_added": 1797176362,
+      "date_modified": 1797176362
+    },
+    {
+      "domain": "werbung052.tracker1.io",
+      "unicode": "werbung052.tracker1.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 52,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung053.tracker2.org",
+      "unicode": "werbung053.tracker2.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 53,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung054.tracker3.de",
+      "unicode": "werbung054.tracker3.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 54,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung055.tracker4.com",
+      "unicode": "werbung055.tracker4.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 55,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung056.tracker5.net",
+      "unicode": "werbung056.tracker5.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 56,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung057.tracker6.at",
+      "unicode": "werbung057.tracker6.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 57,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung058.tracker7.io",
+      "unicode": "werbung058.tracker7.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 58,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung059.tracker8.org",
+      "unicode": "werbung059.tracker8.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 59,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung060.tracker9.de",
+      "unicode": "werbung060.tracker9.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 60,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung061.tracker10.com",
+      "unicode": "werbung061.tracker10.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 61,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung062.tracker11.net",
+      "unicode": "werbung062.tracker11.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 62,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung063.tracker12.at",
+      "unicode": "werbung063.tracker12.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 63,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung064.tracker13.io",
+      "unicode": "werbung064.tracker13.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 64,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung065.tracker14.org",
+      "unicode": "werbung065.tracker14.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 65,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung066.tracker15.de",
+      "unicode": "werbung066.tracker15.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 66,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung067.tracker16.com",
+      "unicode": "werbung067.tracker16.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 67,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung068.tracker0.net",
+      "unicode": "werbung068.tracker0.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 68,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung069.tracker1.at",
+      "unicode": "werbung069.tracker1.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 69,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung070.tracker2.io",
+      "unicode": "werbung070.tracker2.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 70,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung071.tracker3.org",
+      "unicode": "werbung071.tracker3.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 71,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung072.tracker4.de",
+      "unicode": "werbung072.tracker4.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 72,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung073.tracker5.com",
+      "unicode": "werbung073.tracker5.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 73,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung074.tracker6.net",
+      "unicode": "werbung074.tracker6.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 74,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung075.tracker7.at",
+      "unicode": "werbung075.tracker7.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 75,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung076.tracker8.io",
+      "unicode": "werbung076.tracker8.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 76,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung077.tracker9.org",
+      "unicode": "werbung077.tracker9.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 77,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung078.tracker10.de",
+      "unicode": "werbung078.tracker10.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 78,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung079.tracker11.com",
+      "unicode": "werbung079.tracker11.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 79,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung080.tracker12.net",
+      "unicode": "werbung080.tracker12.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 80,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung081.tracker13.at",
+      "unicode": "werbung081.tracker13.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 81,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung082.tracker14.io",
+      "unicode": "werbung082.tracker14.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 82,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung083.tracker15.org",
+      "unicode": "werbung083.tracker15.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 83,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung084.tracker16.de",
+      "unicode": "werbung084.tracker16.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 84,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung085.tracker0.com",
+      "unicode": "werbung085.tracker0.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 85,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung086.tracker1.net",
+      "unicode": "werbung086.tracker1.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 86,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung087.tracker2.at",
+      "unicode": "werbung087.tracker2.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 87,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung088.tracker3.io",
+      "unicode": "werbung088.tracker3.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 88,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung089.tracker4.org",
+      "unicode": "werbung089.tracker4.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 89,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung090.tracker5.de",
+      "unicode": "werbung090.tracker5.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 90,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung091.tracker6.com",
+      "unicode": "werbung091.tracker6.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 91,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung092.tracker7.net",
+      "unicode": "werbung092.tracker7.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 92,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung093.tracker8.at",
+      "unicode": "werbung093.tracker8.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 93,
+      "date_added": 1797176363,
+      "date_modified": 1797176363
+    },
+    {
+      "domain": "werbung094.tracker9.io",
+      "unicode": "werbung094.tracker9.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 94,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung095.tracker10.org",
+      "unicode": "werbung095.tracker10.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 95,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung096.tracker11.de",
+      "unicode": "werbung096.tracker11.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 96,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung097.tracker12.com",
+      "unicode": "werbung097.tracker12.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 97,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung098.tracker13.net",
+      "unicode": "werbung098.tracker13.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 98,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung099.tracker14.at",
+      "unicode": "werbung099.tracker14.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 99,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung100.tracker15.io",
+      "unicode": "werbung100.tracker15.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 100,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung101.tracker16.org",
+      "unicode": "werbung101.tracker16.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 101,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung102.tracker0.de",
+      "unicode": "werbung102.tracker0.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 102,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung103.tracker1.com",
+      "unicode": "werbung103.tracker1.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 103,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung104.tracker2.net",
+      "unicode": "werbung104.tracker2.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 104,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung105.tracker3.at",
+      "unicode": "werbung105.tracker3.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 105,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung106.tracker4.io",
+      "unicode": "werbung106.tracker4.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 106,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung107.tracker5.org",
+      "unicode": "werbung107.tracker5.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 107,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung108.tracker6.de",
+      "unicode": "werbung108.tracker6.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 108,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung109.tracker7.com",
+      "unicode": "werbung109.tracker7.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 109,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung110.tracker8.net",
+      "unicode": "werbung110.tracker8.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 110,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung111.tracker9.at",
+      "unicode": "werbung111.tracker9.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 111,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung112.tracker10.io",
+      "unicode": "werbung112.tracker10.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 112,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung113.tracker11.org",
+      "unicode": "werbung113.tracker11.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 113,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung114.tracker12.de",
+      "unicode": "werbung114.tracker12.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 114,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung115.tracker13.com",
+      "unicode": "werbung115.tracker13.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 115,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung116.tracker14.net",
+      "unicode": "werbung116.tracker14.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 116,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung117.tracker15.at",
+      "unicode": "werbung117.tracker15.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 117,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung118.tracker16.io",
+      "unicode": "werbung118.tracker16.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 118,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung119.tracker0.org",
+      "unicode": "werbung119.tracker0.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 119,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung120.tracker1.de",
+      "unicode": "werbung120.tracker1.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 120,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung121.tracker2.com",
+      "unicode": "werbung121.tracker2.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 121,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung122.tracker3.net",
+      "unicode": "werbung122.tracker3.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 122,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung123.tracker4.at",
+      "unicode": "werbung123.tracker4.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 123,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung124.tracker5.io",
+      "unicode": "werbung124.tracker5.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 124,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung125.tracker6.org",
+      "unicode": "werbung125.tracker6.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 125,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung126.tracker7.de",
+      "unicode": "werbung126.tracker7.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 126,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung127.tracker8.com",
+      "unicode": "werbung127.tracker8.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 127,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung128.tracker9.net",
+      "unicode": "werbung128.tracker9.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 128,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung129.tracker10.at",
+      "unicode": "werbung129.tracker10.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 129,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung130.tracker11.io",
+      "unicode": "werbung130.tracker11.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 130,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung131.tracker12.org",
+      "unicode": "werbung131.tracker12.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 131,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung132.tracker13.de",
+      "unicode": "werbung132.tracker13.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 132,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung133.tracker14.com",
+      "unicode": "werbung133.tracker14.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 133,
+      "date_added": 1797176364,
+      "date_modified": 1797176364
+    },
+    {
+      "domain": "werbung134.tracker15.net",
+      "unicode": "werbung134.tracker15.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 134,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung135.tracker16.at",
+      "unicode": "werbung135.tracker16.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 135,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung136.tracker0.io",
+      "unicode": "werbung136.tracker0.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 136,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung137.tracker1.org",
+      "unicode": "werbung137.tracker1.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 137,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung138.tracker2.de",
+      "unicode": "werbung138.tracker2.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 138,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung139.tracker3.com",
+      "unicode": "werbung139.tracker3.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 139,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung140.tracker4.net",
+      "unicode": "werbung140.tracker4.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 140,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung141.tracker5.at",
+      "unicode": "werbung141.tracker5.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 141,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung142.tracker6.io",
+      "unicode": "werbung142.tracker6.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 142,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung143.tracker7.org",
+      "unicode": "werbung143.tracker7.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 143,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung144.tracker8.de",
+      "unicode": "werbung144.tracker8.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 144,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung145.tracker9.com",
+      "unicode": "werbung145.tracker9.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 145,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung146.tracker10.net",
+      "unicode": "werbung146.tracker10.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 146,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung147.tracker11.at",
+      "unicode": "werbung147.tracker11.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 147,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung148.tracker12.io",
+      "unicode": "werbung148.tracker12.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 148,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung149.tracker13.org",
+      "unicode": "werbung149.tracker13.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 149,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung150.tracker14.de",
+      "unicode": "werbung150.tracker14.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 150,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung151.tracker15.com",
+      "unicode": "werbung151.tracker15.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 151,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung152.tracker16.net",
+      "unicode": "werbung152.tracker16.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 152,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung153.tracker0.at",
+      "unicode": "werbung153.tracker0.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 153,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung154.tracker1.io",
+      "unicode": "werbung154.tracker1.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 154,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung155.tracker2.org",
+      "unicode": "werbung155.tracker2.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 155,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung156.tracker3.de",
+      "unicode": "werbung156.tracker3.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 156,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung157.tracker4.com",
+      "unicode": "werbung157.tracker4.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 157,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung158.tracker5.net",
+      "unicode": "werbung158.tracker5.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 158,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung159.tracker6.at",
+      "unicode": "werbung159.tracker6.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 159,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung160.tracker7.io",
+      "unicode": "werbung160.tracker7.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 160,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung161.tracker8.org",
+      "unicode": "werbung161.tracker8.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 161,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung162.tracker9.de",
+      "unicode": "werbung162.tracker9.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 162,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung163.tracker10.com",
+      "unicode": "werbung163.tracker10.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 163,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung164.tracker11.net",
+      "unicode": "werbung164.tracker11.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 164,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung165.tracker12.at",
+      "unicode": "werbung165.tracker12.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 165,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung166.tracker13.io",
+      "unicode": "werbung166.tracker13.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 166,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung167.tracker14.org",
+      "unicode": "werbung167.tracker14.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 167,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung168.tracker15.de",
+      "unicode": "werbung168.tracker15.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 168,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung169.tracker16.com",
+      "unicode": "werbung169.tracker16.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 169,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung170.tracker0.net",
+      "unicode": "werbung170.tracker0.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 170,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung171.tracker1.at",
+      "unicode": "werbung171.tracker1.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 171,
+      "date_added": 1797176365,
+      "date_modified": 1797176365
+    },
+    {
+      "domain": "werbung172.tracker2.io",
+      "unicode": "werbung172.tracker2.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 172,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung173.tracker3.org",
+      "unicode": "werbung173.tracker3.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 173,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung174.tracker4.de",
+      "unicode": "werbung174.tracker4.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 174,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung175.tracker5.com",
+      "unicode": "werbung175.tracker5.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 175,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung176.tracker6.net",
+      "unicode": "werbung176.tracker6.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 176,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung177.tracker7.at",
+      "unicode": "werbung177.tracker7.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 177,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung178.tracker8.io",
+      "unicode": "werbung178.tracker8.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 178,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung179.tracker9.org",
+      "unicode": "werbung179.tracker9.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 179,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung180.tracker10.de",
+      "unicode": "werbung180.tracker10.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 180,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung181.tracker11.com",
+      "unicode": "werbung181.tracker11.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 181,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung182.tracker12.net",
+      "unicode": "werbung182.tracker12.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 182,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung183.tracker13.at",
+      "unicode": "werbung183.tracker13.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 183,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung184.tracker14.io",
+      "unicode": "werbung184.tracker14.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 184,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung185.tracker15.org",
+      "unicode": "werbung185.tracker15.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 185,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung186.tracker16.de",
+      "unicode": "werbung186.tracker16.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 186,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung187.tracker0.com",
+      "unicode": "werbung187.tracker0.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 187,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung188.tracker1.net",
+      "unicode": "werbung188.tracker1.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 188,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung189.tracker2.at",
+      "unicode": "werbung189.tracker2.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 189,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung190.tracker3.io",
+      "unicode": "werbung190.tracker3.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 190,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung191.tracker4.org",
+      "unicode": "werbung191.tracker4.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 191,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung192.tracker5.de",
+      "unicode": "werbung192.tracker5.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 192,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung193.tracker6.com",
+      "unicode": "werbung193.tracker6.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 193,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung194.tracker7.net",
+      "unicode": "werbung194.tracker7.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 194,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung195.tracker8.at",
+      "unicode": "werbung195.tracker8.at",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 195,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung196.tracker9.io",
+      "unicode": "werbung196.tracker9.io",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 196,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung197.tracker10.org",
+      "unicode": "werbung197.tracker10.org",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 197,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung198.tracker11.de",
+      "unicode": "werbung198.tracker11.de",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 198,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung199.tracker12.com",
+      "unicode": "werbung199.tracker12.com",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 199,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "werbung200.tracker13.net",
+      "unicode": "werbung200.tracker13.net",
+      "type": "deny",
+      "kind": "exact",
+      "comment": "Laborbestand Deny",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 200,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe01.beispiel.de",
+      "unicode": "freigabe01.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 201,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe02.beispiel.de",
+      "unicode": "freigabe02.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 202,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe03.beispiel.de",
+      "unicode": "freigabe03.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 203,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe04.beispiel.de",
+      "unicode": "freigabe04.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 204,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe05.beispiel.de",
+      "unicode": "freigabe05.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 205,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe06.beispiel.de",
+      "unicode": "freigabe06.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 206,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe07.beispiel.de",
+      "unicode": "freigabe07.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 207,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe08.beispiel.de",
+      "unicode": "freigabe08.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 208,
+      "date_added": 1797176366,
+      "date_modified": 1797176366
+    },
+    {
+      "domain": "freigabe09.beispiel.de",
+      "unicode": "freigabe09.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 209,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe10.beispiel.de",
+      "unicode": "freigabe10.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 210,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe11.beispiel.de",
+      "unicode": "freigabe11.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 211,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe12.beispiel.de",
+      "unicode": "freigabe12.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 212,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe13.beispiel.de",
+      "unicode": "freigabe13.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 213,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe14.beispiel.de",
+      "unicode": "freigabe14.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 214,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe15.beispiel.de",
+      "unicode": "freigabe15.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 215,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe16.beispiel.de",
+      "unicode": "freigabe16.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 216,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe17.beispiel.de",
+      "unicode": "freigabe17.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 217,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe18.beispiel.de",
+      "unicode": "freigabe18.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 218,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe19.beispiel.de",
+      "unicode": "freigabe19.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 219,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "freigabe20.beispiel.de",
+      "unicode": "freigabe20.beispiel.de",
+      "type": "allow",
+      "kind": "exact",
+      "comment": "Laborbestand Allow",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 220,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "(\\.|^)beispiel\\.de$",
+      "unicode": "(\\.|^)beispiel\\.de$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Wildcard",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 221,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "(\\.|^)werbenetz\\.com$",
+      "unicode": "(\\.|^)werbenetz\\.com$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Wildcard",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 222,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "(\\.|^)zaehlpixel\\.net$",
+      "unicode": "(\\.|^)zaehlpixel\\.net$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Wildcard",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 223,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "(\\.|^)spielzeug-shop\\.at$",
+      "unicode": "(\\.|^)spielzeug-shop\\.at$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Wildcard",
+      "groups": [
+        0
+      ],
+      "enabled": true,
+      "id": 224,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "^ads?[0-9]*\\.",
+      "unicode": "^ads?[0-9]*\\.",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Regex Labor",
+      "groups": [
+        0,
+        1
+      ],
+      "enabled": true,
+      "id": 225,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "telemetrie.*\\.(de|com)$",
+      "unicode": "telemetrie.*\\.(de|com)$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Regex Labor",
+      "groups": [
+        0,
+        1
+      ],
+      "enabled": true,
+      "id": 226,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": ".*\\.doubleclick\\..*",
+      "unicode": ".*\\.doubleclick\\..*",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Regex Labor",
+      "groups": [
+        0,
+        1
+      ],
+      "enabled": true,
+      "id": 227,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "^(pixel|beacon)\\.[a-z]+\\.(net|io)$",
+      "unicode": "^(pixel|beacon)\\.[a-z]+\\.(net|io)$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Regex Labor",
+      "groups": [
+        0,
+        1
+      ],
+      "enabled": true,
+      "id": 228,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    },
+    {
+      "domain": "analytics?[-_.].*\\.cloud$",
+      "unicode": "analytics?[-_.].*\\.cloud$",
+      "type": "deny",
+      "kind": "regex",
+      "comment": "Regex Labor",
+      "groups": [
+        0,
+        1
+      ],
+      "enabled": true,
+      "id": 229,
+      "date_added": 1797176367,
+      "date_modified": 1797176367
+    }
+  ],
+  "took": 0.0016496181488037109
+}
