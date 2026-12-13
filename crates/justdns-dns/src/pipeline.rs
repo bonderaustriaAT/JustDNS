@@ -541,6 +541,14 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             return self.answer_zone(query, response, client, found).await;
         }
 
+        // DDR (RFC 9462): _dns.resolver.arpa SVCB darf nie an den Upstream,
+        // sonst gibt der seine eigenen DoT/DoH-Adressen zurueck und Clients
+        // (z.B. iOS) upgraden direkt dorthin, am lokalen Filter vorbei.
+        if is_ddr_query(name, query.query_type()) {
+            response.metadata.response_code = ResponseCode::NoError;
+            return Answered::local(AnswerSource::Local);
+        }
+
         // A troubleshooting pause disables every block below (policy, phishing and
         // the uncloak check) until its deadline passes, so a name that a list would
         // refuse resolves normally while the admin hunts down a false positive.
@@ -1163,6 +1171,17 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
 /// deadline. A clock before the epoch (never, in practice) reads as 0, which
 /// simply makes an armed pause look already expired — fail-safe towards blocking.
 /// RFC 1918, RFC 4193, loopback and link-local ranges.
+/// RFC 9462 DDR: `_dns.resolver.arpa` SVCB darf nicht an den Upstream.
+fn is_ddr_query(name: &str, qtype: RecordType) -> bool {
+    if qtype != RecordType::SVCB {
+        return false;
+    }
+    name == "_dns.resolver.arpa."
+        || name == "_dns.resolver.arpa"
+        || name.ends_with("._dns.resolver.arpa.")
+        || name.ends_with("._dns.resolver.arpa")
+}
+
 fn is_private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -3511,5 +3530,55 @@ mod tests {
         let public_client = IpAddr::V4(Ipv4Addr::new(85, 10, 20, 30));
         let answer = pipe.handle(&request("example.com.", RecordType::A), public_client).await;
         assert_ne!(answer.response_code, ResponseCode::Refused);
+    }
+
+    // -- DDR (RFC 9462) --------------------------------------------------
+
+    #[tokio::test]
+    async fn ddr_svcb_answered_locally_without_upstream() {
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let req = request("_dns.resolver.arpa.", RecordType::SVCB);
+        let answer = pipe.handle(&req, CLIENT).await;
+        assert_eq!(answer.response_code, ResponseCode::NoError);
+        assert!(answer.answers.is_empty(), "NODATA, keine SVCB-Records");
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "kein Upstream-Lookup");
+    }
+
+    #[tokio::test]
+    async fn ddr_subdomain_svcb_answered_locally() {
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let req = request("foo._dns.resolver.arpa.", RecordType::SVCB);
+        let answer = pipe.handle(&req, CLIENT).await;
+        assert_eq!(answer.response_code, ResponseCode::NoError);
+        assert!(answer.answers.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn ddr_name_with_non_svcb_type_goes_upstream() {
+        let (pipe, calls) = pipeline(
+            Reply::A(Ipv4Addr::new(93, 184, 216, 34)),
+            PipelineOptions::default(),
+        );
+        let req = request("_dns.resolver.arpa.", RecordType::A);
+        let _ = pipe.handle(&req, CLIENT).await;
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "nur SVCB wird abgefangen");
+    }
+
+    #[test]
+    fn is_ddr_query_unit() {
+        assert!(super::is_ddr_query("_dns.resolver.arpa.", RecordType::SVCB));
+        assert!(super::is_ddr_query("_dns.resolver.arpa", RecordType::SVCB));
+        assert!(super::is_ddr_query("foo._dns.resolver.arpa.", RecordType::SVCB));
+        assert!(super::is_ddr_query("bar.foo._dns.resolver.arpa", RecordType::SVCB));
+        assert!(!super::is_ddr_query("_dns.resolver.arpa.", RecordType::A));
+        assert!(!super::is_ddr_query("example.com.", RecordType::SVCB));
+        assert!(!super::is_ddr_query("resolver.arpa.", RecordType::SVCB));
     }
 }

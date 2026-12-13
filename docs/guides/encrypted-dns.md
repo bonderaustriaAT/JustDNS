@@ -201,6 +201,13 @@ curl --http2 -H 'content-type: application/dns-message' \
   --data-binary @query.bin https://your-hostname:8443/dns-query | xxd
 ```
 
+**DDR protection (RFC 9462).** Some clients (e.g. iOS) query
+`_dns.resolver.arpa` for SVCB records when joining a network, attempting to
+auto-upgrade to encrypted DNS (Discovery of Designated Resolvers). JustDNS
+intercepts these queries and answers them locally with an empty response
+(NODATA). Without this, the upstream would return its own DoT/DoH addresses
+and the client would bypass JustDNS entirely.
+
 **Security notes.** The private key is written owner-only (`0600`). An uploaded
 certificate/key pair is validated before it replaces the live one, and a renewal is
 written to temporary files first and renamed into place. Because JustDNS
