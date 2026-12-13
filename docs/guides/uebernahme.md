@@ -1,0 +1,118 @@
+# Import from Pi-hole and AdGuard Home
+
+*A German version of this guide is in [uebernahme.de.md](uebernahme.de.md).*
+
+Moving from Pi-hole or AdGuard Home to JustDNS should not mean typing your lists, rules and
+device names a second time. The import reads the old install and creates whatever JustDNS can
+express. It **only adds**: existing subscriptions, rules and devices stay untouched, duplicates
+are skipped and only counted. Nothing is replaced and nothing is deleted.
+
+## No accounts, no passwords
+
+Users, passwords, sessions and API tokens of the source are **never** taken over. Your JustDNS
+login stays the one you created yourself.
+
+The credentials you enter to reach Pi-hole or AdGuard are used for that single run only. They
+go into no setting, no backup, no report and no log. A later run asks for them again. Pi-hole's
+`setupVars.conf` is never read, because it holds the web password.
+
+## When to use it
+
+- On the first start of JustDNS: next to **Set up fresh** and **Restore a backup**, the setup
+  wizard also offers **Import from Pi-hole or AdGuard**.
+- Any time later: **Settings → Import**. Administrators only, and in a cluster only on the
+  managing node.
+
+Both ways walk the same three steps: **Source**, **Preview**, **Done**.
+
+## Step 1: Source
+
+There are two ways in.
+
+**Connect live.** You give the address of the running source, e.g. `http://192.168.1.2` or
+`http://pi.hole:3000`, plus the password. AdGuard Home also needs the user name of its web
+interface; for Pi-hole that field stays empty. The kind of source is detected, or you pick it.
+**Check source** reports kind and version without reading or writing anything. Only that exact
+address is contacted, no redirect is followed.
+
+**Upload a file.** Pi-hole v5 has no usable interface, but it has a Teleporter archive under
+**Settings → Teleporter**. A directly uploaded `gravity.db` works as well. From AdGuard Home,
+the `AdGuardHome.yaml` fits. A file may be up to 64 MB.
+
+## Step 2: Preview
+
+The preview reads the source and writes nothing. Each area carries three figures:
+
+| Figure | Meaning |
+|---|---|
+| **new** | not in this JustDNS instance yet, would be created |
+| **duplicate** | already there, skipped |
+| **rejected** | JustDNS cannot express it, the reason is listed below |
+
+Each area has a checkbox. Whatever you uncheck is not written.
+
+Below that come the items not taken over, grouped by reason with examples, and the areas that
+are only counted. Both are listed in full in the report.
+
+## Step 3: Done
+
+After the import the same layout shows **created**, **duplicate** and **failed**. **Download
+report** hands you a text file with every figure and every item not taken over; it contains no
+credentials. Reports are kept for one hour only, so download it right away.
+
+If a run stops early, that is said plainly, together with the number of entries already
+created. Those stay. Running the same source again creates only what is missing, because
+anything already there then counts as a duplicate.
+
+## What comes over
+
+| From the source | Becomes in JustDNS |
+|---|---|
+| Pi-hole `adlist`, AdGuard `filters` | blocklist subscriptions, disabled ones stay disabled |
+| Pi-hole exact deny, AdGuard block lines | block rules |
+| Pi-hole exact allow, AdGuard `@@` lines | allow rules |
+| `*.example.com` | `example.com`, since JustDNS matches subdomains by suffix anyway |
+| Pi-hole wildcard written as the regex `(\.\|^)name\.tld$` | a plain domain |
+| Pi-hole `client`, named AdGuard `clients` | devices, with the IP or CIDR as target |
+
+In Pi-hole the device name sits in the comment, not in the `name` field — that one is the
+resolved hostname and often empty. Devices without a name are not created, they are listed.
+
+## What is explicitly not taken over
+
+These areas are only counted and named, so you know what to add by hand:
+
+| Area | Why | Where you add it |
+|---|---|---|
+| Users, passwords, tokens | never taken over | [Users & roles](users-roles-mfa.md) |
+| Groups and their assignments | a different shape in JustDNS | [Policies](policies.md) |
+| DNS rewrites | need a look first | [DNS rewrites](rewrites.md) |
+| Local A and CNAME records (`custom.list`) | a different shape | [JustZone](justzone.md) or [DNS rewrites](rewrites.md) |
+| Resolvers, DoH/DoT, Safe Search, block mode, cache | settings of this instance | [Settings](settings.md) |
+| DHCP server | JustDNS hands out no addresses | in your router |
+| Statistics and query log | belong to the old instance | — |
+| Free-form regex rules | JustDNS filters without a regex engine | rebuild as a domain in [Lists](lists.md) |
+| Rules with narrowing options (`$dnstype=`, `$client=`) | cannot be expressed | a device or a list, case by case |
+| Devices known by MAC address or ClientID only | JustDNS addresses by IP or CIDR | [Devices](devices.md) with a fixed IP |
+| Devices without a name | a device needs a name | [Devices](devices.md) |
+
+## Adding the rest by hand
+
+The report is your worklist. Work through it top to bottom:
+
+1. **Regex lines**: check which ones you actually need. Usually it is a domain with its
+   subdomains, and that goes in as a plain block rule — JustDNS matches subdomains by itself.
+2. **Rewrites and local records**: name and target are in the report. Single names become a
+   [DNS rewrite](rewrites.md), a whole zone with a wildcard belongs in [JustZone](justzone.md).
+3. **Groups**: the names are in the report. In JustDNS you rebuild them as
+   [policies per device or group](policies.md).
+4. **Devices by MAC or without a name**: give the device a fixed address in your router, then
+   add it under [Devices](devices.md).
+5. **Settings of the old instance**: resolvers and block behaviour are set once under
+   [Settings](settings.md).
+
+## Running it twice
+
+Running the same import again does no harm. Anything already there counts as a duplicate and is
+skipped. That is also the way to go when you added something in the old install afterwards, or
+when a run stopped early.

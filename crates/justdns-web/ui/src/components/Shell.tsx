@@ -114,6 +114,7 @@ function useAreas(): Area[] {
         ...admin<Page>({ to: "/berichte", icon: "reports", labelKey: "nav.reports" }),
         ...admin<Page>({ to: "/system", icon: "system", labelKey: "nav.systemLogs" }),
         ...admin<Page>({ to: "/audit", icon: "audit", labelKey: "nav.audit" }),
+        ...admin<Page>({ to: "/uebernahme", icon: "import", labelKey: "nav.import" }),
       ],
       extra: ["/konto"],
     },

@@ -106,6 +106,13 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M15.5 4.5v2.5H18" />
     </svg>
   ),
+  import: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v10" />
+      <path d="M8.5 9.5L12 13l3.5-3.5" />
+      <path d="M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" />
+    </svg>
+  ),
   justzone: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="8.5" />
