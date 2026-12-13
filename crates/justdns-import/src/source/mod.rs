@@ -34,6 +34,23 @@ pub(crate) fn read_capped(reader: impl Read, path: &str) -> Result<String, Impor
     Ok(text)
 }
 
+/// Fehler eines Zugriffs auf einen Fehler dieses Crates abbilden. Ein
+/// Statuswert ausserhalb 2xx kommt bei ureq als Fehler zurueck und nicht als
+/// Antwort, darum geht er hier durch dieselbe Abbildung wie ein gelesener
+/// Status: eine 401 der Quelle bleibt die abgelehnte Anmeldung, ein 404 oder
+/// 500 nennt Pfad und Statuswert, und nur eine wirkliche Stoerung der
+/// Verbindung meldet die Quelle als nicht erreichbar.
+pub(crate) fn transport_error(error: &ureq::Error, path: &str) -> ImportError {
+    match error {
+        ureq::Error::StatusCode(status) => check_status(*status, path)
+            .err()
+            .unwrap_or_else(|| ImportError::Unreachable("Verbindung abgebrochen".to_owned())),
+        ureq::Error::Io(_) => ImportError::Unreachable("Verbindung fehlgeschlagen".to_owned()),
+        ureq::Error::Timeout(_) => ImportError::Unreachable("Zeitgrenze erreicht".to_owned()),
+        _ => ImportError::Unreachable("Verbindung abgebrochen".to_owned()),
+    }
+}
+
 /// HTTP-Status auf einen Fehler ohne Zugangsdaten abbilden.
 pub(crate) fn check_status(status: u16, path: &str) -> Result<(), ImportError> {
     match status {
@@ -43,5 +60,37 @@ pub(crate) fn check_status(status: u16, path: &str) -> Result<(), ImportError> {
             path: path.to_owned(),
             status,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_outside_two_hundred_keeps_its_meaning() {
+        // ureq meldet einen Statuswert als Fehler, nicht als Antwort. Die
+        // Abbildung muss darum dieselbe sein wie bei einem gelesenen Status.
+        assert!(matches!(
+            transport_error(&ureq::Error::StatusCode(401), "/api/auth"),
+            ImportError::Unauthorized
+        ));
+        assert!(matches!(
+            transport_error(&ureq::Error::StatusCode(403), "/api/auth"),
+            ImportError::Unauthorized
+        ));
+        match transport_error(&ureq::Error::StatusCode(500), "/api/domains") {
+            ImportError::Status { path, status } => {
+                assert_eq!(path, "/api/domains");
+                assert_eq!(status, 500);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Eine Stoerung der Verbindung bleibt eine Stoerung der Verbindung.
+        let broken = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        match transport_error(&broken, "/api/auth") {
+            ImportError::Unreachable(text) => assert_eq!(text, "Verbindung fehlgeschlagen"),
+            other => panic!("{other:?}"),
+        }
     }
 }

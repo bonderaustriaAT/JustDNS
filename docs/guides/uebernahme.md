@@ -146,6 +146,16 @@ The report is your worklist. Work through it top to bottom:
 5. **Settings of the old instance**: resolvers and block behaviour are set once under
    [Settings](settings.md).
 
+## When it does not work
+
+The message says what went wrong and tells three cases apart:
+
+| Message | What happened | What you do |
+|---|---|---|
+| Login at the source was refused | The source answered and refused the password | Check the password, and the user name for AdGuard Home |
+| Source cannot be reached | Nobody answered, or the connection broke | Check address, port and firewall |
+| `/api/domains` answered with HTTP 500 | The login worked, a single request did not | Path and status name the endpoint, so look at the source's log |
+
 ## Running it twice
 
 Running the same import again does no harm. Anything already there counts as a duplicate and is

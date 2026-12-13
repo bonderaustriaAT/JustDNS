@@ -153,6 +153,16 @@ Der Bericht ist die Arbeitsliste. Geh ihn von oben nach unten durch:
 5. **Einstellungen der alten Instanz**: Upstream-Server und Blockverhalten setzt du einmal unter
    [Einstellungen](settings.de.md).
 
+## Wenn es klemmt
+
+Die Meldung sagt, woran es liegt, und unterscheidet drei Faelle:
+
+| Meldung | Was los ist | Was du tust |
+|---|---|---|
+| Anmeldung an der Quelle abgelehnt | Die Quelle hat geantwortet und das Passwort abgelehnt | Passwort prüfen, bei AdGuard Home auch den Benutzernamen |
+| Quelle nicht erreichbar | Niemand hat geantwortet, oder die Verbindung brach ab | Adresse, Port und Firewall prüfen |
+| `/api/domains` antwortete mit HTTP 500 | Die Anmeldung hat geklappt, ein einzelner Abruf nicht | Pfad und Statuswert nennen den Endpunkt, Protokoll der Quelle ansehen |
+
 ## Zweimal laufen lassen
 
 Derselbe Lauf noch einmal schadet nichts. Was schon da ist, zählt als Dublette und wird

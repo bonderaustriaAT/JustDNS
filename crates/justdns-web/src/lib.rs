@@ -22582,6 +22582,147 @@ mod tests {
             );
         }
 
+        /// Attrappe einer Quelle: je Pfad ein Status und ein Rumpf, eine
+        /// Antwort je Verbindung. Gibt die Basisadresse zurueck.
+        fn stub(routes: &'static [(&'static str, u16, &'static str)]) -> String {
+            use std::io::{BufRead, BufReader, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut first = String::new();
+                    if reader.read_line(&mut first).is_err() {
+                        continue;
+                    }
+                    // Kopfzeilen lesen, dann den Rumpf vollstaendig abholen:
+                    // bleibt er liegen, bricht die Verbindung ab, bevor die
+                    // Antwort ankommt.
+                    let mut length = 0usize;
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                        if let Some(value) = line
+                            .to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(str::trim)
+                            .and_then(|value| value.parse::<usize>().ok())
+                        {
+                            length = value;
+                        }
+                        line.clear();
+                    }
+                    if length > 0 {
+                        let mut rest = vec![0u8; length];
+                        let _ = std::io::Read::read_exact(&mut reader, &mut rest);
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                    let (status, body) = routes
+                        .iter()
+                        .find(|(route, _, _)| path.starts_with(route))
+                        .map(|(_, status, body)| (*status, *body))
+                        .unwrap_or((404, "{}"));
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(body.as_bytes());
+                }
+            });
+            format!("http://{addr}")
+        }
+
+        /// Stand beider Stores als Zeichenkette, zum Vergleich davor und danach.
+        fn snapshot_of(state: &AppState) -> String {
+            let lists = state.lists.snapshot();
+            format!(
+                "{:?}|{:?}|{:?}|{:?}",
+                lists.block,
+                lists.allow,
+                state.clients.view(),
+                state.lists.view().subscriptions
+            )
+        }
+
+        #[tokio::test]
+        async fn wrong_credentials_are_reported_as_a_refused_login() {
+            let (state, app, admin) = admin_state();
+            let before = snapshot_of(&state);
+            // Die Attrappe antwortet auf den Anmeldeweg mit 401, wie Pi-hole.
+            let base = stub(&[("/api/auth", 401, r#"{"message":"password incorrect"}"#)]);
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"{base}","password":"{LAB_PASSWORD}"}}"#
+            );
+
+            for path in [
+                "/api/import/probe",
+                "/api/import/analyze",
+                "/api/import/apply",
+            ] {
+                let res = post(&app, path, &admin, &body).await;
+                assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+                let text = body_of(res).await;
+                assert!(text.contains("Anmeldung"), "{path}: {text}");
+                assert!(!text.contains("erreichbar"), "{path}: {text}");
+                assert!(!text.contains(LAB_PASSWORD), "{path}: {text}");
+                assert!(!text.contains(&base), "{path}: {text}");
+            }
+
+            // AdGuard Home meldet dasselbe ueber seinen eigenen Weg.
+            let adguard = stub(&[("/control/", 401, r#"{"message":"forbidden"}"#)]);
+            let body = format!(
+                r#"{{"kind":"adGuardHome","url":"{adguard}","username":"labor","password":"{LAB_PASSWORD}"}}"#
+            );
+            for path in [
+                "/api/import/probe",
+                "/api/import/analyze",
+                "/api/import/apply",
+            ] {
+                let res = post(&app, path, &admin, &body).await;
+                assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+            }
+            assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
+        }
+
+        #[tokio::test]
+        async fn a_refused_connection_stays_a_source_that_cannot_be_reached() {
+            let (state, app, admin) = admin_state();
+            let before = snapshot_of(&state);
+            // Port 1 nimmt nichts an: das bleibt eine Stoerung der Verbindung
+            // und wird nicht zur abgelehnten Anmeldung.
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"http://127.0.0.1:1","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/probe", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+            let text = body_of(res).await;
+            assert!(text.contains("Verbindung fehlgeschlagen"), "{text}");
+            assert!(!text.contains("Anmeldung"), "{text}");
+            assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
+        }
+
+        #[tokio::test]
+        async fn a_later_endpoint_that_fails_names_its_path_and_status() {
+            let (state, app, admin) = admin_state();
+            let before = snapshot_of(&state);
+            // Anmeldung klappt, erst der Abruf der Eintraege antwortet mit 500.
+            let base = stub(&[
+                ("/api/auth", 200, r#"{"session":{"valid":true,"sid":"abc"}}"#),
+                ("/api/domains", 500, r#"{"error":"kaputt"}"#),
+            ]);
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"{base}","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/analyze", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+            let text = body_of(res).await;
+            assert!(text.contains("/api/domains"), "{text}");
+            assert!(text.contains("500"), "{text}");
+            assert!(!text.contains(LAB_PASSWORD), "{text}");
+            assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
+        }
+
         #[tokio::test]
         async fn a_report_belongs_to_the_one_who_ran_it() {
             let (state, app, admin) = admin_state();

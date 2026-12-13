@@ -14,8 +14,8 @@ use serde::Deserialize;
 use crate::model::{
     Import, ListKind, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription, Topic,
 };
-use crate::source::pihole6::{fallback_name, push_device, transport_text};
-use crate::source::{check_status, enabled_default, read_capped};
+use crate::source::pihole6::{fallback_name, push_device};
+use crate::source::{check_status, enabled_default, read_capped, transport_error};
 use crate::{ImportError, limits, rules, validate};
 
 /// Rohe Antworten der API.
@@ -113,7 +113,7 @@ fn get(agent: &ureq::Agent, base: &str, auth: &str, path: &str) -> Result<String
         .get(format!("{base}{path}"))
         .header("Authorization", auth)
         .call()
-        .map_err(|error| ImportError::Unreachable(transport_text(&error)))?;
+        .map_err(|error| transport_error(&error, path))?;
     check_status(response.status().as_u16(), path)?;
     read_capped(response.into_body().into_reader(), path)
 }

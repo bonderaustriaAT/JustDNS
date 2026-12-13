@@ -11,7 +11,7 @@ use crate::model::{
     Device, Import, ListKind, Rule, SkipReason, SkippedItem, SourceInfo, SourceKind, Subscription,
     Topic,
 };
-use crate::source::{check_status, enabled_default, read_capped};
+use crate::source::{check_status, enabled_default, read_capped, transport_error};
 use crate::{ImportError, limits, rules, validate};
 
 /// Rohe Antworten einer Quelle, so wie sie gelesen wurden.
@@ -81,7 +81,7 @@ fn login(agent: &ureq::Agent, base: &str, password: &str) -> Result<String, Impo
         .post(format!("{base}/api/auth"))
         .header("Content-Type", "application/json")
         .send(&body)
-        .map_err(|error| ImportError::Unreachable(transport_text(&error)))?;
+        .map_err(|error| transport_error(&error, "/api/auth"))?;
     check_status(response.status().as_u16(), "/api/auth")?;
     let body = read_capped(response.into_body().into_reader(), "/api/auth")?;
     #[derive(Deserialize)]
@@ -107,18 +107,9 @@ fn get(agent: &ureq::Agent, base: &str, sid: &str, path: &str) -> Result<String,
         .get(format!("{base}{path}"))
         .header("X-FTL-SID", sid)
         .call()
-        .map_err(|error| ImportError::Unreachable(transport_text(&error)))?;
+        .map_err(|error| transport_error(&error, path))?;
     check_status(response.status().as_u16(), path)?;
     read_capped(response.into_body().into_reader(), path)
-}
-
-/// Fehlertext der Verbindung, ohne Adresse und ohne Zugangsdaten.
-pub(crate) fn transport_text(error: &ureq::Error) -> String {
-    match error {
-        ureq::Error::Io(_) => "Verbindung fehlgeschlagen".to_owned(),
-        ureq::Error::Timeout(_) => "Zeitgrenze erreicht".to_owned(),
-        _ => "Verbindung abgebrochen".to_owned(),
-    }
 }
 
 /// Core-Version aus `GET /api/info/version`.
