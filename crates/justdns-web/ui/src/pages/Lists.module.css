@@ -861,6 +861,13 @@
   white-space: nowrap;
 }
 
+.ruleMerged {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .ruleSay {
   margin: 2px 0 14px;
   color: var(--text-muted);

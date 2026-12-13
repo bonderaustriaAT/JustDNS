@@ -322,10 +322,7 @@ function RuleCard({
         </h3>
         <span
           className={styles.ruleCount}
-          title={t("lists.countActive", {
-            count: count.toLocaleString(locale),
-            noun: t("lists.countNoun"),
-          })}
+          title={t("lists.ruleCountTitle", { n: entries.length.toLocaleString(locale) })}
         >
           {entries.length === 1
             ? t("lists.ruleCountOne")
@@ -429,6 +426,12 @@ function RuleCard({
                     {!entry.enabled ? (
                       <span className={styles.ruleOff}>{t("lists.entryOffHint")}</span>
                     ) : null}
+                    {entry.effective === false ? (
+                      <span className={styles.ruleOff}>
+                        {t("lists.entryNoEffect")}
+                        <InfoHint label={entry.domain} text={t("lists.entryNoEffectHint")} />
+                      </span>
+                    ) : null}
                   </div>
                   <button
                     type="button"
@@ -454,6 +457,13 @@ function RuleCard({
             )}
           </ul>
         )}
+        {entries.length > 0 ? (
+          <p className={styles.ruleMerged}>
+            {t(accent === "allow" ? "lists.allowMerged" : "lists.blockMerged", {
+              n: count.toLocaleString(locale),
+            })}
+          </p>
+        ) : null}
         {scoped.length > 0 ? (
           <div className={styles.scoped}>
             <h4 className={styles.scopedTitle}>{t("lists.scopedTitle")}</h4>
