@@ -2138,6 +2138,10 @@ export interface ListEntry {
   /** Aktiver Eintrag. Ein abgeschalteter bleibt in der Liste stehen, wirkt aber
    *  in keiner Menge mit. */
   enabled: boolean;
+  /** Ob der Eintrag heute noch einen Namen ergibt. Ein gespeicherter Eintrag,
+   *  den die heutige Normalisierung nicht mehr liest, bleibt stehen und wird
+   *  in der Oberfläche als wirkungslos gekennzeichnet. */
+  effective?: boolean;
 }
 
 /** Everything the "Listen" view shows in one payload. */
@@ -2146,7 +2150,13 @@ export interface ListsView {
   block: ListEntry[];
   subscriptions: Subscription[];
   presets: Preset[];
+  /** Namen der zusammengeführten Freigabemenge: eigene Einträge, aktive
+   *  Freigabelisten und Upstream-Server, jeder Name einmal. Nicht die Zahl der
+   *  gespeicherten Einträge in `allow`. */
   allowActive: number;
+  /** Namen der zusammengeführten Sperrmenge: eigene Einträge und aktive
+   *  Blocklisten, jeder Name einmal. Nicht die Zahl der gespeicherten Einträge
+   *  in `block`. */
   blockActive: number;
 }
 

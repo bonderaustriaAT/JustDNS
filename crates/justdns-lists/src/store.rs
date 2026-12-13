@@ -75,7 +75,7 @@ pub enum ListError {
 
 /// A subscription to an external domain feed. Persisted, so the status fields
 /// also survive a restart and the dashboard can show when a feed last updated.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "SubscriptionWire", into = "SubscriptionWire")]
 pub struct Subscription {
     /// Stable id, also used as the cache file name.
@@ -268,7 +268,7 @@ impl<'de> Deserialize<'de> for ListEntry {
 }
 
 /// The persisted shape: the user's own entries plus their subscriptions.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UserLists {
     /// Domains the user always allows; a match here is never blocked.
@@ -302,14 +302,19 @@ pub struct ListEntryView {
     pub note: Option<String>,
     /// Active entry; a switched-off one stays listed but is out of every set.
     pub enabled: bool,
+    /// Ob der Eintrag heute noch einen Namen ergibt. Ein gespeicherter Eintrag,
+    /// den die heutige Normalisierung nicht mehr liest, bleibt stehen und wird
+    /// hier als wirkungslos gemeldet.
+    pub effective: bool,
 }
 
-impl From<&ListEntry> for ListEntryView {
-    fn from(entry: &ListEntry) -> Self {
+impl ListEntryView {
+    fn of(entry: &ListEntry, which: Which) -> Self {
         ListEntryView {
             domain: entry.domain.clone(),
             note: entry.note.clone(),
             enabled: entry.enabled,
+            effective: has_effect(&entry.domain, which),
         }
     }
 }
@@ -326,9 +331,14 @@ pub struct ListsView {
     pub subscriptions: Vec<Subscription>,
     /// The curated catalogue, each marked active/enabled.
     pub presets: Vec<PresetView>,
-    /// Total domains on the live allow set (manual + enabled allow feeds).
+    /// Namen der zusammengefuehrten Freigabemenge: eigene Eintraege plus
+    /// aktive Allow-Abos plus Upstream-Hostnamen, je Name einmal. Das ist
+    /// bewusst etwas anderes als die Zahl der gespeicherten Eintraege in
+    /// `allow`, die Oberflaeche benennt beide getrennt.
     pub allow_active: usize,
-    /// Total domains on the live custom block set (manual + enabled block feeds).
+    /// Namen der zusammengefuehrten eigenen Sperrmenge: eigene Eintraege plus
+    /// aktive Block-Abos, je Name einmal. Ebenfalls nicht die Zahl der
+    /// gespeicherten Eintraege in `block`.
     pub block_active: usize,
 }
 
@@ -525,6 +535,15 @@ impl ListStore {
                 });
             }
         };
+
+        // Normalisieren und doppelte Namen zusammenlegen; nur schreiben, wenn
+        // sich dadurch wirklich etwas aendert, damit eine saubere Datei
+        // unveraendert liegen bleibt.
+        let cleaned = clean_lists(lists.clone());
+        if cleaned != lists {
+            write_atomic(&path, &cleaned)?;
+        }
+        let lists = cleaned;
 
         let store = Self {
             inner: Arc::new(Inner {
@@ -960,8 +979,16 @@ impl ListStore {
             })
             .collect();
         ListsView {
-            allow: lists.allow.iter().map(ListEntryView::from).collect(),
-            block: lists.block.iter().map(ListEntryView::from).collect(),
+            allow: lists
+                .allow
+                .iter()
+                .map(|entry| ListEntryView::of(entry, Which::Allow))
+                .collect(),
+            block: lists
+                .block
+                .iter()
+                .map(|entry| ListEntryView::of(entry, Which::Block))
+                .collect(),
             subscriptions: lists.subscriptions.clone(),
             presets,
             allow_active: self.inner.blocker.allow_len(),
@@ -980,6 +1007,7 @@ impl ListStore {
     /// are: a restored subscription contributes to the blocker again only once
     /// its feed is next fetched (the periodic refresh, or a manual one).
     pub fn replace(&self, lists: UserLists) -> Result<(), ListError> {
+        let lists = clean_lists(lists);
         let mut guard = self.write();
         *guard = lists;
         self.persist(&guard)?;
@@ -1686,6 +1714,65 @@ impl Which {
             Which::Allow => &mut lists.allow,
             Which::Block => &mut lists.block,
         }
+    }
+}
+
+/// Ob ein gespeicherter Eintrag heute noch einen Namen in die Menge legt.
+/// Spiegelt genau, was [`ListStore::rebuild`] mit dem Eintrag macht.
+fn has_effect(domain: &str, which: Which) -> bool {
+    let mut set = DomainSet::new();
+    match which {
+        Which::Allow => set.add_allow_rule(domain),
+        Which::Block => set.add_rules(domain),
+    }
+    !set.is_empty()
+}
+
+/// Zwei Notizen zu einer zusammenfassen, damit beim Zusammenlegen doppelter
+/// Namen kein Text verschwindet.
+fn merge_notes(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(a), Some(b)) if a == b => clean_note(Some(&a)),
+        (Some(a), Some(b)) => clean_note(Some(&format!("{a}; {b}"))),
+        (Some(a), None) => clean_note(Some(&a)),
+        (None, Some(b)) => clean_note(Some(&b)),
+        (None, None) => None,
+    }
+}
+
+/// Einen Eimer normalisieren und doppelte Namen zusammenlegen. Ein Eintrag, den
+/// die heutige Normalisierung nicht mehr liest, bleibt unveraendert stehen; die
+/// Oberflaeche kennzeichnet ihn als wirkungslos.
+fn clean_bucket(entries: Vec<ListEntry>, which: Which) -> Vec<ListEntry> {
+    let mut out: Vec<ListEntry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let normalised = which.parse(&entry.domain);
+        let key = normalised.clone().unwrap_or_else(|| entry.domain.clone());
+        let clean = ListEntry {
+            domain: normalised.unwrap_or(entry.domain),
+            note: clean_note(entry.note.as_deref()),
+            enabled: entry.enabled,
+        };
+        match out.iter_mut().find(|kept| kept.domain == key) {
+            Some(kept) => {
+                // Wirkung nie kippen: aktiv bleibt aktiv, Notizen bleiben beide.
+                kept.enabled = kept.enabled || clean.enabled;
+                kept.note = merge_notes(kept.note.take(), clean.note);
+            }
+            None => out.push(clean),
+        }
+    }
+    out.sort_by(|a, b| a.domain.cmp(&b.domain));
+    out
+}
+
+/// Die gespeicherten Listen normalisieren: beide Eimer durch [`clean_bucket`].
+/// Abos bleiben unangetastet.
+fn clean_lists(lists: UserLists) -> UserLists {
+    UserLists {
+        allow: clean_bucket(lists.allow, Which::Allow),
+        block: clean_bucket(lists.block, Which::Block),
+        subscriptions: lists.subscriptions,
     }
 }
 
@@ -3036,5 +3123,146 @@ b.example
             r2.allow.blocks("doh.ffmuc.net"),
             "upstream host must appear in the allow set after set_upstream_hosts"
         );
+    }
+    /// Gespeicherte Listen aus rohem JSON laden, ohne den Umweg ueber die API.
+    fn load_from(json: &str) -> (tempfile::TempDir, ListStore, Arc<Blocker>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lists.json");
+        std::fs::write(&path, json).unwrap();
+        let blocker = Arc::new(Blocker::new());
+        let store = ListStore::load(path, dir.path().join("cache"), blocker.clone()).unwrap();
+        (dir, store, blocker)
+    }
+
+    /// Zwei Eintraege auf denselben Namen: `load` legt sie zusammen, die Zahl
+    /// neben der Liste und die zusammengefuehrte Zahl passen danach zueinander.
+    #[test]
+    fn load_merges_entries_that_normalise_to_one_name() {
+        let (_dir, store, blocker) = load_from(
+            r#"{"allow":[{"domain":"Example.COM","note":"gross"},{"domain":"*.example.com","note":"stern"}],
+                "block":[{"domain":"Ads.TEST"},{"domain":"*.ads.test"}]}"#,
+        );
+        let view = store.view();
+        assert_eq!(view.allow.len(), 1, "ein Eintrag je Name");
+        assert_eq!(view.allow[0].domain, "example.com");
+        assert_eq!(view.allow_active, 1, "Zahl passt zur Liste");
+        assert_eq!(view.block.len(), 1);
+        assert_eq!(view.block[0].domain, "ads.test");
+        assert_eq!(view.block_active, 1);
+        // Keine Notiz verschwindet.
+        assert_eq!(view.allow[0].note.as_deref(), Some("gross; stern"));
+        assert!(view.allow[0].effective && view.block[0].effective);
+        assert!(blocker.blocks("ads.test") && !blocker.blocks("example.com"));
+    }
+
+    /// Ein Eintrag, den die heutige Normalisierung nicht mehr liest, bleibt
+    /// stehen und wird als wirkungslos gemeldet, statt still zu verschwinden.
+    #[test]
+    fn load_keeps_an_entry_without_effect_and_marks_it() {
+        let (_dir, store, _blocker) = load_from(
+            r##"{"allow":[{"domain":"# alter Kommentar","note":"bleibt"},{"domain":"gut.test"}],
+                "block":[{"domain":"! kaputt"}]}"##,
+        );
+        let view = store.view();
+        assert_eq!(view.allow.len(), 2, "nichts entsorgt");
+        let dead = view
+            .allow
+            .iter()
+            .find(|entry| entry.domain == "# alter Kommentar")
+            .expect("der wirkungslose Eintrag steht noch da");
+        assert!(!dead.effective, "als wirkungslos gekennzeichnet");
+        assert_eq!(dead.note.as_deref(), Some("bleibt"));
+        assert!(
+            view.allow
+                .iter()
+                .any(|e| e.domain == "gut.test" && e.effective)
+        );
+        assert_eq!(view.allow_active, 1, "nur der gueltige Name wirkt");
+        assert_eq!(view.block.len(), 1);
+        assert!(!view.block[0].effective);
+        assert_eq!(view.block_active, 0);
+    }
+
+    /// Derselbe Weg ueber `replace`, also HA-Abgleich und Backup-Wiederherstellung.
+    #[test]
+    fn replace_normalises_dedupes_and_keeps_entries_without_effect() {
+        let (_dir, store, blocker) = store();
+        store
+            .replace(UserLists {
+                allow: vec![
+                    ListEntry {
+                        domain: "Example.COM".into(),
+                        note: None,
+                        enabled: false,
+                    },
+                    ListEntry {
+                        domain: "*.example.com".into(),
+                        note: Some("stern".into()),
+                        enabled: true,
+                    },
+                    ListEntry {
+                        domain: "# alter Kommentar".into(),
+                        note: None,
+                        enabled: true,
+                    },
+                ],
+                block: vec![
+                    ListEntry {
+                        domain: "Ads.TEST".into(),
+                        note: None,
+                        enabled: true,
+                    },
+                    ListEntry {
+                        domain: "ads.test".into(),
+                        note: None,
+                        enabled: true,
+                    },
+                ],
+                subscriptions: Vec::new(),
+            })
+            .unwrap();
+        let view = store.view();
+        assert_eq!(view.allow.len(), 2, "zusammengelegt, nichts entsorgt");
+        let merged = view
+            .allow
+            .iter()
+            .find(|e| e.domain == "example.com")
+            .unwrap();
+        assert!(merged.enabled, "aktiv bleibt aktiv, Wirkung kippt nicht");
+        assert_eq!(merged.note.as_deref(), Some("stern"));
+        assert_eq!(view.allow_active, 1);
+        assert_eq!(view.block.len(), 1);
+        assert_eq!(view.block_active, 1);
+        assert!(
+            view.allow.iter().any(|e| !e.effective),
+            "wirkungsloser bleibt da"
+        );
+        assert!(blocker.blocks("ads.test"));
+        assert!(!blocker.blocks("example.com"), "die Freigabe wirkt");
+    }
+
+    /// Eine bereits saubere Datei wird beim Laden nicht angefasst.
+    #[test]
+    fn a_clean_lists_file_is_loaded_and_written_back_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lists.json");
+        let json = "{\"allow\":[\"example.com\"],\"block\":[\"ads.test\"],\"subscriptions\":[]}";
+        std::fs::write(&path, json).unwrap();
+        let blocker = Arc::new(Blocker::new());
+        let store =
+            ListStore::load(path.clone(), dir.path().join("cache"), blocker.clone()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            json,
+            "Datei bleibt Byte fuer Byte liegen"
+        );
+        let view = store.view();
+        assert_eq!(view.allow.len(), 1);
+        assert_eq!(view.block.len(), 1);
+
+        // Und ein Abgleich mit dem eigenen Stand aendert den Inhalt nicht.
+        let before = store.snapshot();
+        store.replace(before.clone()).unwrap();
+        assert_eq!(store.snapshot(), before, "HA-Abgleich bleibt stabil");
     }
 }

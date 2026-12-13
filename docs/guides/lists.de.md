@@ -71,6 +71,25 @@ wieder an, gilt er sofort wieder. So testest du, ob ein Eintrag wirklich die Urs
 eines Problems ist, ohne ihn zu verlieren. Fügst du dieselbe Domain erneut hinzu,
 wird ein abgeschalteter Eintrag wieder angeschaltet.
 
+#### Die beiden Zahlen an einer Karte
+
+Oben rechts an jeder Karte steht, wie viele eigene Eintraege gespeichert sind: genau
+die Zeilen, die darunter stehen. Unter der Liste steht eine zweite Zahl, **wirksam
+freigegeben** bzw. **wirksam gesperrt**. Die zaehlt die Namen, die am Ende wirklich
+zusammenkommen: deine eigenen Eintraege plus die aktiven Listen (bei den Freigaben
+dazu die Upstream-Server), jeder Name nur einmal. Die beiden Zahlen duerfen deshalb
+auseinanderliegen, das ist kein Fehler und kein Verlust.
+
+#### Eintraege ohne Wirkung
+
+Steht an einem Eintrag **ohne Wirkung**, liest JustDNS diese Schreibweise heute nicht
+mehr als Domain, der Eintrag wirkt also nicht. So etwas kann aus einer alten
+Sicherung oder aus einem Abgleich zwischen Nodes stammen. Der Eintrag bleibt stehen,
+damit nichts stillschweigend verschwindet. Entferne ihn und trage den Namen neu ein.
+Beim Laden und beim Wiederherstellen werden ausserdem Eintraege, die auf denselben
+Namen hinauslaufen (etwa `Example.COM` und `*.example.com`), zu einer Zeile
+zusammengelegt; Notizen beider bleiben erhalten, und ein aktiver Eintrag bleibt aktiv.
+
 ### 3. Abos & der Katalog
 
 Ein **Abo** ist eine externe Blockliste (ein „Feed“), die JustDNS herunterlädt und

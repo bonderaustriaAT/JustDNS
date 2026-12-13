@@ -67,6 +67,23 @@ set, as if it were not there. Switch it back on and it takes effect again. That 
 you test whether an entry really is the cause of a problem without losing it. Adding
 the same domain again switches a switched-off entry back on.
 
+#### The two numbers on a card
+
+The top right of each card says how many of your own entries are stored: exactly the
+rows listed below it. Under the list sits a second number, **allowed in effect** or
+**blocked in effect**. That one counts the names that actually come together: your own
+entries plus the active lists (for allows, the upstream servers too), each name once.
+The two numbers may therefore differ. That is neither an error nor a loss.
+
+#### Entries with no effect
+
+An entry marked **no effect** is one whose spelling JustDNS no longer reads as a
+domain, so it does nothing. Such an entry can come from an old backup or from a sync
+between nodes. It stays listed so nothing disappears silently. Remove it and add the
+name again. On load and on restore, entries that come down to the same name (say
+`Example.COM` and `*.example.com`) are also merged into one row; both notes are kept,
+and an active entry stays active.
+
 ### 3. Subscriptions & the catalogue
 
 A **subscription** is an external block list (a "feed") that JustDNS downloads and
