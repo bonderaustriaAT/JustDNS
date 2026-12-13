@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Listen: Abonnierte Listen (Name, URL, Art) nachtraeglich bearbeiten, ohne loeschen und neu anlegen.
+
 ## [0.58.1-rc3] - 2026-12-13 (Beta)
 
 - Listen: Beim Abonnieren einer eigenen Liste per URL muss jetzt ein Name vergeben werden. Bereits vorhandene Abonnements ohne Namen bleiben unverändert erhalten.

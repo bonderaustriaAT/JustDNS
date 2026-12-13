@@ -85,6 +85,11 @@ Ein Feed darf eine schlichte Liste mit einer Domain pro Zeile sein, eine hosts-D
 Host-Regeln im Adblock-Stil (`||ads.example.com^`). Zeilen, die mit `#` oder `!`
 beginnen, und ein angehängter ` # Kommentar` werden ignoriert.
 
+Um Name, URL oder Art eines Feeds nachtraeglich zu aendern, klick das
+**Stift-Symbol** neben dem Feed. Ein Dialog oeffnet sich mit den aktuellen
+Werten; aendern und **Speichern**. Bei URL-Aenderung wird der alte Cache
+geloescht und die neue URL sofort abgerufen.
+
 Klick **Alle Listen aktualisieren**, um jetzt jeden Feed neu zu laden; sonst
 aktualisieren sie sich alle 12 Stunden. Ein Feed, dessen Download fehlgeschlagen ist,
 wird eigens nach 5, dann 15, dann alle 60 Minuten erneut versucht, bis er wieder

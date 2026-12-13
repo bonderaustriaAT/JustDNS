@@ -1124,6 +1124,47 @@ impl ListStore {
         Ok(())
     }
 
+    /// Update name, URL and/or kind of an existing subscription.
+    pub fn update_subscription(
+        &self,
+        id: &str,
+        name: &str,
+        url: &str,
+        kind: ListKind,
+    ) -> Result<(), ListError> {
+        let url = url.trim();
+        if kind == ListKind::Unknown || !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(ListError::InvalidUrl(url.to_owned()));
+        }
+        let name = name.trim();
+        let name = if name.is_empty() { url } else { name };
+        let mut lists = self.write();
+        let sub = lists
+            .subscriptions
+            .iter_mut()
+            .find(|sub| sub.id == id)
+            .ok_or_else(|| ListError::UnknownSubscription(id.to_owned()))?;
+        let url_changed = sub.url != url;
+        sub.name = name.to_owned();
+        sub.url = url.to_owned();
+        sub.kind = kind;
+        sub.raw_kind = None;
+        if url_changed {
+            sub.last_fetched_ms = None;
+            sub.last_count = None;
+            sub.last_error = None;
+        }
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        if url_changed {
+            self.remove_cache(id);
+        }
+        self.fire_on_change();
+        Ok(())
+    }
+
     /// Switch a curated preset on (creating its subscription) or off (removing
     /// it). Toggling it on when already present just re-enables it.
     pub fn set_preset(&self, key: &str, on: bool) -> Result<(), ListError> {

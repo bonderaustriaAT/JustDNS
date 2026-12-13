@@ -105,6 +105,7 @@ const GLYPHS = {
   alert: "M12 8v5M12 16.5v.01M10.3 3.9 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
   arrow: "M5 12h14M13 6l6 6-6 6",
   flask: "M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9",
+  pen: "M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
 } as const;
 
 function Glyph({ name }: { name: keyof typeof GLYPHS }) {
@@ -634,6 +635,7 @@ function FeedRow({
   fresh,
   hits,
   onToggle,
+  onEdit,
   onRemove,
   onSimulate,
 }: {
@@ -644,6 +646,7 @@ function FeedRow({
   /** Blocked lookups today; undefined while unknown. */
   hits?: number;
   onToggle: (on: boolean) => void;
+  onEdit: () => void;
   onRemove: () => void;
   onSimulate: () => void;
 }) {
@@ -731,6 +734,16 @@ function FeedRow({
         <button
           type="button"
           className={styles.iconButton}
+          aria-label={t("lists.editAria", { name: feed.name })}
+          title={t("lists.editTitle")}
+          disabled={pending || !canEdit}
+          onClick={onEdit}
+        >
+          <Glyph name="pen" />
+        </button>
+        <button
+          type="button"
+          className={styles.iconButton}
           aria-label={t("lists.removeAria", { name: feed.name })}
           title={t("common.remove")}
           disabled={pending || !canEdit}
@@ -772,6 +785,12 @@ export function Lists({ section }: { section: ListsSection }) {
   const [urlInvalid, setUrlInvalid] = useState<"empty" | "shape" | null>(null);
   const [nameInvalid, setNameInvalid] = useState(false);
   const [freshFeed, setFreshFeed] = useState<string | null>(null);
+  const [editingFeed, setEditingFeed] = useState<Subscription | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editUrl, setEditUrl] = useState("");
+  const [editKind, setEditKind] = useState<ListKind>("block");
+  const [editUrlInvalid, setEditUrlInvalid] = useState<"empty" | "shape" | null>(null);
+  const [editNameInvalid, setEditNameInvalid] = useState(false);
   const urlRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -945,6 +964,42 @@ export function Lists({ section }: { section: ListsSection }) {
       setFreshFeed(added?.id ?? null);
       closeComposer();
     }
+  }
+
+  function openEdit(feed: Subscription) {
+    setEditingFeed(feed);
+    setEditName(feed.name);
+    setEditUrl(feed.url);
+    setEditKind(feed.kind as ListKind);
+    setEditUrlInvalid(null);
+    setEditNameInvalid(false);
+  }
+
+  function closeEdit() {
+    setEditingFeed(null);
+  }
+
+  async function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!editingFeed) return;
+    const url = editUrl.trim();
+    const name = editName.trim();
+    if (!url) {
+      setEditUrlInvalid("empty");
+      return;
+    }
+    if (!looksLikeListUrl(url)) {
+      setEditUrlInvalid("shape");
+      return;
+    }
+    if (!name) {
+      setEditNameInvalid(true);
+      return;
+    }
+    const next = await run(`feed:${editingFeed.id}`, () =>
+      api.updateSubscription(editingFeed.id, name, url, editKind),
+    );
+    if (next) closeEdit();
   }
 
   const head = (title: string, sentence: ReactNode, actions: ReactNode) => (
@@ -1145,6 +1200,7 @@ export function Lists({ section }: { section: ListsSection }) {
                     onToggle={(on) =>
                       run(`feed:${feed.id}`, () => api.setSubscriptionEnabled(feed.id, on))
                     }
+                    onEdit={() => openEdit(feed)}
                     onRemove={() => run(`feed:${feed.id}`, () => api.removeSubscription(feed.id))}
                     onSimulate={() =>
                       setSimTarget({ kind: "subscription", key: feed.id, name: feed.name })
@@ -1153,6 +1209,85 @@ export function Lists({ section }: { section: ListsSection }) {
                 ))}
               </ul>
             )}
+
+            {editingFeed ? (
+              <Modal open onClose={closeEdit} title={t("lists.editTitle")}>
+                <form onSubmit={saveEdit} noValidate>
+                  <div className={styles.composerFields}>
+                    <input
+                      className={`${styles.input} ${styles.urlInput}`}
+                      data-invalid={editUrlInvalid ? true : undefined}
+                      aria-invalid={editUrlInvalid ? true : undefined}
+                      type="url"
+                      inputMode="url"
+                      value={editUrl}
+                      onChange={(e) => { setEditUrl(e.target.value); setEditUrlInvalid(null); }}
+                      placeholder={t("lists.feedUrlPlaceholder")}
+                      aria-label={t("lists.feedUrlAria")}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <input
+                      className={`${styles.input} ${styles.nameInput}`}
+                      data-invalid={editNameInvalid ? true : undefined}
+                      aria-invalid={editNameInvalid ? true : undefined}
+                      required
+                      aria-required="true"
+                      value={editName}
+                      onChange={(e) => { setEditName(e.target.value); setEditNameInvalid(false); }}
+                      placeholder={t("lists.feedNamePlaceholder")}
+                      aria-label={t("lists.feedNameAria")}
+                      autoComplete="off"
+                    />
+                  </div>
+                  {editUrlInvalid ? (
+                    <p className={styles.fieldError}>
+                      <Glyph name="alert" />
+                      {editUrlInvalid === "empty" ? t("lists.feedUrlEmpty") : t("lists.feedUrlInvalid")}
+                    </p>
+                  ) : null}
+                  {editNameInvalid ? (
+                    <p className={styles.fieldError}>
+                      <Glyph name="alert" />
+                      {t("lists.feedNameEmpty")}
+                    </p>
+                  ) : null}
+                  <div className={styles.composerBar}>
+                    <div className={styles.seg} role="radiogroup" aria-label={t("lists.feedKindAria")}>
+                      {(["block", "allow", "blockip"] as ListKind[]).map((kind) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          role="radio"
+                          aria-checked={editKind === kind}
+                          className={styles.segButton}
+                          onClick={() => setEditKind(kind)}
+                        >
+                          {kindLabel(kind, t)}
+                        </button>
+                      ))}
+                    </div>
+                    <div className={styles.composerButtons}>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnGhost}`}
+                        onClick={closeEdit}
+                      >
+                        {t("lists.noteCancel")}
+                      </button>
+                      <button
+                        type="submit"
+                        className={styles.btn}
+                        data-busy={pending.has(`feed:${editingFeed.id}`) || undefined}
+                        disabled={pending.has(`feed:${editingFeed.id}`)}
+                      >
+                        {t("lists.editSave")}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </Modal>
+            ) : null}
 
             {composing ? (
               <WriteGuard>

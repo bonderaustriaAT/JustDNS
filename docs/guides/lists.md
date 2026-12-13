@@ -82,6 +82,11 @@ away. A feed may be a plain list with one domain per line, a hosts file
 Adblock-style host rules (`||ads.example.com^`). Lines starting with `#` or `!` and
 a trailing ` # comment` are ignored.
 
+To change a feed's name, URL or kind after adding it, click the **pencil icon**
+next to the feed. A dialog opens with the current values; edit them and click
+**Save**. When the URL changes, the old cache is cleared and the new URL is
+fetched right away.
+
 Click **Refresh all lists** to re-download every feed now; otherwise they refresh
 every 12 hours. A feed whose download failed is retried on its own after 5, then
 15, then every 60 minutes until it works again.
