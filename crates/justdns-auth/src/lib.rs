@@ -11,6 +11,7 @@
 
 pub mod mfa;
 mod password;
+pub mod remember;
 mod role;
 mod session;
 mod store;

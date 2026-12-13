@@ -221,7 +221,8 @@ passiert ist. Damit beantwortest du „wer hat das wann geändert".
 ## Gut zu wissen
 
 - Sitzungen liegen nicht auf der Platte, ein **Neustart von JustDNS meldet also alle
-  ab** – sie melden sich einfach neu an. Die Zwei-Faktor-Anmeldung und die Konten selbst bleiben erhalten.
+  ab** – sie melden sich einfach neu an, es sei denn, **30 Tage angemeldet bleiben**
+  war aktiv (siehe unten). Die Zwei-Faktor-Anmeldung und die Konten selbst bleiben erhalten.
 - Ein eigenes Passwort zu ändern (oder die eigene Zwei-Faktor-Anmeldung abzuschalten) behält die Sitzung,
   aus der du die Änderung machst, und **meldet jedes weitere Gerät dieses Kontos ab**.
 - Wiederholt falsche Passwörter oder Codes werden fünf Minuten **ratenbegrenzt**,
@@ -281,6 +282,16 @@ dem aktuellen Passwort oder einem aktuellen Code gefragt. Das neue Secret und se
 Wiederherstellungscodes warten als *pending*; der aktive Faktor bleibt gültig, bis der
 neue mit einem Code bestätigt ist, sodass eine abgebrochene Neueinrichtung das Konto
 nie ohne Zwei-Faktor-Anmeldung lässt.
+
+**30 Tage angemeldet bleiben.** Auf der Anmeldeseite kann die Checkbox **30 Tage
+angemeldet bleiben** gesetzt werden. Dann legt der Server neben dem Sitzungs-Cookie
+einen signierten Remember-Token ab (`HttpOnly`, `SameSite=Strict`, 30 Tage). Wird die
+Sitzung ungueltig (Neustart, Ablauf), prueft der Server den Token und erstellt
+automatisch eine neue Sitzung, ohne erneute Passworteingabe. Die Checkbox ist nur
+verfuegbar, wenn das Konto **keine Zwei-Faktor-Anmeldung** nutzt. Ein Passwort-Wechsel
+macht alle bestehenden Remember-Tokens dieses Kontos ungueltig. Abmelden loescht den
+Token. Der Schluessel fuer die Signatur liegt auf dem `/data`-Volume und wird beim
+ersten Start erzeugt.
 
 **Anmelde-Ablauf.** Die Passwortprüfung erzeugt eine kurzlebige *Pending*-Sitzung.
 Hat die Person die Zwei-Faktor-Anmeldung aktiv, wartet die Sitzung im Zustand `PendingMfa`, bis ein gültiger

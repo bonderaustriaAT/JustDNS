@@ -109,6 +109,7 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function onPassword(event: FormEvent) {
@@ -116,7 +117,7 @@ export function Login() {
     setError(null);
     setBusy(true);
     try {
-      const status = await login(username, password);
+      const status = await login(username, password, remember);
       if (status === "mfa") setPhase("mfa");
       else if (status === "enroll") setPhase("enroll");
       // "authenticated" re-renders the app into the dashboard; nothing to do.
@@ -196,6 +197,14 @@ export function Login() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
+            </label>
+            <label className={styles.remember}>
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+              <span>{t("auth.rememberDevice")}</span>
             </label>
             <button className={styles.submit} type="submit" disabled={busy} data-busy={busy || undefined}>
               {busy ? t("auth.signingIn") : t("auth.signIn")}

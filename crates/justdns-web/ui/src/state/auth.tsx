@@ -43,7 +43,7 @@ interface AuthContextValue {
   /// Step one of signing in: check the password. The returned status says
   /// whether the login is finished or a second factor is still needed. Throws on
   /// a wrong password.
-  login: (username: string, password: string) => Promise<LoginStatus>;
+  login: (username: string, password: string, remember?: boolean) => Promise<LoginStatus>;
   /// Finalise the session after a second-factor step (MFA or enrolment) has
   /// promoted it on the server, refreshing who we are.
   completeLogin: () => Promise<void>;
@@ -161,8 +161,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (user: string, password: string): Promise<LoginStatus> => {
-      const result = await api.login(user, password);
+    async (user: string, password: string, remember?: boolean): Promise<LoginStatus> => {
+      const result = await api.login(user, password, remember);
       if (result.status === "authenticated") {
         await finalize();
       }
