@@ -1,0 +1,18 @@
+{
+  "version": "v1.0.2",
+  "language": "",
+  "dns_addresses": [
+    "127.0.0.1",
+    "::1",
+    "192.168.20.182",
+    "fd73:8ae:be18:256f:be24:11ff:fe10:a17e",
+    "fe80::be24:11ff:fe10:a17e%eth0"
+  ],
+  "dns_port": 53,
+  "http_port": 3000,
+  "protection_disabled_duration": 0,
+  "start_time": 1797176393803.8804,
+  "protection_enabled": true,
+  "dhcp_available": true,
+  "running": true
+}

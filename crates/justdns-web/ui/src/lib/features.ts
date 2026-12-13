@@ -300,6 +300,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "justzone",
   },
   {
+    id: "import",
+    category: "nav.sectionSystem",
+    titleKey: "feat.import.title",
+    descKey: "feat.import.desc",
+    route: "/uebernahme",
+    roles: ["admin"],
+    guide: "uebernahme",
+    since: "0.58.2",
+    keywords: {
+      de: ["uebernahme", "übernahme", "import", "pi-hole", "pihole", "adguard", "umzug", "wechsel", "teleporter", "gravity"],
+      en: ["import", "migrate", "migration", "pi-hole", "pihole", "adguard", "switch", "teleporter", "gravity"],
+    },
+    icon: "import",
+  },
+  {
     id: "justacme",
     category: "nav.sectionSystem",
     titleKey: "feat.justacme.title",

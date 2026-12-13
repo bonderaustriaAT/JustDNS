@@ -154,6 +154,34 @@ impl ClientStore {
         })
     }
 
+    /// Mehrere Geraete ergaenzen, mit einem Schreibvorgang. Ein Ziel das es
+    /// schon gibt bleibt unberuehrt, ein ungueltiges Paar wird uebergangen.
+    /// Gibt die angelegten Geraete zurueck.
+    pub fn add_devices(
+        &self,
+        entries: &[(String, String)],
+        kind: DeviceKind,
+    ) -> Result<Vec<Device>, ClientError> {
+        let mut fresh = Vec::new();
+        self.mutate(|state| {
+            for (target, name) in entries {
+                let Ok(device) = make_device(target, name, None, kind) else {
+                    continue;
+                };
+                if state.devices.iter().any(|d| d.target == device.target) {
+                    continue;
+                }
+                state.devices.push(device.clone());
+                fresh.push(device);
+            }
+            if !fresh.is_empty() {
+                state.devices.sort_by(|a, b| a.target.cmp(&b.target));
+            }
+            Ok(())
+        })?;
+        Ok(fresh)
+    }
+
     /// Change a device: re-point it at `target` and replace its name/note/kind,
     /// keyed by its old target, keeping its group and policy delta. An unknown
     /// `old_target` is reported. If the new target collides with another entry,

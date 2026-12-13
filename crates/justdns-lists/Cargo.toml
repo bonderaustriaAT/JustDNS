@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 justdns-journal = { path = "../justdns-journal" }
+justdns-netguard = { path = "../justdns-netguard" }
 justdns-filter = { path = "../justdns-filter" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.145"

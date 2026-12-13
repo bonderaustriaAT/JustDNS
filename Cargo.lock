@@ -2218,6 +2218,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "justdns-import"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "justdns-filter",
+ "justdns-netguard",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tar",
+ "thiserror",
+ "ureq",
+]
+
+[[package]]
 name = "justdns-journal"
 version = "0.1.0"
 dependencies = [
@@ -2234,11 +2250,19 @@ version = "0.1.0"
 dependencies = [
  "justdns-filter",
  "justdns-journal",
+ "justdns-netguard",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "justdns-netguard"
+version = "0.1.0"
+dependencies = [
  "ureq",
 ]
 
@@ -2312,6 +2336,7 @@ dependencies = [
  "justdns-dns",
  "justdns-filter",
  "justdns-geoip",
+ "justdns-import",
  "justdns-journal",
  "justdns-lists",
  "justdns-rewrite",
@@ -3741,6 +3766,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap 2.15.0",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
+]
+
+[[package]]
 name = "serdect"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4459,6 +4497,12 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
 ]
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

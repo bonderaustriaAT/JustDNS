@@ -12,11 +12,14 @@
 //!
 //! [`Blocker`]: justdns_filter::Blocker
 
-mod net_guard;
 mod presets;
 mod store;
 
-pub use net_guard::{host_is_disallowed, is_disallowed_ip, is_ssrf_target};
+// Der Guard liegt in einem eigenen Crate, damit ein Leser wie die Uebernahme
+// ihn ohne die Listen bekommt; hier bleibt er weiter erreichbar.
+pub use justdns_netguard::{
+    guarded_agent_with, host_is_disallowed, host_is_ssrf_target, is_disallowed_ip, is_ssrf_target,
+};
 pub use presets::{Preset, preset, presets};
 pub use store::{
     BlockFeedEntry, ListEntry, ListError, ListObject, ListStore, ListsView, OWN_BLOCK_KEY,

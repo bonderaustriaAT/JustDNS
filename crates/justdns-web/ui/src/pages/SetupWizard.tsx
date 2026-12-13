@@ -1,5 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
+import {
+  ImportDoneStep,
+  ImportPreviewStep,
+  ImportSourceStep,
+  useImportFlow,
+} from "../components/ImportFlow";
 import { ApiError, api, type SpeedProfile } from "../lib/api";
 import { bytesToBase64, looksEncrypted } from "../lib/backupFile";
 import { LANGS, useI18n } from "../lib/i18n";
@@ -19,13 +25,20 @@ const PROFILES: SpeedProfile[] = ["privacy", "balanced", "speed"];
 const RETENTIONS = [7, 30, 90, 365];
 
 /// Which way the user starts: a fresh guided setup, or restoring a backup file.
-type Mode = "fresh" | "restore";
+type Mode = "fresh" | "restore" | "import";
 
 const MODE_ICONS: Record<Mode, ReactNode> = {
   fresh: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
       <path d="M19 16v4M17 18h4" />
+    </svg>
+  ),
+  import: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3v10" />
+      <path d="M8.5 9.5L12 13l3.5-3.5" />
+      <path d="M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" />
     </svg>
   ),
   restore: (
@@ -44,11 +57,15 @@ const MODE_ICONS: Record<Mode, ReactNode> = {
 const STEPS_BY_MODE: Record<Mode, readonly string[]> = {
   fresh: ["mode", "account", "upstream", "finish"],
   restore: ["mode", "account", "restore"],
+  // Die Uebernahme braucht ein angemeldetes Administratorkonto, darum erst das
+  // Konto, dann Quelle, Vorschau und Fertig.
+  import: ["mode", "account", "importSource", "importPreview", "importDone"],
 };
 
 export function SetupWizard() {
   const { t, lang, setLang } = useI18n();
   const { completeSetup } = useAuth();
+  const flow = useImportFlow();
 
   const [mode, setMode] = useState<Mode | null>(null);
   const [step, setStep] = useState(0);
@@ -162,6 +179,20 @@ export function SetupWizard() {
       if (stepName === "account" && !accountCreated) {
         if (!(await createAccount())) return;
       }
+      if (stepName === "importSource") {
+        if (!(await flow.analyze())) return;
+        setStep((s) => s + 1);
+        return;
+      }
+      if (stepName === "importPreview") {
+        if (!(await flow.apply())) return;
+        setStep((s) => s + 1);
+        return;
+      }
+      if (stepName === "importDone") {
+        completeSetup(username); // Flips the gate → dashboard.
+        return;
+      }
       if (isLast) {
         const done = stepName === "restore" ? await restoreBackup() : await applyConfig();
         if (done) completeSetup(username); // Flips the gate → dashboard.
@@ -222,10 +253,11 @@ export function SetupWizard() {
           onSubmit={onSubmit}
         >
           {error && <AuthError text={error} />}
+          {flow.error && <AuthError text={flow.error} />}
 
           {stepName === "mode" && (
             <div className={styles.choices} role="group" aria-label={t("wizard.mode.title")}>
-              {(["fresh", "restore"] as const).map((option) => (
+              {(["fresh", "restore", "import"] as const).map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -343,6 +375,10 @@ export function SetupWizard() {
             </>
           )}
 
+          {stepName === "importSource" && <ImportSourceStep flow={flow} />}
+          {stepName === "importPreview" && <ImportPreviewStep flow={flow} />}
+          {stepName === "importDone" && <ImportDoneStep flow={flow} />}
+
           {stepName === "upstream" && (
             <>
               <div className={styles.options} role="group" aria-label={t("wizard.upstream.title")}>
@@ -401,26 +437,44 @@ export function SetupWizard() {
 
           {stepName !== "mode" && (
             <div className={styles.nav}>
-              <button
-                type="button"
-                className={styles.back}
-                onClick={() => setStep((s) => Math.max(0, s - 1))}
-                disabled={busy}
-              >
-                {t("wizard.back")}
-              </button>
+              {/* Nach dem Schreiben nicht zurueck: der Lauf ist gelaufen. */}
+              {stepName === "importDone" ? (
+                <span />
+              ) : (
+                <button
+                  type="button"
+                  className={styles.back}
+                  onClick={() => setStep((s) => Math.max(0, s - 1))}
+                  disabled={busy || flow.busy}
+                >
+                  {t("wizard.back")}
+                </button>
+              )}
               <button
                 className={styles.next}
                 type="submit"
-                disabled={busy || (stepName === "restore" && !backupFile)}
+                disabled={
+                  busy ||
+                  flow.busy ||
+                  (stepName === "restore" && !backupFile) ||
+                  (stepName === "importSource" && !flow.ready)
+                }
               >
-                {busy
-                  ? t("wizard.working")
-                  : isLast
-                    ? stepName === "restore"
-                      ? t("wizard.restore.finishButton")
-                      : t("wizard.finishButton")
-                    : t("wizard.next")}
+                {busy || flow.busy
+                  ? stepName === "importPreview"
+                    ? t("import.applying")
+                    : stepName === "importSource"
+                      ? t("import.working")
+                      : t("wizard.working")
+                  : stepName === "importSource"
+                    ? t("import.analyzeButton")
+                    : stepName === "importPreview"
+                      ? t("import.applyButton")
+                      : isLast
+                        ? stepName === "restore"
+                          ? t("wizard.restore.finishButton")
+                          : t("wizard.finishButton")
+                        : t("wizard.next")}
               </button>
             </div>
           )}

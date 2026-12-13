@@ -1,0 +1,80 @@
+{
+  "config": {
+    "dns": {
+      "upstreams": [
+        "1.1.1.1",
+        "1.0.0.1"
+      ],
+      "CNAMEdeepInspect": true,
+      "blockESNI": true,
+      "EDNS0ECS": true,
+      "ignoreLocalhost": false,
+      "showDNSSEC": true,
+      "analyzeOnlyAandAAAA": false,
+      "piholePTR": "PI.HOLE",
+      "replyWhenBusy": "ALLOW",
+      "blockTTL": 2,
+      "hosts": [
+        "192.168.20.200 nas.labor.lan nas",
+        "192.168.20.201 drucker.labor.lan",
+        "192.168.20.202 kamera.labor.lan",
+        "192.168.20.203 server.labor.lan"
+      ],
+      "domainNeeded": true,
+      "expandHosts": true,
+      "bogusPriv": true,
+      "dnssec": false,
+      "interface": "eth0",
+      "hostRecord": "",
+      "listeningMode": "LOCAL",
+      "queryLogging": true,
+      "cnameRecords": [
+        "dateien.labor.lan,nas.labor.lan",
+        "druck.labor.lan,drucker.labor.lan",
+        "bilder.labor.lan,kamera.labor.lan"
+      ],
+      "port": 53,
+      "localise": true,
+      "revServers": [],
+      "domain": {
+        "name": "lan",
+        "local": true
+      },
+      "cache": {
+        "size": 10000,
+        "optimizer": 3600,
+        "upstreamBlockedTTL": 86400,
+        "rrtype": "ANY"
+      },
+      "blocking": {
+        "active": true,
+        "mode": "NULL",
+        "edns": "TEXT"
+      },
+      "specialDomains": {
+        "mozillaCanary": true,
+        "iCloudPrivateRelay": true,
+        "designatedResolver": true
+      },
+      "reply": {
+        "host": {
+          "force4": false,
+          "IPv4": "",
+          "force6": false,
+          "IPv6": ""
+        },
+        "blocking": {
+          "force4": false,
+          "IPv4": "",
+          "force6": false,
+          "IPv6": ""
+        }
+      },
+      "rateLimit": {
+        "count": 1000,
+        "interval": 60
+      }
+    }
+  },
+  "took": 0.0000438690185546875
+}

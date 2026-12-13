@@ -755,6 +755,93 @@ export interface HeaderSetting {
   remove?: boolean;
 }
 
+/** Uebernahme aus Pi-hole und AdGuard Home ------------------------------- */
+
+/** Art der Quelle, wie der Server sie meldet. */
+export type ImportSourceKind = "piHole5" | "piHole6" | "adGuardHome";
+
+/** Quelle samt erkannter Version. Haelt nie Zugangsdaten. */
+export interface ImportSourceInfo {
+  kind: ImportSourceKind;
+  version?: string;
+  /** Host ohne Zugangsdaten oder der Dateiname. */
+  origin?: string;
+}
+
+/** Die vier uebernehmbaren Bereiche. */
+export type ImportArea = "subscriptions" | "block" | "allow" | "devices";
+
+/** Haken je Bereich; abgewaehlt wird nichts davon geschrieben. */
+export type ImportSelection = Record<ImportArea, boolean>;
+
+/** Zahlen eines Bereichs. `created` und `failed` fuellt nur die Uebernahme. */
+export interface ImportAreaReport {
+  new: number;
+  duplicate: number;
+  rejected: number;
+  created: number;
+  /** Davon abgeschaltet uebernommen, weil die Quelle sie abgeschaltet fuehrt. */
+  disabled: number;
+  failed: number;
+  samples: string[];
+}
+
+/** Ein nicht uebernommener Posten mit Grund. */
+export interface ImportSkipped {
+  item: string;
+  raw: string;
+  reason: string;
+  /** Kurztext des Servers, Rueckfall wenn die Oberflaeche den Grund nicht kennt. */
+  reasonText: string;
+  detail?: string;
+}
+
+/** Ein nur gezaehlter Bereich zum Nachtragen von Hand. */
+export interface ImportNote {
+  topic: string;
+  count: number;
+  items?: string[];
+}
+
+/** Ein Posten, den das Anlegen zurueckgewiesen hat. */
+export interface ImportFailure {
+  item: string;
+  /** Grund als Schluessel, damit der Text der Sprachwahl folgt. */
+  kind: string;
+  value: string;
+  error: string;
+}
+
+/** Vorschau- oder Ergebnisbericht eines Laufs. */
+export interface ImportReport {
+  id: string;
+  phase: string;
+  source: ImportSourceInfo;
+  atMs: number;
+  selected: ImportSelection;
+  areas: Record<ImportArea, ImportAreaReport>;
+  skipped: ImportSkipped[];
+  notes: ImportNote[];
+  failures: ImportFailure[];
+  /** Posten ueber der Obergrenze, nicht einzeln aufgefuehrt. */
+  skippedOverLimit: number;
+  /** Falsch, wenn der Lauf nicht alle Bereiche abschliessen konnte. */
+  complete: boolean;
+}
+
+/** Quelle und Zugang. Die Zugangsdaten gehen nur fuer diesen Lauf mit und
+ *  werden nirgends gespeichert. */
+export interface ImportRequest {
+  kind?: ImportSourceKind;
+  url?: string;
+  username?: string;
+  password?: string;
+  /** Hochgeladene Datei in base64. */
+  file?: string;
+  fileName?: string;
+  selected?: ImportSelection;
+}
+
 /** Preset response headers. */
 export type SecurityHeader = "hsts" | "frame" | "referrer" | "nosniff" | "csp";
 
@@ -2048,6 +2135,13 @@ export interface SchedulesView {
 export interface ListEntry {
   domain: string;
   note?: string;
+  /** Aktiver Eintrag. Ein abgeschalteter bleibt in der Liste stehen, wirkt aber
+   *  in keiner Menge mit. */
+  enabled: boolean;
+  /** Ob der Eintrag heute noch einen Namen ergibt. Ein gespeicherter Eintrag,
+   *  den die heutige Normalisierung nicht mehr liest, bleibt stehen und wird
+   *  in der Oberfläche als wirkungslos gekennzeichnet. */
+  effective?: boolean;
 }
 
 /** Everything the "Listen" view shows in one payload. */
@@ -2056,7 +2150,13 @@ export interface ListsView {
   block: ListEntry[];
   subscriptions: Subscription[];
   presets: Preset[];
+  /** Namen der zusammengeführten Freigabemenge: eigene Einträge, aktive
+   *  Freigabelisten und Upstream-Server, jeder Name einmal. Nicht die Zahl der
+   *  gespeicherten Einträge in `allow`. */
   allowActive: number;
+  /** Namen der zusammengeführten Sperrmenge: eigene Einträge und aktive
+   *  Blocklisten, jeder Name einmal. Nicht die Zahl der gespeicherten Einträge
+   *  in `block`. */
   blockActive: number;
 }
 
@@ -3153,12 +3253,19 @@ export const api = {
   /** Set (or, with an empty string, clear) the note on an existing allow entry. */
   setAllowNote: (domain: string, note: string) =>
     sendJson<ListsView>("PUT", "/api/lists/allow", { domain, note }),
+  /** Switch an existing allow entry on or off; a switched-off entry stays
+   *  listed but is out of the live allow set. */
+  setAllowEnabled: (domain: string, enabled: boolean) =>
+    sendJson<ListsView>("PUT", "/api/lists/allow/enabled", { domain, enabled }),
   addBlock: (domain: string, note?: string) =>
     sendJson<ListsView>("POST", "/api/lists/block", { domain, note }),
   removeBlock: (domain: string) => sendJson<ListsView>("DELETE", "/api/lists/block", { domain }),
   /** Set (or, with an empty string, clear) the note on an existing block entry. */
   setBlockNote: (domain: string, note: string) =>
     sendJson<ListsView>("PUT", "/api/lists/block", { domain, note }),
+  /** Switch an existing block entry on or off. */
+  setBlockEnabled: (domain: string, enabled: boolean) =>
+    sendJson<ListsView>("PUT", "/api/lists/block/enabled", { domain, enabled }),
   addSubscription: (name: string, url: string, kind: ListKind) =>
     sendJson<ListsView>("POST", "/api/lists/subscriptions", { name, url, kind }),
   setSubscriptionEnabled: (id: string, enabled: boolean) =>
@@ -3613,6 +3720,29 @@ export const api = {
       code ? { password, code } : { password },
       { noAuthBounce: true },
     ),
+
+  /** Quelle pruefen: Art und Version erkennen. Liest keine Inhalte. */
+  importProbe: (request: ImportRequest) =>
+    sendJson<ImportSourceInfo>("POST", "/api/import/probe", request, { noAuthBounce: true }),
+  /** Quelle lesen und den Vorschau-Bericht holen. Schreibt nichts. */
+  importAnalyze: (request: ImportRequest) =>
+    sendJson<ImportReport>("POST", "/api/import/analyze", request, { noAuthBounce: true }),
+  /** Ausgewaehltes ergaenzen und den Ergebnisbericht holen. */
+  importApply: (request: ImportRequest) =>
+    sendJson<ImportReport>("POST", "/api/import/apply", request, { noAuthBounce: true }),
+  /** Bericht eines Laufs als Textdatei. */
+  importReport: async (id: string): Promise<{ blob: Blob; fileName: string }> => {
+    const path = `/api/import/report/${encodeURIComponent(id)}`;
+    const response = await fetch(path);
+    if (!response.ok) {
+      if (response.status === 401) onUnauthorized?.();
+      const detail = await response.text().catch(() => "");
+      throw new ApiError(response.status, detail || `HTTP ${response.status}`, detail);
+    }
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    return { blob: await response.blob(), fileName: match?.[1] ?? `justdns-import-${id}.txt` };
+  },
 
   getRestart: (signal?: AbortSignal) => getJson<RestartInfo>("/api/restart", signal),
   restart: (nodes: string[] = [], sequential = true) =>
