@@ -22699,6 +22699,7 @@ mod tests {
             let text = body_of(res).await;
             assert!(text.contains("Verbindung fehlgeschlagen"), "{text}");
             assert!(!text.contains("Anmeldung"), "{text}");
+            assert!(!text.contains("127.0.0.1"), "{text}");
             assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
         }
 
