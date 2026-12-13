@@ -6,6 +6,19 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc3] - 2026-12-13 (Beta)
+
+- Listen: Beim Abonnieren einer eigenen Liste per URL muss jetzt ein Name vergeben werden. Bereits vorhandene Abonnements ohne Namen bleiben unverändert erhalten.
+- Listen: Lange Namen und URLs sprengen die Zeile auf schmalen Geräten nicht mehr.
+- Statistik: Der Zeitverlauf nutzt die volle Breite, zeigt Anfragen, Cache-Treffer und Geblockt zugleich und blendet beim Überfahren alle Werte zum jeweiligen Zeitpunkt ein. Bedienung auch per Pfeiltasten.
+- Statistik: Jede Kennzahl oben hat ihren eigenen kleinen Verlauf. Aktive Geräte und Median-Latenz zeigten bisher den Verlauf der Anfragen.
+- Statistik: Neue Kennzahl Upstream-Anfragen, also die Anfragen, die wirklich an einen Upstream gegangen sind.
+- Statistik: Anfragen, Geblockt, Cache-Treffer und Upstream-Anfragen zeigen den Vergleich zum Vorzeitraum.
+- Statistik: Aktive Geräte und Median-Latenz stimmen jetzt auch für Zeiträume über 24 Stunden. Die Werte sind dort Schätzwerte für den ganzen Zeitraum und als solche gekennzeichnet.
+- Statistik: Antwortet die Node nicht, erscheint eine Fehlermeldung mit Schaltfläche zum erneuten Versuchen statt des Hinweises auf einen leeren Zeitraum.
+- Statistik: Beim Wechsel des Zeitraums stehen keine veralteten Zahlen mehr unter der neuen Auswahl.
+- Statistik: Blocklisten ohne Namen werden in der Auswertung gekürzt dargestellt, die Karte behält ihre Breite.
+
 ## [0.58.1-rc2] - 2026-12-12 (Beta)
 
 - Protokoll: Live lässt sich jetzt auch mit gesetztem Filter einschalten. Neue Treffer erscheinen oben in der Liste, nachgeladene ältere Seiten bleiben stehen. Nur mit einem gesetzten Bis-Zeitpunkt bleibt Live aus, weil ein abgeschlossener Zeitraum nicht mehr wächst.
