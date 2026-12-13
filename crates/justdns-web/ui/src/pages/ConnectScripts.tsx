@@ -383,7 +383,7 @@ interface ScriptRunPanelProps {
   onClose: () => void;
 }
 
-function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: ScriptRunPanelProps) {
+export function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: ScriptRunPanelProps) {
   const hosts = Array.from(hostStates.values());
   const [selectedId, setSelectedId] = useState<string | null>(hosts[0]?.hostId ?? null);
   const [tab, setTab] = useState<"stdout" | "stderr">("stdout");

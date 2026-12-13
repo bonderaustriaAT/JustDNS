@@ -561,11 +561,22 @@ export function JustConnect() {
         />
       ) : null}
 
-      {menuResult ? (
-        <Modal open title={menuResult.scriptName} onClose={() => setMenuResult(null)} variant="xwide">
-          <ScriptRunPanel run={menuResult} onClose={() => setMenuResult(null)} />
-        </Modal>
-      ) : null}
+      {menuResult ? (() => {
+        const states = new Map(menuResult.results.map((r) => [r.hostId, {
+          hostId: r.hostId,
+          hostname: r.hostname,
+          status: r.status,
+          exitCode: r.exitCode,
+          stdout: r.stdout,
+          stderr: r.stderr,
+          durationMs: r.durationMs,
+        }]));
+        return (
+          <Modal open title={menuResult.scriptName} onClose={() => setMenuResult(null)} variant="xwide">
+            <ScriptRunPanel scriptName={menuResult.scriptName} hostStates={states} finished onClose={() => setMenuResult(null)} />
+          </Modal>
+        );
+      })() : null}
     </div>
   );
 }
