@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc6] - 2026-12-13 (Beta)
+
+- Lists: when editing a list, the name field starts empty if only the URL was stored as the name.
+
 ## [0.58.1-rc5] - 2026-12-13 (Beta)
 
 - General: Long dialogs (e.g. script editor) were cut off on desktop, now scrollable.
