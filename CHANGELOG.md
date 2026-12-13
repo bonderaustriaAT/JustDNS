@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc9] - 2026-12-13 (Beta)
+
+- JustConnect: script editor dialog was cut off, scroll was missing, fixed.
+
 ## [0.58.1-rc8] - 2026-12-13 (Beta)
 
 - DNS: DDR discovery (SVCB queries) could be used to bypass filter lists, fixed.

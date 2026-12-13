@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc9] - 2026-12-13 (Beta)
+
+- JustConnect: Script-Editor-Dialog war abgeschnitten, Scroll fehlte, behoben.
+
 ## [0.58.1-rc8] - 2026-12-13 (Beta)
 
 - DNS: DDR-Erkennung (SVCB-Anfragen) konnte genutzt werden, um Filterlisten zu umgehen, behoben.
