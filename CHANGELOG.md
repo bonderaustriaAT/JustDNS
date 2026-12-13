@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc12] - 2026-12-13 (Beta)
+
+- Login: "Stay signed in for 30 days" checkbox, signed remember token survives restarts. Only without MFA, password change invalidates automatically.
+
 ## [0.58.1-rc11] - 2026-12-13 (Beta)
 
 - JustConnect: script editor dialog was cut off, content now fills the entire dialog.
