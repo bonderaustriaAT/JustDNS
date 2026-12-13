@@ -39,6 +39,11 @@ gib deshalb keine ganzen Hoster wie `github.io` frei. Einträge aus abonnierten
 Freigabelisten heben nur Blocklisten und Dienste auf, nie Phishing, NRD,
 CNAME-Uncloaking oder Threat-IPs.
 
+Die Hostnamen deiner konfigurierten Upstream-Server (DoT/DoH) werden automatisch
+freigestellt, damit eine Blockliste (z.B. eine DoH-Blockliste) nicht versehentlich
+die eigenen Upstream-Server blockiert. Diese automatische Freigabe passt sich bei
+jeder Upstream-Aenderung von selbst an.
+
 Eine Freigabe darf so eingetragen werden, wie sie gerade vorliegt: als Domain, als
 Adblock-Ausnahme (`@@||example.com^`, auch mit `$important`), als `||example.com^` oder
 als URL (`https://www.example.com/seite` gibt `www.example.com` frei). Das gilt auch für

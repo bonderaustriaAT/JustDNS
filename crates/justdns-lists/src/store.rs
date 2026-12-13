@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+
+
 use justdns_filter::{
     BlockCategory, BlockSource, Blocker, DomainSet, FEED_INDEX_MAX, FeedIndexBuilder, IpSet,
     parse_rule,
@@ -337,6 +339,8 @@ struct Inner {
     /// background fetch each; without the lock their full feed bodies would sit
     /// in memory simultaneously, tripping a small box over its limit.
     fetch_lock: Mutex<()>,
+    /// Hostnamen der konfigurierten Upstreams (DoT/DoH), automatisch freigestellt.
+    upstream_hosts: Mutex<Vec<String>>,
     /// The global default blocker whose allow and custom sets we own and rebuild.
     /// It backs the dashboard's active-list counts and is the base the per-client
     /// policies are layered on; the per-client engine itself is built by the
@@ -484,6 +488,7 @@ impl ListStore {
                 feed_index: Mutex::new(None),
                 scope_sets: Mutex::new(HashMap::new()),
                 wanted: Mutex::new(HashSet::new()),
+                upstream_hosts: Mutex::new(Vec::new()),
                 merged_allow: Mutex::new(None),
                 merged_warn: Mutex::new(None),
                 merged_ip: Mutex::new(None),
@@ -497,6 +502,18 @@ impl ListStore {
         store.rebuild(&lists);
         drop(lists);
         Ok(store)
+    }
+
+    /// Upstream-Hostnamen setzen, die automatisch freigestellt werden.
+    /// Invalidiert den Allow-Cache, damit der naechste Rebuild sie einbezieht.
+    pub fn set_upstream_hosts(&self, hosts: Vec<String>) {
+        let mut guard = self.inner.upstream_hosts.lock().expect("upstream_hosts poisoned");
+        if *guard == hosts {
+            return;
+        }
+        *guard = hosts;
+        // Allow-Cache invalidieren.
+        *self.inner.merged_allow.lock().expect("merged_allow poisoned") = None;
     }
 
     /// Register the callback run after every change that alters what is blocked,
@@ -721,11 +738,13 @@ impl ListStore {
             || self.inner.scope_sets.lock().unwrap().contains_key(id)
     }
 
-    /// The merged allow set: the user's entries plus every enabled allow feed,
-    /// reused unless an input changed (entry or feed cache file).
+    /// The merged allow set: the user's entries, every enabled allow feed
+    /// and the configured upstream hostnames (DoT/DoH), reused unless an
+    /// input changed.
     fn merged_allow(&self, lists: &UserLists) -> Arc<DomainSet> {
         let feeds = self.kind_stamps(lists, ListKind::Allow);
-        let key = merge_key(&lists.allow, &feeds);
+        let upstream = self.inner.upstream_hosts.lock().expect("upstream_hosts poisoned");
+        let key = merge_allow_key(&lists.allow, &feeds, &upstream);
         if let Some(set) = take_cached(&self.inner.merged_allow, key) {
             return set;
         }
@@ -735,6 +754,9 @@ impl ListStore {
         }
         for (id, _) in &feeds {
             stream_allow_into(&mut set, &self.cache_file(id));
+        }
+        for host in upstream.iter() {
+            set.add_allow_rule(host);
         }
         set.shrink_to_fit();
         store_cached(&self.inner.merged_allow, key, set)
@@ -1525,6 +1547,10 @@ fn clean_note(note: Option<&str>) -> Option<String> {
 /// merge cache's key. Order-sensitive, but the inputs are always assembled in
 /// subscription order, so the same inputs hash the same.
 fn merge_key(entries: &[ListEntry], feeds: &[(String, Stamp)]) -> u64 {
+    merge_allow_key(entries, feeds, &[])
+}
+
+fn merge_allow_key(entries: &[ListEntry], feeds: &[(String, Stamp)], upstream: &[String]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in entries {
@@ -1534,6 +1560,9 @@ fn merge_key(entries: &[ListEntry], feeds: &[(String, Stamp)]) -> u64 {
         id.hash(&mut hasher);
         stamp.mtime_ms.hash(&mut hasher);
         stamp.len.hash(&mut hasher);
+    }
+    for host in upstream {
+        host.hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -2587,5 +2616,33 @@ b.example
         store.set_subscription_enabled(&id, true).unwrap();
         store.replace(restored).unwrap();
         assert!(!store.parsed(&id));
+    }
+
+    #[test]
+    fn upstream_hosts_are_allowed() {
+        let (_dir, store, blocker) = store();
+        store.add_block("dns.quad9.net", None).unwrap();
+        assert!(blocker.blocks("dns.quad9.net"));
+
+        store.set_upstream_hosts(vec!["dns.quad9.net".into()]);
+        store.rebuild(&store.read());
+        assert!(
+            !blocker.blocks("dns.quad9.net"),
+            "upstream host must be allowed despite being on the block list"
+        );
+    }
+
+    #[test]
+    fn upstream_hosts_invalidate_allow_cache() {
+        let (_dir, store, _blocker) = store();
+        let r1 = store.resolved();
+        assert!(!r1.allow.blocks("doh.ffmuc.net"));
+
+        store.set_upstream_hosts(vec!["doh.ffmuc.net".into()]);
+        let r2 = store.resolved();
+        assert!(
+            r2.allow.blocks("doh.ffmuc.net"),
+            "upstream host must appear in the allow set after set_upstream_hosts"
+        );
     }
 }
