@@ -1081,7 +1081,7 @@ fn router(state: AppState) -> Router {
         .route("/api/lists/subscriptions", post(add_subscription))
         .route(
             "/api/lists/subscriptions/{id}",
-            put(set_subscription_enabled).delete(remove_subscription),
+            put(set_subscription_enabled).patch(update_subscription).delete(remove_subscription),
         )
         .route("/api/lists/presets/{key}", put(set_preset))
         .route("/api/lists/refresh", post(refresh_lists))
@@ -3361,6 +3361,41 @@ async fn set_subscription_enabled(
         .set_subscription_enabled(&id, body.enabled)
         .map_err(list_error)?;
     if body.enabled {
+        fetch_feed_in_background(&lists, id);
+    }
+    Ok(Json(lists.view()))
+}
+
+async fn update_subscription(
+    State(lists): State<ListStore>,
+    identity: Identity,
+    Path(id): Path<String>,
+    Json(body): Json<SubscriptionBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    if body.name.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "a name is required".to_owned()));
+    }
+    if !identity.role.at_least(justdns_auth::Role::Admin)
+        && subscription_url_is_private(&body.url)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "subscription URL targets a private/loopback address; admin rights required"
+                .to_owned(),
+        ));
+    }
+    let url_changed = {
+        let view = lists.view();
+        view.subscriptions
+            .iter()
+            .find(|sub| sub.id == id)
+            .map(|sub| sub.url != body.url)
+            .unwrap_or(false)
+    };
+    lists
+        .update_subscription(&id, &body.name, &body.url, body.kind)
+        .map_err(list_error)?;
+    if url_changed {
         fetch_feed_in_background(&lists, id);
     }
     Ok(Json(lists.view()))

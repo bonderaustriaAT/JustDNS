@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Lists: Edit subscribed lists (name, URL, kind) without deleting and re-adding.
+
 ## [0.58.1-rc3] - 2026-12-13 (Beta)
 
 - Lists: Subscribing to your own list by URL now requires a name. Existing subscriptions without a name are kept unchanged.

@@ -3044,6 +3044,8 @@ export const api = {
     sendJson<ListsView>("POST", "/api/lists/subscriptions", { name, url, kind }),
   setSubscriptionEnabled: (id: string, enabled: boolean) =>
     sendJson<ListsView>("PUT", `/api/lists/subscriptions/${encodeURIComponent(id)}`, { enabled }),
+  updateSubscription: (id: string, name: string, url: string, kind: ListKind) =>
+    sendJson<ListsView>("PATCH", `/api/lists/subscriptions/${encodeURIComponent(id)}`, { name, url, kind }),
   removeSubscription: (id: string) =>
     sendJson<ListsView>("DELETE", `/api/lists/subscriptions/${encodeURIComponent(id)}`),
   setPreset: (key: string, on: boolean) =>
