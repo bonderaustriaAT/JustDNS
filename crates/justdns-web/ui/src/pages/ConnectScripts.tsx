@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Modal } from "../components/Modal";
 import {
@@ -11,9 +11,10 @@ import {
   type ConnectScript,
   type ConnectScriptInput,
   type ConnectScriptParam,
-  type ConnectScriptRun,
+  type ConnectRunStatus,
   type ConnectScriptShell,
   type ConnectCronSchedule,
+  type ConnectStreamEvent,
 } from "../lib/api";
 import styles from "./ConnectScripts.module.css";
 
@@ -362,26 +363,56 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
 }
 
 /* ------------------------------------------------------------------ */
-/*  ScriptRunPanel (Tabelle + Detail)                                  */
+/*  ScriptRunPanel (live streaming terminal)                           */
 /* ------------------------------------------------------------------ */
 
+interface HostStreamState {
+  hostId: string;
+  hostname: string;
+  status: ConnectRunStatus;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+}
+
 interface ScriptRunPanelProps {
-  run: ConnectScriptRun;
+  scriptName: string;
+  hostStates: Map<string, HostStreamState>;
+  finished: boolean;
   onClose: () => void;
 }
 
-export function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
-  const [selected, setSelected] = useState(0);
+function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: ScriptRunPanelProps) {
+  const hosts = Array.from(hostStates.values());
+  const [selectedId, setSelectedId] = useState<string | null>(hosts[0]?.hostId ?? null);
   const [tab, setTab] = useState<"stdout" | "stderr">("stdout");
-  const result = run.results[selected];
-  const ok = run.results.filter((r) => r.status === "success").length;
-  const err = run.results.filter((r) => r.status === "error" || r.status === "unreachable").length;
-  const running = run.results.filter((r) => r.status === "running").length;
+  const outputRef = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (!selectedId && hosts.length > 0) setSelectedId(hosts[0].hostId);
+  }, [hosts.length, selectedId]);
+
+  useEffect(() => {
+    if (outputRef.current) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight;
+    }
+  });
+
+  const selected = selectedId ? hostStates.get(selectedId) : undefined;
+  const ok = hosts.filter((r) => r.status === "success").length;
+  const err = hosts.filter((r) => r.status === "error" || r.status === "unreachable").length;
+  const running = hosts.filter((r) => r.status === "running").length;
 
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-        <b style={{ fontSize: "1.1rem" }}>{run.scriptName}</b>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <b style={{ fontSize: "1.1rem" }}>{scriptName}</b>
+          {!finished ? (
+            <span className={styles.liveTag}>LIVE</span>
+          ) : null}
+        </div>
         <button type="button" className={styles.iconBtn} onClick={onClose} aria-label="Schliessen">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
         </button>
@@ -398,34 +429,35 @@ export function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
             <span>Status</span>
             <span>Dauer</span>
           </div>
-          {run.results.map((r, i) => (
+          {hosts.map((r) => (
             <div
               key={r.hostId}
               className={styles.runRow}
-              data-on={i === selected || undefined}
-              onClick={() => { setSelected(i); setTab("stdout"); }}
+              data-on={r.hostId === selectedId || undefined}
+              onClick={() => { setSelectedId(r.hostId); setTab("stdout"); }}
             >
               <div>
                 <div className={styles.runHostName}>{r.hostname}</div>
-                <div className={styles.runHostAddr}>{r.address}</div>
               </div>
               <div>
                 <span className={styles.runDot} data-status={r.status} />
-                {r.status === "success" ? "OK" : r.status === "error" ? `Exit ${r.exitCode}` : r.status}
+                {r.status === "running" ? (
+                  <span className={styles.runningPulse}>Laeuft</span>
+                ) : r.status === "success" ? "OK" : r.status === "error" ? `Exit ${r.exitCode}` : r.status}
               </div>
               <div className={styles.runDur}>
-                {r.durationMs > 0 ? `${(r.durationMs / 1000).toFixed(1)}s` : "..."}
+                {r.durationMs > 0 ? `${(r.durationMs / 1000).toFixed(1)}s` : ""}
               </div>
             </div>
           ))}
         </div>
         <div className={styles.runRight}>
-          {result ? (
+          {selected ? (
             <>
               <div className={styles.runDetailHead}>
-                <span className={styles.runDetailHost}>{result.hostname}</span>
-                <span className={styles.runDetailBadge} data-status={result.status}>
-                  {result.status === "success" ? "OK" : result.status === "error" ? `Exit ${result.exitCode}` : result.status}
+                <span className={styles.runDetailHost}>{selected.hostname}</span>
+                <span className={styles.runDetailBadge} data-status={selected.status}>
+                  {selected.status === "running" ? "Laeuft..." : selected.status === "success" ? "OK" : selected.status === "error" ? `Exit ${selected.exitCode}` : selected.status}
                 </span>
               </div>
               <div className={styles.runTabs}>
@@ -436,8 +468,9 @@ export function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
                   stderr
                 </button>
               </div>
-              <pre className={`${styles.runOutput} ${tab === "stderr" ? styles.runOutputErr : ""}`}>
-                {tab === "stdout" ? (result.stdout || "(leer)") : (result.stderr || "(leer)")}
+              <pre ref={outputRef} className={`${styles.runOutput} ${tab === "stderr" ? styles.runOutputErr : ""}`}>
+                {tab === "stdout" ? (selected.stdout || (selected.status === "running" ? "" : "(leer)")) : (selected.stderr || (selected.status === "running" ? "" : "(leer)"))}
+                {selected.status === "running" ? <span className={styles.cursor}>_</span> : null}
               </pre>
             </>
           ) : (
@@ -555,8 +588,12 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<ConnectScript | "new" | null>(null);
   const [runDialog, setRunDialog] = useState<ConnectScript | null>(null);
-  const [activeRun, setActiveRun] = useState<ConnectScriptRun | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+
+  const [streamStates, setStreamStates] = useState<Map<string, HostStreamState>>(new Map());
+  const [streamScript, setStreamScript] = useState<string | null>(null);
+  const [streamFinished, setStreamFinished] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -586,14 +623,54 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
     }
   }
 
-  async function handleRun(script: ConnectScript, hostIds: string[], params: Record<string, string>) {
+  function handleRun(script: ConnectScript, hostIds: string[], params: Record<string, string>) {
     setRunDialog(null);
-    try {
-      const run = await api.runConnectScript(script.id, { hosts: hostIds, parameters: params });
-      setActiveRun(run);
-    } catch (e) {
-      setError(apiErrorText(e) ?? String(e));
+    setStreamFinished(false);
+    setStreamScript(script.name);
+
+    const initial = new Map<string, HostStreamState>();
+    for (const hid of hostIds) {
+      const host = hosts.find((h) => h.id === hid);
+      initial.set(hid, {
+        hostId: hid,
+        hostname: host?.name ?? hid,
+        status: "running",
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        durationMs: 0,
+      });
     }
+    setStreamStates(initial);
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    api.runConnectScriptStream(
+      script.id,
+      { hosts: hostIds, parameters: params },
+      (event: ConnectStreamEvent) => {
+        setStreamStates((prev) => {
+          const next = new Map(prev);
+          const cur = next.get(event.hostId);
+          if (!cur) return prev;
+          if (event.type === "output") {
+            const field = event.stream === "stderr" ? "stderr" : "stdout";
+            next.set(event.hostId, { ...cur, [field]: cur[field] + event.data });
+          } else if (event.type === "done") {
+            next.set(event.hostId, {
+              ...cur,
+              status: event.status,
+              exitCode: event.exitCode,
+              durationMs: event.durationMs,
+            });
+          }
+          return next;
+        });
+      },
+      ctrl.signal,
+    ).then(() => setStreamFinished(true))
+     .catch(() => setStreamFinished(true));
   }
 
   if (!isAdmin) return null;
@@ -671,8 +748,17 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
         ))}
       </div>
 
-      {activeRun ? (
-        <ScriptRunPanel run={activeRun} onClose={() => setActiveRun(null)} />
+      {streamScript ? (
+        <ScriptRunPanel
+          scriptName={streamScript}
+          hostStates={streamStates}
+          finished={streamFinished}
+          onClose={() => {
+            if (abortRef.current) abortRef.current.abort();
+            setStreamScript(null);
+            setStreamStates(new Map());
+          }}
+        />
       ) : null}
 
       {editor ? (
