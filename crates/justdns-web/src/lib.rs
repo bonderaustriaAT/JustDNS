@@ -1637,9 +1637,10 @@ fn remember_cookie(token: String, secure: bool) -> Cookie<'static> {
     cookie
 }
 
-/// Clear the remember-me cookie.
-fn forget_cookie(secure: bool) -> Cookie<'static> {
-    let mut cookie = Cookie::new(REMEMBER_COOKIE, "");
+/// Loeschhinweis fuer ein Cookie. Pfad und Flags muessen zum gesetzten Cookie
+/// passen, sonst behaelt der Browser es.
+fn forget_cookie(name: &'static str, secure: bool) -> Cookie<'static> {
+    let mut cookie = Cookie::new(name, "");
     cookie.set_http_only(true);
     cookie.set_same_site(SameSite::Strict);
     cookie.set_path("/");
@@ -2469,7 +2470,13 @@ async fn auth_enroll_confirm(
 
 /// End the current session and clear the cookie. Always succeeds, even without a
 /// valid session, so a stale cookie can always be cleared.
-async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> (CookieJar, StatusCode) {
+async fn auth_logout(
+    State(state): State<AppState>,
+    https: Option<axum::Extension<web_https::ViaHttps>>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> (CookieJar, StatusCode) {
+    let secure = state.cookie_secure || is_https(&https, &headers);
     if let Some(token) = cookie_token(&jar) {
         if let Some(username) = state.sessions.username_for(&token) {
             record(
@@ -2480,8 +2487,8 @@ async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> (CookieJa
         state.sessions.remove(&token);
     }
     (
-        jar.remove(Cookie::from(SESSION_COOKIE))
-            .remove(Cookie::from(REMEMBER_COOKIE)),
+        jar.add(forget_cookie(SESSION_COOKIE, secure))
+            .add(forget_cookie(REMEMBER_COOKIE, secure)),
         StatusCode::NO_CONTENT,
     )
 }
@@ -18140,6 +18147,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// Abmelden muss Sitzungs- und Merk-Cookie mit Pfad und Hoechstalter null
+    /// loeschen. Ein Loeschhinweis ohne Pfad laesst das Merk-Cookie 30 Tage
+    /// stehen, und zurueckrufen kann es niemand: die Merk-Tokens sind
+    /// zustandslos.
+    #[tokio::test]
+    async fn logout_clears_the_remember_cookie_for_the_whole_site() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+        let bare = cookie.split(';').next().unwrap().to_owned();
+
+        let res = app
+            .oneshot(
+                Request::post("/api/auth/logout")
+                    .header("cookie", &bare)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let set: Vec<String> = res
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .map(str::to_owned)
+            .collect();
+
+        for name in [SESSION_COOKIE, REMEMBER_COOKIE] {
+            let line = set
+                .iter()
+                .find(|line| line.starts_with(&format!("{name}=")))
+                .unwrap_or_else(|| panic!("kein Loeschhinweis fuer {name}: {set:?}"));
+            assert!(line.contains("Path=/"), "{name} ohne Pfad: {line}");
+            assert!(
+                line.contains("Max-Age=0") || line.contains("Expires="),
+                "{name} ohne Hoechstalter: {line}"
+            );
+        }
     }
 
     #[test]
