@@ -88,8 +88,9 @@ a trailing ` # comment` are ignored.
 
 To change a feed's name, URL or kind after adding it, click the **pencil icon**
 next to the feed. A dialog opens with the current values; edit them and click
-**Save**. When the URL changes, the old cache is cleared and the new URL is
-fetched right away.
+**Save**. When a feed still carries its URL as the name, the name field starts
+empty, so you can see at a glance which field the name belongs in. When the URL
+changes, the old cache is cleared and the new URL is fetched right away.
 
 Click **Refresh all lists** to re-download every feed now; otherwise they refresh
 every 12 hours. A feed whose download failed is retried on its own after 5, then
