@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc10] - 2026-12-13 (Beta)
+
+- JustConnect: script editor uses the full dialog area, code section grows with the window.
+
 ## [0.58.1-rc9] - 2026-12-13 (Beta)
 
 - JustConnect: script editor dialog was cut off, scroll was missing, fixed.

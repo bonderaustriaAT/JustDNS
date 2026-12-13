@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc10] - 2026-12-13 (Beta)
+
+- JustConnect: Script-Editor nutzt volle Dialogflaeche, Code-Bereich waechst mit.
+
 ## [0.58.1-rc9] - 2026-12-13 (Beta)
 
 - JustConnect: Script-Editor-Dialog war abgeschnitten, Scroll fehlte, behoben.
