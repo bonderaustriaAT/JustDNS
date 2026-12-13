@@ -54,6 +54,17 @@
   max-inline-size: 800px;
 }
 
+/* Editor-Dialog: nutzt die Displayflaeche aus, Kopf bleibt oben stehen */
+.fullsize {
+  max-inline-size: min(1320px, 94vw);
+  block-size: calc(100dvh - 12vh);
+  max-block-size: none;
+}
+
+.overlay:has(.fullsize) {
+  padding: 6vh 20px 6vh;
+}
+
 .palette {
   max-inline-size: 620px;
   margin-block: 2vh auto;
@@ -159,6 +170,14 @@
     block-size: 4px;
     border-radius: 2px;
     background: var(--line-strong);
+  }
+
+  .overlay:has(.fullsize) {
+    padding: 24px 0 0;
+  }
+
+  .fullsize {
+    block-size: auto;
   }
 
   .overlay:has(.palette) {

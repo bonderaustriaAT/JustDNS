@@ -37,6 +37,10 @@ Jeder Zielhost muss einen gespeicherten Zugang (Schluessel oder Passwort) haben.
 Klicke auf ein Script in der Liste. Es oeffnet sich ein Dialog mit Host-Auswahl und Parameter-Eingabe.
 Waehle die Hosts (oder alle) und klicke **Ausfuehren**.
 
+Fuer einen einzelnen Server geht es schneller: Rechtsklick auf den Server in der Liste links oeffnet
+ein Menue mit **Verbinden**, **Bearbeiten** und allen angelegten Scripts. Ein Klick auf ein Script
+oeffnet denselben Dialog, mit diesem Server bereits ausgewaehlt.
+
 Die Ergebnis-Ansicht zeigt links eine Tabelle mit Host, Status und Dauer. Ein Klick auf eine Zeile
 oeffnet rechts den Detail-Bereich mit stdout und stderr.
 
