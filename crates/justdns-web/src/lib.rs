@@ -3163,6 +3163,13 @@ fn aggregate_simulation(
         let Some(rule) = candidate.matching(&row.name) else {
             continue;
         };
+
+        let display = row.name.trim_end_matches('.').to_ascii_lowercase();
+        if allow.blocks(&row.name) {
+            collateral.entry(display).or_insert((rule, 0)).1 += row.count;
+            continue;
+        }
+
         would_block_queries += row.count;
 
         let name = row
@@ -3172,14 +3179,10 @@ fn aggregate_simulation(
             .and_then(|ip| resolver.name_for(ip).map(str::to_owned));
         per_device.entry(row.client.clone()).or_insert((name, 0)).1 += row.count;
 
-        let display = row.name.trim_end_matches('.').to_ascii_lowercase();
         per_domain
-            .entry(display.clone())
-            .or_insert((rule.clone(), 0))
+            .entry(display)
+            .or_insert((rule, 0))
             .1 += row.count;
-        if allow.blocks(&row.name) {
-            collateral.entry(display).or_insert((rule, 0)).1 += row.count;
-        }
     }
 
     let affected_domains = per_domain.len();
@@ -12724,10 +12727,10 @@ mod tests {
             "every row counts toward the scan total"
         );
         assert_eq!(
-            out.would_block_queries, 10,
-            "5 + 2 + 3 newly blocked; the already-blocked row is skipped"
+            out.would_block_queries, 7,
+            "5 + 2 newly blocked; collateral (tracker.test) and already-blocked are excluded"
         );
-        assert_eq!(out.affected_domains, 3);
+        assert_eq!(out.affected_domains, 2, "collateral domain not counted");
         assert_eq!(out.affected_devices, 2);
         assert_eq!(out.top_domains[0].name, "ads.test");
         assert_eq!(out.top_domains[0].count, 5);

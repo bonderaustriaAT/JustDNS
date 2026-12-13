@@ -432,8 +432,10 @@ async fn run() -> ExitCode {
     let bootstrap_wake = Arc::new(tokio::sync::Notify::new());
     // Ein Schreiber zur Zeit fuer den Upstream-Pool (on_change + Bootstrap).
     let pool_lock = Arc::new(Mutex::new(()));
+    let initial_upstreams = upstreams_for(&settings, overridden, &pinned, &bootstrap);
+    lists.set_upstream_hosts(upstream_host_names(&initial_upstreams));
     let shared_router = SharedRouter::new(Router::from_config_shared(
-        &upstreams_for(&settings, overridden, &pinned, &bootstrap),
+        &initial_upstreams,
         dnssec_validate.clone(),
         &recursive,
     ));
@@ -651,6 +653,7 @@ async fn run() -> ExitCode {
         let rebuilds = rebuilds.clone();
         let forwarder = forwarder.clone();
         let forward_clients = clients.clone();
+        let lists_for_upstream = lists.clone();
         // Mirror of the settings the engine was last reconfigured from. Seeded with
         // the startup settings (the engine above is already built from them), so the
         // first real change decides whether a rebuild is needed.
@@ -693,6 +696,7 @@ async fn run() -> ExitCode {
             {
                 let _pool = pool_lock.lock().unwrap_or_else(PoisonError::into_inner);
                 let upstreams = upstreams_for(settings, overridden, &pinned, &bootstrap);
+                lists_for_upstream.set_upstream_hosts(upstream_host_names(&upstreams));
                 router.store(Router::from_config_shared(
                     &upstreams,
                     dnssec_validate.clone(),
@@ -1803,6 +1807,19 @@ fn upstreams_for(
     config
 }
 
+/// Hostnamen aller verschluesselten Upstreams (DoT/DoH) und Domain-Regeln.
+fn upstream_host_names(config: &UpstreamConfig) -> Vec<String> {
+    let mut names: Vec<String> = config
+        .upstreams
+        .iter()
+        .chain(config.rules.iter().map(|r| &r.upstream))
+        .filter_map(|u| u.server_name().map(str::to_owned))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 /// Upstream-Pool fuer die Weiterleitung (ohne rekursiven Modus).
 fn forward_upstreams(
     settings: &Settings,
@@ -2056,5 +2073,26 @@ mod tests {
         let mut both = only_backup.clone();
         both.safe_search = !base.safe_search;
         assert!(!only_non_engine_fields_changed(&base, &both));
+    }
+
+    #[test]
+    fn upstream_host_names_collects_dot_and_doh() {
+        use justdns_dns::upstream::*;
+        let config = UpstreamConfig {
+            mode: UpstreamMode::Racing,
+            upstreams: vec![
+                Upstream::plain(IpAddr::from([8, 8, 8, 8])),
+                Upstream::dot(IpAddr::from([9, 9, 9, 9]), "dns.quad9.net"),
+                Upstream::doh(IpAddr::from([1, 1, 1, 1]), "one.one"),
+                Upstream::dot(IpAddr::from([9, 9, 9, 10]), "dns.quad9.net"),
+            ],
+            rules: vec![DomainRule {
+                suffix: "example.".parse().unwrap(),
+                upstream: Upstream::doh(IpAddr::from([45, 90, 28, 0]), "dns.nextdns.io"),
+            }],
+            recursive: None,
+        };
+        let names = upstream_host_names(&config);
+        assert_eq!(names, &["dns.nextdns.io", "dns.quad9.net", "one.one"]);
     }
 }

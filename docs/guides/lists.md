@@ -37,6 +37,10 @@ stays open even when its CNAME target is on a list) and the response-IP filter
 whole hosters like `github.io`. Entries from subscribed allow lists only lift block
 lists and services, never phishing, NRD, CNAME uncloaking or threat IPs.
 
+The hostnames of your configured upstream servers (DoT/DoH) are automatically
+allowed, so a block list (e.g. a DoH block list) cannot accidentally block your
+own upstream servers. This automatic allow adjusts itself on every upstream change.
+
 An allow can be entered the way you have it at hand: as a domain, as an Adblock
 exception (`@@||example.com^`, also with `$important`), as `||example.com^` or as a
 URL (`https://www.example.com/page` allows `www.example.com`). The same goes for
