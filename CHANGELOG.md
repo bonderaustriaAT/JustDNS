@@ -5,7 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-- Lists: Edit subscribed lists (name, URL, kind) without deleting and re-adding.
+## [0.58.1-rc4] - 2026-12-13 (Beta)
+
+- Lists: edit subscribed lists (name, URL, kind) without deleting and re-adding.
+- Lists: upstream hostnames (DoT/DoH) are automatically allowed so block lists cannot accidentally block your own upstreams. Dry run no longer counts allowed domains as hits.
+- JustConnect: custom scripts for SSH connections.
 
 ## [0.58.1-rc3] - 2026-12-13 (Beta)
 

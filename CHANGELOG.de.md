@@ -6,7 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.1-rc4] - 2026-12-13 (Beta)
+
 - Listen: Abonnierte Listen (Name, URL, Art) nachtraeglich bearbeiten, ohne loeschen und neu anlegen.
+- Listen: Upstream-Hostnamen (DoT/DoH) werden automatisch freigestellt, damit Blocklisten nicht die eigenen Upstreams blockieren. Dry-Run zaehlt freigegebene Domains nicht mehr als Treffer.
+- JustConnect: Custom Scripts fuer SSH-Verbindungen.
 
 ## [0.58.1-rc3] - 2026-12-13 (Beta)
 
