@@ -249,26 +249,28 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
   return (
     <Modal open title={script ? "Script bearbeiten" : "Neues Script"} onClose={onClose} variant="full">
       <div className={styles.editorForm}>
-        <label className={styles.full}>
-          Name
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-        </label>
-        <label className={styles.full}>
-          Beschreibung
-          <input value={description} onChange={(e) => setDescription(e.target.value)} />
-        </label>
-        <label>
-          Shell
-          <select value={shell} onChange={(e) => setShell(e.target.value as ConnectScriptShell)}>
-            <option value="bash">Bash</option>
-            <option value="sh">sh</option>
-          </select>
-        </label>
-        <label>
-          Timeout (Sek.)
-          <input type="number" min={1} max={3600} value={timeout} onChange={(e) => setTimeout(Number(e.target.value))} />
-        </label>
-        <label className={styles.full}>
+        <div className={styles.editorFields}>
+          <label className={styles.full}>
+            Name
+            <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          </label>
+          <label className={styles.full}>
+            Beschreibung
+            <input value={description} onChange={(e) => setDescription(e.target.value)} />
+          </label>
+          <label>
+            Shell
+            <select value={shell} onChange={(e) => setShell(e.target.value as ConnectScriptShell)}>
+              <option value="bash">Bash</option>
+              <option value="sh">sh</option>
+            </select>
+          </label>
+          <label>
+            Timeout (Sek.)
+            <input type="number" min={1} max={3600} value={timeout} onChange={(e) => setTimeout(Number(e.target.value))} />
+          </label>
+        </div>
+        <label className={styles.codeWrap}>
           Script
           <textarea
             className={styles.codeArea}
