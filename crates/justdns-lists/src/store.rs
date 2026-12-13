@@ -977,16 +977,31 @@ impl ListStore {
     /// the "block this company" action, which adds a whole catalogue of domains at
     /// once. `note` is attached to each newly added entry.
     pub fn add_blocks(&self, domains: &[&str], note: Option<&str>) -> Result<usize, ListError> {
+        self.add_many(domains, note, Which::Block)
+    }
+
+    /// Wie [`ListStore::add_blocks`], nur fuer die Allowliste. Vorhandene
+    /// Eintraege bleiben unberuehrt.
+    pub fn add_allows(&self, domains: &[&str], note: Option<&str>) -> Result<usize, ListError> {
+        self.add_many(domains, note, Which::Allow)
+    }
+
+    fn add_many(
+        &self,
+        domains: &[&str],
+        note: Option<&str>,
+        which: Which,
+    ) -> Result<usize, ListError> {
         let note = clean_note(note);
         let mut lists = self.write();
-        let bucket = Which::Block.bucket_mut(&mut lists);
+        let bucket = which.bucket_mut(&mut lists);
         // Seed a set from the existing domains so each candidate is an O(1) check
         // (and dedups repeats within `domains`) instead of re-scanning the bucket.
         let mut seen: std::collections::HashSet<String> =
             bucket.iter().map(|entry| entry.domain.clone()).collect();
         let mut added = 0usize;
         for domain in domains {
-            let Some(normalised) = parse_rule(domain) else {
+            let Some(normalised) = which.parse(domain) else {
                 continue;
             };
             if !seen.insert(normalised.clone()) {

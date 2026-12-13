@@ -2326,6 +2326,7 @@ dependencies = [
  "justdns-dns",
  "justdns-filter",
  "justdns-geoip",
+ "justdns-import",
  "justdns-journal",
  "justdns-lists",
  "justdns-rewrite",

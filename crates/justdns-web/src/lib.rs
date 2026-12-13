@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{FromRef, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, Request, State};
 
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
@@ -68,6 +68,7 @@ mod ha_crypto;
 mod ha_diag;
 mod ha_tools;
 pub mod home;
+mod import;
 mod integration;
 mod log_export;
 pub mod justacme;
@@ -1010,6 +1011,21 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/acme/request", post(justacme::request_cert))
         .route("/api/cert-options", get(justacme::get_cert_options))
+        // Die Datei-Wege nehmen ein Archiv in base64, darum ein eigener
+        // Koerper-Rahmen statt der 2 MB des Vorgabewerts.
+        .route(
+            "/api/import/probe",
+            post(import::probe).layer(DefaultBodyLimit::max(import::MAX_BODY)),
+        )
+        .route(
+            "/api/import/analyze",
+            post(import::analyze).layer(DefaultBodyLimit::max(import::MAX_BODY)),
+        )
+        .route(
+            "/api/import/apply",
+            post(import::apply).layer(DefaultBodyLimit::max(import::MAX_BODY)),
+        )
+        .route("/api/import/report/{id}", get(import::download))
         .route("/api/justzone", get(justzone::get_zones))
         .route("/api/justzone/test", get(justzone::test_name))
         .route("/api/justzone/zones", post(justzone::create_zone))
@@ -1390,6 +1406,11 @@ fn required_role(method: &Method, path: &str) -> Role {
     }
     // JustZone answers names network-wide, CNAME targets unfiltered.
     if path.starts_with("/api/justzone") && is_write {
+        return Role::Admin;
+    }
+    // Uebernahme aus einer Fremdquelle: schreibt Listen und Geraete und spricht
+    // eine vom Nutzer genannte Adresse an.
+    if path.starts_with("/api/import") {
         return Role::Admin;
     }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
@@ -22164,6 +22185,293 @@ mod tests {
             assert_eq!(
                 required_role(&Method::POST, "/api/connect/sessions"),
                 Role::Viewer
+            );
+        }
+    }
+
+    mod import_api {
+        use super::*;
+
+        /// Nur in diesem Test: das Passwort des Labors, das nirgends auftauchen darf.
+        const LAB_PASSWORD: &str = "Laborpasswort123";
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        fn admin_state() -> (AppState, Router, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state.clone(), router(state), cookie)
+        }
+
+        async fn body_json(res: Response<Body>) -> serde_json::Value {
+            let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        /// Die AdGuard-Datei des Labors, um ein Konto samt Passwort erweitert:
+        /// Konten werden nie uebernommen, das Passwort darf nirgends landen.
+        fn adguard_yaml() -> String {
+            let base = include_str!("../../justdns-import/tests/fixtures/AdGuardHome.yaml");
+            format!("users:\n  - name: admin\n    password: {LAB_PASSWORD}\n{base}")
+        }
+
+        fn file_body(selected: &str) -> String {
+            let file = base64::engine::general_purpose::STANDARD.encode(adguard_yaml());
+            format!(
+                r#"{{"file":"{file}","fileName":"/tmp/AdGuardHome.yaml","password":"{LAB_PASSWORD}"{selected}}}"#
+            )
+        }
+
+        async fn post(app: &Router, path: &str, cookie: &str, body: &str) -> Response<Body> {
+            app.clone()
+                .oneshot(json_req(Method::POST, path, cookie, body))
+                .await
+                .unwrap()
+        }
+
+        #[tokio::test]
+        async fn probe_names_the_source_of_an_uploaded_file() {
+            let (_state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/probe", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let info = body_json(res).await;
+            assert_eq!(info["kind"], "adGuardHome");
+            assert_eq!(info["origin"], "AdGuardHome.yaml");
+        }
+
+        #[tokio::test]
+        async fn analyze_counts_without_writing() {
+            let (state, app, admin) = admin_state();
+            let before_lists = state.lists.snapshot();
+            let before_devices = state.clients.view();
+
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let report = body_json(res).await;
+            assert_eq!(report["phase"], "analyze");
+            assert!(report["areas"]["block"]["new"].as_u64().unwrap() > 0);
+            assert_eq!(report["areas"]["block"]["created"], 0);
+            assert!(!report["skipped"].as_array().unwrap().is_empty());
+            assert!(!report["notes"].as_array().unwrap().is_empty());
+
+            assert_eq!(state.lists.snapshot().block.len(), before_lists.block.len());
+            assert_eq!(state.lists.snapshot().allow.len(), before_lists.allow.len());
+            assert_eq!(state.clients.view().len(), before_devices.len());
+        }
+
+        #[tokio::test]
+        async fn apply_adds_and_a_second_run_only_finds_duplicates() {
+            let (state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/apply", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let first = body_json(res).await;
+            let created = first["areas"]["block"]["created"].as_u64().unwrap();
+            assert!(created > 0, "Blockzeilen uebernommen");
+            assert_eq!(first["complete"], true);
+            assert_eq!(state.lists.snapshot().block.len() as u64, created);
+            assert!(state.clients.view().iter().any(|d| d.name == "Gastnetz gesamt"));
+
+            let res = post(&app, "/api/import/apply", &admin, &file_body("")).await;
+            let second = body_json(res).await;
+            assert_eq!(second["areas"]["block"]["created"], 0);
+            assert_eq!(second["areas"]["block"]["new"], 0);
+            assert_eq!(second["areas"]["block"]["duplicate"], created);
+            assert_eq!(second["areas"]["devices"]["created"], 0);
+            assert_eq!(state.lists.snapshot().block.len() as u64, created);
+        }
+
+        #[tokio::test]
+        async fn a_filled_instance_loses_nothing() {
+            let (state, app, admin) = admin_state();
+            state.lists.add_block("eigen.example", Some("von Hand")).unwrap();
+            state.lists.add_allow("frei.example", Some("von Hand")).unwrap();
+            state
+                .clients
+                .set("192.168.30.0/24", "Mein Gastnetz", Some("von Hand"), DeviceKind::Other)
+                .unwrap();
+            let sub_url = "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt";
+            state
+                .lists
+                .add_subscription("Mein Abo", sub_url, justdns_lists::ListKind::Block)
+                .unwrap();
+
+            let res = post(&app, "/api/import/apply", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let report = body_json(res).await;
+            assert!(report["areas"]["subscriptions"]["duplicate"].as_u64().unwrap() >= 1);
+            assert!(report["areas"]["devices"]["duplicate"].as_u64().unwrap() >= 1);
+
+            let lists = state.lists.snapshot();
+            let own = lists
+                .block
+                .iter()
+                .find(|entry| entry.domain == "eigen.example")
+                .expect("eigener Blockeintrag bleibt");
+            assert_eq!(own.note.as_deref(), Some("von Hand"));
+            let free = lists
+                .allow
+                .iter()
+                .find(|entry| entry.domain == "frei.example")
+                .expect("eigener Alloweintrag bleibt");
+            assert_eq!(free.note.as_deref(), Some("von Hand"));
+            let device = state
+                .clients
+                .view()
+                .into_iter()
+                .find(|d| d.target == "192.168.30.0/24")
+                .expect("eigenes Geraet bleibt");
+            assert_eq!(device.name, "Mein Gastnetz");
+            assert_eq!(device.note.as_deref(), Some("von Hand"));
+            let subs = state.lists.view().subscriptions;
+            let mine = subs
+                .iter()
+                .filter(|sub| sub.url == sub_url)
+                .collect::<Vec<_>>();
+            assert_eq!(mine.len(), 1, "Abo bleibt einmalig");
+            assert_eq!(mine[0].name, "Mein Abo");
+        }
+
+        #[tokio::test]
+        async fn selection_switches_areas_off() {
+            let (state, app, admin) = admin_state();
+            let body = file_body(
+                r#","selected":{"subscriptions":false,"block":true,"allow":false,"devices":false}"#,
+            );
+            let res = post(&app, "/api/import/apply", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let report = body_json(res).await;
+            assert!(report["areas"]["block"]["created"].as_u64().unwrap() > 0);
+            assert_eq!(report["areas"]["devices"]["created"], 0);
+            assert!(state.lists.snapshot().allow.is_empty());
+            assert!(state.clients.view().is_empty());
+            assert!(state.lists.view().subscriptions.is_empty());
+        }
+
+        #[tokio::test]
+        async fn report_downloads_as_a_file() {
+            let (_state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &admin))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let text = body_of(res).await;
+            assert!(text.contains("AdGuard Home"), "{text}");
+            assert!(text.contains("Nicht uebernommene"), "{text}");
+
+            let res = app
+                .clone()
+                .oneshot(get_req("/api/import/report/deadbeef", &admin))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        }
+
+        #[tokio::test]
+        async fn a_host_that_does_not_answer_is_reported() {
+            let (_state, app, admin) = admin_state();
+            // Port 1 nimmt nichts an, die Anfrage endet ohne Umwege.
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"http://127.0.0.1:1","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/probe", &admin, &body).await;
+            assert!(
+                matches!(res.status(), StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT),
+                "{}",
+                res.status()
+            );
+
+            // Pi-hole v5 hat keine API: der Weg ueber eine Adresse wird abgelehnt.
+            let body = format!(
+                r#"{{"kind":"piHole5","url":"http://127.0.0.1:1","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/analyze", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        }
+
+        #[tokio::test]
+        async fn unreadable_and_oversized_files_are_refused() {
+            let (_state, app, admin) = admin_state();
+            let res = post(
+                &app,
+                "/api/import/probe",
+                &admin,
+                r#"{"file":"AAECAwQFBgcICQoL"}"#,
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+            let big = "A".repeat(import::MAX_UPLOAD / 3 * 4 + 64);
+            let body = format!(r#"{{"file":"{big}"}}"#);
+            let res = post(&app, "/api/import/analyze", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        }
+
+        #[tokio::test]
+        async fn only_admins_may_import() {
+            let (state, app, _admin) = admin_state();
+            let bob = cookie_for(&state, "bob");
+            let res = post(&app, "/api/import/analyze", &bob, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn credentials_never_surface_in_answers_or_audit() {
+            let (state, app, admin) = admin_state();
+            let mut seen = String::new();
+            for path in ["/api/import/probe", "/api/import/analyze", "/api/import/apply"] {
+                let res = post(&app, path, &admin, &file_body("")).await;
+                assert_eq!(res.status(), StatusCode::OK, "{path}");
+                seen.push_str(&body_of(res).await);
+            }
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &admin))
+                .await
+                .unwrap();
+            seen.push_str(&body_of(res).await);
+            for entry in state.audit.recent(200) {
+                seen.push_str(&serde_json::to_string(&entry).unwrap());
+            }
+            assert!(
+                !seen.contains(LAB_PASSWORD),
+                "Zugangsdaten tauchen in Antwort, Bericht oder Audit auf"
+            );
+            assert!(
+                state
+                    .audit
+                    .recent(200)
+                    .iter()
+                    .any(|entry| entry.action == "import.apply"),
+                "Audit haelt den Lauf fest"
             );
         }
     }
