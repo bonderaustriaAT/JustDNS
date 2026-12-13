@@ -37,6 +37,8 @@
 
 .dialog {
   max-inline-size: 480px;
+  max-block-size: calc(100dvh - 10vh - 40px);
+  overflow-y: auto;
   margin-block: auto;
   display: flex;
   flex-direction: column;
