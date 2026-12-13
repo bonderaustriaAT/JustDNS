@@ -5,6 +5,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.2-rc1] - 2026-12-13 (Beta)
+
+- Lists: per-entry switch, single blocks and allows can be turned off without deleting them.
+- Lists: the number next to a list counts stored entries, the effective number now stands below it as its own sentence. Duplicate names are merged into one row on load, so the displayed count can drop, nothing is lost. Entries without effect stay and are marked.
+- Login: logging out now really ends the 30 day remember. Browsers kept the remember cookie before, so a signed out device got back in without a password for up to 30 days.
+- Import: new module, brings blocks, allows, blocklist subscriptions and devices over from Pi-hole and AdGuard Home. Live through the API of Pi-hole v6 and AdGuard, or from a file, teleporter archive, gravity.db and AdGuardHome.yaml. Available in the setup wizard and as its own page.
+- Import: preview with counts per area before anything is written, areas can be deselected. It only adds, existing entries stay untouched, duplicates are counted. The report names every skipped entry with a reason and can be downloaded.
+- Import: no accounts and no passwords are carried over. Credentials for the source stay in memory and are gone after the run.
+- Import: entries disabled in the source arrive disabled, wildcards become suffix rules. Allows in JustDNS also cover subdomains, the wizard says so.
+
 ## [0.58.1-rc12] - 2026-12-13 (Beta)
 
 - Login: "Stay signed in for 30 days" checkbox, signed remember token survives restarts. Only without MFA, password change invalidates automatically.
