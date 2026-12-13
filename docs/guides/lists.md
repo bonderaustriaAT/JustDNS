@@ -58,6 +58,15 @@ from the query log.
 Your own manual block list — domains you want gone regardless of any subscription.
 Same subdomain rule applies (`tracker.example` also blocks `ads.tracker.example`).
 
+#### A switch per entry
+
+Every one of your own entries in **Always allow** and **Always block** has its own
+switch. Switch it off and the entry stays put, note and all, but stops working: it no
+longer counts towards the active domains and no longer appears in any allow or block
+set, as if it were not there. Switch it back on and it takes effect again. That is how
+you test whether an entry really is the cause of a problem without losing it. Adding
+the same domain again switches a switched-off entry back on.
+
 ### 3. Subscriptions & the catalogue
 
 A **subscription** is an external block list (a "feed") that JustDNS downloads and

@@ -2129,6 +2129,9 @@ export interface SchedulesView {
 export interface ListEntry {
   domain: string;
   note?: string;
+  /** Aktiver Eintrag. Ein abgeschalteter bleibt in der Liste stehen, wirkt aber
+   *  in keiner Menge mit. */
+  enabled: boolean;
 }
 
 /** Everything the "Listen" view shows in one payload. */
@@ -3234,12 +3237,19 @@ export const api = {
   /** Set (or, with an empty string, clear) the note on an existing allow entry. */
   setAllowNote: (domain: string, note: string) =>
     sendJson<ListsView>("PUT", "/api/lists/allow", { domain, note }),
+  /** Switch an existing allow entry on or off; a switched-off entry stays
+   *  listed but is out of the live allow set. */
+  setAllowEnabled: (domain: string, enabled: boolean) =>
+    sendJson<ListsView>("PUT", "/api/lists/allow/enabled", { domain, enabled }),
   addBlock: (domain: string, note?: string) =>
     sendJson<ListsView>("POST", "/api/lists/block", { domain, note }),
   removeBlock: (domain: string) => sendJson<ListsView>("DELETE", "/api/lists/block", { domain }),
   /** Set (or, with an empty string, clear) the note on an existing block entry. */
   setBlockNote: (domain: string, note: string) =>
     sendJson<ListsView>("PUT", "/api/lists/block", { domain, note }),
+  /** Switch an existing block entry on or off. */
+  setBlockEnabled: (domain: string, enabled: boolean) =>
+    sendJson<ListsView>("PUT", "/api/lists/block/enabled", { domain, enabled }),
   addSubscription: (name: string, url: string, kind: ListKind) =>
     sendJson<ListsView>("POST", "/api/lists/subscriptions", { name, url, kind }),
   setSubscriptionEnabled: (id: string, enabled: boolean) =>

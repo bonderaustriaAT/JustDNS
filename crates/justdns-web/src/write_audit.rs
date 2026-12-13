@@ -28,6 +28,9 @@ pub fn action(method: &Method, path: &str) -> Option<(String, Option<String>)> {
             let verb = if verb == "update" { "note" } else { verb };
             named(&format!("lists.{kind}.{verb}"))
         }
+        ["lists", kind @ ("allow" | "block"), "enabled"] => {
+            named(&format!("lists.{kind}.enabled"))
+        }
         ["lists", "subscriptions"] => named(&format!("lists.subscription.{verb}")),
         ["lists", "subscriptions", id] => {
             Some((format!("lists.subscription.{verb}"), Some(id.to_string())))
@@ -106,6 +109,10 @@ mod tests {
         assert_eq!(
             a(Method::PUT, "/api/lists/block"),
             Some(("lists.block.note".into(), None))
+        );
+        assert_eq!(
+            a(Method::PUT, "/api/lists/allow/enabled"),
+            Some(("lists.allow.enabled".into(), None))
         );
         assert_eq!(
             a(Method::DELETE, "/api/lists/subscriptions/7"),

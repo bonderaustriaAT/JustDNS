@@ -1101,6 +1101,8 @@ fn router(state: AppState) -> Router {
             "/api/lists/block",
             post(add_block).delete(remove_block).put(set_block_note),
         )
+        .route("/api/lists/allow/enabled", put(set_allow_entry_enabled))
+        .route("/api/lists/block/enabled", put(set_block_entry_enabled))
         .route("/api/lists/subscriptions", post(add_subscription))
         .route(
             "/api/lists/subscriptions/{id}",
@@ -3326,6 +3328,36 @@ async fn set_block_note(
 ) -> Result<Json<ListsView>, (StatusCode, String)> {
     lists
         .set_block_note(&body.domain, body.note.as_deref())
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+/// One entry plus the wanted state of its switch.
+#[derive(Deserialize)]
+struct EntryEnabledBody {
+    domain: String,
+    enabled: bool,
+}
+
+/// Switch an existing allow entry on or off. A switched-off entry stays stored
+/// and listed, but is out of the live allow set.
+async fn set_allow_entry_enabled(
+    State(lists): State<ListStore>,
+    Json(body): Json<EntryEnabledBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_allow_enabled(&body.domain, body.enabled)
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+/// Switch an existing block entry on or off.
+async fn set_block_entry_enabled(
+    State(lists): State<ListStore>,
+    Json(body): Json<EntryEnabledBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_block_enabled(&body.domain, body.enabled)
         .map_err(list_error)?;
     Ok(Json(lists.view()))
 }
@@ -16872,6 +16904,72 @@ mod tests {
             body.contains("vendor telemetry") && !body.contains("smart-TV"),
             "note replaced: {body}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_entry_switch_takes_an_entry_out_and_back_in() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/lists/block")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"ads.test"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(body.contains("\"enabled\":true"), "active on add: {body}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::put("/api/lists/block/enabled")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"ads.test","enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(
+            body.contains("ads.test") && body.contains("\"enabled\":false"),
+            "still listed, switched off: {body}"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::put("/api/lists/block/enabled")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"ads.test","enabled":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.contains("\"enabled\":true"));
+
+        // An entry that is not there is a bad request, not a silent add.
+        let res = app
+            .oneshot(
+                Request::put("/api/lists/allow/enabled")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"nope.test","enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

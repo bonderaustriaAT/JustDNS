@@ -944,6 +944,17 @@
   color: var(--text-muted);
 }
 
+.rule[data-off] .ruleDomain {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.ruleOff {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  text-transform: lowercase;
+}
+
 .ruleNote {
   color: var(--text-muted);
   font-size: 0.8rem;

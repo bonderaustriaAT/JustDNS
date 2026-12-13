@@ -61,6 +61,16 @@ der Seitenanalyse mit **Nur {Gerät}** oder im Protokoll.
 Deine eigene manuelle Blockliste — Domains, die weg sollen, egal welches Abo. Es gilt
 dieselbe Subdomain-Regel (`tracker.example` blockt auch `ads.tracker.example`).
 
+#### Schalter je Eintrag
+
+Jeder eigene Eintrag in **Immer erlauben** und **Immer blocken** hat einen eigenen
+Schalter. Schaltest du ihn aus, bleibt der Eintrag mit seiner Notiz stehen, wirkt
+aber nicht mehr: Er zählt nicht mehr zu den aktiven Domains und taucht in keiner
+Freigabe- oder Blockmenge mehr auf, als wäre er nicht vorhanden. Schaltest du ihn
+wieder an, gilt er sofort wieder. So testest du, ob ein Eintrag wirklich die Ursache
+eines Problems ist, ohne ihn zu verlieren. Fügst du dieselbe Domain erneut hinzu,
+wird ein abgeschalteter Eintrag wieder angeschaltet.
+
 ### 3. Abos & der Katalog
 
 Ein **Abo** ist eine externe Blockliste (ein „Feed“), die JustDNS herunterlädt und
