@@ -3387,8 +3387,8 @@ export const api = {
   authState: (signal?: AbortSignal) => getJson<AuthState>("/api/auth/state", signal),
   setup: (username: string, password: string) =>
     postJson<LoginResponse>("/api/auth/setup", { username, password }),
-  login: (username: string, password: string) =>
-    postJson<LoginResponse>("/api/auth/login", { username, password }),
+  login: (username: string, password: string, remember?: boolean) =>
+    postJson<LoginResponse>("/api/auth/login", { username, password, remember: !!remember }),
   /** Second login step for a user with MFA: a TOTP or recovery code. */
   loginMfa: (code: string) => postJson<LoginResponse>("/api/auth/mfa", { code }),
   /** Begin enrolment during a login that requires MFA but has none set up. */

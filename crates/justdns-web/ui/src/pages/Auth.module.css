@@ -275,6 +275,23 @@
   color: var(--text-muted);
 }
 
+.remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.867rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.remember input[type="checkbox"] {
+  accent-color: var(--s-ok);
+  inline-size: 16px;
+  block-size: 16px;
+  cursor: pointer;
+}
+
 .submit {
   display: inline-flex;
   align-items: center;
