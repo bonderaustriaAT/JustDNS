@@ -1,0 +1,62 @@
+# JustConnect Scripts
+
+*Eine englische Fassung dieser Anleitung liegt in [justconnect-scripts.md](justconnect-scripts.md).*
+
+Mit Scripts kannst du Shell-Befehle auf einem oder mehreren Servern gleichzeitig ausfuehren und die
+Ergebnisse pro Host vergleichen. Die Verwaltung liegt im Tab **Scripts** auf der JustConnect-Seite.
+
+| Was | Wie |
+|---|---|
+| **Script-Verwaltung** | Name, Beschreibung, Shell (Bash/sh), Timeout, Code-Editor |
+| **Parameter** | Vordefinierte Variablen (`{{hostname}}`, `{{ip}}`, `{{user}}`, `{{port}}`) und eigene mit Eingabefeld |
+| **Multi-Host** | Script auf ausgewaehlten oder allen Hosts starten, parallele Ausfuehrung |
+| **Ergebnisse** | Tabelle mit Status pro Host, Detail-Panel mit stdout/stderr |
+| **Zeitplan** | Optionaler Cron-Zeitplan mit Klick-UI (stuendlich, taeglich, woechentlich, monatlich) |
+
+## Berechtigung
+
+Nur **Admins** koennen Scripts anlegen, bearbeiten, loeschen und ausfuehren.
+Jeder Zielhost muss einen gespeicherten Zugang (Schluessel oder Passwort) haben.
+
+## Script anlegen
+
+1. Oeffne **JustConnect** und klicke auf **Scripts** in der Kopfzeile.
+2. Klicke **+ Neues Script**.
+3. Vergib einen Namen, waehle die Shell und stelle das Timeout ein.
+4. Schreib den Befehl in das Code-Feld. Verfuegbare Variablen:
+   - `{{hostname}}` Name des Hosts
+   - `{{ip}}` Adresse
+   - `{{user}}` SSH-Benutzername
+   - `{{port}}` Port
+   - Eigene Parameter erscheinen als `{{key}}` und werden vor der Ausfuehrung abgefragt.
+5. Optional: Aktiviere einen Zeitplan und waehle die Ziel-Hosts.
+6. Klicke **Speichern**.
+
+## Script ausfuehren
+
+Klicke auf ein Script in der Liste. Es oeffnet sich ein Dialog mit Host-Auswahl und Parameter-Eingabe.
+Waehle die Hosts (oder alle) und klicke **Ausfuehren**.
+
+Die Ergebnis-Ansicht zeigt links eine Tabelle mit Host, Status und Dauer. Ein Klick auf eine Zeile
+oeffnet rechts den Detail-Bereich mit stdout und stderr.
+
+| Status | Bedeutung |
+|---|---|
+| OK (gruen) | Exit-Code 0 |
+| Error (rot) | Exit-Code != 0 |
+| Timeout (gelb) | Zeitlimit ueberschritten |
+| Unreachable (rot) | Verbindung fehlgeschlagen |
+
+## Zeitplan
+
+Beim Anlegen oder Bearbeiten eines Scripts laesst sich ein Cron-Zeitplan aktivieren.
+Die Frequenz (stuendlich, taeglich, woechentlich, monatlich) und die Uhrzeit klickst du zusammen.
+Im Hintergrund wird daraus ein Cron-Ausdruck erzeugt.
+
+Waehle unter dem Zeitplan die Hosts, auf denen das Script automatisch laufen soll.
+Der Zeitplan laesst sich jederzeit aktivieren oder deaktivieren.
+
+## Backup
+
+Scripts werden in `justconnect.json` gespeichert und sind im Backup enthalten.
+Im HA-Cluster synchronisieren sie sich wie Verbindungen und Zugaenge.

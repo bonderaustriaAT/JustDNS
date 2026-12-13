@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n";
 import { useSettings } from "../state/settings";
 import { ConnectHostDialog } from "./ConnectHostDialog";
 import { ConnectManage } from "./ConnectManage";
+import { ConnectScripts } from "./ConnectScripts";
 import type { SessionStatus } from "./ConnectTerminal";
 import styles from "./JustConnect.module.css";
 
@@ -43,6 +44,7 @@ export function JustConnect() {
   const [status, setStatus] = useState<Record<string, SessionStatus>>({});
   const [dialog, setDialog] = useState<Dialog>(null);
   const [managing, setManaging] = useState(false);
+  const [showScripts, setShowScripts] = useState(false);
   const [reach, setReach] = useState<Record<string, ConnectReach>>({});
 
   const reload = useCallback(async () => {
@@ -193,15 +195,20 @@ export function JustConnect() {
                 : t("connect.manage.leadOwn")}
           </p>
         </div>
-        {moduleOn && managing ? (
+        {moduleOn && (managing || showScripts) ? (
           <div className={styles.headerActions}>
-            <button type="button" className={styles.ghostButton} onClick={() => setManaging(false)}>
+            <button type="button" className={styles.ghostButton} onClick={() => { setManaging(false); setShowScripts(false); }}>
               {t("connect.manage.back")}
             </button>
           </div>
         ) : null}
-        {moduleOn && !managing && (canCreate || canManage) ? (
+        {moduleOn && !managing && !showScripts && (canCreate || canManage) ? (
           <div className={styles.headerActions}>
+            {view?.me.isAdmin ? (
+              <button type="button" className={styles.ghostButton} onClick={() => setShowScripts(true)}>
+                Scripts
+              </button>
+            ) : null}
             {canManage ? (
               <button type="button" className={styles.ghostButton} onClick={() => setManaging(true)}>
                 {t("connect.manage.open")}
@@ -242,9 +249,15 @@ export function JustConnect() {
         </section>
       ) : null}
 
+      {showScripts && view ? (
+        <section className={styles.manageBox}>
+          <ConnectScripts hosts={view.hosts} isAdmin={view.me.isAdmin} />
+        </section>
+      ) : null}
+
       {locked && !managing && view ? <UnlockPanel mfa={view.me.mfa} onUnlocked={() => void reload()} /> : null}
 
-      <section className={styles.bench} hidden={managing || locked}>
+      <section className={styles.bench} hidden={managing || showScripts || locked}>
         <aside className={styles.tree}>
           <input
             className={styles.search}

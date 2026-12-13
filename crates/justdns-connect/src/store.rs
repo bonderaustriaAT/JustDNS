@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use tracing::warn;
 
-use crate::model::Data;
+use crate::model::{Data, Script};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
@@ -108,6 +108,47 @@ impl ConnectStore {
     pub fn replace(&self, data: Data) -> Result<(), ConnectError> {
         self.update(|current| {
             *current = data;
+            Ok(())
+        })
+    }
+
+    pub fn create_script(&self, mut script: Script) -> Result<String, ConnectError> {
+        if script.id.is_empty() {
+            script.id = new_id();
+        }
+        let id = script.id.clone();
+        self.update(|data| {
+            if data.script(&id).is_some() {
+                return Err(ConnectError::Conflict(format!("script {id:?} exists")));
+            }
+            data.scripts.push(script);
+            Ok(id.clone())
+        })
+    }
+
+    pub fn update_script(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Script),
+    ) -> Result<(), ConnectError> {
+        self.update(|data| {
+            let script = data
+                .scripts
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or(ConnectError::NotFound)?;
+            f(script);
+            Ok(())
+        })
+    }
+
+    pub fn delete_script(&self, id: &str) -> Result<(), ConnectError> {
+        self.update(|data| {
+            let before = data.scripts.len();
+            data.scripts.retain(|s| s.id != id);
+            if data.scripts.len() == before {
+                return Err(ConnectError::NotFound);
+            }
             Ok(())
         })
     }

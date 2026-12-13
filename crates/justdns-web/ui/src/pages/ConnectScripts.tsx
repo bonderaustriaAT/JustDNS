@@ -1,0 +1,695 @@
+// SPDX-FileCopyrightText: 2026 JustDNS contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { useCallback, useEffect, useState } from "react";
+
+import { Modal } from "../components/Modal";
+import {
+  api,
+  apiErrorText,
+  type ConnectHost,
+  type ConnectScript,
+  type ConnectScriptInput,
+  type ConnectScriptParam,
+  type ConnectScriptRun,
+  type ConnectScriptShell,
+  type ConnectCronSchedule,
+} from "../lib/api";
+import styles from "./ConnectScripts.module.css";
+
+/* ------------------------------------------------------------------ */
+/*  CronBuilder                                                        */
+/* ------------------------------------------------------------------ */
+
+type CronFrequency = "daily" | "weekly" | "monthly" | "hourly";
+
+const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] as const;
+const CRON_DAYS = [1, 2, 3, 4, 5, 6, 0];
+
+function parseCron(expr: string): { freq: CronFrequency; minute: number; hour: number; days: number[]; monthDay: number } {
+  const parts = expr.split(" ");
+  const minute = Number(parts[0]) || 0;
+  const hour = Number(parts[1]) || 0;
+  if (parts[2] !== "*") return { freq: "monthly", minute, hour, days: [], monthDay: Number(parts[2]) || 1 };
+  if (parts[4] !== "*") {
+    const days = parts[4].split(",").map(Number);
+    return { freq: "weekly", minute, hour, days, monthDay: 1 };
+  }
+  if (parts[1] === "*") return { freq: "hourly", minute, hour: 0, days: [], monthDay: 1 };
+  return { freq: "daily", minute, hour, days: [], monthDay: 1 };
+}
+
+function toCron(freq: CronFrequency, minute: number, hour: number, days: number[], monthDay: number): string {
+  switch (freq) {
+    case "hourly": return `${minute} * * * *`;
+    case "daily": return `${minute} ${hour} * * *`;
+    case "weekly": return `${minute} ${hour} * * ${days.length ? days.join(",") : "*"}`;
+    case "monthly": return `${minute} ${hour} ${monthDay} * *`;
+  }
+}
+
+function CronBuilder({
+  value,
+  onChange,
+}: {
+  value: CronSchedule | null;
+  onChange: (v: CronSchedule | null) => void;
+}) {
+  const enabled = !!value;
+  const parsed = value ? parseCron(value.expression) : { freq: "daily" as CronFrequency, minute: 0, hour: 0, days: [] as number[], monthDay: 1 };
+  const [freq, setFreq] = useState<CronFrequency>(parsed.freq);
+  const [minute, setMinute] = useState(parsed.minute);
+  const [hour, setHour] = useState(parsed.hour);
+  const [days, setDays] = useState<number[]>(parsed.days);
+  const [monthDay, setMonthDay] = useState(parsed.monthDay);
+
+  function emit(f = freq, m = minute, h = hour, d = days, md = monthDay) {
+    if (!value) return;
+    onChange({ ...value, expression: toCron(f, m, h, d, md) });
+  }
+
+  return (
+    <div className={styles.cronBuilder}>
+      <div className={styles.cronRow}>
+        <label className={styles.cronLabel}>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => {
+              if (e.target.checked) onChange({ expression: toCron(freq, minute, hour, days, monthDay), enabled: true, targetHosts: [] });
+              else onChange(null);
+            }}
+          />
+          {" "}Zeitplan aktiv
+        </label>
+      </div>
+      {enabled ? (
+        <>
+          <div className={styles.cronRow}>
+            <span className={styles.cronLabel}>Frequenz</span>
+            <select
+              className={styles.cronSelect}
+              value={freq}
+              onChange={(e) => { const f = e.target.value as CronFrequency; setFreq(f); emit(f); }}
+            >
+              <option value="hourly">Stuendlich</option>
+              <option value="daily">Taeglich</option>
+              <option value="weekly">Woechentlich</option>
+              <option value="monthly">Monatlich</option>
+            </select>
+          </div>
+          {freq !== "hourly" ? (
+            <div className={styles.cronRow}>
+              <span className={styles.cronLabel}>Uhrzeit</span>
+              <select
+                className={styles.cronSelect}
+                value={hour}
+                onChange={(e) => { const h = Number(e.target.value); setHour(h); emit(undefined, undefined, h); }}
+              >
+                {Array.from({ length: 24 }, (_, i) => (
+                  <option key={i} value={i}>{String(i).padStart(2, "0")}</option>
+                ))}
+              </select>
+              <span>:</span>
+              <select
+                className={styles.cronSelect}
+                value={minute}
+                onChange={(e) => { const m = Number(e.target.value); setMinute(m); emit(undefined, m); }}
+              >
+                {[0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map((m) => (
+                  <option key={m} value={m}>{String(m).padStart(2, "0")}</option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className={styles.cronRow}>
+              <span className={styles.cronLabel}>Minute</span>
+              <select
+                className={styles.cronSelect}
+                value={minute}
+                onChange={(e) => { const m = Number(e.target.value); setMinute(m); emit(undefined, m); }}
+              >
+                {[0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map((m) => (
+                  <option key={m} value={m}>{String(m).padStart(2, "0")}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {freq === "weekly" ? (
+            <div className={styles.cronRow}>
+              <span className={styles.cronLabel}>Tage</span>
+              <div className={styles.cronDays}>
+                {DAYS.map((label, i) => {
+                  const d = CRON_DAYS[i];
+                  const on = days.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      className={styles.cronDay}
+                      data-on={on || undefined}
+                      onClick={() => {
+                        const next = on ? days.filter((x) => x !== d) : [...days, d];
+                        setDays(next);
+                        emit(undefined, undefined, undefined, next);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+          {freq === "monthly" ? (
+            <div className={styles.cronRow}>
+              <span className={styles.cronLabel}>Tag</span>
+              <select
+                className={styles.cronSelect}
+                value={monthDay}
+                onChange={(e) => { const md = Number(e.target.value); setMonthDay(md); emit(undefined, undefined, undefined, undefined, md); }}
+              >
+                {Array.from({ length: 28 }, (_, i) => (
+                  <option key={i + 1} value={i + 1}>{i + 1}.</option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <div className={styles.cronPreview}>
+            {value?.expression ?? ""}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  ScriptEditor                                                       */
+/* ------------------------------------------------------------------ */
+
+interface ScriptEditorProps {
+  script?: ConnectScript;
+  hosts: ConnectHost[];
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
+  const [name, setName] = useState(script?.name ?? "");
+  const [description, setDescription] = useState(script?.description ?? "");
+  const [content, setContent] = useState(script?.content ?? "#!/bin/bash\n\n");
+  const [shell, setShell] = useState<ConnectScriptShell>(script?.shell ?? "bash");
+  const [timeout, setTimeout] = useState(script?.timeoutSecs ?? 60);
+  const [params, setParams] = useState<ConnectScriptParam[]>(script?.parameters ?? []);
+  const [schedule, setSchedule] = useState<ConnectCronSchedule | null>(script?.schedule ?? null);
+  const [scheduleHosts, setScheduleHosts] = useState<string[]>(script?.schedule?.targetHosts ?? []);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    const body: ConnectScriptInput = {
+      name: name.trim(),
+      description: description.trim(),
+      content,
+      shell,
+      timeoutSecs: timeout,
+      parameters: params.filter((p) => p.key.trim()),
+      schedule: schedule ? { ...schedule, targetHosts: scheduleHosts } : null,
+    };
+    try {
+      if (script) {
+        await api.updateConnectScript(script.id, body);
+      } else {
+        await api.createConnectScript(body);
+      }
+      onSaved();
+    } catch (e) {
+      setError(apiErrorText(e) ?? String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function addParam() {
+    setParams([...params, { key: "", label: "", defaultValue: "", required: false }]);
+  }
+
+  function updateParam(i: number, patch: Partial<ConnectScriptParam>) {
+    setParams(params.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  }
+
+  function removeParam(i: number) {
+    setParams(params.filter((_, j) => j !== i));
+  }
+
+  return (
+    <Modal open title={script ? "Script bearbeiten" : "Neues Script"} onClose={onClose} variant="wide">
+      <div className={styles.editorForm}>
+        <label className={styles.full}>
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        </label>
+        <label className={styles.full}>
+          Beschreibung
+          <input value={description} onChange={(e) => setDescription(e.target.value)} />
+        </label>
+        <label>
+          Shell
+          <select value={shell} onChange={(e) => setShell(e.target.value as ConnectScriptShell)}>
+            <option value="bash">Bash</option>
+            <option value="sh">sh</option>
+          </select>
+        </label>
+        <label>
+          Timeout (Sek.)
+          <input type="number" min={1} max={3600} value={timeout} onChange={(e) => setTimeout(Number(e.target.value))} />
+        </label>
+        <label className={styles.full}>
+          Script
+          <textarea
+            className={styles.codeArea}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            spellCheck={false}
+          />
+        </label>
+
+        <div className={styles.full}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <b>Parameter</b>
+            <button type="button" className={styles.iconBtn} onClick={addParam} aria-label="Parameter hinzufuegen">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+          </div>
+          <div className={styles.paramList}>
+            {params.map((p, i) => (
+              <div key={i} className={styles.paramRow}>
+                <input placeholder="key" value={p.key} onChange={(e) => updateParam(i, { key: e.target.value })} />
+                <input placeholder="Label" value={p.label} onChange={(e) => updateParam(i, { label: e.target.value })} />
+                <input placeholder="Standard" value={p.defaultValue} onChange={(e) => updateParam(i, { defaultValue: e.target.value })} />
+                <label style={{ fontSize: "0.8rem" }}>
+                  <input type="checkbox" checked={p.required ?? false} onChange={(e) => updateParam(i, { required: e.target.checked })} />
+                  {" "}Pflicht
+                </label>
+                <button type="button" className={styles.iconBtn} onClick={() => removeParam(i)} aria-label="Entfernen">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
+                </button>
+              </div>
+            ))}
+          </div>
+          <p style={{ fontSize: "0.78rem", color: "var(--text-faint)", marginTop: 6 }}>
+            Verfuegbar: {"{{hostname}}"}, {"{{ip}}"}, {"{{user}}"}, {"{{port}}"} + eigene
+          </p>
+        </div>
+
+        <div className={styles.full}>
+          <b>Zeitplan</b>
+          <CronBuilder
+            value={schedule}
+            onChange={(v) => {
+              setSchedule(v);
+              if (!v) setScheduleHosts([]);
+            }}
+          />
+          {schedule ? (
+            <div style={{ marginTop: 10 }}>
+              <b style={{ fontSize: "0.85rem" }}>Ziel-Hosts</b>
+              <div className={styles.hostPicker}>
+                {hosts.map((h) => (
+                  <label key={h.id} className={styles.hostPickerItem}>
+                    <input
+                      type="checkbox"
+                      checked={scheduleHosts.includes(h.id)}
+                      onChange={(e) => {
+                        setScheduleHosts(
+                          e.target.checked
+                            ? [...scheduleHosts, h.id]
+                            : scheduleHosts.filter((x) => x !== h.id),
+                        );
+                      }}
+                    />
+                    <span className={styles.hostPickerName}>{h.name}</span>
+                    <span className={styles.hostPickerAddr}>{h.address}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {error ? <p style={{ color: "var(--danger)", gridColumn: "1/-1" }}>{error}</p> : null}
+
+        <div className={styles.full} style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+          <button type="button" className={styles.iconBtn} style={{ width: "auto", height: "auto", padding: "8px 20px", borderRadius: "var(--radius-pill)" }} onClick={onClose}>
+            Abbrechen
+          </button>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            style={{ width: "auto", height: "auto", padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "var(--signal)", color: "#fff" }}
+            onClick={() => void save()}
+            disabled={saving || !name.trim() || !content.trim()}
+          >
+            {saving ? "Speichern..." : "Speichern"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  ScriptRunPanel (Tabelle + Detail)                                  */
+/* ------------------------------------------------------------------ */
+
+interface ScriptRunPanelProps {
+  run: ConnectScriptRun;
+  onClose: () => void;
+}
+
+function ScriptRunPanel({ run, onClose }: ScriptRunPanelProps) {
+  const [selected, setSelected] = useState(0);
+  const [tab, setTab] = useState<"stdout" | "stderr">("stdout");
+  const result = run.results[selected];
+  const ok = run.results.filter((r) => r.status === "success").length;
+  const err = run.results.filter((r) => r.status === "error" || r.status === "unreachable").length;
+  const running = run.results.filter((r) => r.status === "running").length;
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <b style={{ fontSize: "1.1rem" }}>{run.scriptName}</b>
+        <button type="button" className={styles.iconBtn} onClick={onClose} aria-label="Schliessen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div className={styles.runSummary}>
+        <div><b>{ok}</b> OK</div>
+        {err > 0 ? <div style={{ color: "var(--danger)" }}><b>{err}</b> Fehler</div> : null}
+        {running > 0 ? <div style={{ color: "var(--warn)" }}><b>{running}</b> Laeuft</div> : null}
+      </div>
+      <div className={styles.runPanel}>
+        <div className={styles.runLeft}>
+          <div className={styles.runHead}>
+            <span>Host</span>
+            <span>Status</span>
+            <span>Dauer</span>
+          </div>
+          {run.results.map((r, i) => (
+            <div
+              key={r.hostId}
+              className={styles.runRow}
+              data-on={i === selected || undefined}
+              onClick={() => { setSelected(i); setTab("stdout"); }}
+            >
+              <div>
+                <div className={styles.runHostName}>{r.hostname}</div>
+                <div className={styles.runHostAddr}>{r.address}</div>
+              </div>
+              <div>
+                <span className={styles.runDot} data-status={r.status} />
+                {r.status === "success" ? "OK" : r.status === "error" ? `Exit ${r.exitCode}` : r.status}
+              </div>
+              <div className={styles.runDur}>
+                {r.durationMs > 0 ? `${(r.durationMs / 1000).toFixed(1)}s` : "..."}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className={styles.runRight}>
+          {result ? (
+            <>
+              <div className={styles.runDetailHead}>
+                <span className={styles.runDetailHost}>{result.hostname}</span>
+                <span className={styles.runDetailBadge} data-status={result.status}>
+                  {result.status === "success" ? "OK" : result.status === "error" ? `Exit ${result.exitCode}` : result.status}
+                </span>
+              </div>
+              <div className={styles.runTabs}>
+                <button type="button" className={styles.runTab} data-on={tab === "stdout" || undefined} onClick={() => setTab("stdout")}>
+                  stdout
+                </button>
+                <button type="button" className={styles.runTab} data-on={tab === "stderr" || undefined} onClick={() => setTab("stderr")}>
+                  stderr
+                </button>
+              </div>
+              <pre className={`${styles.runOutput} ${tab === "stderr" ? styles.runOutputErr : ""}`}>
+                {tab === "stdout" ? (result.stdout || "(leer)") : (result.stderr || "(leer)")}
+              </pre>
+            </>
+          ) : (
+            <div className={styles.runEmpty}>Host auswaehlen</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  HostRunDialog                                                      */
+/* ------------------------------------------------------------------ */
+
+interface HostRunDialogProps {
+  script: ConnectScript;
+  hosts: ConnectHost[];
+  onClose: () => void;
+  onRun: (hostIds: string[], params: Record<string, string>) => void;
+}
+
+function HostRunDialog({ script, hosts, onClose, onRun }: HostRunDialogProps) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [paramValues, setParamValues] = useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const p of script.parameters) out[p.key] = p.defaultValue ?? "";
+    return out;
+  });
+
+  const allSelected = hosts.length > 0 && selected.length === hosts.length;
+
+  return (
+    <Modal open title={`"${script.name}" ausfuehren`} onClose={onClose}>
+      <div>
+        <div style={{ marginBottom: 12 }}>
+          <label style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={() => setSelected(allSelected ? [] : hosts.map((h) => h.id))}
+            />
+            {" "}Alle Hosts
+          </label>
+        </div>
+        <div className={styles.hostPicker}>
+          {hosts.map((h) => (
+            <label key={h.id} className={styles.hostPickerItem}>
+              <input
+                type="checkbox"
+                checked={selected.includes(h.id)}
+                onChange={(e) =>
+                  setSelected(e.target.checked ? [...selected, h.id] : selected.filter((x) => x !== h.id))
+                }
+              />
+              <span className={styles.hostPickerName}>{h.name}</span>
+              <span className={styles.hostPickerAddr}>{h.address}</span>
+            </label>
+          ))}
+        </div>
+        {script.parameters.length > 0 ? (
+          <div style={{ marginTop: 16 }}>
+            <b style={{ fontSize: "0.85rem" }}>Parameter</b>
+            {script.parameters.map((p) => (
+              <label key={p.key} style={{ display: "block", marginTop: 8, fontSize: "0.85rem" }}>
+                {p.label || p.key} {p.required ? "*" : ""}
+                <input
+                  value={paramValues[p.key] ?? ""}
+                  onChange={(e) => setParamValues({ ...paramValues, [p.key]: e.target.value })}
+                  placeholder={p.defaultValue}
+                  style={{ display: "block", width: "100%", marginTop: 4 }}
+                />
+              </label>
+            ))}
+          </div>
+        ) : null}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+          <button type="button" onClick={onClose} style={{ padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "transparent", border: "1px solid var(--line-strong)", color: "var(--text)", cursor: "pointer" }}>
+            Abbrechen
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0}
+            onClick={() => onRun(selected, paramValues)}
+            style={{ padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "var(--signal)", color: "#fff", border: 0, cursor: "pointer", opacity: selected.length === 0 ? 0.5 : 1 }}
+          >
+            Ausfuehren ({selected.length})
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  ConnectScripts (Hauptkomponente)                                   */
+/* ------------------------------------------------------------------ */
+
+interface CronSchedule {
+  expression: string;
+  enabled: boolean;
+  targetHosts: string[];
+}
+
+export interface ConnectScriptsProps {
+  hosts: ConnectHost[];
+  isAdmin: boolean;
+}
+
+export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
+  const [scripts, setScripts] = useState<ConnectScript[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<ConnectScript | "new" | null>(null);
+  const [runDialog, setRunDialog] = useState<ConnectScript | null>(null);
+  const [activeRun, setActiveRun] = useState<ConnectScriptRun | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const res = await api.listConnectScripts();
+      setScripts(res.scripts);
+      setError(null);
+    } catch (e) {
+      setError(apiErrorText(e) ?? String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  async function handleDelete(id: string) {
+    setDeleting(id);
+    try {
+      await api.deleteConnectScript(id);
+      await reload();
+    } catch (e) {
+      setError(apiErrorText(e) ?? String(e));
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  async function handleRun(script: ConnectScript, hostIds: string[], params: Record<string, string>) {
+    setRunDialog(null);
+    try {
+      const run = await api.runConnectScript(script.id, { hosts: hostIds, parameters: params });
+      setActiveRun(run);
+    } catch (e) {
+      setError(apiErrorText(e) ?? String(e));
+    }
+  }
+
+  if (!isAdmin) return null;
+
+  return (
+    <div className={styles.scripts}>
+      <div className={styles.head}>
+        <h2 className={styles.headTitle}>Scripts</h2>
+        <div className={styles.headActions}>
+          <button
+            type="button"
+            onClick={() => setEditor("new")}
+            style={{ padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "var(--signal)", color: "#fff", border: 0, fontWeight: 600, cursor: "pointer" }}
+          >
+            + Neues Script
+          </button>
+        </div>
+      </div>
+
+      {error ? <p style={{ color: "var(--danger)" }}>{error}</p> : null}
+
+      {!loading && scripts.length === 0 ? (
+        <div className={styles.empty}>
+          <p className={styles.emptyTitle}>Noch keine Scripts</p>
+          <p>Scripts erstellen, um Befehle auf mehreren Servern gleichzeitig auszufuehren.</p>
+        </div>
+      ) : null}
+
+      <div className={styles.list}>
+        {scripts.map((s) => (
+          <div key={s.id} className={styles.item} onClick={() => setRunDialog(s)}>
+            <div className={styles.itemIcon}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <polyline points="4 17 10 11 4 5" />
+                <line x1="12" y1="19" x2="20" y2="19" />
+              </svg>
+            </div>
+            <div className={styles.itemBody}>
+              <div className={styles.itemName}>{s.name}</div>
+              {s.description ? <div className={styles.itemDesc}>{s.description}</div> : null}
+            </div>
+            <div className={styles.itemMeta}>
+              {s.schedule ? <span className={`${styles.badge} ${styles.badgeCron}`}>Zeitplan</span> : null}
+              {s.parameters.length > 0 ? (
+                <span className={`${styles.badge} ${styles.badgeParams}`}>{s.parameters.length} Param.</span>
+              ) : null}
+            </div>
+            <div className={styles.itemActions} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => setEditor(s)}
+                aria-label="Bearbeiten"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => void handleDelete(s.id)}
+                disabled={deleting === s.id}
+                aria-label="Loeschen"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-2 14H7L5 6" />
+                  <path d="M10 11v6" />
+                  <path d="M14 11v6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {activeRun ? (
+        <ScriptRunPanel run={activeRun} onClose={() => setActiveRun(null)} />
+      ) : null}
+
+      {editor ? (
+        <ScriptEditor
+          script={editor === "new" ? undefined : editor}
+          hosts={hosts}
+          onClose={() => setEditor(null)}
+          onSaved={() => { setEditor(null); void reload(); }}
+        />
+      ) : null}
+
+      {runDialog ? (
+        <HostRunDialog
+          script={runDialog}
+          hosts={hosts}
+          onClose={() => setRunDialog(null)}
+          onRun={(hostIds, params) => void handleRun(runDialog, hostIds, params)}
+        />
+      ) : null}
+    </div>
+  );
+}
