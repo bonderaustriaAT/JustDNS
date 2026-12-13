@@ -1231,7 +1231,7 @@ impl DuckReader {
     ) -> Result<Vec<SlotCount>, StoreError> {
         let slots = slot_total(start_ms, end_ms, slot_ms);
         let mut by_key =
-            self.slot_tallies(start_ms, slot_ms, slots, start_ms, end_ms, scope, false)?;
+            self.slot_tallies(start_ms, slot_ms, slots, start_ms, end_ms, scope, false, true)?;
         Ok(by_key
             .remove("")
             .unwrap_or_else(|| empty_grid(start_ms, slot_ms, slots)))
@@ -1240,6 +1240,7 @@ impl DuckReader {
     /// Like [`Self::slot_counts`], split per origin (all origins). The grid
     /// starts at `grid_start_ms` with `slots` slots; only rows in
     /// `[from_ms, to_ms)` are counted. Origins without rows are absent.
+    /// `clients` and `median_ms` stay empty here (0 and `None`).
     pub fn slot_counts_by_origin(
         &self,
         grid_start_ms: i64,
@@ -1256,6 +1257,7 @@ impl DuckReader {
             to_ms,
             &OriginScope::All,
             true,
+            false,
         )
     }
 
@@ -1269,6 +1271,7 @@ impl DuckReader {
         to_ms: i64,
         scope: &OriginScope,
         per_origin: bool,
+        with_detail: bool,
     ) -> Result<HashMap<String, Vec<SlotCount>>, StoreError> {
         let mut out: HashMap<String, Vec<SlotCount>> = HashMap::new();
         if slots == 0 || slot_ms <= 0 {
@@ -1284,13 +1287,22 @@ impl DuckReader {
             return Ok(out);
         }
         let key = if per_origin { "origin" } else { "''" };
+        // Teure Spalten nur auf Anforderung; approx_quantile hat konstanten Zustand je Gruppe,
+        // Median im Raster also genaehert.
+        let detail = if with_detail {
+            "COUNT(DISTINCT client), CAST(approx_quantile(duration_ms, 0.5) AS DOUBLE)"
+        } else {
+            "CAST(0 AS BIGINT), CAST(NULL AS DOUBLE)"
+        };
         // Offset relative to the grid start; at_ms >= grid start, so % is never negative.
         let sql = format!(
             "SELECT {key} AS k, \
                     (at_ms - {grid_start_ms}) - ((at_ms - {grid_start_ms}) % {slot_ms}) AS off, \
                     COUNT(*), \
                     COUNT(*) FILTER (WHERE source = 'blocked'), \
-                    COUNT(*) FILTER (WHERE source = 'cache') \
+                    COUNT(*) FILTER (WHERE source = 'cache'), \
+                    COUNT(*) FILTER (WHERE source = 'upstream'), \
+                    {detail} \
              FROM queries WHERE at_ms >= ? AND at_ms < ?{} \
              GROUP BY k, off",
             scope.clause()
@@ -1301,13 +1313,19 @@ impl DuckReader {
             Ok((
                 row.get::<_, Option<String>>(0)?.unwrap_or_default(),
                 row.get::<_, i64>(1)?,
-                count(row, 2)?,
-                count(row, 3)?,
-                count(row, 4)?,
+                SlotCount {
+                    slot_ms: 0,
+                    total: count(row, 2)?,
+                    blocked: count(row, 3)?,
+                    cached: count(row, 4)?,
+                    upstream: count(row, 5)?,
+                    clients: count(row, 6)?,
+                    median_ms: row.get::<_, Option<f64>>(7)?,
+                },
             ))
         })?;
         for row in rows {
-            let (k, off, total, blocked, cached) = row?;
+            let (k, off, tally) = row?;
             let Ok(index) = usize::try_from(off / slot_ms) else {
                 continue;
             };
@@ -1315,9 +1333,7 @@ impl DuckReader {
                 .entry(k)
                 .or_insert_with(|| empty_grid(grid_start_ms, slot_ms, slots));
             if let Some(slot) = grid.get_mut(index) {
-                slot.total += total;
-                slot.blocked += blocked;
-                slot.cached += cached;
+                merge_tally(slot, tally);
             }
         }
         Ok(out)
@@ -1379,6 +1395,32 @@ impl DuckReader {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(summary)
+    }
+
+    /// Distinct clients and median handling time over `[start_ms, end_ms)` for
+    /// `scope`, in einem Scan. Beide Werte genaehert: Aggregate mit konstantem
+    /// Zustand, kein Sortierpuffer ueber das ganze Fenster.
+    pub fn window_figures(
+        &self,
+        start_ms: i64,
+        end_ms: i64,
+        scope: &OriginScope,
+    ) -> Result<(u64, Option<f64>), StoreError> {
+        if end_ms <= start_ms {
+            return Ok((0, None));
+        }
+        let binds = window_binds(start_ms, end_ms, scope);
+        let figures = self.conn.query_row(
+            &format!(
+                "SELECT CAST(approx_count_distinct(client) AS BIGINT), \
+                        CAST(approx_quantile(duration_ms, 0.5) AS DOUBLE) \
+                 FROM queries WHERE at_ms >= ? AND at_ms < ?{}",
+                scope.clause()
+            ),
+            params_from_iter(binds.iter()),
+            |row| Ok((count(row, 0)?, row.get::<_, Option<f64>>(1)?)),
+        )?;
+        Ok(figures)
     }
 
     /// Total and blocked lookups per client over `[start_ms, end_ms)`, all
@@ -1599,6 +1641,32 @@ fn slot_total(start_ms: i64, end_ms: i64, slot_ms: i64) -> usize {
     usize::try_from(slots).unwrap_or(MAX_SLOTS).min(MAX_SLOTS)
 }
 
+/// Tally in einen Slot falten: Summen addieren, `clients` Maximum,
+/// `median_ms` gewichtetes Mittel.
+fn merge_tally(slot: &mut SlotCount, add: SlotCount) {
+    slot.median_ms = weighted_median(slot.median_ms, slot.total, add.median_ms, add.total);
+    slot.total += add.total;
+    slot.blocked += add.blocked;
+    slot.cached += add.cached;
+    slot.upstream += add.upstream;
+    slot.clients = slot.clients.max(add.clients);
+}
+
+fn weighted_median(a: Option<f64>, a_rows: u64, b: Option<f64>, b_rows: u64) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let (aw, bw) = (a_rows as f64, b_rows as f64);
+            if aw + bw > 0.0 {
+                Some((a * aw + b * bw) / (aw + bw))
+            } else {
+                Some((a + b) / 2.0)
+            }
+        }
+        (Some(a), None) => Some(a),
+        (None, b) => b,
+    }
+}
+
 fn empty_grid(start_ms: i64, slot_ms: i64, slots: usize) -> Vec<SlotCount> {
     (0..slots)
         .map(|i| SlotCount {
@@ -1638,13 +1706,19 @@ impl OriginScope {
 }
 
 /// One slot of a time grid: its start and the counts inside it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+/// `upstream` matches [`WindowTotals::upstream`] exactly (`source = 'upstream'`,
+/// so cache, blocked, local and rewrite answers are out). `median_ms` is `None`
+/// for a slot without rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlotCount {
     pub slot_ms: i64,
     pub total: u64,
     pub blocked: u64,
     pub cached: u64,
+    pub upstream: u64,
+    pub clients: u64,
+    pub median_ms: Option<f64>,
 }
 
 /// Headline counts over a window. `median_ms` is `None` without rows.
@@ -3109,7 +3183,10 @@ mod tests {
                 slot_ms: 1_000,
                 total: 3,
                 blocked: 1,
-                cached: 1
+                cached: 1,
+                upstream: 1,
+                clients: 2,
+                median_ms: Some(2.0),
             }
         );
         assert_eq!((grid[1].total, grid[1].blocked, grid[1].cached), (2, 1, 1));
@@ -3149,6 +3226,11 @@ mod tests {
             .unwrap();
         assert_eq!(grid.len(), 96);
         assert!(grid.iter().all(|s| s.total == 0));
+        assert!(
+            grid.iter()
+                .all(|s| s.upstream == 0 && s.clients == 0 && s.median_ms.is_none()),
+            "empty slots stay zero rows with no median"
+        );
         assert_eq!(grid[95].slot_ms, 95 * 900_000);
         assert!(
             reader
@@ -3186,6 +3268,161 @@ mod tests {
         assert_eq!(by["peer-a"][1].total, 2);
         assert_eq!(by["peer-b"][1].total, 1);
         assert!(!by.contains_key("peer-c"));
+    }
+
+    #[test]
+    fn slot_counts_carry_upstream_clients_and_median() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let grid = reader
+            .slot_counts(1_000, 1_500, 100, &OriginScope::All)
+            .unwrap();
+        // Slot 1_000: upstream 10 ms, blocked 0 ms, cache 2 ms; clients .1 and .2.
+        assert_eq!(
+            (grid[0].upstream, grid[0].clients, grid[0].median_ms),
+            (1, 2, Some(2.0))
+        );
+        // Slot 1_100: peer-a cache 4 ms and blocked 0 ms, both client .3.
+        assert_eq!(
+            (grid[1].upstream, grid[1].clients, grid[1].median_ms),
+            (0, 1, Some(2.0))
+        );
+        // Slot 1_200: peer-b rewrite is not an upstream lookup.
+        assert_eq!(
+            (
+                grid[2].total,
+                grid[2].upstream,
+                grid[2].clients,
+                grid[2].median_ms
+            ),
+            (1, 0, 1, Some(6.0))
+        );
+        // Empty slot: no rows, no median.
+        assert_eq!(
+            (
+                grid[4].total,
+                grid[4].upstream,
+                grid[4].clients,
+                grid[4].median_ms
+            ),
+            (0, 0, 0, None)
+        );
+        // Same definition as the headline tile.
+        let totals = reader
+            .window_summary(1_000, 1_500, &OriginScope::All, 5)
+            .unwrap()
+            .totals;
+        assert_eq!(grid.iter().map(|s| s.upstream).sum::<u64>(), totals.upstream);
+
+        // Per origin: sparsamer Pfad, clients und median_ms bleiben leer.
+        let by = reader
+            .slot_counts_by_origin(900, 200, 3, 1_000, 1_500)
+            .unwrap();
+        assert_eq!((by[""][0].upstream, by[""][0].clients), (1, 0));
+        assert_eq!(
+            (by["peer-a"][1].clients, by["peer-a"][1].median_ms),
+            (0, None)
+        );
+        assert_eq!(by["peer-b"][1].median_ms, None);
+    }
+
+    #[test]
+    fn slot_upstream_sum_matches_tile_over_several_slots() {
+        let store = DuckStore::open_in_memory().unwrap();
+        store
+            .insert_batch(&[
+                row(1_000, 1, "a.example.", QuerySource::Upstream, 10),
+                row(1_050, 2, "b.example.", QuerySource::Upstream, 20),
+                row(1_120, 1, "c.example.", QuerySource::Cache, 2),
+                row(1_210, 3, "d.example.", QuerySource::Upstream, 30),
+                row(1_260, 1, "ads.example.", QuerySource::Blocked, 0),
+                row(1_430, 2, "e.example.", QuerySource::Upstream, 40),
+            ])
+            .unwrap();
+        store
+            .insert_remote(
+                "peer-a",
+                &[
+                    row(1_310, 4, "f.example.", QuerySource::Upstream, 15),
+                    row(1_470, 4, "g.example.", QuerySource::Rewrite, 6),
+                ],
+            )
+            .unwrap();
+        let reader = store.reader().unwrap();
+        let grid = reader
+            .slot_counts(1_000, 1_500, 100, &OriginScope::All)
+            .unwrap();
+        let per_slot: Vec<u64> = grid.iter().map(|s| s.upstream).collect();
+        assert_eq!(per_slot, vec![2, 0, 1, 1, 1]);
+        let totals = reader
+            .window_summary(1_000, 1_500, &OriginScope::All, 5)
+            .unwrap()
+            .totals;
+        assert_eq!(grid.iter().map(|s| s.upstream).sum::<u64>(), totals.upstream);
+        assert_eq!(totals.upstream, 5);
+
+        let local = reader
+            .slot_counts(1_000, 1_500, 100, &OriginScope::Local)
+            .unwrap();
+        let local_totals = reader
+            .window_summary(1_000, 1_500, &OriginScope::Local, 5)
+            .unwrap()
+            .totals;
+        assert_eq!(
+            local.iter().map(|s| s.upstream).sum::<u64>(),
+            local_totals.upstream
+        );
+    }
+
+    #[test]
+    fn merge_tally_adds_sums_and_weights_the_median() {
+        // None plus Some: der vorhandene Median gewinnt.
+        let mut slot = SlotCount {
+            slot_ms: 100,
+            ..SlotCount::default()
+        };
+        merge_tally(
+            &mut slot,
+            SlotCount {
+                slot_ms: 0,
+                total: 2,
+                blocked: 1,
+                cached: 0,
+                upstream: 1,
+                clients: 3,
+                median_ms: Some(10.0),
+            },
+        );
+        assert_eq!(
+            (slot.slot_ms, slot.total, slot.blocked, slot.upstream),
+            (100, 2, 1, 1)
+        );
+        assert_eq!((slot.clients, slot.median_ms), (3, Some(10.0)));
+
+        // Some plus Some mit unterschiedlichen Gewichten: 2 Zeilen a 10, 6 Zeilen a 2.
+        merge_tally(
+            &mut slot,
+            SlotCount {
+                slot_ms: 0,
+                total: 6,
+                blocked: 0,
+                cached: 4,
+                upstream: 2,
+                clients: 1,
+                median_ms: Some(2.0),
+            },
+        );
+        assert_eq!((slot.total, slot.cached, slot.upstream), (8, 4, 3));
+        assert_eq!(slot.clients, 3);
+        assert_eq!(slot.median_ms, Some(4.0));
+    }
+
+    #[test]
+    fn weighted_median_without_rows() {
+        assert_eq!(weighted_median(None, 0, None, 0), None);
+        assert_eq!(weighted_median(Some(4.0), 0, Some(8.0), 0), Some(6.0));
+        assert_eq!(weighted_median(None, 0, Some(8.0), 3), Some(8.0));
+        assert_eq!(weighted_median(Some(4.0), 3, None, 0), Some(4.0));
     }
 
     #[test]
@@ -3241,6 +3478,66 @@ mod tests {
         assert_eq!(empty.totals.total, 0);
         assert_eq!(empty.totals.median_ms, None);
         assert!(empty.top_clients.is_empty());
+    }
+
+    #[test]
+    fn window_figures_count_clients_once_over_several_days() {
+        const DAY: i64 = 24 * 60 * 60 * 1_000;
+        let store = DuckStore::open_in_memory().unwrap();
+        store
+            .insert_batch(&[
+                row(1_000, 1, "a.example.", QuerySource::Upstream, 2),
+                row(1_000 + DAY, 1, "b.example.", QuerySource::Upstream, 4),
+                row(1_000 + DAY, 2, "c.example.", QuerySource::Upstream, 6),
+                row(1_000 + 2 * DAY, 1, "d.example.", QuerySource::Upstream, 8),
+                row(1_000 + 2 * DAY, 3, "e.example.", QuerySource::Upstream, 10),
+                row(1_000 + 5 * DAY, 4, "f.example.", QuerySource::Upstream, 100),
+            ])
+            .unwrap();
+        let reader = store.reader().unwrap();
+
+        // Drei Tage: Geraet 1 an jedem Tag, zaehlt einmal.
+        let (clients, median) = reader
+            .window_figures(0, 1_000 + 3 * DAY, &OriginScope::All)
+            .unwrap();
+        assert_eq!(clients, 3);
+        // Dauern 2,4,6,8,10: Median 6.
+        assert_eq!(median, Some(6.0));
+
+        // Fenster ueber alle Tage nimmt den vierten Client mit.
+        let (clients, _) = reader
+            .window_figures(0, 1_000 + 6 * DAY, &OriginScope::All)
+            .unwrap();
+        assert_eq!(clients, 4);
+
+        // Leeres Fenster und verdrehte Grenzen.
+        assert_eq!(
+            reader
+                .window_figures(1_000 + 3 * DAY, 1_000 + 4 * DAY, &OriginScope::All)
+                .unwrap(),
+            (0, None)
+        );
+        assert_eq!(
+            reader.window_figures(2_000, 1_000, &OriginScope::All).unwrap(),
+            (0, None)
+        );
+    }
+
+    #[test]
+    fn window_figures_follow_the_origin_scope() {
+        let store = mixed_store();
+        let reader = store.reader().unwrap();
+        let (all, _) = reader.window_figures(1_000, 1_500, &OriginScope::All).unwrap();
+        assert_eq!(all, 4);
+        let (local, _) = reader
+            .window_figures(1_000, 1_500, &OriginScope::Local)
+            .unwrap();
+        assert_eq!(local, 2);
+        let (peer, median) = reader
+            .window_figures(1_000, 1_500, &OriginScope::Node("peer-b".into()))
+            .unwrap();
+        assert_eq!(peer, 1);
+        assert_eq!(median, Some(6.0));
     }
 
     #[test]

@@ -42,6 +42,9 @@ export interface ClockSlot {
   total: number;
   blocked: number;
   cached: number;
+  upstream: number;
+  clients: number;
+  medianMs: number | null;
 }
 
 export interface ClockStats {
@@ -66,6 +69,15 @@ export interface RangeStats {
   activeClients: number;
   topClients: { client: string; name?: string; count: number; blocked: number }[];
   topBlocked: { name: string; count: number }[];
+}
+
+/** Geraete und Median ueber das ganze Fenster, serverseitig genaehert. */
+export interface WindowFigures {
+  nodeScope: string;
+  fromMs: number;
+  toMs: number;
+  activeClients: number;
+  medianMs: number | null;
 }
 
 export interface TypeCountEntry {
@@ -2805,6 +2817,12 @@ export const api = {
   statsRange: (from: number, to: number, node = "all", signal?: AbortSignal) =>
     getJson<RangeStats>(
       `/api/stats/range?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
+      signal,
+    ),
+  /** Aktive Geraete und Median ueber `[from, to)`, bis 31 Tage. */
+  statsWindowFigures: (from: number, to: number, node = "all", signal?: AbortSignal) =>
+    getJson<WindowFigures>(
+      `/api/stats/window-figures?from=${from}&to=${to}&node=${encodeURIComponent(node)}`,
       signal,
     ),
   queryTypes: (from: number, to: number, node = "all", signal?: AbortSignal) =>

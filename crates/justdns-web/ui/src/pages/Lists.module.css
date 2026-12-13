@@ -370,6 +370,14 @@
   color: var(--text);
 }
 
+/* Name darf die Zeile nicht aufspannen: Ellipse, volle Angabe per title. */
+.rowTitleText {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .rowDesc {
   color: var(--text-muted);
   font-size: 0.867rem;
@@ -379,6 +387,7 @@
 }
 
 .rowCount {
+  min-inline-size: 0;
   color: var(--text-muted);
   font-size: 0.933rem;
   font-variant-numeric: tabular-nums;
@@ -816,6 +825,7 @@
 
 .ruleHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
@@ -823,6 +833,7 @@
 
 .ruleTitle {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   margin: 0;
@@ -1397,7 +1408,7 @@
   }
 
   .row {
-    grid-template-columns: 46px auto minmax(0, 1fr);
+    grid-template-columns: 46px minmax(0, auto) minmax(0, 1fr);
     gap: 6px 14px;
     padding: 14px 16px;
   }

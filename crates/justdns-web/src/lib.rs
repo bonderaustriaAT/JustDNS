@@ -956,6 +956,10 @@ fn router(state: AppState) -> Router {
         .route("/api/stats/resolvers", get(resolvers))
         .route("/api/stats/clock", get(clock::stats_clock))
         .route("/api/stats/range", get(clock::stats_range))
+        .route(
+            "/api/stats/window-figures",
+            get(clock::stats_window_figures),
+        )
         .route("/api/stats/query-types", get(clock::stats_query_types))
         .route("/api/stats/block-reasons", get(clock::stats_block_reasons))
         .route("/api/cluster/stats", get(clock::cluster_stats))
@@ -3319,6 +3323,10 @@ async fn add_subscription(
     identity: Identity,
     Json(body): Json<SubscriptionBody>,
 ) -> Result<Json<ListsView>, (StatusCode, String)> {
+    // Name ist Pflicht, auch per API.
+    if body.name.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "a name is required".to_owned()));
+    }
     if !identity.role.at_least(justdns_auth::Role::Admin)
         && subscription_url_is_private(&body.url)
     {
@@ -16090,6 +16098,22 @@ mod tests {
         assert_eq!(slot_sum(&all, "total"), 4);
         assert_eq!(slot_sum(&all, "blocked"), 1);
         assert_eq!(slot_sum(&all, "cached"), 2);
+        assert_eq!(slot_sum(&all, "upstream"), 1);
+        // All four rows share one slot: 3 distinct clients, durations 10, 0, 2, 4.
+        let filled = slots
+            .iter()
+            .find(|slot| slot["total"].as_u64() == Some(4))
+            .unwrap();
+        assert_eq!(filled["clients"].as_u64(), Some(3));
+        assert_eq!(filled["medianMs"].as_f64(), Some(3.0));
+        // Empty slots stay null, not 0.
+        let empty = slots
+            .iter()
+            .find(|slot| slot["total"].as_u64() == Some(0))
+            .unwrap();
+        assert_eq!(empty["upstream"].as_u64(), Some(0));
+        assert_eq!(empty["clients"].as_u64(), Some(0));
+        assert!(empty["medianMs"].is_null());
 
         let local = json_of(&app, &cookie, "/api/stats/clock?node=local").await;
         assert_eq!(local["nodeScope"], "local");
@@ -16121,6 +16145,64 @@ mod tests {
         store.flush_blocking();
         let again = json_of(&app, &cookie, "/api/stats/clock").await;
         assert_eq!(slot_sum(&again, "total"), 4);
+    }
+
+    #[tokio::test]
+    async fn stats_window_figures_cover_the_whole_window() {
+        const DAY: i64 = 24 * 60 * 60 * 1_000;
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let at = 1_700_000_040_000_i64;
+        seed_dashboard_log(&store, at);
+        // Zweiter Tag: ein bekanntes und ein neues Geraet.
+        for (client, name) in [(1u8, "e.example"), (4, "f.example")] {
+            let mut extra = sample(
+                Ipv4Addr::new(10, 0, 0, client),
+                name,
+                QuerySource::Upstream,
+            );
+            extra.at_ms = at + DAY;
+            extra.duration_ms = 4;
+            store.record(extra);
+        }
+        store.flush_blocking();
+        let (app, cookie) = app_and_cookie(store);
+
+        // Fenster ueber beide Tage: Geraet 1 zaehlt nur einmal.
+        let path = format!(
+            "/api/stats/window-figures?from={at}&to={}",
+            at + DAY + 1
+        );
+        let all = json_of(&app, &cookie, &path).await;
+        assert_eq!(all["nodeScope"], "all");
+        assert_eq!(all["fromMs"].as_i64(), Some(at));
+        assert_eq!(all["activeClients"], 4);
+        // Dauern 10, 0, 2, 4, 4, 4: Median 4.
+        assert_eq!(all["medianMs"].as_f64(), Some(4.0));
+
+        let local = json_of(&app, &cookie, &format!("{path}&node=local")).await;
+        assert_eq!(local["nodeScope"], "local");
+        assert_eq!(local["activeClients"], 3);
+
+        // `to` ist exklusiv.
+        let before = json_of(
+            &app,
+            &cookie,
+            &format!("/api/stats/window-figures?from={}&to={at}", at - 1_000),
+        )
+        .await;
+        assert_eq!(before["activeClients"], 0);
+        assert!(before["medianMs"].is_null());
+
+        // Unbekannte Node-IDs werden abgelehnt.
+        let res = send(
+            &app,
+            Request::get("/api/stats/window-figures?node=ghost")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -16567,6 +16649,41 @@ mod tests {
             body.contains("falsePositive"),
             "FP impact described: {body}"
         );
+    }
+
+    #[tokio::test]
+    async fn adding_a_subscription_requires_a_name() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+        let post = |body: &'static str| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                app.oneshot(
+                    Request::post("/api/lists/subscriptions")
+                        .header("content-type", "application/json")
+                        .header("cookie", cookie)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        // Leerer Name wird abgelehnt.
+        let res = post(r#"{"name":"","url":"https://example.invalid/a.txt","kind":"block"}"#).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // Nur Leerzeichen zaehlt nicht als Name.
+        let res = post(r#"{"name":"   ","url":"https://example.invalid/b.txt","kind":"block"}"#).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // Mit Namen geht es durch.
+        let res = post(r#"{"name":"Eigene Liste","url":"https://example.invalid/c.txt","kind":"block"}"#).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(body.contains("Eigene Liste"), "{body}");
     }
 
     #[tokio::test]

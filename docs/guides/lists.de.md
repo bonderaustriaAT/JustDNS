@@ -77,8 +77,9 @@ DACH* für deutschsprachige Reichweitenmessung und *JustDNS Threat-IPs* (siehe
 [Response-IP-Listen](#response-ip-listen-nach-antwort-adresse-blocken)).
 
 Unter **Eigene Listen per URL** fügst du auch einen eigenen Feed hinzu: einen Namen
-(optional), die URL (`http://` oder `https://`) und den Typ (**Blockliste**,
-**Freigabeliste** oder **IP-Blockliste**), dann **Abonnieren**. JustDNS lädt ihn sofort.
+(Pflichtfeld, reine Leerzeichen zählen nicht), die URL (`http://` oder `https://`)
+und den Typ (**Blockliste**, **Freigabeliste** oder **IP-Blockliste**), dann
+**Abonnieren**. JustDNS lädt ihn sofort.
 Ein Feed darf eine schlichte Liste mit einer Domain pro Zeile sein, eine hosts-Datei
 (`0.0.0.0 ads.example.com tracker.example.com`, jeder Name in der Zeile zählt) oder
 Host-Regeln im Adblock-Stil (`||ads.example.com^`). Zeilen, die mit `#` oder `!`

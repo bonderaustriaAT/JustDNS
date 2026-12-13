@@ -691,7 +691,9 @@ function FeedRow({
       </div>
       <div className={styles.rowName}>
         <span className={styles.rowTitle}>
-          {feed.name}
+          <span className={styles.rowTitleText} title={feed.name}>
+            {feed.name}
+          </span>
           {feed.kind !== "block" ? (
             <span className={styles.tag} data-kind={feed.kind}>
               {kindLabel(feed.kind, t)}
@@ -768,8 +770,10 @@ export function Lists({ section }: { section: ListsSection }) {
   const [feedUrl, setFeedUrl] = useState("");
   const [feedKind, setFeedKind] = useState<ListKind>("block");
   const [urlInvalid, setUrlInvalid] = useState<"empty" | "shape" | null>(null);
+  const [nameInvalid, setNameInvalid] = useState(false);
   const [freshFeed, setFreshFeed] = useState<string | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const hits = useListHits();
   const [scoped, setScoped] = useState<ScopedAllow[]>([]);
@@ -908,6 +912,7 @@ export function Lists({ section }: { section: ListsSection }) {
       setSearchParams(next, { replace: true });
     }
     setUrlInvalid(null);
+    setNameInvalid(false);
     setFeedName("");
     setFeedUrl("");
     setFeedKind("block");
@@ -917,6 +922,7 @@ export function Lists({ section }: { section: ListsSection }) {
   async function addFeed(event: FormEvent) {
     event.preventDefault();
     const url = feedUrl.trim();
+    const name = feedName.trim();
     if (!url) {
       setUrlInvalid("empty");
       urlRef.current?.focus();
@@ -927,8 +933,13 @@ export function Lists({ section }: { section: ListsSection }) {
       urlRef.current?.focus();
       return;
     }
+    if (!name) {
+      setNameInvalid(true);
+      nameRef.current?.focus();
+      return;
+    }
     const before = new Set(view?.subscriptions.map((sub) => sub.id) ?? []);
-    const next = await run("add-feed", () => api.addSubscription(feedName.trim(), url, feedKind));
+    const next = await run("add-feed", () => api.addSubscription(name, url, feedKind));
     if (next) {
       const added = next.subscriptions.find((sub) => !before.has(sub.id));
       setFreshFeed(added?.id ?? null);
@@ -1168,9 +1179,19 @@ export function Lists({ section }: { section: ListsSection }) {
                         spellCheck={false}
                       />
                       <input
+                        ref={nameRef}
                         className={`${styles.input} ${styles.nameInput}`}
+                        data-invalid={nameInvalid ? true : undefined}
+                        aria-invalid={nameInvalid ? true : undefined}
+                        aria-describedby={nameInvalid ? "feed-name-error" : undefined}
+                        required
+                        aria-required="true"
                         value={feedName}
-                        onChange={(event) => setFeedName(event.target.value)}
+                        onChange={(event) => {
+                          setFeedName(event.target.value);
+                          setNameInvalid(false);
+                        }}
+                        onKeyDown={(event) => event.key === "Escape" && closeComposer()}
                         placeholder={t("lists.feedNamePlaceholder")}
                         aria-label={t("lists.feedNameAria")}
                         autoComplete="off"
@@ -1180,6 +1201,12 @@ export function Lists({ section }: { section: ListsSection }) {
                       <p id="feed-url-error" className={styles.fieldError}>
                         <Glyph name="alert" />
                         {urlInvalid === "empty" ? t("lists.feedUrlEmpty") : t("lists.feedUrlInvalid")}
+                      </p>
+                    ) : null}
+                    {nameInvalid ? (
+                      <p id="feed-name-error" className={styles.fieldError}>
+                        <Glyph name="alert" />
+                        {t("lists.feedNameEmpty")}
                       </p>
                     ) : null}
                     <div className={styles.composerBar}>
