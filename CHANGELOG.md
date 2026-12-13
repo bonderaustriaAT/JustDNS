@@ -5,6 +5,19 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.1-rc3] - 2026-12-13 (Beta)
+
+- Lists: Subscribing to your own list by URL now requires a name. Existing subscriptions without a name are kept unchanged.
+- Lists: Long names and URLs no longer break the row on narrow devices.
+- Statistics: The timeline uses the full width, shows queries, cache hits and blocked at once, and reveals every value for a point in time on hover. Arrow keys work too.
+- Statistics: Every key figure has its own small timeline. Active clients and median latency used to show the query timeline.
+- Statistics: New key figure Upstream queries, the queries that really went to an upstream.
+- Statistics: Queries, blocked, cache hits and upstream queries show the comparison with the previous period.
+- Statistics: Active clients and median latency are now correct for periods longer than 24 hours. Both are estimates for the whole period there and marked as such.
+- Statistics: If the node does not answer, an error with a retry button appears instead of the hint about an empty period.
+- Statistics: Switching the period no longer leaves stale numbers under the new selection.
+- Statistics: Blocklists without a name are shortened in the breakdown, the card keeps its width.
+
 ## [0.58.1-rc2] - 2026-12-12 (Beta)
 
 - Query log: live can now be switched on with a filter set. New matches appear at the top of the list, older pages you already loaded stay put. Live stays off only with a To time set, because a closed range no longer grows.
