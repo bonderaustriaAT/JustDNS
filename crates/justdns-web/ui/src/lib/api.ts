@@ -676,6 +676,11 @@ export interface ConnectScriptInput {
 
 export type ConnectRunStatus = "success" | "error" | "timeout" | "unreachable" | "running";
 
+/** Live-streamed event from script execution. */
+export type ConnectStreamEvent =
+  | { type: "output"; hostId: string; stream: "stdout" | "stderr"; data: string }
+  | { type: "done"; hostId: string; status: ConnectRunStatus; exitCode: number | null; durationMs: number };
+
 /** Result of running a script on one host. */
 export interface ConnectScriptHostResult {
   hostId: string;
@@ -2846,6 +2851,39 @@ export const api = {
     sendJson<void>("DELETE", `/api/connect/scripts/${encodeURIComponent(id)}`),
   runConnectScript: (id: string, body: { hosts: string[]; parameters?: Record<string, string> }) =>
     sendJson<ConnectScriptRun>("POST", `/api/connect/scripts/${encodeURIComponent(id)}/run`, body),
+  /** Stream live output from a script run via SSE. */
+  runConnectScriptStream(
+    id: string,
+    body: { hosts: string[]; parameters?: Record<string, string> },
+    onEvent: (event: ConnectStreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return fetch(`/api/connect/scripts/${encodeURIComponent(id)}/run/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    }).then(async (res) => {
+      if (!res.ok) throw new Error(await res.text());
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop()!;
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            try {
+              onEvent(JSON.parse(line.slice(6)));
+            } catch {}
+          }
+        }
+      }
+    });
+  },
   getConnectScriptRuns: (id: string) =>
     getJson<{ runs: ConnectScriptRun[] }>(`/api/connect/scripts/${encodeURIComponent(id)}/runs`),
   getConnectScriptRun: (scriptId: string, runId: string) =>

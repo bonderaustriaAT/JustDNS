@@ -1061,6 +1061,7 @@ fn router(state: AppState) -> Router {
             put(connect::update_script).delete(connect::delete_script),
         )
         .route("/api/connect/scripts/{id}/run", post(connect::run_script))
+        .route("/api/connect/scripts/{id}/run/stream", post(connect::run_script_stream))
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))

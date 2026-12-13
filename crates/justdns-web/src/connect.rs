@@ -33,6 +33,9 @@ use zeroize::Zeroizing;
 
 use axum_extra::extract::cookie::CookieJar;
 
+use axum::body::Body;
+use tokio_stream::StreamExt;
+
 use super::{AppState, Identity, ReauthNeeds, reauthenticate, record};
 
 const TICKET_TTL: Duration = Duration::from_secs(30);
@@ -1618,6 +1621,103 @@ pub(crate) async fn run_script(
 
     audit(&state, &identity, "connect.script.run", &script_name);
     Json(run).into_response()
+}
+
+/// SSE: live output from a script run, one JSON line per event.
+pub(crate) async fn run_script_stream(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(id): Path<String>,
+    Json(body): Json<RunScriptBody>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let data = state.connect.store.snapshot();
+    let Some(script) = data.scripts.iter().find(|s| s.id == id) else {
+        return store_error(ConnectError::NotFound);
+    };
+
+    if body.hosts.is_empty() || body.hosts.len() > 50 {
+        return (StatusCode::BAD_REQUEST, "1..50 hosts").into_response();
+    }
+
+    let mut targets = Vec::new();
+    for host_id in &body.hosts {
+        let Some(host) = data.hosts.iter().find(|h| h.id == *host_id) else {
+            return (StatusCode::BAD_REQUEST, format!("unknown host {host_id}")).into_response();
+        };
+        let auth = match &host.credential {
+            Some(cred_id) => {
+                match credentials::secret_for(&state.connect.store, &state.connect.secrets, cred_id) {
+                    Ok(Secret::Key { ref openssh }) => {
+                        match justdns_connect::keys::load(openssh) {
+                            Ok(key) => justdns_connect::script_runner::ScriptAuth::Key(Box::new(key)),
+                            Err(e) => {
+                                return (StatusCode::BAD_REQUEST, format!("bad key for host {}: {e}", host.name)).into_response();
+                            }
+                        }
+                    }
+                    Ok(Secret::Password { ref password }) => {
+                        justdns_connect::script_runner::ScriptAuth::Password(Zeroizing::new(password.clone()))
+                    }
+                    Err(e) => {
+                        return (StatusCode::BAD_REQUEST, format!("no credential for host {}: {e}", host.name)).into_response();
+                    }
+                }
+            }
+            None => {
+                return (StatusCode::BAD_REQUEST, format!("host {} has no credential", host.name)).into_response();
+            }
+        };
+        let target = Target {
+            address: host.address.clone(),
+            port: host.port,
+            username: host.username.clone(),
+        };
+        targets.push(justdns_connect::script_runner::ScriptTarget {
+            host_id: host.id.clone(),
+            hostname: host.name.clone(),
+            target,
+            auth,
+            host_key: host.host_key.clone(),
+            allow: session::is_private_target,
+        });
+    }
+
+    let script_name = script.name.clone();
+    let script_clone = script.clone();
+    drop(data);
+
+    audit(&state, &identity, "connect.script.stream", &script_name);
+
+    let (tx, rx) = mpsc::channel::<justdns_connect::script_runner::StreamEvent>(64);
+
+    tokio::spawn(async move {
+        justdns_connect::script_runner::run_script_streaming(
+            &script_clone,
+            targets,
+            &body.parameters,
+            tx,
+        )
+        .await;
+    });
+
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).map(|event| {
+        let json = serde_json::to_string(&event).unwrap_or_default();
+        Ok::<_, std::convert::Infallible>(format!("data: {json}\n\n"))
+    });
+
+    Response::builder()
+        .status(200)
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(Body::from_stream(stream))
+        .unwrap()
 }
 
 #[cfg(test)]

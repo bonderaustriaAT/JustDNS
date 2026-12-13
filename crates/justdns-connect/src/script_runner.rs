@@ -98,6 +98,34 @@ pub fn expand_variables(
     out
 }
 
+/// Streaming event: sent per host as output arrives.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum StreamEvent {
+    /// Chunk of output from a host.
+    #[serde(rename_all = "camelCase")]
+    Output {
+        host_id: String,
+        stream: StreamKind,
+        data: String,
+    },
+    /// Host finished.
+    #[serde(rename_all = "camelCase")]
+    Done {
+        host_id: String,
+        status: RunStatus,
+        exit_code: Option<u32>,
+        duration_ms: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamKind {
+    Stdout,
+    Stderr,
+}
+
 /// Run a script on multiple hosts in parallel.
 pub async fn run_script(
     script: &Script,
@@ -123,6 +151,102 @@ pub async fn run_script(
         }
     }
     results
+}
+
+/// Run a script with live output streaming via channel.
+pub async fn run_script_streaming(
+    script: &Script,
+    targets: Vec<ScriptTarget>,
+    user_values: &std::collections::HashMap<String, String>,
+    tx: tokio::sync::mpsc::Sender<StreamEvent>,
+) {
+    let script = Arc::new(script.clone());
+    let user_values = Arc::new(user_values.clone());
+    let mut set = JoinSet::new();
+
+    for t in targets {
+        let script = Arc::clone(&script);
+        let user_values = Arc::clone(&user_values);
+        let tx = tx.clone();
+        set.spawn(async move {
+            run_on_host_streaming(&script, t, &user_values, tx).await
+        });
+    }
+
+    while set.join_next().await.is_some() {}
+}
+
+async fn run_on_host_streaming(
+    script: &Script,
+    target: ScriptTarget,
+    user_values: &std::collections::HashMap<String, String>,
+    tx: tokio::sync::mpsc::Sender<StreamEvent>,
+) {
+    let start = std::time::Instant::now();
+    let host_id = target.host_id.clone();
+    let hostname = target.hostname.clone();
+    let address = target.target.address.clone();
+    let command_timeout = Duration::from_secs(u64::from(script.timeout_secs));
+
+    let expanded = expand_variables(
+        &script.content,
+        &script.parameters,
+        user_values,
+        &hostname,
+        &address,
+        &target.target.username,
+        target.target.port,
+    );
+
+    let shell_prefix = match script.shell {
+        ScriptShell::Bash => "bash -c",
+        ScriptShell::Sh => "sh -c",
+    };
+    let escaped = shell_quote(&expanded);
+    let command = format!("{shell_prefix} {escaped}");
+
+    match timeout(command_timeout, exec_command_streaming(target, &command, &host_id, &tx)).await {
+        Ok(Ok((exit_code,))) => {
+            let status = if exit_code == Some(0) { RunStatus::Success } else { RunStatus::Error };
+            let _ = tx.send(StreamEvent::Done {
+                host_id,
+                status,
+                exit_code,
+                duration_ms: start.elapsed().as_millis() as u64,
+            }).await;
+        }
+        Ok(Err(e)) => {
+            let status = if e.contains("not reachable") || e.contains("not allowed") || e.contains("resolved") {
+                RunStatus::Unreachable
+            } else {
+                RunStatus::Error
+            };
+            let _ = tx.send(StreamEvent::Output {
+                host_id: host_id.clone(),
+                stream: StreamKind::Stderr,
+                data: e,
+            }).await;
+            let _ = tx.send(StreamEvent::Done {
+                host_id,
+                status,
+                exit_code: None,
+                duration_ms: start.elapsed().as_millis() as u64,
+            }).await;
+        }
+        Err(_) => {
+            let _ = tx.send(StreamEvent::Output {
+                host_id: host_id.clone(),
+                stream: StreamKind::Stderr,
+                data: format!("timeout after {}s", script.timeout_secs),
+            }).await;
+            let _ = tx.send(StreamEvent::Done {
+                host_id,
+                status: RunStatus::Timeout,
+                exit_code: None,
+                duration_ms: start.elapsed().as_millis() as u64,
+            }).await;
+        }
+    }
 }
 
 async fn run_on_host(
@@ -217,6 +341,51 @@ impl client::Handler for KnownOnly {
     }
 }
 
+/// Open, authenticate, run one command, stream output live.
+async fn exec_command_streaming(
+    target: ScriptTarget,
+    command: &str,
+    host_id: &str,
+    tx: &tokio::sync::mpsc::Sender<StreamEvent>,
+) -> Result<(Option<u32>,), String> {
+    let addr = session::resolve(&target.target, target.allow)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+
+    let config = Arc::new(client::Config {
+        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_max: 3,
+        ..Default::default()
+    });
+
+    let stream = timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr))
+        .await
+        .map_err(|_| format!("{addr} not reachable"))?
+        .map_err(|e| format!("{addr} not reachable: {e}"))?;
+    let _ = stream.set_nodelay(true);
+
+    match &target.host_key {
+        Some(key) => {
+            let mut handle = client::connect_stream(config, stream, KnownOnly(key.clone()))
+                .await
+                .map_err(|e| e.to_string())?;
+            authenticate(&mut handle, &target.target.username, target.auth).await?;
+            let r = run_channel_streaming(&handle, command, host_id, tx).await?;
+            let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+            Ok(r)
+        }
+        None => {
+            let mut handle = client::connect_stream(config, stream, AcceptAll)
+                .await
+                .map_err(|e| e.to_string())?;
+            authenticate(&mut handle, &target.target.username, target.auth).await?;
+            let r = run_channel_streaming(&handle, command, host_id, tx).await?;
+            let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+            Ok(r)
+        }
+    }
+}
+
 /// Open, authenticate, run one command, collect output.
 async fn exec_command(
     target: ScriptTarget,
@@ -260,6 +429,62 @@ async fn exec_command(
     }
 }
 
+async fn run_channel_streaming<H: client::Handler>(
+    handle: &Handle<H>,
+    command: &str,
+    host_id: &str,
+    tx: &tokio::sync::mpsc::Sender<StreamEvent>,
+) -> Result<(Option<u32>,), String> {
+    let channel = handle.channel_open_session().await.map_err(|e| e.to_string())?;
+    channel.exec(true, command.as_bytes()).await.map_err(|e| e.to_string())?;
+
+    let mut exit_code = None;
+    let (mut read, _write) = channel.split();
+    let mut total_bytes: usize = 0;
+    const MAX_OUTPUT: usize = 512 * 1024;
+
+    while let Some(msg) = read.wait().await {
+        match msg {
+            ChannelMsg::Data { data } => {
+                total_bytes += data.len();
+                if total_bytes <= MAX_OUTPUT {
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let _ = tx.send(StreamEvent::Output {
+                        host_id: host_id.to_owned(),
+                        stream: StreamKind::Stdout,
+                        data: text,
+                    }).await;
+                }
+            }
+            ChannelMsg::ExtendedData { data, ext: 1 } => {
+                let text = String::from_utf8_lossy(&data).into_owned();
+                let _ = tx.send(StreamEvent::Output {
+                    host_id: host_id.to_owned(),
+                    stream: StreamKind::Stderr,
+                    data: text,
+                }).await;
+            }
+            ChannelMsg::ExtendedData { data, .. } => {
+                total_bytes += data.len();
+                if total_bytes <= MAX_OUTPUT {
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let _ = tx.send(StreamEvent::Output {
+                        host_id: host_id.to_owned(),
+                        stream: StreamKind::Stdout,
+                        data: text,
+                    }).await;
+                }
+            }
+            ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
+            ChannelMsg::Close => break,
+            ChannelMsg::Eof => {}
+            _ => {}
+        }
+    }
+
+    Ok((exit_code,))
+}
+
 async fn run_channel<H: client::Handler>(
     handle: &Handle<H>,
     command: &str,
@@ -278,7 +503,8 @@ async fn run_channel<H: client::Handler>(
             ChannelMsg::ExtendedData { data, ext: 1 } => stderr.extend_from_slice(&data),
             ChannelMsg::ExtendedData { data, .. } => stdout.extend_from_slice(&data),
             ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
-            ChannelMsg::Eof | ChannelMsg::Close => break,
+            ChannelMsg::Close => break,
+            ChannelMsg::Eof => {}
             _ => {}
         }
     }
