@@ -255,6 +255,7 @@ function RuleCard({
   onAdd,
   onRemove,
   onSetNote,
+  onSetEnabled,
   scoped = [],
   scopedBusy,
   onRemoveScoped,
@@ -271,6 +272,7 @@ function RuleCard({
   onAdd: (domain: string, note: string | undefined) => Promise<boolean>;
   onRemove: (domain: string) => void;
   onSetNote: (domain: string, note: string) => void;
+  onSetEnabled: (domain: string, enabled: boolean) => void;
   /** Freigaben einzelner Geräte/Gruppen, nur Anzeige + Entfernen. */
   scoped?: ScopedAllow[];
   scopedBusy?: (row: ScopedAllow) => boolean;
@@ -320,10 +322,7 @@ function RuleCard({
         </h3>
         <span
           className={styles.ruleCount}
-          title={t("lists.countActive", {
-            count: count.toLocaleString(locale),
-            noun: t("lists.countNoun"),
-          })}
+          title={t("lists.ruleCountTitle", { n: entries.length.toLocaleString(locale) })}
         >
           {entries.length === 1
             ? t("lists.ruleCountOne")
@@ -413,10 +412,26 @@ function RuleCard({
                   className={styles.rule}
                   data-busy={busy(entry.domain) || undefined}
                   data-fresh={fresh === entry.domain || undefined}
+                  data-off={!entry.enabled || undefined}
                 >
+                  <Toggle
+                    label={t("lists.entryActiveAria", { name: entry.domain })}
+                    checked={entry.enabled}
+                    disabled={busy(entry.domain)}
+                    onChange={(on) => onSetEnabled(entry.domain, on)}
+                  />
                   <div className={styles.ruleMain}>
                     <span className={styles.ruleDomain}>{entry.domain}</span>
                     {entry.note ? <span className={styles.ruleNote}>{entry.note}</span> : null}
+                    {!entry.enabled ? (
+                      <span className={styles.ruleOff}>{t("lists.entryOffHint")}</span>
+                    ) : null}
+                    {entry.effective === false ? (
+                      <span className={styles.ruleOff}>
+                        {t("lists.entryNoEffect")}
+                        <InfoHint label={entry.domain} text={t("lists.entryNoEffectHint")} />
+                      </span>
+                    ) : null}
                   </div>
                   <button
                     type="button"
@@ -442,6 +457,13 @@ function RuleCard({
             )}
           </ul>
         )}
+        {entries.length > 0 ? (
+          <p className={styles.ruleMerged}>
+            {t(accent === "allow" ? "lists.allowMerged" : "lists.blockMerged", {
+              n: count.toLocaleString(locale),
+            })}
+          </p>
+        ) : null}
         {scoped.length > 0 ? (
           <div className={styles.scoped}>
             <h4 className={styles.scopedTitle}>{t("lists.scopedTitle")}</h4>
@@ -1449,6 +1471,9 @@ export function Lists({ section }: { section: ListsSection }) {
               onSetNote={(domain, note) =>
                 run(`allow:${domain}`, () => api.setAllowNote(domain, note))
               }
+              onSetEnabled={(domain, enabled) =>
+                run(`allow:${domain}`, () => api.setAllowEnabled(domain, enabled))
+              }
               scoped={scoped}
               scopedBusy={(row) => pending.has(`scoped:${row.scope}:${row.key}:${row.domain}`)}
               onRemoveScoped={(row) => void removeScoped(row)}
@@ -1468,6 +1493,9 @@ export function Lists({ section }: { section: ListsSection }) {
               onRemove={(domain) => run(`block:${domain}`, () => api.removeBlock(domain))}
               onSetNote={(domain, note) =>
                 run(`block:${domain}`, () => api.setBlockNote(domain, note))
+              }
+              onSetEnabled={(domain, enabled) =>
+                run(`block:${domain}`, () => api.setBlockEnabled(domain, enabled))
               }
             />
           </div>

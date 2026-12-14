@@ -48,6 +48,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Prometheus metrics](guides/metrics.md) | Expose operational figures at `/metrics` for an external monitoring stack |
 | [Scheduled reports](guides/reports.md) | Daily or weekly summaries of DNS activity, viewed in-app and downloaded as HTML or CSV |
 | [Notifications & alerts](guides/notifications.md) | Webhook alerts for a node going down, an update, an expiring certificate, a device spike or a watched country or network |
+| [Import from Pi-hole and AdGuard](guides/uebernahme.md) | Bring blocklist subscriptions, block and allow rules and devices over from an existing install, live or from a file; it only adds, and never accounts or passwords |
 | [Backup & restore](guides/backup.md) | Save your whole configuration to a file and bring it back |
 | [JustDNS on the Raspberry Pi](guides/raspberry-pi.md) | Installing on a Pi with a 64-bit OS, which models fit |
 | [Updating JustDNS](guides/updates.md) | Check GitHub and update in one click, with an automatic backup |

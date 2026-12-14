@@ -327,11 +327,13 @@ export function Logs() {
   const [resolver, setResolver] = useState<string | null>(null);
   const [device, setDevice] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
+  const [blockList, setBlockList] = useState<string | null>(null);
   const [startStr, setStartStr] = useState("");
   const [endStr, setEndStr] = useState("");
   const [resolverOptions, setResolverOptions] = useState<ResolverStat[]>([]);
   const [deviceOptions, setDeviceOptions] = useState<ClientRow[]>([]);
   const [groupOptions, setGroupOptions] = useState<Group[]>([]);
+  const [blockListOptions, setBlockListOptions] = useState<{ key: string; name: string }[]>([]);
   // Country and ASN refine the live feed only (geo runs on the hot ring;
   // durable history has no geo index).
   const [geoCountry, setGeoCountry] = useState("");
@@ -373,6 +375,28 @@ export function Logs() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .lists(controller.signal)
+      .then((view) => {
+        const opts: { key: string; name: string }[] = [];
+        opts.push({ key: "own", name: t("logs.blockListOwn") });
+        for (const sub of view.subscriptions) {
+          if (sub.kind === "block" || sub.kind === "warn") opts.push({ key: sub.id, name: sub.name });
+        }
+        for (const pre of view.presets) {
+          if (pre.kind === "block") {
+            const already = view.subscriptions.some((s) => s.preset === pre.key);
+            if (!already) opts.push({ key: pre.key, name: pre.name });
+          }
+        }
+        setBlockListOptions(opts);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const startMs = useMemo(() => toMs(startStr), [startStr]);
   const endMs = useMemo(() => toMs(endStr), [endStr]);
 
@@ -392,6 +416,7 @@ export function Logs() {
     resolver !== null ||
     device !== null ||
     group !== null ||
+    blockList !== null ||
     startMs !== null ||
     endMs !== null;
 
@@ -414,6 +439,7 @@ export function Logs() {
   const panelActiveCount =
     (activeSegment === null ? 1 : 0) +
     (phishing !== null ? 1 : 0) +
+    (blockList !== null ? 1 : 0) +
     (recordType !== null ? 1 : 0) +
     (responseCode !== null ? 1 : 0) +
     (resolver !== null ? 1 : 0) +
@@ -430,6 +456,7 @@ export function Logs() {
       resolver,
       device,
       group,
+      blockList,
       startMs,
       endMs,
       q: query,
@@ -443,6 +470,7 @@ export function Logs() {
       resolver,
       device,
       group,
+      blockList,
       startMs,
       endMs,
       query,
@@ -460,6 +488,7 @@ export function Logs() {
     searching ||
     sources.length > 0 ||
     phishing !== null ||
+    blockList !== null ||
     recordType !== null ||
     responseCode !== null ||
     resolver !== null ||
@@ -519,6 +548,7 @@ export function Logs() {
   function resetFilters() {
     setSources([]);
     setPhishing(null);
+    setBlockList(null);
     setRecordType(null);
     setResponseCode(null);
     setResolver(null);
@@ -762,6 +792,26 @@ export function Logs() {
               <span className={styles.fieldLabel}>{t("logs.filterPhishing")}</span>
               <PhishingFilter value={phishing} onChange={setPhishing} />
             </div>
+
+            {blockListOptions.length > 0 && (
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("logs.filterBlockList")}</span>
+                <select
+                  className={styles.input}
+                  value={blockList ?? ""}
+                  onChange={(event) =>
+                    setBlockList(event.target.value === "" ? null : event.target.value)
+                  }
+                >
+                  <option value="">{t("logs.filterAny")}</option>
+                  {blockListOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <label className={styles.field}>
               <span className={styles.fieldLabel}>{t("logs.filterType")}</span>

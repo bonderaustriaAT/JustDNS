@@ -861,6 +861,13 @@
   white-space: nowrap;
 }
 
+.ruleMerged {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .ruleSay {
   margin: 2px 0 14px;
   color: var(--text-muted);
@@ -942,6 +949,17 @@
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.rule[data-off] .ruleDomain {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.ruleOff {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  text-transform: lowercase;
 }
 
 .ruleNote {

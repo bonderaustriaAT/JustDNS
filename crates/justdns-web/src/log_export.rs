@@ -115,6 +115,7 @@ pub(crate) struct ExportParams {
     response_code: Option<u16>,
     resolver: Option<String>,
     phishing: Option<String>,
+    block_list: Option<String>,
 }
 
 /// Belegt den einen Export-Platz, frei bei Drop.
@@ -884,6 +885,10 @@ pub(crate) async fn export(
             }
         ));
     }
+    let block_list = trimmed(params.block_list);
+    if let Some(key) = &block_list {
+        filters.push(format!("list={key}"));
+    }
 
     let clients = resolve_client_filter(&state.store, &state.clients, device, group).await;
     let filter = QueryFilter {
@@ -898,6 +903,7 @@ pub(crate) async fn export(
         clients,
         needle: q,
         phishing,
+        block_list,
         limit: PAGE_ROWS,
     };
 

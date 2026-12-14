@@ -6,6 +6,16 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.2-rc1] - 2026-12-13 (Beta)
+
+- Listen: Schalter je Eintrag, einzelne Sperren und Freigaben lassen sich abschalten ohne sie zu loeschen.
+- Listen: Zahl neben der Liste zaehlt die gespeicherten Eintraege, die wirksame Zahl steht als eigener Satz darunter. Doppelte Namen werden beim Laden zu einer Zeile zusammengelegt, die angezeigte Zahl kann dadurch sinken, verloren geht nichts. Eintraege ohne Wirkung bleiben stehen und sind gekennzeichnet.
+- Login: Abmelden beendet das 30-Tage-Merken jetzt wirklich. Bisher behielt der Browser den Merk-Cookie, ein abgemeldetes Geraet kam bis zu 30 Tage ohne Passwort herein.
+- Uebernahme: neues Modul, holt Sperren, Freigaben, Blocklisten-Abos und Geraete aus Pi-hole und AdGuard Home. Live ueber die API von Pi-hole v6 und AdGuard oder als Datei, Teleporter-Archiv, gravity.db und AdGuardHome.yaml. Erreichbar im Setup-Assistenten und als eigene Seite.
+- Uebernahme: Vorschau mit Zahlen je Bereich vor dem Schreiben, Bereiche einzeln abwaehlbar. Es wird nur ergaenzt, Vorhandenes bleibt unberuehrt, Dubletten werden gezaehlt. Bericht nennt jeden nicht uebernommenen Eintrag mit Grund und laesst sich herunterladen.
+- Uebernahme: keine Konten und keine Passwoerter werden uebernommen. Zugangsdaten der Quelle bleiben nur im Speicher und sind nach dem Lauf weg.
+- Uebernahme: abgeschaltete Eintraege der Quelle kommen abgeschaltet an, Wildcards werden zu Suffix-Regeln. Freigaben gelten in JustDNS auch fuer Unterdomains, der Assistent weist darauf hin.
+
 ## [0.58.1-rc12] - 2026-12-13 (Beta)
 
 - Login: Checkbox "30 Tage angemeldet bleiben", signierter Remember-Token ueberlebt Neustarts. Nur ohne Zwei-Faktor-Anmeldung, Passwort-Wechsel invalidiert automatisch.

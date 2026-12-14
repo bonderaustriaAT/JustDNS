@@ -1,0 +1,37 @@
+[
+  {
+    "domain": "nas.labor.lan",
+    "answer": "192.168.20.200",
+    "enabled": true
+  },
+  {
+    "domain": "drucker.labor.lan",
+    "answer": "192.168.20.201",
+    "enabled": true
+  },
+  {
+    "domain": "kamera.labor.lan",
+    "answer": "192.168.20.202",
+    "enabled": true
+  },
+  {
+    "domain": "server.labor.lan",
+    "answer": "192.168.20.203",
+    "enabled": true
+  },
+  {
+    "domain": "*.labor.lan",
+    "answer": "192.168.20.203",
+    "enabled": true
+  },
+  {
+    "domain": "dateien.labor.lan",
+    "answer": "nas.labor.lan",
+    "enabled": true
+  },
+  {
+    "domain": "druck.labor.lan",
+    "answer": "drucker.labor.lan",
+    "enabled": true
+  }
+]

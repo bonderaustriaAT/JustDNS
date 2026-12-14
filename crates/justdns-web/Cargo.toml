@@ -22,6 +22,7 @@ justdns-connect = { path = "../justdns-connect" }
 justdns-dns = { path = "../justdns-dns" }
 justdns-filter = { path = "../justdns-filter" }
 justdns-geoip = { path = "../justdns-geoip" }
+justdns-import = { path = "../justdns-import" }
 justdns-lists = { path = "../justdns-lists" }
 justdns-schedule = { path = "../justdns-schedule" }
 justdns-secret = { path = "../justdns-secret" }

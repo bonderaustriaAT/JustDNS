@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{FromRef, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, Request, State};
 
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
@@ -68,6 +68,7 @@ mod ha_crypto;
 mod ha_diag;
 mod ha_tools;
 pub mod home;
+mod import;
 mod integration;
 mod log_export;
 mod log_purge;
@@ -1024,6 +1025,21 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/acme/request", post(justacme::request_cert))
         .route("/api/cert-options", get(justacme::get_cert_options))
+        // Die Datei-Wege nehmen ein Archiv in base64, darum ein eigener
+        // Koerper-Rahmen statt der 2 MB des Vorgabewerts.
+        .route(
+            "/api/import/probe",
+            post(import::probe).layer(DefaultBodyLimit::max(import::MAX_BODY)),
+        )
+        .route(
+            "/api/import/analyze",
+            post(import::analyze).layer(DefaultBodyLimit::max(import::MAX_BODY)),
+        )
+        .route(
+            "/api/import/apply",
+            post(import::apply).layer(DefaultBodyLimit::max(import::MAX_BODY)),
+        )
+        .route("/api/import/report/{id}", get(import::download))
         .route("/api/justzone", get(justzone::get_zones))
         .route("/api/justzone/test", get(justzone::test_name))
         .route("/api/justzone/zones", post(justzone::create_zone))
@@ -1099,6 +1115,8 @@ fn router(state: AppState) -> Router {
             "/api/lists/block",
             post(add_block).delete(remove_block).put(set_block_note),
         )
+        .route("/api/lists/allow/enabled", put(set_allow_entry_enabled))
+        .route("/api/lists/block/enabled", put(set_block_entry_enabled))
         .route("/api/lists/subscriptions", post(add_subscription))
         .route(
             "/api/lists/subscriptions/{id}",
@@ -1407,6 +1425,11 @@ fn required_role(method: &Method, path: &str) -> Role {
     if path.starts_with("/api/justzone") && is_write {
         return Role::Admin;
     }
+    // Uebernahme aus einer Fremdquelle: schreibt Listen und Geraete und spricht
+    // eine vom Nutzer genannte Adresse an.
+    if path.starts_with("/api/import") {
+        return Role::Admin;
+    }
     // Server-wide configuration and TLS: reading is fine for anyone, changing is
     // an administrator's job.
     if (path == "/api/settings"
@@ -1617,9 +1640,10 @@ fn remember_cookie(token: String, secure: bool) -> Cookie<'static> {
     cookie
 }
 
-/// Clear the remember-me cookie.
-fn forget_cookie(secure: bool) -> Cookie<'static> {
-    let mut cookie = Cookie::new(REMEMBER_COOKIE, "");
+/// Loeschhinweis fuer ein Cookie. Pfad und Flags muessen zum gesetzten Cookie
+/// passen, sonst behaelt der Browser es.
+fn forget_cookie(name: &'static str, secure: bool) -> Cookie<'static> {
+    let mut cookie = Cookie::new(name, "");
     cookie.set_http_only(true);
     cookie.set_same_site(SameSite::Strict);
     cookie.set_path("/");
@@ -2449,7 +2473,13 @@ async fn auth_enroll_confirm(
 
 /// End the current session and clear the cookie. Always succeeds, even without a
 /// valid session, so a stale cookie can always be cleared.
-async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> (CookieJar, StatusCode) {
+async fn auth_logout(
+    State(state): State<AppState>,
+    https: Option<axum::Extension<web_https::ViaHttps>>,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> (CookieJar, StatusCode) {
+    let secure = state.cookie_secure || is_https(&https, &headers);
     if let Some(token) = cookie_token(&jar) {
         if let Some(username) = state.sessions.username_for(&token) {
             record(
@@ -2460,8 +2490,8 @@ async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> (CookieJa
         state.sessions.remove(&token);
     }
     (
-        jar.remove(Cookie::from(SESSION_COOKIE))
-            .remove(Cookie::from(REMEMBER_COOKIE)),
+        jar.add(forget_cookie(SESSION_COOKIE, secure))
+            .add(forget_cookie(REMEMBER_COOKIE, secure)),
         StatusCode::NO_CONTENT,
     )
 }
@@ -3383,6 +3413,36 @@ async fn set_block_note(
 ) -> Result<Json<ListsView>, (StatusCode, String)> {
     lists
         .set_block_note(&body.domain, body.note.as_deref())
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+/// One entry plus the wanted state of its switch.
+#[derive(Deserialize)]
+struct EntryEnabledBody {
+    domain: String,
+    enabled: bool,
+}
+
+/// Switch an existing allow entry on or off. A switched-off entry stays stored
+/// and listed, but is out of the live allow set.
+async fn set_allow_entry_enabled(
+    State(lists): State<ListStore>,
+    Json(body): Json<EntryEnabledBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_allow_enabled(&body.domain, body.enabled)
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+/// Switch an existing block entry on or off.
+async fn set_block_entry_enabled(
+    State(lists): State<ListStore>,
+    Json(body): Json<EntryEnabledBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_block_enabled(&body.domain, body.enabled)
         .map_err(list_error)?;
     Ok(Json(lists.view()))
 }
@@ -11816,6 +11876,7 @@ async fn queries(
         // Zeilen geholt und unten gefiltert.
         needle: None,
         phishing: None,
+        block_list: None,
         limit: scan_limit,
     };
     let store_for_read = store.clone();
@@ -11930,6 +11991,9 @@ struct HistoryParams {
     /// Keep only phishing hits: `"any"`, `"warn"` or `"block"`. Absent or an
     /// unknown value applies no phishing constraint.
     phishing: Option<String>,
+    /// Keep only rows blocked by this list key (subscription id, preset key or
+    /// `"own"`). Absent applies no constraint.
+    block_list: Option<String>,
     limit: Option<usize>,
 }
 
@@ -12070,6 +12134,7 @@ async fn queries_history(
         clients: client_filter,
         needle: trimmed(params.q),
         phishing,
+        block_list: trimmed(params.block_list),
         limit,
     };
 
@@ -17039,6 +17104,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_entry_switch_takes_an_entry_out_and_back_in() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::post("/api/lists/block")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"ads.test"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(body.contains("\"enabled\":true"), "active on add: {body}");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::put("/api/lists/block/enabled")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"ads.test","enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_of(res).await;
+        assert!(
+            body.contains("ads.test") && body.contains("\"enabled\":false"),
+            "still listed, switched off: {body}"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::put("/api/lists/block/enabled")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"ads.test","enabled":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(body_of(res).await.contains("\"enabled\":true"));
+
+        // An entry that is not there is a bad request, not a silent add.
+        let res = app
+            .oneshot(
+                Request::put("/api/lists/allow/enabled")
+                    .header("content-type", "application/json")
+                    .header("cookie", &cookie)
+                    .body(Body::from(r#"{"domain":"nope.test","enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn rewrite_cert_link_is_checked_and_kept() {
         let (store, _writer) = Store::in_memory(100).unwrap();
         let (app, cookie) = app_and_cookie(store);
@@ -18121,6 +18252,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// Abmelden muss Sitzungs- und Merk-Cookie mit Pfad und Hoechstalter null
+    /// loeschen. Ein Loeschhinweis ohne Pfad laesst das Merk-Cookie 30 Tage
+    /// stehen, und zurueckrufen kann es niemand: die Merk-Tokens sind
+    /// zustandslos.
+    #[tokio::test]
+    async fn logout_clears_the_remember_cookie_for_the_whole_site() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let (app, cookie) = app_and_cookie(store);
+        let bare = cookie.split(';').next().unwrap().to_owned();
+
+        let res = app
+            .oneshot(
+                Request::post("/api/auth/logout")
+                    .header("cookie", &bare)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let set: Vec<String> = res
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .map(str::to_owned)
+            .collect();
+
+        for name in [SESSION_COOKIE, REMEMBER_COOKIE] {
+            let line = set
+                .iter()
+                .find(|line| line.starts_with(&format!("{name}=")))
+                .unwrap_or_else(|| panic!("kein Loeschhinweis fuer {name}: {set:?}"));
+            assert!(line.contains("Path=/"), "{name} ohne Pfad: {line}");
+            assert!(
+                line.contains("Max-Age=0") || line.contains("Expires="),
+                "{name} ohne Hoechstalter: {line}"
+            );
+        }
     }
 
     #[test]
@@ -22350,6 +22523,472 @@ mod tests {
                 required_role(&Method::POST, "/api/connect/sessions"),
                 Role::Viewer
             );
+        }
+    }
+
+    mod import_api {
+        use super::*;
+
+        /// Nur in diesem Test: das Passwort des Labors, das nirgends auftauchen darf.
+        const LAB_PASSWORD: &str = "Laborpasswort123";
+
+        fn json_req(method: Method, path: &str, cookie: &str, body: &str) -> Request<Body> {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        }
+
+        fn get_req(path: &str, cookie: &str) -> Request<Body> {
+            Request::get(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap()
+        }
+
+        fn admin_state() -> (AppState, Router, String) {
+            let (store, _writer) = Store::in_memory(100).unwrap();
+            let state = test_state(store);
+            state.users.create_admin("admin", "hunter2hunter2").unwrap();
+            state
+                .users
+                .add_user("bob", "viewerpass12", Role::Viewer, false)
+                .unwrap();
+            let cookie = cookie_for(&state, "admin");
+            (state.clone(), router(state), cookie)
+        }
+
+        async fn body_json(res: Response<Body>) -> serde_json::Value {
+            let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        /// Die AdGuard-Datei des Labors. Sie fuehrt einen `users`-Block mit
+        /// erfundenem Konto: Konten werden nie uebernommen, weder Name noch
+        /// Hash duerfen irgendwo landen.
+        fn adguard_yaml() -> String {
+            include_str!("../../justdns-import/tests/fixtures/AdGuardHome.yaml").to_owned()
+        }
+
+        /// Name und Hash des Kontos aus der Datei.
+        const LAB_ACCOUNT: [&str; 2] = ["laborweb", "$2a$10$AAAAAAAAAAAA"];
+
+        fn file_body(selected: &str) -> String {
+            let file = base64::engine::general_purpose::STANDARD.encode(adguard_yaml());
+            format!(
+                r#"{{"file":"{file}","fileName":"/tmp/AdGuardHome.yaml","password":"{LAB_PASSWORD}"{selected}}}"#
+            )
+        }
+
+        async fn post(app: &Router, path: &str, cookie: &str, body: &str) -> Response<Body> {
+            app.clone()
+                .oneshot(json_req(Method::POST, path, cookie, body))
+                .await
+                .unwrap()
+        }
+
+        #[tokio::test]
+        async fn probe_names_the_source_of_an_uploaded_file() {
+            let (_state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/probe", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let info = body_json(res).await;
+            assert_eq!(info["kind"], "adGuardHome");
+            assert_eq!(info["origin"], "AdGuardHome.yaml");
+        }
+
+        #[tokio::test]
+        async fn analyze_counts_without_writing() {
+            let (state, app, admin) = admin_state();
+            let before_lists = state.lists.snapshot();
+            let before_devices = state.clients.view();
+
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let report = body_json(res).await;
+            assert_eq!(report["phase"], "analyze");
+            assert!(report["areas"]["block"]["new"].as_u64().unwrap() > 0);
+            assert_eq!(report["areas"]["block"]["created"], 0);
+            assert!(!report["skipped"].as_array().unwrap().is_empty());
+            assert!(!report["notes"].as_array().unwrap().is_empty());
+
+            assert_eq!(state.lists.snapshot().block.len(), before_lists.block.len());
+            assert_eq!(state.lists.snapshot().allow.len(), before_lists.allow.len());
+            assert_eq!(state.clients.view().len(), before_devices.len());
+        }
+
+        #[tokio::test]
+        async fn apply_adds_and_a_second_run_only_finds_duplicates() {
+            let (state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/apply", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let first = body_json(res).await;
+            let created = first["areas"]["block"]["created"].as_u64().unwrap();
+            assert!(created > 0, "Blockzeilen uebernommen");
+            assert_eq!(first["complete"], true);
+            assert_eq!(state.lists.snapshot().block.len() as u64, created);
+            assert!(state.clients.view().iter().any(|d| d.name == "Gastnetz gesamt"));
+
+            let res = post(&app, "/api/import/apply", &admin, &file_body("")).await;
+            let second = body_json(res).await;
+            assert_eq!(second["areas"]["block"]["created"], 0);
+            assert_eq!(second["areas"]["block"]["new"], 0);
+            assert_eq!(second["areas"]["block"]["duplicate"], created);
+            assert_eq!(second["areas"]["devices"]["created"], 0);
+            assert_eq!(state.lists.snapshot().block.len() as u64, created);
+        }
+
+        #[tokio::test]
+        async fn a_filled_instance_loses_nothing() {
+            let (state, app, admin) = admin_state();
+            state.lists.add_block("eigen.example", Some("von Hand")).unwrap();
+            state.lists.add_allow("frei.example", Some("von Hand")).unwrap();
+            state
+                .clients
+                .set("192.168.30.0/24", "Mein Gastnetz", Some("von Hand"), DeviceKind::Other)
+                .unwrap();
+            let sub_url = "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt";
+            state
+                .lists
+                .add_subscription("Mein Abo", sub_url, justdns_lists::ListKind::Block)
+                .unwrap();
+
+            let res = post(&app, "/api/import/apply", &admin, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let report = body_json(res).await;
+            assert!(report["areas"]["subscriptions"]["duplicate"].as_u64().unwrap() >= 1);
+            assert!(report["areas"]["devices"]["duplicate"].as_u64().unwrap() >= 1);
+
+            let lists = state.lists.snapshot();
+            let own = lists
+                .block
+                .iter()
+                .find(|entry| entry.domain == "eigen.example")
+                .expect("eigener Blockeintrag bleibt");
+            assert_eq!(own.note.as_deref(), Some("von Hand"));
+            let free = lists
+                .allow
+                .iter()
+                .find(|entry| entry.domain == "frei.example")
+                .expect("eigener Alloweintrag bleibt");
+            assert_eq!(free.note.as_deref(), Some("von Hand"));
+            let device = state
+                .clients
+                .view()
+                .into_iter()
+                .find(|d| d.target == "192.168.30.0/24")
+                .expect("eigenes Geraet bleibt");
+            assert_eq!(device.name, "Mein Gastnetz");
+            assert_eq!(device.note.as_deref(), Some("von Hand"));
+            let subs = state.lists.view().subscriptions;
+            let mine = subs
+                .iter()
+                .filter(|sub| sub.url == sub_url)
+                .collect::<Vec<_>>();
+            assert_eq!(mine.len(), 1, "Abo bleibt einmalig");
+            assert_eq!(mine[0].name, "Mein Abo");
+        }
+
+        #[tokio::test]
+        async fn selection_switches_areas_off() {
+            let (state, app, admin) = admin_state();
+            let body = file_body(
+                r#","selected":{"subscriptions":false,"block":true,"allow":false,"devices":false}"#,
+            );
+            let res = post(&app, "/api/import/apply", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let report = body_json(res).await;
+            assert!(report["areas"]["block"]["created"].as_u64().unwrap() > 0);
+            assert_eq!(report["areas"]["devices"]["created"], 0);
+            assert!(state.lists.snapshot().allow.is_empty());
+            assert!(state.clients.view().is_empty());
+            assert!(state.lists.view().subscriptions.is_empty());
+        }
+
+        #[tokio::test]
+        async fn report_downloads_as_a_file() {
+            let (_state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &admin))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let text = body_of(res).await;
+            assert!(text.contains("AdGuard Home"), "{text}");
+            assert!(text.contains("Nicht uebernommene"), "{text}");
+
+            let res = app
+                .clone()
+                .oneshot(get_req("/api/import/report/deadbeef", &admin))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        }
+
+        #[tokio::test]
+        async fn a_host_that_does_not_answer_is_reported() {
+            let (_state, app, admin) = admin_state();
+            // Port 1 nimmt nichts an, die Anfrage endet ohne Umwege.
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"http://127.0.0.1:1","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/probe", &admin, &body).await;
+            assert!(
+                matches!(res.status(), StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT),
+                "{}",
+                res.status()
+            );
+
+            // Pi-hole v5 hat keine API: der Weg ueber eine Adresse wird abgelehnt.
+            let body = format!(
+                r#"{{"kind":"piHole5","url":"http://127.0.0.1:1","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/analyze", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        }
+
+        #[tokio::test]
+        async fn unreadable_and_oversized_files_are_refused() {
+            let (_state, app, admin) = admin_state();
+            let res = post(
+                &app,
+                "/api/import/probe",
+                &admin,
+                r#"{"file":"AAECAwQFBgcICQoL"}"#,
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+            let big = "A".repeat(import::MAX_UPLOAD / 3 * 4 + 64);
+            let body = format!(r#"{{"file":"{big}"}}"#);
+            let res = post(&app, "/api/import/analyze", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        }
+
+        #[tokio::test]
+        async fn only_admins_may_import() {
+            let (state, app, _admin) = admin_state();
+            let bob = cookie_for(&state, "bob");
+            let res = post(&app, "/api/import/analyze", &bob, &file_body("")).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn credentials_never_surface_in_answers_or_audit() {
+            let (state, app, admin) = admin_state();
+            let mut seen = String::new();
+            for path in ["/api/import/probe", "/api/import/analyze", "/api/import/apply"] {
+                let res = post(&app, path, &admin, &file_body("")).await;
+                assert_eq!(res.status(), StatusCode::OK, "{path}");
+                seen.push_str(&body_of(res).await);
+            }
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &admin))
+                .await
+                .unwrap();
+            seen.push_str(&body_of(res).await);
+            for entry in state.audit.recent(200) {
+                seen.push_str(&serde_json::to_string(&entry).unwrap());
+            }
+            assert!(
+                !seen.contains(LAB_PASSWORD),
+                "Zugangsdaten tauchen in Antwort, Bericht oder Audit auf"
+            );
+            for secret in LAB_ACCOUNT {
+                assert!(
+                    !seen.contains(secret),
+                    "Konto der Quelle taucht in Antwort, Bericht oder Audit auf"
+                );
+            }
+            assert!(
+                state
+                    .audit
+                    .recent(200)
+                    .iter()
+                    .any(|entry| entry.action == "import.apply"),
+                "Audit haelt den Lauf fest"
+            );
+        }
+
+        /// Attrappe einer Quelle: je Pfad ein Status und ein Rumpf, eine
+        /// Antwort je Verbindung. Gibt die Basisadresse zurueck.
+        fn stub(routes: &'static [(&'static str, u16, &'static str)]) -> String {
+            use std::io::{BufRead, BufReader, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut first = String::new();
+                    if reader.read_line(&mut first).is_err() {
+                        continue;
+                    }
+                    // Kopfzeilen lesen, dann den Rumpf vollstaendig abholen:
+                    // bleibt er liegen, bricht die Verbindung ab, bevor die
+                    // Antwort ankommt.
+                    let mut length = 0usize;
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                        if let Some(value) = line
+                            .to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(str::trim)
+                            .and_then(|value| value.parse::<usize>().ok())
+                        {
+                            length = value;
+                        }
+                        line.clear();
+                    }
+                    if length > 0 {
+                        let mut rest = vec![0u8; length];
+                        let _ = std::io::Read::read_exact(&mut reader, &mut rest);
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                    let (status, body) = routes
+                        .iter()
+                        .find(|(route, _, _)| path.starts_with(route))
+                        .map(|(_, status, body)| (*status, *body))
+                        .unwrap_or((404, "{}"));
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(body.as_bytes());
+                }
+            });
+            format!("http://{addr}")
+        }
+
+        /// Stand beider Stores als Zeichenkette, zum Vergleich davor und danach.
+        fn snapshot_of(state: &AppState) -> String {
+            let lists = state.lists.snapshot();
+            format!(
+                "{:?}|{:?}|{:?}|{:?}",
+                lists.block,
+                lists.allow,
+                state.clients.view(),
+                state.lists.view().subscriptions
+            )
+        }
+
+        #[tokio::test]
+        async fn wrong_credentials_are_reported_as_a_refused_login() {
+            let (state, app, admin) = admin_state();
+            let before = snapshot_of(&state);
+            // Die Attrappe antwortet auf den Anmeldeweg mit 401, wie Pi-hole.
+            let base = stub(&[("/api/auth", 401, r#"{"message":"password incorrect"}"#)]);
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"{base}","password":"{LAB_PASSWORD}"}}"#
+            );
+
+            for path in [
+                "/api/import/probe",
+                "/api/import/analyze",
+                "/api/import/apply",
+            ] {
+                let res = post(&app, path, &admin, &body).await;
+                assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+                let text = body_of(res).await;
+                assert!(text.contains("Anmeldung"), "{path}: {text}");
+                assert!(!text.contains("erreichbar"), "{path}: {text}");
+                assert!(!text.contains(LAB_PASSWORD), "{path}: {text}");
+                assert!(!text.contains(&base), "{path}: {text}");
+            }
+
+            // AdGuard Home meldet dasselbe ueber seinen eigenen Weg.
+            let adguard = stub(&[("/control/", 401, r#"{"message":"forbidden"}"#)]);
+            let body = format!(
+                r#"{{"kind":"adGuardHome","url":"{adguard}","username":"labor","password":"{LAB_PASSWORD}"}}"#
+            );
+            for path in [
+                "/api/import/probe",
+                "/api/import/analyze",
+                "/api/import/apply",
+            ] {
+                let res = post(&app, path, &admin, &body).await;
+                assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+            }
+            assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
+        }
+
+        #[tokio::test]
+        async fn a_refused_connection_stays_a_source_that_cannot_be_reached() {
+            let (state, app, admin) = admin_state();
+            let before = snapshot_of(&state);
+            // Port 1 nimmt nichts an: das bleibt eine Stoerung der Verbindung
+            // und wird nicht zur abgelehnten Anmeldung.
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"http://127.0.0.1:1","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/probe", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+            let text = body_of(res).await;
+            assert!(text.contains("Verbindung fehlgeschlagen"), "{text}");
+            assert!(!text.contains("Anmeldung"), "{text}");
+            assert!(!text.contains("127.0.0.1"), "{text}");
+            assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
+        }
+
+        #[tokio::test]
+        async fn a_later_endpoint_that_fails_names_its_path_and_status() {
+            let (state, app, admin) = admin_state();
+            let before = snapshot_of(&state);
+            // Anmeldung klappt, erst der Abruf der Eintraege antwortet mit 500.
+            let base = stub(&[
+                ("/api/auth", 200, r#"{"session":{"valid":true,"sid":"abc"}}"#),
+                ("/api/domains", 500, r#"{"error":"kaputt"}"#),
+            ]);
+            let body = format!(
+                r#"{{"kind":"piHole6","url":"{base}","password":"{LAB_PASSWORD}"}}"#
+            );
+            let res = post(&app, "/api/import/analyze", &admin, &body).await;
+            assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+            let text = body_of(res).await;
+            assert!(text.contains("/api/domains"), "{text}");
+            assert!(text.contains("500"), "{text}");
+            assert!(!text.contains(LAB_PASSWORD), "{text}");
+            assert_eq!(snapshot_of(&state), before, "Datenbestand unveraendert");
+        }
+
+        #[tokio::test]
+        async fn a_report_belongs_to_the_one_who_ran_it() {
+            let (state, app, admin) = admin_state();
+            let res = post(&app, "/api/import/analyze", &admin, &file_body("")).await;
+            let id = body_json(res).await["id"].as_str().unwrap().to_owned();
+
+            // Ein zweiter Administrator bekommt den fremden Bericht nicht.
+            state
+                .users
+                .add_user("zweite", "adminpass1234", Role::Admin, false)
+                .unwrap();
+            let other = cookie_for(&state, "zweite");
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &other))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+            // Der Ersteller schon.
+            let res = app
+                .clone()
+                .oneshot(get_req(&format!("/api/import/report/{id}"), &admin))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
         }
     }
 }
