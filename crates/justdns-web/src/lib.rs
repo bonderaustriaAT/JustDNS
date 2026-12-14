@@ -11811,6 +11811,7 @@ async fn queries(
         // Zeilen geholt und unten gefiltert.
         needle: None,
         phishing: None,
+        block_list: None,
         limit: scan_limit,
     };
     let store_for_read = store.clone();
@@ -11925,6 +11926,9 @@ struct HistoryParams {
     /// Keep only phishing hits: `"any"`, `"warn"` or `"block"`. Absent or an
     /// unknown value applies no phishing constraint.
     phishing: Option<String>,
+    /// Keep only rows blocked by this list key (subscription id, preset key or
+    /// `"own"`). Absent applies no constraint.
+    block_list: Option<String>,
     limit: Option<usize>,
 }
 
@@ -12065,6 +12069,7 @@ async fn queries_history(
         clients: client_filter,
         needle: trimmed(params.q),
         phishing,
+        block_list: trimmed(params.block_list),
         limit,
     };
 
