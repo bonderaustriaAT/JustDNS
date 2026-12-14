@@ -21,6 +21,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use justdns_audit::AuditEntry;
 use justdns_clients::ClientResolver;
+use justdns_lists::ListStore;
 use justdns_store::{PhishingFilter, QueryEvent, QueryFilter, QuerySource, ReasonCategory, Store};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -149,6 +150,7 @@ pub(crate) struct Line<'a> {
     pub device: Option<&'a str>,
     pub node: &'a str,
     pub origin: &'a str,
+    pub list_label: Option<&'a str>,
 }
 
 /// Kopfangaben fuer TXT.
@@ -448,8 +450,8 @@ impl Formatter {
         if let Some(reason) = event.reason {
             let _ = write!(out, "  {reason_word}: {}", reason_label(reason, self.lang));
         }
-        if let Some(list) = event.block_list.as_deref() {
-            let _ = write!(out, "  {list_word}: {}", clean(list));
+        if let Some(label) = line.list_label {
+            let _ = write!(out, "  {list_word}: {}", clean(label));
         }
         if !event.addresses.is_empty() {
             let _ = write!(out, "  {ips_word}: ");
@@ -479,7 +481,7 @@ impl Formatter {
             record_type_name(event.record_type),
             Cow::Borrowed(decision_label(event.source, self.lang)),
             Cow::Borrowed(event.reason.map_or("", |r| reason_label(r, self.lang))),
-            Cow::Borrowed(event.block_list.as_deref().unwrap_or("")),
+            Cow::Borrowed(line.list_label.unwrap_or("")),
             response_code_name(event.response_code),
             Cow::Owned(ips),
             Cow::Borrowed(event.resolver.as_deref().unwrap_or("")),
@@ -508,7 +510,8 @@ impl Formatter {
             type_num: event.record_type,
             decision: event.source.label(),
             reason: event.reason.map(ReasonCategory::label),
-            list: event.block_list.as_deref(),
+            list: line.list_label,
+            list_id: event.block_list.as_deref(),
             block_reason: event.block_reason.as_deref(),
             phishing: phishing.as_deref(),
             rcode: response_code_name(event.response_code),
@@ -544,6 +547,8 @@ struct JsonRow<'a> {
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     list: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     block_reason: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -627,6 +632,8 @@ pub(crate) struct Job {
     pub resolver: ClientResolver,
     pub forwarder: Option<Arc<justdns_dns::forward::Forwarder>>,
     pub nodes: HashMap<String, String>,
+    /// Listen-ID → Anzeigename (Subscription-Name oder URL).
+    pub list_names: HashMap<String, String>,
 }
 
 impl Job {
@@ -634,6 +641,13 @@ impl Job {
         match self.nodes.get(origin) {
             Some(label) => label,
             None => origin.get(..8).unwrap_or(origin),
+        }
+    }
+
+    fn list_label<'a>(&'a self, key: &'a str) -> &'a str {
+        match self.list_names.get(key) {
+            Some(name) => name,
+            None => key,
         }
     }
 }
@@ -699,11 +713,17 @@ pub(crate) fn run(mut job: Job, tx: &mpsc::Sender<Chunk>) {
                     device_owned.as_deref()
                 }
             };
+            let resolved_list = row
+                .event
+                .block_list
+                .as_deref()
+                .map(|key| job.list_label(key));
             let line = Line {
                 event: &row.event,
                 device,
                 node: job.node_label(&row.origin),
                 origin: &row.origin,
+                list_label: resolved_list,
             };
             job.formatter.row(&mut text, &line);
             written += 1;
@@ -800,6 +820,7 @@ fn bad_request(message: &str) -> Response {
 pub(crate) async fn export(
     State(state): State<AppState>,
     State(forwarder): State<Arc<justdns_dns::forward::Forwarder>>,
+    State(list_store): State<ListStore>,
     identity: Identity,
     via_token: Option<axum::Extension<crate::ViaToken>>,
     Query(params): Query<ExportParams>,
@@ -943,6 +964,20 @@ pub(crate) async fn export(
         AuditEntry::success(&identity.username, "queries.export").detail(detail),
     );
 
+    let list_names = {
+        let view = list_store.view();
+        let own_label = match lang {
+            Lang::De => "Eigene Blockliste",
+            Lang::En => "Your block list",
+        };
+        let mut map = HashMap::with_capacity(view.subscriptions.len() + 1);
+        map.insert("own".to_owned(), own_label.to_owned());
+        for sub in &view.subscriptions {
+            map.insert(sub.id.clone(), sub.name.clone());
+        }
+        map
+    };
+
     let job = Job {
         store: state.store.clone(),
         filter,
@@ -960,6 +995,7 @@ pub(crate) async fn export(
         resolver: ClientResolver::new(state.clients.view()),
         forwarder: Some(forwarder),
         nodes,
+        list_names,
     };
     let (tx, rx) = mpsc::channel(QUEUED_CHUNKS);
     tokio::task::spawn_blocking(move || {
@@ -1027,6 +1063,7 @@ mod tests {
             device,
             node: "192.168.20.5",
             origin: "",
+            list_label: event.block_list.as_deref(),
         }
     }
 
@@ -1104,6 +1141,7 @@ mod tests {
         assert_eq!(value["type"], "AAAA");
         assert_eq!(value["reason"], "blocklist");
         assert_eq!(value["list"], "ads");
+        assert_eq!(value["listId"], "ads");
         assert_eq!(value["device"], "Laptop");
         assert_eq!(value["node"], "192.168.20.5");
         assert_eq!(value["answers"][1], "5.6.7.8");
@@ -1192,6 +1230,7 @@ mod tests {
                     resolver: ClientResolver::new(Vec::new()),
                     forwarder: None,
                     nodes: HashMap::new(),
+                    list_names: HashMap::new(),
                 };
                 let (tx, mut rx) = mpsc::channel(64);
                 tokio::task::spawn_blocking(move || run(job, &tx))
