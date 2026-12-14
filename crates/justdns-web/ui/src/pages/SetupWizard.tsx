@@ -18,8 +18,8 @@ const PROFILES: SpeedProfile[] = ["privacy", "balanced", "speed"];
 /// How long to keep query-log entries, in days.
 const RETENTIONS = [7, 30, 90, 365];
 
-/// Which way the user starts: a fresh guided setup, or restoring a backup file.
-type Mode = "fresh" | "restore";
+/// Which way the user starts: a fresh guided setup, restoring a backup, or importing from another DNS blocker.
+type Mode = "fresh" | "restore" | "import";
 
 const MODE_ICONS: Record<Mode, ReactNode> = {
   fresh: (
@@ -34,7 +34,16 @@ const MODE_ICONS: Record<Mode, ReactNode> = {
       <path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3" />
     </svg>
   ),
+  import: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3v12M8 11l4 4 4-4" />
+      <path d="M20 21H4" />
+      <path d="M2 17h4v4H2zM18 17h4v4h-4z" />
+    </svg>
+  ),
 };
+
+const BETA_MODES = new Set<Mode>(["import"]);
 
 /// The wizard's steps depend on the chosen mode. The first screen is always the
 /// mode choice; both modes then create the admin account (a restore needs a
@@ -44,6 +53,7 @@ const MODE_ICONS: Record<Mode, ReactNode> = {
 const STEPS_BY_MODE: Record<Mode, readonly string[]> = {
   fresh: ["mode", "account", "upstream", "finish"],
   restore: ["mode", "account", "restore"],
+  import: ["mode", "account", "importSetup"],
 };
 
 export function SetupWizard() {
@@ -163,8 +173,15 @@ export function SetupWizard() {
         if (!(await createAccount())) return;
       }
       if (isLast) {
+        if (stepName === "importSetup") {
+          // Import API not yet available; complete setup and let the user
+          // configure the import later from the settings page.
+          await applyConfig();
+          completeSetup(username);
+          return;
+        }
         const done = stepName === "restore" ? await restoreBackup() : await applyConfig();
-        if (done) completeSetup(username); // Flips the gate → dashboard.
+        if (done) completeSetup(username);
         return;
       }
       setStep((s) => s + 1);
@@ -225,7 +242,7 @@ export function SetupWizard() {
 
           {stepName === "mode" && (
             <div className={styles.choices} role="group" aria-label={t("wizard.mode.title")}>
-              {(["fresh", "restore"] as const).map((option) => (
+              {(["fresh", "restore", "import"] as const).map((option) => (
                 <button
                   key={option}
                   type="button"
@@ -237,7 +254,12 @@ export function SetupWizard() {
                     {MODE_ICONS[option]}
                   </span>
                   <span className={styles.choiceBody}>
-                    <span className={styles.choiceTitle}>{t(`wizard.mode.${option}` as MessageKey)}</span>
+                    <span className={styles.choiceTitle}>
+                      {t(`wizard.mode.${option}` as MessageKey)}
+                      {BETA_MODES.has(option) && (
+                        <span className={styles.betaBadge}>{t("wizard.beta")}</span>
+                      )}
+                    </span>
                     <span className={styles.choiceText}>
                       {t(`wizard.mode.${option}Desc` as MessageKey)}
                     </span>
@@ -341,6 +363,10 @@ export function SetupWizard() {
                 <span className={authStyles.hint}>{t("wizard.restore.passwordHint")}</span>
               </label>
             </>
+          )}
+
+          {stepName === "importSetup" && (
+            <p className={styles.comingSoon}>{t("wizard.import.comingSoon")}</p>
           )}
 
           {stepName === "upstream" && (
