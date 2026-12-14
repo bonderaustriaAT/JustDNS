@@ -875,6 +875,7 @@ fn own_recent_rows(now: i64, window_ms: i64, limit: usize) -> QueryFilter {
         clients: None,
         needle: None,
         phishing: None,
+        block_list: None,
         limit,
     }
 }

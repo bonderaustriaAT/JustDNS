@@ -715,6 +715,9 @@ pub struct QueryFilter {
     /// Keep only phishing hits, optionally narrowed to one mode. `None` applies no
     /// phishing constraint.
     pub phishing: Option<PhishingFilter>,
+    /// Keep only rows blocked by this list key (subscription id, preset key or
+    /// `"own"`). `None` applies no constraint.
+    pub block_list: Option<String>,
     /// Maximum rows to return.
     pub limit: usize,
 }
@@ -840,6 +843,12 @@ impl DuckReader {
                 }
                 .to_owned(),
             );
+        }
+        if let Some(ref key) = filter.block_list {
+            if self.has_block_list {
+                wheres.push("block_list = ?".to_owned());
+                binds.push(Box::new(key.clone()));
+            }
         }
 
         let where_sql = if wheres.is_empty() {

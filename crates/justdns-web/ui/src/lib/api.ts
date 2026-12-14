@@ -1765,6 +1765,8 @@ export interface HistoryFilter {
   device: string | null;
   /** Filter to one device group, by its stable `id`. `device` wins if both set. */
   group: string | null;
+  /** Keep only rows blocked by this list key. `null` applies no constraint. */
+  blockList: string | null;
   startMs: number | null;
   endMs: number | null;
   q: string;
@@ -3157,6 +3159,7 @@ export const api = {
     if (filter.endMs != null) params.set("endMs", String(filter.endMs));
     if (filter.q.trim()) params.set("q", filter.q.trim());
     if (filter.phishing) params.set("phishing", filter.phishing);
+    if (filter.blockList) params.set("blockList", filter.blockList);
     return getJson<HistoryResponse>(`/api/queries/history?${params}`, signal);
   },
   /** URL of the query-log download for the last `minutes`. A plain GET the
@@ -3178,6 +3181,7 @@ export const api = {
       if (filter.group) params.set("group", filter.group);
       if (filter.q.trim()) params.set("q", filter.q.trim());
       if (filter.phishing) params.set("phishing", filter.phishing);
+      if (filter.blockList) params.set("blockList", filter.blockList);
     }
     return `/api/queries/export?${params}`;
   },
