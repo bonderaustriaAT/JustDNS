@@ -541,6 +541,11 @@ struct Persisted {
     /// after it (re-pulling the boundary millisecond, which the store dedups).
     #[serde(default)]
     query_watermarks: BTreeMap<String, i64>,
+    /// Purges of the query log a peer has not acknowledged yet: peer node id →
+    /// the cutoff it still has to apply. A node that was offline when the purge
+    /// ran gets it on a later sync cycle, so the cluster ends up level.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending_purges: BTreeMap<String, i64>,
     /// Entities from the cluster this build cannot read (a newer release's
     /// collection or field). Passed through unchanged in our snapshot, so they are
     /// neither applied nor turned into deletions.
@@ -1253,6 +1258,47 @@ impl Ha {
             return;
         }
         state.query_watermarks.insert(node_id.to_owned(), at_ms);
+        drop(state);
+        self.save();
+    }
+
+    /// Note a query-log purge a peer still owes, keeping the newest cutoff.
+    pub fn set_pending_purge(&self, node_id: &str, cutoff_ms: i64) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if state
+            .pending_purges
+            .get(node_id)
+            .is_some_and(|&cur| cur >= cutoff_ms)
+        {
+            return;
+        }
+        state.pending_purges.insert(node_id.to_owned(), cutoff_ms);
+        drop(state);
+        self.save();
+    }
+
+    /// The purge cutoff a peer still owes, if any.
+    pub fn pending_purge(&self, node_id: &str) -> Option<i64> {
+        self.state
+            .read()
+            .expect("ha state not poisoned")
+            .pending_purges
+            .get(node_id)
+            .copied()
+    }
+
+    /// Drop a peer's owed purge once it has applied `cutoff_ms`. A newer cutoff
+    /// noted meanwhile stays, so it is not lost to a late acknowledgement.
+    pub fn clear_pending_purge(&self, node_id: &str, cutoff_ms: i64) {
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if state
+            .pending_purges
+            .get(node_id)
+            .is_none_or(|&cur| cur > cutoff_ms)
+        {
+            return;
+        }
+        state.pending_purges.remove(node_id);
         drop(state);
         self.save();
     }

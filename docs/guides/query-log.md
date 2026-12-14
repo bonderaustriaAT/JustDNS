@@ -136,6 +136,24 @@ the same filters as the history (`q`, `source`, `device`, `group`, `origin`, `re
 streams the file, it never holds the whole period in memory. With an API token the call
 works from a script too.
 
+## Clearing
+
+**Clear**, next to the filter, empties the log without waiting for retention. You pick
+**everything** or everything **older than** 7, 30 or 90 days. The run covers the **whole
+cluster**: the primary node clears its own log and passes the same cutoff to every other
+node. If a node was unreachable, the dialog says so and the cutoff is caught up on the
+next sync.
+
+The button is for administrators and only on the primary node, like the other cluster
+functions. Cleared queries are gone for good, and with them whatever
+[reports](reports.md) and [statistics](stats.md) derive from that period. Clearing
+**everything** also sets the totals on the overview back to zero.
+
+Technically: `POST /api/queries/purge` with `keepDays` (0 clears everything). The
+response says, per node, whether the cutoff arrived. The delete runs through the same
+queue as retention, in time slices, and never holds up the writer. Every run is recorded
+in the [audit log](users-roles-mfa.md).
+
 ## Turning it on or off
 
 The log depends on **Query log** being enabled under [Settings](settings.md). It is a

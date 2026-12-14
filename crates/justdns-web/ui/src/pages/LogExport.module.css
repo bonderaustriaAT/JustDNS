@@ -52,6 +52,7 @@
 }
 
 .primaryButton,
+.dangerButton,
 .ghostButton {
   display: inline-flex;
   align-items: center;
@@ -95,7 +96,23 @@
   cursor: not-allowed;
 }
 
+.dangerButton {
+  color: var(--danger-ink, #fff);
+  background: var(--danger);
+  border: 1px solid transparent;
+}
+
+.dangerButton:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, var(--text));
+}
+
+.dangerButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .primaryButton:active:not(:disabled),
+.dangerButton:active:not(:disabled),
 .ghostButton:active {
   transform: scale(0.96);
 }
