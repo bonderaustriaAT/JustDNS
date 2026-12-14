@@ -144,6 +144,24 @@ denselben Filtern wie die Historie (`q`, `source`, `device`, `group`, `origin`, 
 streamt die Datei, er hält nie den ganzen Zeitraum im Speicher. Mit einem API-Token
 funktioniert der Aufruf auch per Skript.
 
+## Löschen
+
+Über **Löschen** neben dem Filter räumst du das Protokoll selbst auf, ohne auf die
+Aufbewahrung zu warten. Zur Wahl stehen **Alles** oder alles **älter als** 7, 30 oder 90
+Tage. Der Lauf gilt für den **ganzen Cluster**: die Hauptnode löscht bei sich und gibt
+denselben Schnitt an jede andere Node weiter. War eine Node gerade nicht erreichbar,
+sagt der Dialog das und der Schnitt wird beim nächsten Abgleich nachgeholt.
+
+Der Knopf steht nur Administratoren und nur auf der Hauptnode zur Verfügung, wie die
+übrigen Clusterfunktionen. Gelöschte Anfragen sind endgültig weg, und mit ihnen das,
+was [Berichte](reports.de.md) und [Statistik](stats.de.md) aus diesem Zeitraum
+errechnen. Löschst du **alles**, gehen auch die Gesamtzahlen auf der Übersicht auf null.
+
+Technisch: `POST /api/queries/purge` mit `keepDays` (0 löscht alles). Die Antwort nennt
+je Node, ob der Schnitt angekommen ist. Das Löschen läuft durch dieselbe Warteschlange
+wie die Aufbewahrung, in Zeitscheiben, und hält den Writer nie auf. Jeder Lauf steht im
+[Änderungsprotokoll](users-roles-mfa.de.md).
+
 ## An- oder ausschalten
 
 Das Protokoll hängt davon ab, dass **Anfrageprotokoll** unter

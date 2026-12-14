@@ -401,6 +401,18 @@ impl Store {
         }
     }
 
+    /// Clear the query log up to `cutoff_ms`: the durable rows go through the
+    /// same queued prune as retention, the hot view is trimmed at once so the
+    /// UI does not keep showing rows that are on their way out. `reset_totals`
+    /// belongs to a purge of the whole log; a partial purge keeps the figures.
+    ///
+    /// Peer sync watermarks stay where they are on purpose. They never rewind,
+    /// so a primary does not pull the deleted rows back in on the next cycle.
+    pub fn clear_log(&self, cutoff_ms: i64, reset_totals: bool) {
+        self.recorder.clear_before(cutoff_ms, reset_totals);
+        self.prune(cutoff_ms);
+    }
+
     /// The most recent events, newest first, up to `limit`.
     pub fn recent(&self, limit: usize) -> Vec<QueryEvent> {
         self.recorder.recent(limit)

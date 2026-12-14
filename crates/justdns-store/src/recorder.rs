@@ -574,6 +574,18 @@ impl Recorder {
             .collect()
     }
 
+    /// Drop the in-memory view up to `cutoff_ms` after a log purge: ring entries
+    /// and day buckets older than the cutoff go. With `reset_totals` the lifetime
+    /// figures go back to zero too, so they match a log that was emptied whole.
+    pub fn clear_before(&self, cutoff_ms: i64, reset_totals: bool) {
+        let mut state = self.lock();
+        state.recent.retain(|event| event.at_ms >= cutoff_ms);
+        state.activity.retain(|bucket| bucket.hour_ms >= cutoff_ms);
+        if reset_totals {
+            state.stats = Stats::default();
+        }
+    }
+
     /// A snapshot of the running totals.
     pub fn stats(&self) -> Stats {
         self.lock().stats
@@ -880,6 +892,26 @@ mod tests {
             recorder.record(event(at, QuerySource::Upstream, 0));
         }
         assert_eq!(recorder.recent(3).len(), 3);
+    }
+
+    #[test]
+    fn clear_before_drops_the_window_and_optionally_the_totals() {
+        let recorder = Recorder::new(100);
+        for at in 1..=5 {
+            recorder.record(event(at, QuerySource::Upstream, 0));
+        }
+        assert_eq!(recorder.recent(10).len(), 5);
+        assert_eq!(recorder.stats().total, 5);
+
+        // A partial purge keeps the newer rows and the lifetime totals.
+        recorder.clear_before(3, false);
+        assert_eq!(recorder.recent(10).len(), 3, "only rows before the cutoff go");
+        assert_eq!(recorder.stats().total, 5, "the totals are left alone");
+
+        // The whole log: nothing left, figures back to zero.
+        recorder.clear_before(i64::MAX, true);
+        assert!(recorder.recent(10).is_empty());
+        assert_eq!(recorder.stats().total, 0);
     }
 
     #[test]

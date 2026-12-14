@@ -25,8 +25,10 @@ import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { REASON_KEY } from "../lib/trace";
 import { LOG_LIMIT, rowKeyBase, useHistory, useLogs, type LogRow } from "../lib/useLogs";
+import { useAuth } from "../state/auth";
 import { LogDetail } from "./LogDetail";
 import { LogExport } from "./LogExport";
+import { LogPurge } from "./LogPurge";
 import styles from "./Logs.module.css";
 
 /** Wait this long after the last keystroke before filtering, so typing a word
@@ -81,6 +83,7 @@ const ICON_PATHS = {
   sliders: "M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5",
   home: "M4 11l8-6 8 6v8H4z",
   download: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
+  trash: "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13M11 10v7M13 10v7",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
@@ -300,6 +303,7 @@ function PhishingFilter({
 
 export function Logs() {
   const { t, lang, locale } = useI18n();
+  const { isAdmin, isPrimary } = useAuth();
   // "?q=<domain>" from links elsewhere (e.g. the overview) pre-fills the search.
   const [searchParams] = useSearchParams();
   const paramQ = searchParams.get("q") ?? "";
@@ -309,6 +313,9 @@ export function Logs() {
   const [selected, setSelected] = useState<{ key: string; row: LogRow } | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  // Nach einem Loeschlauf einmal hochgezaehlt, damit die Verlaufsansicht neu laedt.
+  const [purgeNonce, setPurgeNonce] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const lastRowRef = useRef<HTMLElement | null>(null);
 
@@ -454,7 +461,21 @@ export function Logs() {
       endMs,
       q: query,
     }),
-    [sources, phishing, recordType, responseCode, resolver, device, group, blockList, startMs, endMs, query],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- purgeNonce erzwingt nur das Neuladen
+    [
+      sources,
+      phishing,
+      recordType,
+      responseCode,
+      resolver,
+      device,
+      group,
+      blockList,
+      startMs,
+      endMs,
+      query,
+      purgeNonce,
+    ],
   );
 
   // A text search reads the full durable history, unless a geo filter is set
@@ -692,6 +713,18 @@ export function Logs() {
           {t("logs.export.button")}
         </button>
 
+        {isAdmin && isPrimary && (
+          <button
+            type="button"
+            className={styles.filterButton}
+            aria-haspopup="dialog"
+            onClick={() => setPurgeOpen(true)}
+          >
+            <Icon name="trash" />
+            {t("logs.purge.button")}
+          </button>
+        )}
+
         {(facetsActive || geoActive) && (
           <button type="button" className={styles.textButton} onClick={resetFilters}>
             {t("logs.filterReset")}
@@ -716,6 +749,12 @@ export function Logs() {
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         filter={exportFiltersActive ? historyFilter : null}
+      />
+
+      <LogPurge
+        open={purgeOpen}
+        onClose={() => setPurgeOpen(false)}
+        onPurged={() => setPurgeNonce((value) => value + 1)}
       />
 
       {panelOpen && (

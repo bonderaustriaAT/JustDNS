@@ -71,6 +71,7 @@ pub mod home;
 mod import;
 mod integration;
 mod log_export;
+mod log_purge;
 pub mod justacme;
 pub mod justport;
 pub mod justport_proxy;
@@ -982,6 +983,7 @@ fn router(state: AppState) -> Router {
         .route("/api/queries", get(queries))
         .route("/api/queries/history", get(queries_history))
         .route("/api/queries/export", get(log_export::export))
+        .route("/api/queries/purge", post(log_purge::purge))
         .route("/api/queries/trace", get(query_trace))
         .route("/api/privacy/trackers", get(privacy_trackers))
         .route("/api/privacy/networks", get(privacy_networks))
@@ -1309,6 +1311,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/snapshot", get(ha_snapshot))
         .route("/api/ha/depart", post(ha_depart))
         .route("/api/ha/queries", get(ha_queries))
+        .route("/api/ha/queries/purge", post(log_purge::peer_purge))
         // Key-authed peer side of remote node management: the managing node reads
         // or sets this node's identity fields, or triggers its update. Sealed under
         // the shared key, like the snapshot.
@@ -7483,6 +7486,8 @@ fn sync_peer_config(state: &AppState, remote: &ha::SyncSnapshot) -> Result<bool,
 /// [`HA_QUERY_PULL_LIMIT`] per cycle; the watermark then advances to the newest
 /// row durably queued, so the next cycle resumes from there.
 fn sync_peer_queries(state: &AppState, peer_node_id: &str, peer_url: &str) {
+    // Ein Schnitt, den dieser Node beim Loeschen verpasst hat, geht zuerst raus.
+    log_purge::catch_up_peer(state, peer_node_id, peer_url);
     let retention_days = i64::from(state.config.get().log_retention_days.max(1));
     let window_start = now_ms() as i64 - retention_days * MS_PER_DAY;
     // First sync for this peer: pull the whole retention window. Afterwards resume
@@ -14101,6 +14106,101 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn purging_the_query_log_is_admin_only_and_primary_only() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        store.record(sample(
+            Ipv4Addr::new(10, 0, 0, 1),
+            "a.example",
+            QuerySource::Cache,
+        ));
+        let state = test_state(store.clone());
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .add_user("viewer", "hunter2hunter2", justdns_auth::Role::Viewer, false)
+            .unwrap();
+        let admin = cookie_for(&state, "admin");
+        let viewer = cookie_for(&state, "viewer");
+        let app = router(state.clone());
+
+        let purge = |cookie: String, body: &'static str| {
+            let app = app.clone();
+            async move {
+                send(
+                    &app,
+                    Request::post("/api/queries/purge")
+                        .header("content-type", "application/json")
+                        .header("cookie", cookie)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+            }
+        };
+
+        // A viewer may not clear the log.
+        let res = purge(viewer, r#"{"keepDays":0}"#).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert_eq!(store.recent(10).len(), 1, "nothing cleared");
+
+        // Out of range.
+        let res = purge(admin.clone(), r#"{"keepDays":4000}"#).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // The admin on the primary clears the whole log.
+        let res = purge(admin, r#"{"keepDays":0}"#).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(store.recent(10).is_empty(), "the hot view is cleared at once");
+    }
+
+    #[tokio::test]
+    async fn a_follower_refuses_to_purge_the_query_log() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        store.record(sample(
+            Ipv4Addr::new(10, 0, 0, 1),
+            "a.example",
+            QuerySource::Cache,
+        ));
+        let state = test_state(store.clone());
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        let admin = cookie_for(&state, "admin");
+        make_follower(&state);
+        let app = router(state.clone());
+
+        let res = send(
+            &app,
+            Request::post("/api/queries/purge")
+                .header("content-type", "application/json")
+                .header("cookie", &admin)
+                .body(Body::from(r#"{"keepDays":0}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert_eq!(store.recent(10).len(), 1, "a follower clears nothing");
+    }
+
+    #[tokio::test]
+    async fn a_purge_a_peer_missed_stays_pending_until_it_is_caught_up() {
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        assert_eq!(state.ha.pending_purge("peer-1"), None);
+
+        state.ha.set_pending_purge("peer-1", 1_000);
+        state.ha.set_pending_purge("peer-1", 2_000);
+        assert_eq!(state.ha.pending_purge("peer-1"), Some(2_000));
+        // An older cutoff never displaces a newer one.
+        state.ha.set_pending_purge("peer-1", 500);
+        assert_eq!(state.ha.pending_purge("peer-1"), Some(2_000));
+
+        // An acknowledgement for an older cutoff leaves the newer one pending.
+        state.ha.clear_pending_purge("peer-1", 1_000);
+        assert_eq!(state.ha.pending_purge("peer-1"), Some(2_000));
+        state.ha.clear_pending_purge("peer-1", 2_000);
+        assert_eq!(state.ha.pending_purge("peer-1"), None);
     }
 
     #[tokio::test]

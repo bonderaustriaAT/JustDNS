@@ -1750,6 +1750,19 @@ export interface QueryExportOptions {
   lang: "de" | "en";
 }
 
+/** Was ein Loeschlauf je Node ergeben hat. */
+export interface PurgeNodeResult {
+  nodeId: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface PurgeResult {
+  cutoffMs: number;
+  wholeLog: boolean;
+  nodes: PurgeNodeResult[];
+}
+
 /** Server limits of a query-log download. */
 export const EXPORT_MAX_MINUTES = 1440;
 export const EXPORT_MAX_ROWS = 1_000_000;
@@ -3162,6 +3175,10 @@ export const api = {
     if (filter.blockList) params.set("blockList", filter.blockList);
     return getJson<HistoryResponse>(`/api/queries/history?${params}`, signal);
   },
+  /** Clear the query log cluster-wide. `keepDays` 0 clears the whole log; a
+   *  higher value keeps that many days. Only the primary node accepts this. */
+  purgeQueries: (keepDays: number) =>
+    postJson<PurgeResult>("/api/queries/purge", { keepDays }),
   /** URL of the query-log download for the last `minutes`. A plain GET the
    *  browser saves itself, streamed by the server. */
   queriesExportUrl: (options: QueryExportOptions, filter: HistoryFilter | null) => {
