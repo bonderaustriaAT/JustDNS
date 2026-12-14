@@ -173,6 +173,20 @@
   letter-spacing: -0.01em;
 }
 
+.betaBadge {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 2px 8px;
+  font: 600 0.7rem var(--font-body);
+  color: #fff;
+  background: #e67e22;
+  border-radius: var(--radius-pill);
+  vertical-align: middle;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.6;
+}
+
 .choiceText {
   font-size: 0.933rem;
   color: var(--text-muted);

@@ -27,6 +27,8 @@ const RETENTIONS = [7, 30, 90, 365];
 /// Which way the user starts: a fresh guided setup, or restoring a backup file.
 type Mode = "fresh" | "restore" | "import";
 
+const BETA_MODES = new Set<Mode>(["import"]);
+
 const MODE_ICONS: Record<Mode, ReactNode> = {
   fresh: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -269,7 +271,12 @@ export function SetupWizard() {
                     {MODE_ICONS[option]}
                   </span>
                   <span className={styles.choiceBody}>
-                    <span className={styles.choiceTitle}>{t(`wizard.mode.${option}` as MessageKey)}</span>
+                    <span className={styles.choiceTitle}>
+                      {t(`wizard.mode.${option}` as MessageKey)}
+                      {BETA_MODES.has(option) && (
+                        <span className={styles.betaBadge}>{t("wizard.beta")}</span>
+                      )}
+                    </span>
                     <span className={styles.choiceText}>
                       {t(`wizard.mode.${option}Desc` as MessageKey)}
                     </span>
