@@ -6,6 +6,13 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.58.2-rc2] - 2026-12-14 (Beta)
+
+- Protokoll: Filter nach Blockliste, Dropdown zeigt Abos, Presets und eigene Blockliste.
+- Protokoll: Export enthaelt jetzt den Listennamen statt der internen ID.
+- Protokoll: clusterweit loeschen, Zeitraum waehlbar, alle Knoten bestaetigen die Bereinigung.
+- Uebernahme: oranger (Beta)-Hinweis am Import-Button im Setup-Assistenten.
+
 ## [0.58.2-rc1] - 2026-12-13 (Beta)
 
 - Listen: Schalter je Eintrag, einzelne Sperren und Freigaben lassen sich abschalten ohne sie zu loeschen.
