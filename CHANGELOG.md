@@ -5,6 +5,13 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.58.2-rc2] - 2026-12-14 (Beta)
+
+- Query log: filter by blocklist, dropdown shows subscriptions, presets and the own blocklist.
+- Query log: export now shows the list name instead of the internal ID.
+- Query log: cluster-wide purge, time range selectable, all nodes confirm the cleanup.
+- Import: orange (Beta) badge on the import button in the setup wizard.
+
 ## [0.58.2-rc1] - 2026-12-13 (Beta)
 
 - Lists: per-entry switch, single blocks and allows can be turned off without deleting them.
