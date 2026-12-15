@@ -589,8 +589,11 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    use justdns_dns::observer::ClientTransport;
+
     fn record(client: &str, name: &str, source: AnswerSource) -> QueryRecord {
         QueryRecord {
+            transport: ClientTransport::Plain,
             client: client.parse().unwrap(),
             name: format!("{name}."),
             record_type: 1,

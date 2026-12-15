@@ -46,6 +46,14 @@ Einstellungsseite den **Expertenmodus** einschalten), in der Gruppe *Deine Gerä
 5. **Geräte auf den Endpunkt zeigen lassen**, wie unter *Endpunkte zum Einrichten*
    angezeigt.
 
+## Nachsehen, wer verschlüsselt fragt
+
+Im [Protokoll](query-log.de.md) trägt jede Zeile den Transport, über den die Anfrage
+hereinkam: ein Tag **DoT** oder **DoH**, unverschlüsselte Anfragen über Port 53 bleiben
+ohne Tag. In der Filterleiste grenzt **Transport** darauf ein, auch auf mehrere
+Transporte gleichzeitig. So siehst du, welches Gerät schon verschlüsselt fragt und welches
+noch nicht.
+
 ## Das Zertifikat
 
 Eine verschlüsselte Verbindung braucht ein Zertifikat, dem das Gerät vertraut. DoT

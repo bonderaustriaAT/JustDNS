@@ -22,14 +22,16 @@ use flate2::write::GzEncoder;
 use justdns_audit::AuditEntry;
 use justdns_clients::ClientResolver;
 use justdns_lists::ListStore;
-use justdns_store::{PhishingFilter, QueryEvent, QueryFilter, QuerySource, ReasonCategory, Store};
+use justdns_store::{
+    PhishingFilter, QueryEvent, QueryFilter, QuerySource, QueryTransport, ReasonCategory, Store,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::{
-    AppState, Identity, parse_exclude_domains, parse_phishing, parse_sources, ptr_name_for, record,
-    resolve_client_filter,
+    AppState, Identity, parse_exclude_domains, parse_phishing, parse_sources, parse_transports,
+    ptr_name_for, record, resolve_client_filter,
 };
 
 /// Laengster Zeitraum in Minuten (24 h).
@@ -109,6 +111,8 @@ pub(crate) struct ExportParams {
     /// CSV: `semicolon` oder `comma`; Standard je Sprache.
     delimiter: Option<String>,
     source: Option<String>,
+    /// Comma-separated transport labels (`plain`, `dot`, `doh`), OR-matched.
+    transport: Option<String>,
     q: Option<String>,
     device: Option<String>,
     group: Option<String>,
@@ -287,6 +291,7 @@ impl Formatter {
                         "IP",
                         "Domain",
                         "Typ",
+                        "Transport",
                         "Entscheidung",
                         "Grund",
                         "Liste",
@@ -302,6 +307,7 @@ impl Formatter {
                         "IP",
                         "Domain",
                         "Type",
+                        "Transport",
                         "Decision",
                         "Reason",
                         "List",
@@ -443,6 +449,13 @@ impl Formatter {
             response_code_name(event.response_code),
             event.duration_ms
         );
+        // Nur verschluesselte Wege, wie das Tag in der Zeile.
+        if matches!(
+            event.transport,
+            Some(QueryTransport::Dot | QueryTransport::Doh)
+        ) {
+            let _ = write!(out, "  {}", transport_label(event.transport));
+        }
         if !line.node.is_empty() {
             let _ = write!(out, "  Node {}", clean(line.node));
         }
@@ -476,12 +489,13 @@ impl Formatter {
             .map(IpAddr::to_string)
             .collect::<Vec<_>>()
             .join(" ");
-        let fields: [Cow<'_, str>; 13] = [
+        let fields: [Cow<'_, str>; 14] = [
             Cow::Owned(self.time(event.at_ms)),
             Cow::Borrowed(line.device.unwrap_or("")),
             Cow::Owned(event.client.to_string()),
             Cow::Borrowed(display_name(&event.name)),
             record_type_name(event.record_type),
+            Cow::Borrowed(transport_label(event.transport)),
             Cow::Borrowed(decision_label(event.source, self.lang)),
             Cow::Borrowed(event.reason.map_or("", |r| reason_label(r, self.lang))),
             Cow::Borrowed(line.list_label.unwrap_or("")),
@@ -511,6 +525,7 @@ impl Formatter {
             domain: display_name(&event.name),
             record_type: record_type_name(event.record_type),
             type_num: event.record_type,
+            transport: event.transport.map(QueryTransport::label),
             decision: event.source.label(),
             reason: event.reason.map(ReasonCategory::label),
             list: line.list_label,
@@ -556,6 +571,8 @@ struct JsonRow<'a> {
     block_reason: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     phishing: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<&'static str>,
     rcode: Cow<'static, str>,
     rcode_num: u16,
     answers: &'a [IpAddr],
@@ -566,6 +583,17 @@ struct JsonRow<'a> {
     node: &'a str,
     origin: &'a str,
     duration_ms: u32,
+}
+
+/// Wire label for the transport a query came in on; empty for an older row that
+/// carries none. Not translated: DoT and DoH are the protocol names.
+fn transport_label(transport: Option<QueryTransport>) -> &'static str {
+    match transport {
+        Some(QueryTransport::Plain) => "DNS",
+        Some(QueryTransport::Dot) => "DoT",
+        Some(QueryTransport::Doh) => "DoH",
+        None => "",
+    }
 }
 
 /// Ausgabe, roh oder gzip; liefert fertige Bytes stueckweise ab.
@@ -877,6 +905,15 @@ pub(crate) async fn export(
             .join("|");
         filters.push(format!("source={labels}"));
     }
+    let transports = parse_transports(params.transport.as_deref());
+    if !transports.is_empty() {
+        let labels = transports
+            .iter()
+            .map(|transport| transport.label())
+            .collect::<Vec<_>>()
+            .join("|");
+        filters.push(format!("transport={labels}"));
+    }
     let device = trimmed(params.device);
     let group = trimmed(params.group);
     if let Some(device) = &device {
@@ -924,6 +961,7 @@ pub(crate) async fn export(
         start_ms: Some(start_ms),
         end_ms: Some(end_ms),
         sources,
+        transports,
         record_type: params.record_type,
         response_code: params.response_code,
         resolver,
@@ -1037,6 +1075,7 @@ mod tests {
 
     fn event(name: &str) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms: 1_765_100_852_123,
             client: "192.168.20.21".parse().unwrap(),
             name: name.to_owned(),
@@ -1129,7 +1168,7 @@ mod tests {
             filters: Vec::new(),
         };
         f.header(&mut out, &meta);
-        assert!(out.starts_with("\u{FEFF}Time,Device,IP,Domain,Type,Decision,"));
+        assert!(out.starts_with("\u{FEFF}Time,Device,IP,Domain,Type,Transport,Decision,"));
         let e = event("a,b.example.");
         let mut row = String::new();
         f.row(&mut row, &line(&e, None));

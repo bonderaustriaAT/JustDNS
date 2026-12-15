@@ -15,8 +15,8 @@ pub use duck::{
     StoreError, TrackerScanRow, WindowSummary, WindowTotals, natural_key,
 };
 pub use event::{
-    DnssecStatus, PhishingFlag, PhishingKind, QueryEvent, QuerySource, QueryTrace, ReasonCategory,
-    TraceOutcome, TraceStage, TraceStep,
+    DnssecStatus, PhishingFlag, PhishingKind, QueryEvent, QuerySource, QueryTrace, QueryTransport,
+    ReasonCategory, TraceOutcome, TraceStage, TraceStep,
 };
 pub use recorder::{
     ActivityBucket, ClientActivity, ClientCount, DayStats, DomainCount, Recorder, ResolverStat,

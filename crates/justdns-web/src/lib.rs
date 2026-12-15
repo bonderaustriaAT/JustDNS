@@ -46,7 +46,7 @@ use justdns_schedule::{
 };
 use justdns_store::{
     ActivityBucket, Cursor, DnssecStatus, DomainCount, PhishingFilter, QueryEvent, QueryFilter,
-    QuerySource, QueryTrace, ResolverStat, Store,
+    QuerySource, QueryTrace, QueryTransport, ResolverStat, Store,
 };
 use reports::{
     REPORT_TOP_N, RenderLang, Report, ReportPeriod, ReportStore, ReportSummary, adhoc_window,
@@ -11866,6 +11866,7 @@ async fn queries(
         start_ms: None,
         end_ms: None,
         sources: Vec::new(),
+        transports: Vec::new(),
         record_type: None,
         response_code: None,
         resolver: None,
@@ -11976,6 +11977,9 @@ struct HistoryParams {
     start_ms: Option<i64>,
     end_ms: Option<i64>,
     source: Option<String>,
+    /// Comma-separated transport labels (`plain`, `dot`, `doh`), OR-matched;
+    /// absent matches every transport.
+    transport: Option<String>,
     record_type: Option<u16>,
     response_code: Option<u16>,
     resolver: Option<String>,
@@ -12025,6 +12029,16 @@ fn parse_sources(raw: Option<&str>) -> Vec<QuerySource> {
     raw.map(|raw| {
         raw.split(',')
             .filter_map(|part| QuerySource::from_label(part.trim()))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default()
+}
+
+/// Comma-separated transport labels (OR); unknown parts are dropped.
+fn parse_transports(raw: Option<&str>) -> Vec<QueryTransport> {
+    raw.map(|raw| {
+        raw.split(',')
+            .filter_map(|part| QueryTransport::from_label(part.trim()))
             .collect::<Vec<_>>()
     })
     .unwrap_or_default()
@@ -12142,6 +12156,7 @@ async fn queries_history(
         start_ms: params.start_ms,
         end_ms: params.end_ms,
         sources,
+        transports: parse_transports(params.transport.as_deref()),
         record_type: params.record_type,
         response_code: params.response_code,
         resolver: trimmed(params.resolver),
@@ -13196,6 +13211,7 @@ mod tests {
 
     fn sample(client: Ipv4Addr, name: &str, source: QuerySource) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms: 1_700_000_000_000,
             client: IpAddr::V4(client),
             name: name.to_owned(),

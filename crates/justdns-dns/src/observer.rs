@@ -58,12 +58,25 @@ pub enum AnswerSource {
     Blocked,
 }
 
+/// How the client's query reached JustDNS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientTransport {
+    /// Unencrypted DNS on port 53, over UDP or TCP.
+    Plain,
+    /// DNS-over-TLS (RFC 7858).
+    Dot,
+    /// DNS-over-HTTPS (RFC 8484).
+    Doh,
+}
+
 /// One handled query, as the resolver saw it. Record and response codes are the
 /// numeric wire values; naming them is left to whoever records the query.
 #[derive(Clone, Debug)]
 pub struct QueryRecord {
     /// Address of the client that asked.
     pub client: IpAddr,
+    /// How the query reached JustDNS: plain port 53, DoT or DoH.
+    pub transport: ClientTransport,
     /// The queried name in its textual form (for example `example.com.`).
     pub name: String,
     /// The requested record type, by its numeric wire value.

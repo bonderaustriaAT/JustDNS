@@ -850,6 +850,7 @@ mod tests {
 
     fn event(at_ms: i64, source: QuerySource, response_code: u16) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms,
             client: IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10)),
             name: "example.com.".to_owned(),
@@ -1037,6 +1038,7 @@ mod tests {
         duration_ms: u32,
     ) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms,
             client: IpAddr::V4(client),
             name: "example.com.".to_owned(),
@@ -1207,6 +1209,7 @@ mod tests {
     /// A query event for `client` looking up `name` at `at_ms`.
     fn domain_event(at_ms: i64, client: Ipv4Addr, name: &str) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms,
             client: IpAddr::V4(client),
             name: name.to_owned(),
@@ -1273,6 +1276,7 @@ mod tests {
     /// An upstream query answered by `resolver` in `duration_ms`.
     fn resolver_event(at_ms: i64, resolver: &str, duration_ms: u32) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms,
             client: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
             name: "example.com.".to_owned(),

@@ -868,6 +868,7 @@ fn own_recent_rows(now: i64, window_ms: i64, limit: usize) -> QueryFilter {
         start_ms: Some(now - window_ms),
         end_ms: Some(now),
         sources: Vec::new(),
+        transports: Vec::new(),
         record_type: None,
         response_code: None,
         resolver: None,

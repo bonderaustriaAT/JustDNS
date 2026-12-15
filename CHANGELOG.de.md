@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+- Protokoll: Transport je Anfrage sichtbar (Tag DoT/DoH in der Zeile, Transport im Detail) und als Filter mit Mehrfachauswahl. Export und Download uebernehmen den Filter.
+
 ## [0.59.1-rc1] - 2026-12-15 (Beta)
 
 - Protokoll: Domains ausblenden, Tag-Eingabe im Filter-Panel fuer mehrere Domains, Suffix-Treffer. Export uebernimmt den Filter.

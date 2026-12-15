@@ -1044,6 +1044,7 @@ mod tests {
 
     fn event(at_ms: i64) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms,
             client: IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10)),
             name: "example.com.".to_owned(),

@@ -26,6 +26,9 @@ Jeder Eintrag zeigt:
   - **Geblockt** — von einem Filter gestoppt. Ein farbiges **Grund-Tag** sagt auf einen
     Blick warum, und das Aufklappen der Zeile zeigt den vollständigen
     [Entscheidungs-Trace](decision-trace.de.md).
+- **Transport** — kam die Anfrage verschlüsselt herein, trägt die Zeile ein Tag **DoT**
+  oder **DoH**. Eine unverschlüsselte Anfrage über Port 53 bleibt ohne Tag; das
+  Aufklappen der Zeile nennt den Transport, sofern er aufgezeichnet wurde.
 - **Phishing** — hat die [Phishing-Erkennung](phishing.de.md) angeschlagen, trägt die
   Zeile direkt neben dem Namen eine Markierung: **gelb** für eine Warnung, **rot** für
   einen Block.
@@ -53,6 +56,9 @@ im Live-Feed, und dort trifft sie auch den sprechenden Gerätenamen.
 
 - **Quelle** — Umschalter für Geblockt, Cache, Upstream, Lokal und Rewrite. Tippe einen
   oder mehrere an; mehrere zeigen alle davon.
+- **Transport** — Umschalter für **DNS** (unverschlüsselt über Port 53), **DoT** und **DoH**.
+  Mehrfachauswahl: mehrere angetippte Wege zeigen alle davon. Einträge aus der Zeit vor
+  dieser Version tragen keinen Transport und erscheinen deshalb bei keiner Auswahl.
 - **Phishing** — zeigt nur Einträge, bei denen die
   [Phishing-Erkennung](phishing.de.md) angeschlagen hat: **Nur Treffer**, **Nur
   gewarnt** oder **Nur geblockt**. So findest du gezielt verdächtige Namen wie eine
@@ -91,7 +97,7 @@ Anfrage nach *„doubleclick“* über einen bestimmten Nachmittag.
 ## Eine Zeile öffnen
 
 Klicke eine Zeile an, um sie aufzuklappen. Das Detail zeigt den Datensatz (Domain,
-Client, Typ, Antwortcode, Quelle, Antworten, aufgelöste Adressen, Dauer und die volle
+Client, Typ, Transport, Antwortcode, Quelle, Antworten, aufgelöste Adressen, Dauer und die volle
 Zeit) und den [Entscheidungs-Trace](decision-trace.de.md). Bei einem geblockten Eintrag
 nennt es zusätzlich die **Liste** und die **Regel**, die den Namen heute trifft. Admins
 und Editoren bekommen direkt dort eine Ein-Klick-Korrektur: **Auf Freigabeliste setzen**
@@ -115,14 +121,14 @@ Anzahl Minuten ab jetzt, etwa die letzten 5 Minuten) und das **Format**:
   `blocklist`), dazu die Zahlenwerte von Typ und Antwortcode.
 
 Jede Zeile enthält Zeit (ISO 8601 mit Zeitzone des Servers), Gerät (Name und IP), Domain,
-Typ, Entscheidung, Grund und Liste (wenn vorhanden), Antwortcode, Antwort-IPs, Upstream,
+Typ, Transport, Entscheidung, Grund und Liste (wenn vorhanden), Antwortcode, Antwort-IPs, Upstream,
 Node und Dauer. Die Reihenfolge ist wie in der Tabelle: neueste zuerst. Im
 [Cluster](high-availability.de.md) enthält die Datei die Zeilen aller Nodes, die das Protokoll
 dieser Node kennt, mit der Node-Spalte.
 
 Standard ist das ungefilterte, komplette Protokoll des Zeitraums. Hast du gesucht oder
 gefiltert, kannst du **Aktive Filter übernehmen** einschalten; dann gelten Suche,
-Entscheidung, Gerät oder Gruppe, Typ, Antwortcode, Upstream und Phishing auch für die
+Entscheidung, Transport, Gerät oder Gruppe, Typ, Antwortcode, Upstream und Phishing auch für die
 Datei. Der Zeitraum aus dem Dialog gilt trotzdem, das Von/Bis aus dem Filterfeld nicht.
 
 **Komprimieren (gzip)** liefert eine `.gz`-Datei, deutlich kleiner und sinnvoll ab 2 Stunden.
@@ -140,7 +146,7 @@ pausiert ist), bricht der Server ab und gibt den Platz frei.
 Technisch: `GET /api/queries/export` mit `minutes` (1 bis 1440, Standard 60), `format` (`txt`,
 `csv`, `jsonl`, Standard `txt`), optional `gzip=true`, `lang` (`de`, `en`), `delimiter` (`semicolon`, `comma`) und
 denselben Filtern wie die Historie (`q`, `source`, `device`, `group`, `origin`, `recordType`,
-`responseCode`, `resolver`, `phishing`). Der Server liest die Datenbank seitenweise und
+`responseCode`, `resolver`, `phishing`, `transport`). Der Server liest die Datenbank seitenweise und
 streamt die Datei, er hält nie den ganzen Zeitraum im Speicher. Mit einem API-Token
 funktioniert der Aufruf auch per Skript.
 

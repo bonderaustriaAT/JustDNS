@@ -17,7 +17,8 @@ use duckdb::{Connection, OptionalExt, ToSql, params, params_from_iter};
 use std::collections::HashMap;
 
 use crate::event::{
-    DnssecStatus, PhishingFlag, QueryEvent, QuerySource, QueryTrace, ReasonCategory,
+    DnssecStatus, PhishingFlag, QueryEvent, QuerySource, QueryTrace, QueryTransport,
+    ReasonCategory,
 };
 use crate::recorder::{HourBucket, LATENCY_BOUNDS_MS, Stats};
 
@@ -47,7 +48,8 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS queries (
     block_reason  VARCHAR DEFAULT '',
     reason        VARCHAR DEFAULT '',
     trace         VARCHAR DEFAULT '',
-    block_list    VARCHAR DEFAULT ''
+    block_list    VARCHAR DEFAULT '',
+    transport     VARCHAR DEFAULT ''
 );";
 
 /// Schema upgrades for a log written by an older build, applied in order. Each
@@ -76,6 +78,10 @@ const MIGRATIONS: &str = "\
 /// Optional column: list key behind a block.
 const BLOCK_LIST_MIGRATION: &str =
     "ALTER TABLE queries ADD COLUMN IF NOT EXISTS block_list VARCHAR DEFAULT '';";
+
+/// Optional column: transport the query came in on (`plain`, `dot`, `doh`).
+const TRANSPORT_MIGRATION: &str =
+    "ALTER TABLE queries ADD COLUMN IF NOT EXISTS transport VARCHAR DEFAULT '';";
 
 /// The columns every write fills, by name. Named, not positional, so a log that
 /// a newer build extended with more columns still takes writes from this one
@@ -223,6 +229,8 @@ pub struct DuckStore {
     conn: Connection,
     /// Whether the log has the `block_list` column.
     has_block_list: bool,
+    /// Whether the log has the `transport` column.
+    has_transport: bool,
     /// Gesetztes `memory_limit`, Ziel nach [`DuckStore::release_memory`].
     memory_limit_mb: u64,
 }
@@ -260,10 +268,15 @@ impl DuckStore {
         if let Err(error) = conn.execute_batch(BLOCK_LIST_MIGRATION) {
             tracing::warn!(%error, "query log: column block_list not added, per-list hits off");
         }
+        if let Err(error) = conn.execute_batch(TRANSPORT_MIGRATION) {
+            tracing::warn!(%error, "query log: column transport not added, transport filter off");
+        }
         let has_block_list = has_column(&conn, "block_list");
+        let has_transport = has_column(&conn, "transport");
         Ok(Self {
             conn,
             has_block_list,
+            has_transport,
             memory_limit_mb,
         })
     }
@@ -299,6 +312,9 @@ impl DuckStore {
         if self.has_block_list {
             appender.add_column("block_list")?;
         }
+        if self.has_transport {
+            appender.add_column("transport")?;
+        }
         let mut any = false;
         for (event, origin) in rows {
             any = true;
@@ -327,6 +343,7 @@ impl DuckStore {
             let duration_ms = i64::from(event.duration_ms);
             let answers = i32::from(event.answers);
             let block_list = event.block_list.as_deref().unwrap_or("");
+            let transport = event.transport.map(QueryTransport::label).unwrap_or("");
             let mut row: Vec<&dyn ToSql> = vec![
                 &event.at_ms,
                 &client,
@@ -347,6 +364,9 @@ impl DuckStore {
             ];
             if self.has_block_list {
                 row.push(&block_list);
+            }
+            if self.has_transport {
+                row.push(&transport);
             }
             appender.append_row(row.as_slice())?;
         }
@@ -433,18 +453,27 @@ impl DuckStore {
         Ok(DuckReader {
             conn: self.conn.try_clone()?,
             has_block_list: self.has_block_list,
+            has_transport: self.has_transport,
         })
     }
 
     /// The most recent events, newest first, up to `limit`.
     pub fn recent(&self, limit: usize) -> Result<Vec<QueryEvent>, StoreError> {
+        let transport = transport_column(self.has_transport);
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SELECT_COLUMNS} FROM queries WHERE origin = '' \
+            "SELECT {SELECT_COLUMNS}, {transport} FROM queries WHERE origin = '' \
              ORDER BY at_ms DESC LIMIT ?"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let events = stmt
-            .query_map([limit], row_to_event)?
+            .query_map([limit], |row| {
+                let mut event = row_to_event(row)?;
+                event.transport = row
+                    .get::<_, Option<String>>(14)?
+                    .as_deref()
+                    .and_then(QueryTransport::from_label);
+                Ok(event)
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(events)
     }
@@ -695,6 +724,10 @@ pub struct QueryFilter {
     pub end_ms: Option<i64>,
     /// Match any of these sources (OR); empty matches any source.
     pub sources: Vec<QuerySource>,
+    /// Match any of these transports (OR); empty matches any transport. Rows
+    /// without a transport (written before the column) match none, and so does
+    /// every row when the log has no transport column at all.
+    pub transports: Vec<QueryTransport>,
     /// Match this record type, by its numeric wire value.
     pub record_type: Option<u16>,
     /// Match this response code, by its numeric wire value.
@@ -730,6 +763,7 @@ pub struct QueryFilter {
 pub struct DuckReader {
     conn: Connection,
     has_block_list: bool,
+    has_transport: bool,
 }
 
 impl DuckReader {
@@ -789,6 +823,19 @@ impl DuckReader {
         if let Some(end) = filter.end_ms {
             wheres.push("at_ms <= ?".to_owned());
             binds.push(Box::new(end));
+        }
+        if !filter.transports.is_empty() {
+            if self.has_transport {
+                let placeholders = vec!["?"; filter.transports.len()].join(", ");
+                wheres.push(format!("transport IN ({placeholders})"));
+                for transport in &filter.transports {
+                    binds.push(Box::new(transport.label().to_owned()));
+                }
+            } else {
+                // Ohne Spalte traegt keine Zeile einen Weg: leere Liste statt
+                // stillschweigend ungefiltert.
+                wheres.push("FALSE".to_owned());
+            }
         }
         if !filter.sources.is_empty() {
             let placeholders = vec!["?"; filter.sources.len()].join(", ");
@@ -872,9 +919,10 @@ impl DuckReader {
         } else {
             "''"
         };
+        let transport = transport_column(self.has_transport);
         let sql = format!(
-            "SELECT {SELECT_COLUMNS}, origin, rowid, {block_list} FROM queries{where_sql} \
-             ORDER BY at_ms DESC, rowid DESC LIMIT ?"
+            "SELECT {SELECT_COLUMNS}, origin, rowid, {block_list}, {transport} \
+             FROM queries{where_sql} ORDER BY at_ms DESC, rowid DESC LIMIT ?"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt
@@ -887,6 +935,10 @@ impl DuckReader {
                 event.block_list = row
                     .get::<_, Option<String>>(16)?
                     .filter(|key| !key.is_empty());
+                event.transport = row
+                    .get::<_, Option<String>>(17)?
+                    .as_deref()
+                    .and_then(QueryTransport::from_label);
                 Ok(HistoryRow {
                     event,
                     origin,
@@ -937,8 +989,9 @@ impl DuckReader {
         } else {
             "''"
         };
+        let transport = transport_column(self.has_transport);
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SELECT_COLUMNS}, {block_list} FROM queries \
+            "SELECT {SELECT_COLUMNS}, {block_list}, {transport} FROM queries \
              WHERE origin = '' AND at_ms >= ? ORDER BY at_ms ASC, rowid ASC LIMIT ?"
         ))?;
         let events = stmt
@@ -947,6 +1000,10 @@ impl DuckReader {
                 event.block_list = row
                     .get::<_, Option<String>>(14)?
                     .filter(|key| !key.is_empty());
+                event.transport = row
+                    .get::<_, Option<String>>(15)?
+                    .as_deref()
+                    .and_then(QueryTransport::from_label);
                 Ok(event)
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1925,6 +1982,8 @@ fn row_to_event(row: &duckdb::Row<'_>) -> duckdb::Result<QueryEvent> {
             .filter(|label| !label.is_empty()),
         // Not in SELECT_COLUMNS; `since_local` reads it for peers.
         block_list: None,
+        // Not in SELECT_COLUMNS; each read appends the column and fills it.
+        transport: None,
         reason: row
             .get::<_, Option<String>>(13)?
             .as_deref()
@@ -1933,6 +1992,12 @@ fn row_to_event(row: &duckdb::Row<'_>) -> duckdb::Result<QueryEvent> {
         // its own by `trace_for`.
         trace: None,
     })
+}
+
+/// `transport` when the log has the column, an empty literal otherwise, so a log
+/// from a build without it still reads.
+fn transport_column(present: bool) -> &'static str {
+    if present { "transport" } else { "''" }
 }
 
 /// Whether the `queries` table has `column`. False when the check fails.
@@ -1986,6 +2051,7 @@ mod tests {
 
     fn event(at_ms: i64, source: QuerySource, response_code: u16) -> QueryEvent {
         QueryEvent {
+            transport: None,
             at_ms,
             client: IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10)),
             name: "example.com.".to_owned(),
@@ -2151,6 +2217,59 @@ mod tests {
         reason VARCHAR DEFAULT '', trace VARCHAR DEFAULT ''
     );";
 
+    #[test]
+    fn transport_filter_matches_any_selected() {
+        let mk = |at_ms, transport| QueryEvent {
+            transport,
+            ..event(at_ms, QuerySource::Upstream, 0)
+        };
+        let store = DuckStore::open_in_memory().unwrap();
+        store
+            .insert_batch(&[
+                mk(1, Some(QueryTransport::Plain)),
+                mk(2, Some(QueryTransport::Dot)),
+                mk(3, Some(QueryTransport::Doh)),
+                mk(4, None),
+            ])
+            .unwrap();
+        let reader = store.reader().unwrap();
+
+        // The stored transport reads back on the row.
+        let all_rows = reader.query(&all(10)).unwrap();
+        let seen: Vec<Option<QueryTransport>> =
+            all_rows.iter().map(|r| r.event.transport).collect();
+        assert_eq!(
+            seen,
+            vec![
+                None,
+                Some(QueryTransport::Doh),
+                Some(QueryTransport::Dot),
+                Some(QueryTransport::Plain)
+            ],
+            "newest first; the row without one reads back as None"
+        );
+
+        // Two selected transports match either, and nothing else.
+        let rows = reader
+            .query(&QueryFilter {
+                transports: vec![QueryTransport::Dot, QueryTransport::Doh],
+                ..all(10)
+            })
+            .unwrap();
+        let times: Vec<i64> = rows.iter().map(|r| r.event.at_ms).collect();
+        assert_eq!(times, vec![3, 2], "only the encrypted rows");
+
+        // One selected transport matches only that one.
+        let rows = reader
+            .query(&QueryFilter {
+                transports: vec![QueryTransport::Plain],
+                ..all(10)
+            })
+            .unwrap();
+        let times: Vec<i64> = rows.iter().map(|r| r.event.at_ms).collect();
+        assert_eq!(times, vec![1]);
+    }
+
     fn blocked_by(at_ms: i64, list: &str) -> QueryEvent {
         let mut event = event(at_ms, QuerySource::Blocked, 0);
         event.block_list = Some(list.to_owned());
@@ -2175,6 +2294,7 @@ mod tests {
         for _ in 0..2 {
             let store = DuckStore::open(&db.path).unwrap();
             assert!(store.has_block_list);
+        assert!(store.has_transport, "old log gains the transport column");
             assert!(columns(&store).iter().any(|c| c == "block_list"));
         }
         let store = DuckStore::open(&db.path).unwrap();
@@ -2208,6 +2328,7 @@ mod tests {
         let store = DuckStore {
             conn,
             has_block_list: false,
+            has_transport: false,
             memory_limit_mb: DEFAULT_BUDGET_MB,
         };
         store.insert_batch(&[blocked_by(10, "sub-1")]).unwrap();
@@ -2220,6 +2341,14 @@ mod tests {
         assert_eq!(synced.len(), 1);
         assert_eq!(synced[0].block_list, None);
         assert!(reader.list_hits(0, 100, 10).unwrap().is_empty());
+        // Ohne Spalte traegt keine Zeile einen Weg: Filter liefert leer, nicht alles.
+        let filtered = reader
+            .query(&QueryFilter {
+                transports: vec![QueryTransport::Dot],
+                ..all(10)
+            })
+            .unwrap();
+        assert!(filtered.is_empty(), "transport filter matches nothing");
     }
 
     #[test]
@@ -2383,6 +2512,7 @@ mod tests {
         let client_a = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10));
         let client_b = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 20));
         let mk = |at_ms, source, client, duration_ms| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: "example.com.".to_owned(),
@@ -2432,6 +2562,7 @@ mod tests {
         let client_a = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10));
         let client_b = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 20));
         let mk = |at_ms, client, name: &str| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: name.to_owned(),
@@ -2488,6 +2619,7 @@ mod tests {
     fn day_buckets_seed_per_resolver_stats() {
         let client = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10));
         let mk = |at_ms, resolver: Option<&str>, duration_ms, source| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: "example.com.".to_owned(),
@@ -2686,6 +2818,7 @@ mod tests {
     #[test]
     fn filter_by_client_set_and_distinct_clients() {
         let mk = |at_ms, client: IpAddr| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: "example.com.".to_owned(),
@@ -2748,6 +2881,7 @@ mod tests {
     #[test]
     fn period_report_aggregates_over_the_window() {
         let mk = |at_ms, client: IpAddr, name: &str, source| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: name.to_owned(),
@@ -2806,6 +2940,7 @@ mod tests {
     #[test]
     fn blocked_counts_by_client_counts_only_blocked_in_window() {
         let mk = |at_ms, client: IpAddr, source| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: "x.example.".to_owned(),
@@ -2856,6 +2991,7 @@ mod tests {
     fn filter_by_source_type_code_resolver_and_time() {
         let client = IpAddr::V4(Ipv4Addr::new(192, 168, 20, 10));
         let mk = |at_ms, source, record_type, response_code, resolver: Option<&str>| QueryEvent {
+            transport: None,
             at_ms,
             client,
             name: "example.com.".to_owned(),
@@ -2940,6 +3076,7 @@ mod tests {
     #[test]
     fn needle_matches_name_or_client() {
         let mk = |at_ms, client: &str, name: &str| QueryEvent {
+            transport: None,
             at_ms,
             client: client.parse().unwrap(),
             name: name.to_owned(),

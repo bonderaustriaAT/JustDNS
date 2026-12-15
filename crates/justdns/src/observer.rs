@@ -9,12 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use justdns_dns::observer::{
-    AnswerSource, BlockStage, DnssecStatus as DnsDnssecStatus, QueryObserver, QueryRecord,
+    AnswerSource, BlockStage, ClientTransport, DnssecStatus as DnsDnssecStatus, QueryObserver,
+    QueryRecord,
 };
 use justdns_filter::{PhishingHit, PhishingKind as FilterPhishingKind, PhishingMode};
 use justdns_store::{
-    DnssecStatus, PhishingFlag, PhishingKind, QueryEvent, QuerySource, QueryTrace, ReasonCategory,
-    Store, TraceOutcome, TraceStage, TraceStep,
+    DnssecStatus, PhishingFlag, PhishingKind, QueryEvent, QuerySource, QueryTrace, QueryTransport,
+    ReasonCategory, Store, TraceOutcome, TraceStage, TraceStep,
 };
 
 pub struct StoreObserver {
@@ -44,6 +45,7 @@ impl QueryObserver for StoreObserver {
         self.store.record(QueryEvent {
             at_ms: now_ms(),
             client: record.client,
+            transport: Some(map_transport(record.transport)),
             name: record.name,
             record_type: record.record_type,
             response_code: record.response_code,
@@ -63,6 +65,15 @@ impl QueryObserver for StoreObserver {
             reason,
             trace: Some(trace),
         });
+    }
+}
+
+/// The stored transport label for the transport the query came in on.
+fn map_transport(transport: ClientTransport) -> QueryTransport {
+    match transport {
+        ClientTransport::Plain => QueryTransport::Plain,
+        ClientTransport::Dot => QueryTransport::Dot,
+        ClientTransport::Doh => QueryTransport::Doh,
     }
 }
 
@@ -279,6 +290,7 @@ mod tests {
     fn sample() -> QueryRecord {
         QueryRecord {
             client: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            transport: ClientTransport::Plain,
             name: "kek.at.".to_owned(),
             record_type: 1,
             response_code: 0,

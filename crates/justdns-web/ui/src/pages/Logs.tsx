@@ -10,6 +10,7 @@ import {
   type NodeInfo,
   type PhishingQuery,
   type QuerySource,
+  type QueryTransport,
   type ResolverStat,
 } from "../lib/api";
 import {
@@ -20,6 +21,7 @@ import {
   resolverLabel,
   responseCodeLabel,
   sourceLabel,
+  transportLabel,
 } from "../lib/dns";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -35,6 +37,9 @@ import styles from "./Logs.module.css";
  *  does not fire a request per character. */
 const SEARCH_DEBOUNCE_MS = 250;
 const PULSE_REFRESH_MS = 10_000;
+
+/** All transport facets, for the chips in the filter panel. */
+const TRANSPORT_FACETS: QueryTransport[] = ["plain", "dot", "doh"];
 
 /** All source facets, for the fine-grained chips in the filter panel. */
 const SOURCE_FACETS: QuerySource[] = ["blocked", "cache", "upstream", "local", "rewrite"];
@@ -321,6 +326,7 @@ export function Logs() {
 
   // Facet filters. Any one of them switches the page into history mode.
   const [sources, setSources] = useState<QuerySource[]>([]);
+  const [transports, setTransports] = useState<QueryTransport[]>([]);
   const [phishing, setPhishing] = useState<PhishingQuery | null>(null);
   const [recordType, setRecordType] = useState<number | null>(null);
   const [responseCode, setResponseCode] = useState<number | null>(null);
@@ -412,6 +418,7 @@ export function Logs() {
 
   const facetsActive =
     sources.length > 0 ||
+    transports.length > 0 ||
     phishing !== null ||
     recordType !== null ||
     responseCode !== null ||
@@ -441,6 +448,7 @@ export function Logs() {
   // while it applies (a history facet disables it).
   const panelActiveCount =
     (activeSegment === null ? 1 : 0) +
+    (transports.length > 0 ? 1 : 0) +
     (phishing !== null ? 1 : 0) +
     (blockList !== null ? 1 : 0) +
     (excludeDomains.length > 0 ? 1 : 0) +
@@ -454,6 +462,7 @@ export function Logs() {
   const historyFilter = useMemo<HistoryFilter>(
     () => ({
       sources,
+      transports,
       phishing,
       recordType,
       responseCode,
@@ -469,6 +478,7 @@ export function Logs() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- purgeNonce erzwingt nur das Neuladen
     [
       sources,
+      transports,
       phishing,
       recordType,
       responseCode,
@@ -493,6 +503,7 @@ export function Logs() {
   const exportFiltersActive =
     searching ||
     sources.length > 0 ||
+    transports.length > 0 ||
     phishing !== null ||
     blockList !== null ||
     excludeDomains.length > 0 ||
@@ -546,6 +557,12 @@ export function Logs() {
   const nf = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const { labelFor, showNodes } = useNodeLabels();
 
+  function toggleTransport(transport: QueryTransport) {
+    setTransports((prev) =>
+      prev.includes(transport) ? prev.filter((value) => value !== transport) : [...prev, transport],
+    );
+  }
+
   function toggleSource(source: QuerySource) {
     setSources((prev) =>
       prev.includes(source) ? prev.filter((value) => value !== source) : [...prev, source],
@@ -554,6 +571,7 @@ export function Logs() {
 
   function resetFilters() {
     setSources([]);
+    setTransports([]);
     setPhishing(null);
     setBlockList(null);
     setExcludeDomains([]);
@@ -791,6 +809,28 @@ export function Logs() {
                         aria-hidden="true"
                       />
                       {sourceLabel(source, lang)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={styles.field} role="group" aria-labelledby="log-filter-transport">
+              <span className={styles.fieldLabel} id="log-filter-transport">
+                {t("logs.transport")}
+              </span>
+              <div className={styles.chips}>
+                {TRANSPORT_FACETS.map((transport) => {
+                  const on = transports.includes(transport);
+                  return (
+                    <button
+                      key={transport}
+                      type="button"
+                      className={styles.chip}
+                      aria-pressed={on}
+                      onClick={() => toggleTransport(transport)}
+                    >
+                      {transportLabel(transport, lang)}
                     </button>
                   );
                 })}
@@ -1298,6 +1338,18 @@ function RowTags({ row }: { row: LogRow }) {
         title={t(REASON_KEY[row.reason])}
       >
         {t(REASON_KEY[row.reason])}
+      </span>,
+    );
+  }
+  if (row.transport && row.transport !== "plain") {
+    tags.push(
+      <span
+        key="transport"
+        className={styles.tag}
+        data-tone="info"
+        title={t(`transportHint.${row.transport}` as MessageKey)}
+      >
+        {transportLabel(row.transport)}
       </span>,
     );
   }
