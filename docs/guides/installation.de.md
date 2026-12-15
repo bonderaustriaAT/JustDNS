@@ -1,0 +1,94 @@
+# Installation
+
+JustDNS läuft überall dort, wo Docker läuft — auf einem Linux-Server, in einer VM,
+in einem LXC-Container oder auf einem Raspberry Pi. Das Image ist fertig gebaut und
+multi-arch (`linux/amd64`, `linux/arm64`).
+
+## Installationswege
+
+| Methode | Geeignet für | Anleitung |
+|---------|-------------|-----------|
+| **Docker Compose** | Linux-Server, VM, LXC | [Docker-Anleitung](docker.md) |
+| **Raspberry Pi** | Pi 3B+ / 4 / 5 (64-bit) | [Raspberry-Pi-Anleitung](raspberry-pi.md) |
+| **Unraid** | Unraid-Server (Community Apps) | [Unraid](#unraid) |
+| **Proxmox LXC** | Proxmox VE | [Proxmox LXC](#proxmox-lxc) |
+| **Synology / QNAP** | NAS mit Docker-Unterstützung | [NAS](#synology--qnap) |
+
+## Docker Compose (empfohlen)
+
+Der schnellste Weg auf jedem Linux-System mit Docker:
+
+```sh
+mkdir justdns && cd justdns
+curl -sO https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy/docker-compose.yml
+curl -sO https://raw.githubusercontent.com/bonderaustriaAT/JustDNS/main/deploy/.env.example
+cp .env.example .env
+docker compose up -d
+```
+
+Danach im Browser `https://<IP>:9443` öffnen. Der Einrichtungs-Assistent führt
+durch die ersten Schritte — siehe [Ersteinrichtung](setup.md).
+
+Alle Details zu Volumes, Ports und Optionen stehen in der
+[Docker-Anleitung](docker.md).
+
+## Raspberry Pi
+
+JustDNS läuft auf dem Raspberry Pi 3B+, 4 und 5 mit einem **64-bit-Betriebssystem**.
+Die Installation ist identisch mit Docker Compose — Docker holt automatisch das
+arm64-Image.
+
+Empfohlene Modelle, Speicher-Tipps und Besonderheiten (kein NFS-Backup) stehen in
+der [Raspberry-Pi-Anleitung](raspberry-pi.md).
+
+## Unraid
+
+JustDNS ist im **Unraid Community Apps** Katalog verfügbar:
+
+1. Im Unraid-Dashboard → **Apps** → nach **JustDNS** suchen
+2. **Install** klicken
+3. Ports und Pfade prüfen (Standard: DNS 53, Dashboard 9443)
+4. **Apply** — fertig
+
+Das Template liegt in
+[bonderaustriaAT/unraid-templates](https://github.com/bonderaustriaAT/unraid-templates).
+
+## Proxmox LXC
+
+JustDNS in einem privilegierten oder unprivilegierten LXC-Container auf Proxmox VE:
+
+1. Einen Debian- oder Ubuntu-LXC anlegen (1 CPU, 512 MB RAM reichen)
+2. Im LXC Docker installieren (offizielle Anleitung)
+3. Weiter wie unter [Docker Compose](#docker-compose-empfohlen)
+
+Bei einem unprivilegierten LXC muss `nesting=1` in den Container-Optionen aktiv sein,
+damit Docker läuft.
+
+Port 53 ist auf dem Proxmox-Host oft schon belegt (systemd-resolved). Im LXC ist
+das kein Problem, da er eine eigene IP hat.
+
+## Synology / QNAP
+
+Auf einer NAS mit Docker-Unterstützung (Synology DSM 7.2+, QNAP Container Station):
+
+1. Das Image `ghcr.io/bonderaustriaat/justdns:latest` herunterladen
+2. Container erstellen mit den Ports 53/udp, 53/tcp und 9443/tcp
+3. Zwei Volumes mounten: `/data` und `/keys`
+4. Container starten und `https://<NAS-IP>:9443` öffnen
+
+## Voraussetzungen
+
+- **Betriebssystem**: Linux (amd64 oder arm64), 64-bit
+- **Docker**: Engine 20.10+ mit Compose-Plugin
+- **RAM**: ab 256 MB (Empfehlung: 512 MB+, je nach Listen und Protokoll)
+- **Speicher**: ab 200 MB für Image + Daten
+- **Netzwerk**: Port 53 (DNS) muss frei sein
+
+## Nächste Schritte
+
+Nach der Installation führt der [Einrichtungs-Assistent](setup.md) durch die
+Grundkonfiguration. Danach empfehlen wir:
+
+- [Geräte benennen](devices.md) — damit du im Protokoll siehst, welches Gerät was anfrägt
+- [Listen verwalten](lists.md) — Blocklisten hinzufügen oder entfernen
+- [Verschlüsseltes DNS](encrypted-dns.md) — DoT/DoH für Clients einrichten
