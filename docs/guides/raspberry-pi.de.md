@@ -38,7 +38,7 @@ Zum Vergleich: Mit 2 GB RAM hast du entspannt Platz, auch mit vielen Filterliste
 - Eine SSD per USB 3 (Pi 4/5) oder NVMe (Pi 5). Eine microSD-Karte mit mindestens
   16 GB geht auch, nutzt sich aber durch das ständig geschriebene Protokoll schneller
   ab. Bei einer Karte lieber eine hochwertige („High Endurance“) nehmen.
-- Ein Netzwerkkabel. WLAN geht, ein DNS-Server im Haus sollte aber per Kabel hängen.
+- Ein Netzwerkkabel. WLAN geht, ein DNS-Server im Haus sollte aber per Kabel angeschlossen sein.
 - Einen PC mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/).
 
 ## 1. Betriebssystem aufspielen (64-bit)
