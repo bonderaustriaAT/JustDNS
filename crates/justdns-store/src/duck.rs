@@ -853,8 +853,9 @@ impl DuckReader {
             }
         }
         for domain in &filter.exclude_domains {
+            let clean = domain.strip_suffix('.').unwrap_or(domain);
             wheres.push("name NOT ILIKE ? ESCAPE '\\'".to_owned());
-            binds.push(Box::new(format!("%{}", escape_like(domain))));
+            binds.push(Box::new(format!("%{}.", escape_like(clean))));
         }
 
         let where_sql = if wheres.is_empty() {

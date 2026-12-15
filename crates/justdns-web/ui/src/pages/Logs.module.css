@@ -1536,15 +1536,17 @@ select.input optgroup {
 /* Tag-Input fuer Domain-Ausschluss */
 .tagInput {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  min-height: 44px;
-  padding: 6px 12px;
+  height: 44px;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong);
   background: var(--field);
   align-items: center;
   cursor: text;
+  overflow-x: auto;
+  overflow-y: hidden;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
@@ -1563,6 +1565,8 @@ select.input optgroup {
   font-size: 0.85rem;
   color: var(--text);
   line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tagRemove {
