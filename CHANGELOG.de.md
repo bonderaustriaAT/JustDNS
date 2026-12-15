@@ -6,6 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.1-rc1] - 2026-12-15 (Beta)
+
+- Protokoll: Domains ausblenden, Tag-Eingabe im Filter-Panel fuer mehrere Domains, Suffix-Treffer. Export uebernimmt den Filter.
+
 ## [0.59.0] - 2026-12-15
 
 Alles aus den Betas 0.58.1-rc1 bis 0.58.2-rc2 in einer stabilen Version.

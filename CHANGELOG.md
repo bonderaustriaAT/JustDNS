@@ -5,6 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.1-rc1] - 2026-12-15 (Beta)
+
+- Query log: hide domains, tag input in the filter panel for multiple domains, suffix match. Export respects the filter.
+
 ## [0.59.0] - 2026-12-15
 
 Everything from betas 0.58.1-rc1 through 0.58.2-rc2 in one stable release.
