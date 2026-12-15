@@ -28,7 +28,8 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::{
-    AppState, Identity, parse_phishing, parse_sources, ptr_name_for, record, resolve_client_filter,
+    AppState, Identity, parse_exclude_domains, parse_phishing, parse_sources, ptr_name_for, record,
+    resolve_client_filter,
 };
 
 /// Laengster Zeitraum in Minuten (24 h).
@@ -117,6 +118,8 @@ pub(crate) struct ExportParams {
     resolver: Option<String>,
     phishing: Option<String>,
     block_list: Option<String>,
+    /// Comma-separated domains to hide from results (suffix match).
+    exclude_domains: Option<String>,
 }
 
 /// Belegt den einen Export-Platz, frei bei Drop.
@@ -910,6 +913,10 @@ pub(crate) async fn export(
     if let Some(key) = &block_list {
         filters.push(format!("list={key}"));
     }
+    let exclude_domains = parse_exclude_domains(params.exclude_domains.as_deref());
+    if !exclude_domains.is_empty() {
+        filters.push(format!("exclude={}", exclude_domains.join(",")));
+    }
 
     let clients = resolve_client_filter(&state.store, &state.clients, device, group).await;
     let filter = QueryFilter {
@@ -925,6 +932,7 @@ pub(crate) async fn export(
         needle: q,
         phishing,
         block_list,
+        exclude_domains,
         limit: PAGE_ROWS,
     };
 

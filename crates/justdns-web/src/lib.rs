@@ -11877,6 +11877,7 @@ async fn queries(
         needle: None,
         phishing: None,
         block_list: None,
+        exclude_domains: Vec::new(),
         limit: scan_limit,
     };
     let store_for_read = store.clone();
@@ -11994,6 +11995,8 @@ struct HistoryParams {
     /// Keep only rows blocked by this list key (subscription id, preset key or
     /// `"own"`). Absent applies no constraint.
     block_list: Option<String>,
+    /// Comma-separated domains to hide from results (suffix match).
+    exclude_domains: Option<String>,
     limit: Option<usize>,
 }
 
@@ -12035,6 +12038,18 @@ fn parse_phishing(raw: Option<&str>) -> Option<PhishingFilter> {
         "block" => Some(PhishingFilter::Block),
         _ => None,
     }
+}
+
+/// Comma-separated domain list for exclusion; empty parts are dropped.
+pub(crate) fn parse_exclude_domains(raw: Option<&str>) -> Vec<String> {
+    raw.map(|raw| {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// A device- or group-filter names clients the catalogue knows, but a device
@@ -12135,6 +12150,7 @@ async fn queries_history(
         needle: trimmed(params.q),
         phishing,
         block_list: trimmed(params.block_list),
+        exclude_domains: parse_exclude_domains(params.exclude_domains.as_deref()),
         limit,
     };
 

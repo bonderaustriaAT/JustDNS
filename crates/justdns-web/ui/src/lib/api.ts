@@ -1780,6 +1780,8 @@ export interface HistoryFilter {
   group: string | null;
   /** Keep only rows blocked by this list key. `null` applies no constraint. */
   blockList: string | null;
+  /** Domains to hide from results (suffix match). */
+  excludeDomains: string[];
   startMs: number | null;
   endMs: number | null;
   q: string;
@@ -3173,6 +3175,7 @@ export const api = {
     if (filter.q.trim()) params.set("q", filter.q.trim());
     if (filter.phishing) params.set("phishing", filter.phishing);
     if (filter.blockList) params.set("blockList", filter.blockList);
+    if (filter.excludeDomains.length > 0) params.set("excludeDomains", filter.excludeDomains.join(","));
     return getJson<HistoryResponse>(`/api/queries/history?${params}`, signal);
   },
   /** Clear the query log cluster-wide. `keepDays` 0 clears the whole log; a
@@ -3199,6 +3202,7 @@ export const api = {
       if (filter.q.trim()) params.set("q", filter.q.trim());
       if (filter.phishing) params.set("phishing", filter.phishing);
       if (filter.blockList) params.set("blockList", filter.blockList);
+      if (filter.excludeDomains.length > 0) params.set("excludeDomains", filter.excludeDomains.join(","));
     }
     return `/api/queries/export?${params}`;
   },
