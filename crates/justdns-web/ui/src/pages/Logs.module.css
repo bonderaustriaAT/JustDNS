@@ -846,6 +846,12 @@ select.input optgroup {
   color: var(--danger);
 }
 
+.tag[data-tone="info"] {
+  border-color: color-mix(in srgb, var(--violet) 45%, transparent);
+  background: color-mix(in srgb, var(--violet) 12%, transparent);
+  color: var(--violet);
+}
+
 /* Laden, leer, mehr */
 
 .skel {

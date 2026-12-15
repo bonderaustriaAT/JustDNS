@@ -1628,6 +1628,10 @@ export interface BackupSyncInput {
 
 export type QuerySource = "cache" | "upstream" | "local" | "rewrite" | "blocked";
 
+/** How a query reached JustDNS: unencrypted port 53, DoT or DoH. Rows logged
+ *  before the field existed carry none. */
+export type QueryTransport = "plain" | "dot" | "doh";
+
 /** The DNSSEC verdict recorded for a forwarded query when validation is on:
  *  `secure` (a valid chain of trust), `insecure` (an unsigned zone, correctly
  *  proven), `bogus` (signatures that failed to validate — the answer was refused
@@ -1681,6 +1685,8 @@ export interface QueryRow {
   record_type: number;
   response_code: number;
   source: QuerySource;
+  /** How the query came in. Absent on rows logged before this was recorded. */
+  transport?: QueryTransport;
   duration_ms: number;
   answers: number;
   /** The IPs the query resolved to, in answer order. Empty for a block, a
@@ -1769,6 +1775,8 @@ export const EXPORT_MAX_ROWS = 1_000_000;
 
 export interface HistoryFilter {
   sources: QuerySource[];
+  /** Match any of these transports (OR); empty matches every transport. */
+  transports: QueryTransport[];
   recordType: number | null;
   responseCode: number | null;
   resolver: string | null;
@@ -3165,6 +3173,7 @@ export const api = {
       params.set("beforeRow", String(before.row));
     }
     if (filter.sources.length > 0) params.set("source", filter.sources.join(","));
+    if (filter.transports.length > 0) params.set("transport", filter.transports.join(","));
     if (filter.recordType != null) params.set("recordType", String(filter.recordType));
     if (filter.responseCode != null) params.set("responseCode", String(filter.responseCode));
     if (filter.resolver) params.set("resolver", filter.resolver);
@@ -3194,6 +3203,7 @@ export const api = {
     if (options.gzip) params.set("gzip", "true");
     if (filter) {
       if (filter.sources.length > 0) params.set("source", filter.sources.join(","));
+      if (filter.transports.length > 0) params.set("transport", filter.transports.join(","));
       if (filter.recordType != null) params.set("recordType", String(filter.recordType));
       if (filter.responseCode != null) params.set("responseCode", String(filter.responseCode));
       if (filter.resolver) params.set("resolver", filter.resolver);

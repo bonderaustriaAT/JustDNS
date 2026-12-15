@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+- Query log: transport per query is visible (DoT/DoH tag on the row, transport in the detail) and filterable, several at once. Export and download take the filter along.
+
 ## [0.59.1-rc1] - 2026-12-15 (Beta)
 
 - Query log: hide domains, tag input in the filter panel for multiple domains, suffix match. Export respects the filter.

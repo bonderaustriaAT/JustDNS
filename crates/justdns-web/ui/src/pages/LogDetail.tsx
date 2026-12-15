@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Link } from "react-router-dom";
 
 import { api, type ClassifyResult, type QueryTrace, type TraceStep } from "../lib/api";
-import { RECURSIVE_RESOLVER, blockListLabel, resolverLabel } from "../lib/dns";
+import { RECURSIVE_RESOLVER, blockListLabel, resolverLabel, transportLabel } from "../lib/dns";
 import { countryName, describeGeo } from "../lib/geo";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
@@ -404,6 +404,18 @@ export function LogDetail({
           {row.rcode}
           {row.rcodeDesc ? <span className={styles.metaHint}>{row.rcodeDesc}</span> : null}
         </dd>
+
+        {row.transport ? (
+          <>
+            <dt>{t("logs.transport")}</dt>
+            <dd>
+              {transportLabel(row.transport)}
+              <span className={styles.metaHint}>
+                {t(`transportHint.${row.transport}` as MessageKey)}
+              </span>
+            </dd>
+          </>
+        ) : null}
 
         <dt>{t("logDetail.source")}</dt>
         <dd>

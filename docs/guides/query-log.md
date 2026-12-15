@@ -24,6 +24,9 @@ Each entry shows:
   - **Rewrite** — answered by one of your [rewrites](rewrites.md).
   - **Blocked** — stopped by a filter. A coloured **reason tag** says why at a glance, and
     expanding the row shows the full [decision trace](decision-trace.md).
+- **Transport** — a query that came in encrypted carries a **DoT** or **DoH** tag. An
+  unencrypted query on port 53 carries none; opening the row names the transport when it
+  was recorded.
 - **Phishing** — if [phishing detection](phishing.md) fired, the row carries a marker
   right next to the name: **amber** for a warning, **red** for a block.
 - **Addresses** it resolved to (empty for a block or a non-address record).
@@ -47,6 +50,9 @@ Above the list is a **filter bar**. The common filters are in the open:
 
 - **Source** — toggles for blocked, cache, upstream, local and rewrite. Tap one or
   several; several show any of them.
+- **Transport** — toggles for **DNS** (unencrypted on port 53), **DoT** and **DoH**.
+  Multi-select: tap several and the list shows all of them. Entries logged before this
+  version carry no transport and match no selection.
 - **Phishing** — shows only entries where [phishing detection](phishing.md) fired:
   **hits only**, **warned only** or **blocked only**. This is how you hunt down a
   suspicious name such as a freshly registered lookalike domain — across the whole
@@ -107,14 +113,14 @@ say the last 5 minutes) and the **format**:
   values of type and response code.
 
 Every line holds the time (ISO 8601 in the server's time zone), device (name and IP), domain,
-type, decision, reason and list (when there is one), response code, answer IPs, upstream,
+type, transport, decision, reason and list (when there is one), response code, answer IPs, upstream,
 node and duration. The order matches the table: newest first. In a
 [cluster](high-availability.md) the file holds the rows of every node this node's log knows,
 with the node column.
 
 By default you get the full, unfiltered log of the period. If you searched or filtered, you
-can turn on **Apply active filters**; then search, decision, device or group, type, response
-code, upstream and phishing apply to the file too. The period from the dialog still applies,
+can turn on **Apply active filters**; then search, decision, transport, device or group, type,
+response code, upstream and phishing apply to the file too. The period from the dialog still applies,
 the from/to of the filter panel does not.
 
 **Compress (gzip)** gives a `.gz` file, much smaller and worth it from 2 hours. Each file
@@ -132,7 +138,7 @@ server stops and frees the slot.
 Technically: `GET /api/queries/export` with `minutes` (1 to 1440, default 60), `format` (`txt`,
 `csv`, `jsonl`, default `txt`), optionally `gzip=true`, `lang` (`de`, `en`), `delimiter` (`semicolon`, `comma`) and
 the same filters as the history (`q`, `source`, `device`, `group`, `origin`, `recordType`,
-`responseCode`, `resolver`, `phishing`). The server reads the database page by page and
+`responseCode`, `resolver`, `phishing`, `transport`). The server reads the database page by page and
 streams the file, it never holds the whole period in memory. With an API token the call
 works from a script too.
 

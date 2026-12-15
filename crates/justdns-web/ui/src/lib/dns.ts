@@ -9,7 +9,7 @@
 // display rows (useOverview, useLogs) re-run when the language changes, so the
 // values below are recomputed in the new language on a switch.
 
-import type { BlockList, QuerySource } from "./api";
+import type { BlockList, QuerySource, QueryTransport } from "./api";
 import { getLang, translate, type Lang } from "./i18n";
 import type { MessageKey } from "./messages";
 
@@ -67,6 +67,11 @@ export function responseCodeDescription(code: number, lang: Lang = getLang()): s
 
 export function sourceLabel(source: QuerySource, lang: Lang = getLang()): string {
   return translate(`source.${source}` as MessageKey, undefined, lang);
+}
+
+/** Kurzname des Transportwegs; Protokollnamen bleiben unuebersetzt. */
+export function transportLabel(transport: QueryTransport, lang: Lang = getLang()): string {
+  return translate(`transport.${transport}` as MessageKey, undefined, lang);
 }
 
 /** Resolver-Kennung der rekursiven Aufloesung (wie im Backend). */

@@ -8,6 +8,7 @@ import {
   type PhishingFlag,
   type QueryRow,
   type QuerySource,
+  type QueryTransport,
   type ReasonCategory,
 } from "./api";
 import {
@@ -82,6 +83,9 @@ export interface LogRow {
   typeDesc?: string;
   /** Raw source, kept for styling; `sourceText` is what we print. */
   source: QuerySource;
+  /** How the query came in: plain port 53, DoT or DoH. Absent on rows logged
+   *  before this was recorded. */
+  transport?: QueryTransport;
   sourceText: string;
   isBlocked: boolean;
   responseCode: number;
@@ -165,6 +169,7 @@ function toLogRow(row: QueryRow, lang: Lang, fmt: ReturnType<typeof formatters>)
     recordTypeNum: row.record_type,
     typeDesc: recordTypeDescription(row.record_type, lang),
     source: row.source,
+    transport: row.transport,
     sourceText: sourceLabel(row.source, lang),
     isBlocked,
     responseCode: row.response_code,

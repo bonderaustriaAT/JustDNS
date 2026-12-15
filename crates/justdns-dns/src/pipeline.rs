@@ -27,7 +27,8 @@ use justdns_zone::{Answer as ZoneAnswer, Lookup as ZoneLookup, MAX_CHAIN, Zones}
 use crate::cache::{CacheHit, CacheKey, CachedEntry, CachedResponse, DnsCache};
 use crate::forward::{CompiledRule, Forwarder};
 use crate::observer::{
-    AnswerSource, BlockStage, DnssecStatus, ForwardTrace, QueryObserver, QueryRecord,
+    AnswerSource, BlockStage, ClientTransport, DnssecStatus, ForwardTrace, QueryObserver,
+    QueryRecord,
 };
 use crate::router::{Resolve, Resolved};
 use crate::safesearch;
@@ -301,8 +302,23 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         self
     }
 
-    /// Turn a request message into a response, recording how it was answered.
+    /// Test shorthand for [`Pipeline::handle_on`] over plain port 53. Not built
+    /// outside tests, so a listener cannot log the wrong transport by reaching
+    /// for the shorter call.
+    #[cfg(test)]
     pub async fn handle(&self, request: &Message, client: IpAddr) -> Message {
+        self.handle_on(request, client, ClientTransport::Plain)
+            .await
+    }
+
+    /// Turn a request message into a response, recording how it was answered and
+    /// which transport carried it in.
+    pub async fn handle_on(
+        &self,
+        request: &Message,
+        client: IpAddr,
+        transport: ClientTransport,
+    ) -> Message {
         let start = Instant::now();
 
         // An IPv4-mapped IPv6 peer (dual-stack socket) is the IPv4 client.
@@ -481,6 +497,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         if let Some(observer) = &self.observer {
             observer.observe(QueryRecord {
                 client,
+                transport,
                 name,
                 record_type: u16::from(query.query_type()),
                 response_code: u16::from(response.response_code),

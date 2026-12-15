@@ -43,6 +43,12 @@ endpoints are **off** until you turn them on.
 4. **Turn on DoT and/or DoH.** The endpoints start immediately — no restart.
 5. **Point your devices at the endpoint** shown under *Endpoints to set up*.
 
+## Seeing who asks encrypted
+
+In the [query log](query-log.md) every row carries the transport it came in on: a **DoT** or **DoH** tag, while unencrypted queries on port 53 carry none. The filter bar's
+**Transport** chips narrow the list to one transport or several at once, so you can see
+which device already asks encrypted and which does not.
+
 ## The certificate
 
 An encrypted connection needs a certificate the device trusts. DoT and DoH each

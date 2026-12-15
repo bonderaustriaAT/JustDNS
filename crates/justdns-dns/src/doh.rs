@@ -31,6 +31,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing::debug;
 
 use crate::net::{self, IdleTimeout};
+use crate::observer::ClientTransport;
 use crate::pipeline::Pipeline;
 use crate::router::Resolve;
 use crate::tls::TlsManager;
@@ -125,7 +126,9 @@ where
         _ => return status(StatusCode::BAD_REQUEST),
     };
 
-    let response = pipeline.handle(&request, client).await;
+    let response = pipeline
+        .handle_on(&request, client, ClientTransport::Doh)
+        .await;
     let max_age = min_ttl(&response);
     let Ok(encoded) = response.to_vec() else {
         return status(StatusCode::INTERNAL_SERVER_ERROR);

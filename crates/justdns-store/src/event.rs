@@ -52,6 +52,40 @@ impl QuerySource {
     }
 }
 
+/// How a client's query reached JustDNS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueryTransport {
+    /// Unencrypted DNS on port 53, over UDP or TCP.
+    Plain,
+    /// DNS-over-TLS (RFC 7858).
+    Dot,
+    /// DNS-over-HTTPS (RFC 8484).
+    Doh,
+}
+
+impl QueryTransport {
+    /// The lowercase label stored in the query log.
+    pub fn label(self) -> &'static str {
+        match self {
+            QueryTransport::Plain => "plain",
+            QueryTransport::Dot => "dot",
+            QueryTransport::Doh => "doh",
+        }
+    }
+
+    /// Parse a stored label back into a transport, if it is one we wrote. Also
+    /// used by the web layer for the `transport=` filter values.
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "plain" => Some(QueryTransport::Plain),
+            "dot" => Some(QueryTransport::Dot),
+            "doh" => Some(QueryTransport::Doh),
+            _ => None,
+        }
+    }
+}
+
 /// The DNSSEC validation verdict for a query's answer — the four states of
 /// RFC 4035 §4.3. Present only on an upstream answer validated while DNSSEC was
 /// on; a cache, local, blocked or rewritten answer, or any answer logged with
@@ -291,6 +325,10 @@ pub struct QueryEvent {
     pub at_ms: i64,
     /// Address of the client that asked.
     pub client: IpAddr,
+    /// How the query reached JustDNS: plain port 53, DoT or DoH. Older logs and
+    /// peers written before this field read back as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<QueryTransport>,
     /// The queried name in its textual form (for example `example.com.`).
     pub name: String,
     /// The requested record type, by its numeric wire value.

@@ -23,6 +23,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 
 use crate::net::{self, IdleTimeout};
+use crate::observer::ClientTransport;
 use crate::pipeline::Pipeline;
 use crate::router::Resolve;
 use crate::tls::TlsManager;
@@ -244,7 +245,7 @@ where
             let stream = IdleTimeout::new(stream, net::IDLE_TIMEOUT);
             match tokio::time::timeout(
                 TCP_ABSOLUTE_DEADLINE,
-                handle_stream(stream, &pipeline, peer.ip()),
+                handle_stream(stream, &pipeline, peer.ip(), ClientTransport::Plain),
             )
             .await
             {
@@ -298,7 +299,9 @@ where
     } else {
         raw_max.min(512)
     };
-    let response = pipeline.handle(&request, client).await;
+    let response = pipeline
+        .handle_on(&request, client, ClientTransport::Plain)
+        .await;
 
     let encoded = response.to_vec().ok()?;
     if encoded.len() <= max_payload {
@@ -344,7 +347,7 @@ where
                 };
             match tokio::time::timeout(
                 TCP_ABSOLUTE_DEADLINE,
-                handle_stream(stream, &pipeline, peer.ip()),
+                handle_stream(stream, &pipeline, peer.ip(), ClientTransport::Dot),
             )
             .await
             {
@@ -367,6 +370,7 @@ async fn handle_stream<R, S>(
     mut stream: S,
     pipeline: &Pipeline<R>,
     client: IpAddr,
+    transport: ClientTransport,
 ) -> io::Result<()>
 where
     R: Resolve + Send + Sync + 'static,
@@ -411,7 +415,7 @@ where
         let response = match crate::selftest::answer(&request) {
             Some(reply) => reply,
             None if pipeline.draining() => return Ok(()),
-            None => pipeline.handle(&request, client).await,
+            None => pipeline.handle_on(&request, client, transport).await,
         };
         let Ok(encoded) = response.to_vec() else {
             return Ok(());
@@ -595,7 +599,9 @@ mod tests {
         let pipe = pipeline(1);
         let (mut client, server) = tokio::io::duplex(4096);
 
-        let handler = tokio::spawn(async move { handle_stream(server, &pipe, CLIENT).await });
+        let handler = tokio::spawn(async move {
+            handle_stream(server, &pipe, CLIENT, ClientTransport::Plain).await
+        });
 
         let request = request_bytes(RecordType::A);
         let length = u16::try_from(request.len()).unwrap().to_be_bytes();
@@ -659,7 +665,7 @@ mod tests {
         // A client that resets its idle connection ends it normally, not with an
         // error the server should warn about.
         let pipe = pipeline(1);
-        handle_stream(ResetOnRead, &pipe, CLIENT)
+        handle_stream(ResetOnRead, &pipe, CLIENT, ClientTransport::Plain)
             .await
             .expect("a reset between messages is a clean close, not an error");
     }
