@@ -5,6 +5,25 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-15
+
+Everything from betas 0.58.1-rc1 through 0.58.2-rc2 in one stable release.
+
+- Import: new module, brings blocks, allows, blocklist subscriptions and devices over from Pi-hole (v5 + v6) and AdGuard Home. Live through the API or from a file (teleporter archive, gravity.db, AdGuardHome.yaml). Available in the setup wizard and as its own page.
+- Import: preview with counts per area before anything is written, areas can be deselected. It only adds, existing entries stay untouched, duplicates are counted. The report names every skipped entry with a reason and can be downloaded.
+- Import: no accounts and no passwords are carried over. Credentials for the source stay in memory and are gone after the run. Entries disabled in the source arrive disabled, wildcards become suffix rules.
+- Lists: per-entry switch, single blocks and allows can be turned off without deleting them. The number next to a list counts stored entries, the effective count stands below it. Duplicates are merged, entries without effect are marked.
+- Lists: edit subscribed lists (name, URL, kind) after adding them, name field is now required. Upstream hostnames are automatically allowed, dry run no longer counts them as hits.
+- Query log: filter by blocklist, dropdown shows subscriptions, presets and the own blocklist. Export now shows the list name instead of the internal ID.
+- Query log: live can now be switched on with a filter set. New matches appear at the top, older pages stay put. Live stays off only with a To time set.
+- Query log: cluster-wide purge, time range selectable, all nodes confirm the cleanup.
+- Statistics: timeline uses the full width, shows queries, cache hits and blocked at once. Every key figure has its own sparkline. New key figure upstream queries. Comparison with the previous period for the four main values. Active clients and median latency are correct for all time ranges.
+- Login: "Stay signed in for 30 days" checkbox, signed remember token survives restarts. Only without MFA, password change invalidates. Logging out ends the remember immediately.
+- JustConnect: custom scripts for SSH connections with live streaming (SSE), right-click menu, script editor in full-size dialog.
+- JustConnect: security advisory in the SSH crypto library fixed (RUSTSEC-2026-0662).
+- DNS: DDR discovery (SVCB queries) could be used to bypass filter lists, fixed.
+- General: long dialogs on desktop are now scrollable. Dependencies and CI actions updated.
+
 ## [0.58.2-rc2] - 2026-12-14 (Beta)
 
 - Query log: filter by blocklist, dropdown shows subscriptions, presets and the own blocklist.

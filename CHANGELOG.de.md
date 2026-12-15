@@ -6,6 +6,25 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-15
+
+Alles aus den Betas 0.58.1-rc1 bis 0.58.2-rc2 in einer stabilen Version.
+
+- Uebernahme: neues Modul, holt Sperren, Freigaben, Blocklisten-Abos und Geraete aus Pi-hole (v5 + v6) und AdGuard Home. Live ueber die API oder als Datei (Teleporter-Archiv, gravity.db, AdGuardHome.yaml). Erreichbar im Setup-Assistenten und als eigene Seite.
+- Uebernahme: Vorschau mit Zahlen je Bereich vor dem Schreiben, Bereiche einzeln abwaehlbar. Es wird nur ergaenzt, Vorhandenes bleibt unberuehrt, Dubletten werden gezaehlt. Bericht nennt jeden nicht uebernommenen Eintrag mit Grund und laesst sich herunterladen.
+- Uebernahme: keine Konten und keine Passwoerter werden uebernommen. Zugangsdaten der Quelle bleiben nur im Speicher und sind nach dem Lauf weg. Abgeschaltete Eintraege kommen abgeschaltet an, Wildcards werden zu Suffix-Regeln.
+- Listen: Schalter je Eintrag, einzelne Sperren und Freigaben lassen sich abschalten ohne sie zu loeschen. Zahl neben der Liste zaehlt gespeicherte Eintraege, die wirksame Zahl steht darunter. Doppelte Namen werden zusammengelegt, Eintraege ohne Wirkung sind gekennzeichnet.
+- Listen: Abonnierte Listen (Name, URL, Art) nachtraeglich bearbeiten, Namensfeld beim Abonnieren ist Pflicht. Upstream-Hostnamen werden automatisch freigestellt, Dry-Run zaehlt sie nicht als Treffer.
+- Protokoll: Filter nach Blockliste, Dropdown zeigt Abos, Presets und eigene Blockliste. Export enthaelt den Listennamen statt der internen ID.
+- Protokoll: Live auch mit gesetztem Filter. Neue Treffer erscheinen oben, aeltere Seiten bleiben stehen. Nur mit einem Bis-Zeitpunkt bleibt Live aus.
+- Protokoll: clusterweit loeschen, Zeitraum waehlbar, alle Knoten bestaetigen die Bereinigung.
+- Statistik: Zeitverlauf nutzt die volle Breite, zeigt Anfragen, Cache-Treffer und Geblockt zugleich. Jede Kennzahl hat ihren eigenen Sparkline. Neue Kennzahl Upstream-Anfragen. Vergleich zum Vorzeitraum bei den vier Hauptwerten. Aktive Geraete und Median-Latenz stimmen fuer alle Zeitraeume.
+- Login: Checkbox "30 Tage angemeldet bleiben", signierter Remember-Token ueberlebt Neustarts. Nur ohne MFA, Passwort-Wechsel invalidiert. Abmelden beendet das Merken sofort.
+- JustConnect: Custom Scripts fuer SSH-Verbindungen mit Live-Streaming (SSE), Rechtsklick-Menue, Script-Editor im Fullsize-Dialog.
+- JustConnect: Sicherheitsmeldung in der SSH-Krypto-Bibliothek behoben (RUSTSEC-2026-0662).
+- DNS: DDR-Erkennung (SVCB-Anfragen) konnte genutzt werden, um Filterlisten zu umgehen, behoben.
+- Allgemein: Lange Dialoge auf Desktop scrollbar. Abhaengigkeiten und CI-Actions aktualisiert.
+
 ## [0.58.2-rc2] - 2026-12-14 (Beta)
 
 - Protokoll: Filter nach Blockliste, Dropdown zeigt Abos, Presets und eigene Blockliste.
