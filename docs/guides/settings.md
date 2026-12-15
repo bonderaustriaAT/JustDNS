@@ -131,7 +131,8 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
   after an update.
 - **Listen on IPv6**: binds every listener on `[::]` (dual-stack) instead of
   `0.0.0.0`, so IPv6-only devices on the network can reach JustDNS directly.
-  The container must be reachable over IPv6 (e.g. `network_mode: host`).
+  The container must be reachable over IPv6. The default compose file uses
+  `network_mode: host`, which covers this.
   Restart required. Explicit `JUSTDNS_*_LISTEN` environment variables take
   precedence.
 - **IPv6 (AAAA answers)**: whether JustDNS answers AAAA (IPv6) queries. Off by
