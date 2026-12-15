@@ -1,0 +1,49 @@
+name: Sync docs to justdns-docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/guides/**'
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone docs repo
+        run: |
+          git clone https://x-access-token:${{ secrets.DOCS_SYNC_TOKEN }}@github.com/bonderaustriaAT/justdns-docs.git _docs-repo
+
+      - name: Copy guides
+        run: |
+          cd _docs-repo/docs/guides
+          # Remove old files
+          rm -f *.md *.en.md
+
+          # German guides: *.de.md -> *.md
+          for f in ../../../docs/guides/*.de.md; do
+            base=$(basename "$f" .de.md)
+            cp "$f" "${base}.md"
+          done
+
+          # English guides: *.md (not *.de.md) -> *.en.md
+          for f in ../../../docs/guides/*.md; do
+            case "$f" in *.de.md) continue;; esac
+            base=$(basename "$f" .md)
+            cp "$f" "${base}.en.md"
+          done
+
+      - name: Push if changed
+        run: |
+          cd _docs-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/guides/
+          if git diff --cached --quiet; then
+            echo "No changes to sync"
+          else
+            git commit -m "docs: sync aus Haupt-Repo"
+            git push
+          fi
