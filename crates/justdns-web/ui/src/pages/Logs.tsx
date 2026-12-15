@@ -328,6 +328,8 @@ export function Logs() {
   const [device, setDevice] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
   const [blockList, setBlockList] = useState<string | null>(null);
+  const [excludeDomains, setExcludeDomains] = useState<string[]>([]);
+  const [excludeInput, setExcludeInput] = useState("");
   const [startStr, setStartStr] = useState("");
   const [endStr, setEndStr] = useState("");
   const [resolverOptions, setResolverOptions] = useState<ResolverStat[]>([]);
@@ -417,6 +419,7 @@ export function Logs() {
     device !== null ||
     group !== null ||
     blockList !== null ||
+    excludeDomains.length > 0 ||
     startMs !== null ||
     endMs !== null;
 
@@ -440,6 +443,7 @@ export function Logs() {
     (activeSegment === null ? 1 : 0) +
     (phishing !== null ? 1 : 0) +
     (blockList !== null ? 1 : 0) +
+    (excludeDomains.length > 0 ? 1 : 0) +
     (recordType !== null ? 1 : 0) +
     (responseCode !== null ? 1 : 0) +
     (resolver !== null ? 1 : 0) +
@@ -457,6 +461,7 @@ export function Logs() {
       device,
       group,
       blockList,
+      excludeDomains,
       startMs,
       endMs,
       q: query,
@@ -471,6 +476,7 @@ export function Logs() {
       device,
       group,
       blockList,
+      excludeDomains,
       startMs,
       endMs,
       query,
@@ -489,6 +495,7 @@ export function Logs() {
     sources.length > 0 ||
     phishing !== null ||
     blockList !== null ||
+    excludeDomains.length > 0 ||
     recordType !== null ||
     responseCode !== null ||
     resolver !== null ||
@@ -549,6 +556,8 @@ export function Logs() {
     setSources([]);
     setPhishing(null);
     setBlockList(null);
+    setExcludeDomains([]);
+    setExcludeInput("");
     setRecordType(null);
     setResponseCode(null);
     setResolver(null);
@@ -812,6 +821,53 @@ export function Logs() {
                 </select>
               </label>
             )}
+
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>{t("logs.filterExclude")}</span>
+              <div className={styles.tagInput}>
+                {excludeDomains.map((domain) => (
+                  <span key={domain} className={styles.tag}>
+                    {domain}
+                    <button
+                      type="button"
+                      className={styles.tagRemove}
+                      aria-label={`${domain} ${t("logs.filterExcludeRemove")}`}
+                      onClick={() => setExcludeDomains((prev) => prev.filter((d) => d !== domain))}
+                    >
+                      <Icon name="x" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  className={styles.tagField}
+                  placeholder={excludeDomains.length === 0 ? t("logs.filterExcludePlaceholder") : ""}
+                  value={excludeInput}
+                  onChange={(event) => setExcludeInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    const value = excludeInput.trim().toLowerCase();
+                    if ((event.key === "Enter" || event.key === ",") && value) {
+                      event.preventDefault();
+                      if (!excludeDomains.includes(value)) {
+                        setExcludeDomains((prev) => [...prev, value]);
+                      }
+                      setExcludeInput("");
+                    }
+                    if (event.key === "Backspace" && !excludeInput && excludeDomains.length > 0) {
+                      setExcludeDomains((prev) => prev.slice(0, -1));
+                    }
+                  }}
+                  onBlur={() => {
+                    const value = excludeInput.trim().toLowerCase();
+                    if (value && !excludeDomains.includes(value)) {
+                      setExcludeDomains((prev) => [...prev, value]);
+                    }
+                    setExcludeInput("");
+                  }}
+                />
+              </div>
+              <span className={styles.fieldHint}>{t("logs.filterExcludeHint")}</span>
+            </div>
 
             <label className={styles.field}>
               <span className={styles.fieldLabel}>{t("logs.filterType")}</span>

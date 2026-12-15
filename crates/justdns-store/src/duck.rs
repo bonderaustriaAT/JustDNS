@@ -718,6 +718,8 @@ pub struct QueryFilter {
     /// Keep only rows blocked by this list key (subscription id, preset key or
     /// `"own"`). `None` applies no constraint.
     pub block_list: Option<String>,
+    /// Domains to hide from results (suffix match, case-insensitive).
+    pub exclude_domains: Vec<String>,
     /// Maximum rows to return.
     pub limit: usize,
 }
@@ -849,6 +851,10 @@ impl DuckReader {
                 wheres.push("block_list = ?".to_owned());
                 binds.push(Box::new(key.clone()));
             }
+        }
+        for domain in &filter.exclude_domains {
+            wheres.push("name NOT ILIKE ? ESCAPE '\\'".to_owned());
+            binds.push(Box::new(format!("%{}", escape_like(domain))));
         }
 
         let where_sql = if wheres.is_empty() {
