@@ -5,7 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.1-rc2] - 2026-12-15 (Beta)
+
 - Query log: transport per query is visible (DoT/DoH tag on the row, transport in the detail) and filterable, several at once. Export and download take the filter along.
+- Query log: hide-domains field is now single-line instead of multi-line.
+- Docker: network_mode host as default, real client IPs (IPv4+IPv6) in the query log. Bridge mode still available.
 
 ## [0.59.1-rc1] - 2026-12-15 (Beta)
 

@@ -6,7 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.1-rc2] - 2026-12-15 (Beta)
+
 - Protokoll: Transport je Anfrage sichtbar (Tag DoT/DoH in der Zeile, Transport im Detail) und als Filter mit Mehrfachauswahl. Export und Download uebernehmen den Filter.
+- Protokoll: Domains-ausblenden-Feld einzeilig statt mehrzeilig.
+- Docker: network_mode host als Standard, echte Client-IPs (IPv4+IPv6) im Protokoll. Bridge-Modus weiterhin moeglich.
 
 ## [0.59.1-rc1] - 2026-12-15 (Beta)
 
