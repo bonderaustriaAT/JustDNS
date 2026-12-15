@@ -28,6 +28,26 @@ follow the official guide for your system:
 Afterwards see [post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/)
 (run Docker without `sudo`, start on boot). Check with `docker compose version`.
 
+## Network mode
+
+The default compose file uses `network_mode: host`. The container shares the
+host's network stack directly, so every client's real IP address (IPv4 and IPv6)
+appears in the query log. No port mappings are needed because the container
+listens on the host's interfaces. This is the recommended setup and what
+Pi-hole and AdGuard Home recommend for the same reason.
+
+**Trade-off:** the container is not isolated from the host network. Ports used
+by JustDNS (53, 80, 443, 853, 8080, 8443, 9443) must be free on the host. On
+a Proxmox LXC, `systemd-resolved` often holds port 53; stop it first or
+reconfigure it.
+
+### Bridge mode (alternative)
+
+If you need container network isolation or cannot use host mode, remove
+`network_mode: host` from the compose file and uncomment the `ports` block.
+In bridge mode Docker translates (NATs) traffic, so IPv6 clients typically
+appear as the Docker gateway address in the query log instead of their real IP.
+
 ## Recommended: Compose bundle
 
 The [`deploy/`](../deploy) folder holds the official install: the resolver plus the
@@ -40,7 +60,16 @@ cp .env.example .env
 docker compose up -d
 ```
 
-## Single container
+## Single container (host mode)
+
+```sh
+docker run -d --name justdns \
+  --network host \
+  -v justdns-data:/data -v justdns-keys:/keys \
+  ghcr.io/bonderaustriaat/justdns:latest
+```
+
+For bridge mode (port mappings needed):
 
 ```sh
 docker run -d --name justdns \
@@ -53,6 +82,8 @@ New installs serve the dashboard over HTTPS on port `9443` out of the box and
 redirect HTTP (`8080`) there. Open <https://localhost:9443> (accept the self-signed
 certificate warning once) or <http://localhost:8080> (redirects automatically).
 Without the sidecar the one-click update in the dashboard is not available.
+In host mode no `-p` flags are needed; in bridge mode publish only the ports
+you use.
 
 Always mount both volumes:
 
@@ -65,20 +96,15 @@ Always mount both volumes:
   encrypted files cannot be read. If the key is missing but the configuration is
   already encrypted, JustDNS stops with a clear message instead of creating a new key.
 
-The dashboard HTTPS port `9443` is active on new installs by default. The optional
-features need their ports published too: `-p 853:853/tcp` (DoT),
-`-p 8443:8443/tcp` (DoH) and `-p 80:80/tcp -p 443:443/tcp` (module web server). DoT and
-DoH stay off until switched on in the dashboard; the module web server runs as soon as
-JustHome has a portal or JustPort a web page name.
-
-Adding a port to a container that already runs takes recreating it: Docker only picks
-up the port list when the container is created, so a restart of the container or of the
-host changes nothing. With Compose, add the line under `ports` and run
-`docker compose up -d`; a single container has to be removed and started again with the
-extra `-p`.
+The dashboard HTTPS port `9443` is active on new installs by default. DoT (853)
+and DoH (8443) stay off until switched on in the dashboard; the module web
+server (80, 443) runs as soon as JustHome has a portal or JustPort a web page
+name. In host mode all ports are available automatically. In bridge mode,
+publish the ports you need and recreate the container to add more (Docker only
+reads the port list at creation time).
 
 On a Proxmox LXC the container host often already runs a resolver on port 53
-(`systemd-resolved`). Either stop it, or map JustDNS to a spare port for
+(`systemd-resolved`). Either stop it, or use bridge mode with a spare port for
 testing:
 
 ```sh
@@ -227,8 +253,9 @@ one bind address is supported, so it is either the wildcard (all interfaces) or
 one specific address, not a hand-picked list of several.
 
 In Docker the address is seen from inside the container, so `[::]` is normally
-what you want: which host interfaces are actually reachable is decided by the
-port mapping (`-p`) or the container's network, not by this variable.
+what you want. In host mode the container's interfaces are the host's
+interfaces, so `[::]` listens on every host address directly. In bridge mode
+which host interfaces are reachable is decided by the port mapping (`-p`).
 
 Point it at a plain upstream instead of the encrypted defaults:
 
