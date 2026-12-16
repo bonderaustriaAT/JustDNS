@@ -6,6 +6,18 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.2-rc1] - 2026-12-16 (Beta)
+
+### JustDHCP (neues Modul)
+- Eingebauter DHCPv4-Server: IPv4-Adressen, Gateway und DNS automatisch an Geraete im Netz vergeben.
+- Adresspool (Start-/End-IP, Subnetz, Gateway, DNS, Domain, Lease-Dauer).
+- Statische Zuweisungen (MAC zu fester IP).
+- Lease-Tabelle im UI: MAC, IP, Hostname, Ablauf, statisch/dynamisch.
+- Aktivierbar als Modul unter Einstellungen > Module.
+- Auto-Start: Server startet automatisch wenn aktiviert, stoppt beim Deaktivieren.
+- Lease-Persistenz: Leases alle 5 Minuten und beim Herunterfahren gespeichert, beim Start wiederhergestellt.
+- HA-Vorbereitung: Lease-Sync-Schnittstelle fuer Cluster-Replikation, Failover-faehig.
+
 ## [0.59.1-rc2] - 2026-12-15 (Beta)
 
 - Protokoll: Transport je Anfrage sichtbar (Tag DoT/DoH in der Zeile, Transport im Detail) und als Filter mit Mehrfachauswahl. Export und Download uebernehmen den Filter.
