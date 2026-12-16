@@ -20,6 +20,7 @@ justdns-rewrite = { path = "../justdns-rewrite" }
 justdns-zone = { path = "../justdns-zone" }
 justdns-schedule = { path = "../justdns-schedule" }
 justdns-store = { path = "../justdns-store" }
+justdns-dhcp = { path = "../justdns-dhcp" }
 justdns-web = { path = "../justdns-web" }
 arc-swap = "1.7.1"
 serde = { version = "1.0.229", features = ["derive"] }

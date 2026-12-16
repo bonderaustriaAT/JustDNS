@@ -835,6 +835,15 @@ pub struct Modules {
     pub just_connect: JustConnectModule,
     /// JustACME: certificates from Let's Encrypt or ZeroSSL via DNS-01.
     pub just_acme: JustAcmeModule,
+    /// JustDHCP: built-in DHCPv4 server.
+    pub just_dhcp: JustDhcpModule,
+}
+
+/// JustDHCP module switch. Off by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustDhcpModule {
+    pub enabled: bool,
 }
 
 /// The JustACME module switch. Off by default; while off nothing is ordered or

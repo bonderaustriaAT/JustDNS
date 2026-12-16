@@ -73,6 +73,7 @@ mod integration;
 mod log_export;
 mod log_purge;
 pub mod justacme;
+pub mod justdhcp;
 pub mod justport;
 pub mod justport_proxy;
 pub mod justzone;
@@ -437,6 +438,8 @@ struct AppState {
     connect: Arc<connect::ConnectService>,
     /// JustACME providers, orders, renewal.
     acme: Arc<justacme::AcmeService>,
+    /// JustDHCP server, leases, config.
+    dhcp: Arc<justdns_dhcp::DhcpService>,
     /// Signed remember-me tokens (30d device cookie).
     remember_key: Arc<justdns_auth::remember::RememberKey>,
     /// Dashboard HTTPS listener state.
@@ -600,6 +603,7 @@ pub async fn serve(
     zones: Arc<justzone::ZoneService>,
     connect: Arc<connect::ConnectService>,
     acme: Arc<justacme::AcmeService>,
+    dhcp: Arc<justdns_dhcp::DhcpService>,
     web_https_addr: SocketAddr,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
@@ -687,6 +691,7 @@ pub async fn serve(
         zones,
         connect,
         acme,
+        dhcp,
         remember_key,
         web_https: web_https::WebHttps::new(web_https_addr.port()),
         web_port: addr.port(),
@@ -1025,6 +1030,9 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/acme/request", post(justacme::request_cert))
         .route("/api/cert-options", get(justacme::get_cert_options))
+        .route("/api/dhcp", get(justdhcp::get_view))
+        .route("/api/dhcp/config", put(justdhcp::put_config))
+        .route("/api/dhcp/leases/{mac}", delete(justdhcp::delete_lease))
         // Die Datei-Wege nehmen ein Archiv in base64, darum ein eigener
         // Koerper-Rahmen statt der 2 MB des Vorgabewerts.
         .route(

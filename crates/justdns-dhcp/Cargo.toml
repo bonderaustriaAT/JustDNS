@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 JustDNS contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[package]
+name = "justdns-dhcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dhcproto = "0.12"
+socket2 = { version = "0.5", features = ["all"] }
+tokio = { version = "1", features = ["net", "sync", "time", "rt", "macros"] }
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+arc-swap = "1.7.1"
+serde_json = "1"
