@@ -3253,6 +3253,28 @@ function JustConnectModuleTile({
 }
 
 /** Alle Module mit Schalter. */
+function JustDhcpModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const current = modules.justDhcp ?? { enabled: false };
+  return (
+    <ModuleRow
+      icon={ICONS.justconnect}
+      name={t("settings.module.dhcp.name")}
+      desc={t("settings.module.dhcp.desc")}
+      on={current.enabled}
+      to="/justdhcp"
+      chip={null}
+      onToggle={(v) => onChange({ ...modules, justDhcp: { ...current, enabled: v } })}
+    />
+  );
+}
+
 function ModulesList({
   modules,
   onChange,
@@ -3278,6 +3300,7 @@ function ModulesList({
         <JustZoneModuleTile modules={modules} onChange={onChange} />
         <JustConnectModuleTile modules={modules} onChange={onChange} />
         <JustAcmeModuleTile modules={modules} onChange={onChange} />
+        <JustDhcpModuleTile modules={modules} onChange={onChange} />
       </Card>
     </Group>
   );

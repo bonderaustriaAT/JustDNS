@@ -45,6 +45,7 @@ function useAreas(): Area[] {
   const zoneOn = settings.modules?.justZone?.enabled ?? false;
   const connectOn = settings.modules?.justConnect?.enabled ?? false;
   const acmeOn = settings.modules?.justAcme?.enabled ?? false;
+  const dhcpOn = settings.modules?.justDhcp?.enabled ?? false;
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
@@ -129,6 +130,7 @@ function useAreas(): Area[] {
         ...(zoneOn ? [{ to: "/justzone", icon: "justzone", labelKey: "nav.justzone" as MessageKey }] : []),
         ...(connectOn ? [{ to: "/justconnect", icon: "justconnect", labelKey: "nav.justconnect" as MessageKey }] : []),
         ...(acmeOn ? admin<Page>({ to: "/justacme", icon: "justacme", labelKey: "nav.justacme" }) : []),
+        ...(dhcpOn ? [{ to: "/justdhcp", icon: "justdhcp", labelKey: "nav.justdhcp" as MessageKey }] : []),
       ],
     },
   ];
@@ -619,7 +621,8 @@ export function Shell({ children }: { children: ReactNode }) {
     path.startsWith("/justhome") ||
     path.startsWith("/justport") ||
     path.startsWith("/justzone") ||
-    path.startsWith("/justacme");
+    path.startsWith("/justacme") ||
+    path.startsWith("/justdhcp");
   // Followers are read-only everywhere except the HA page.
   const follower = !isPrimary && !path.startsWith("/ha");
   const readOnly = follower || (needsEdit && !canEdit) || (needsAdmin && !isAdmin);

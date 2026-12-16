@@ -332,6 +332,11 @@ export interface ModulesSettings {
   justConnect?: JustConnectModuleSettings;
   /** JustACME certificates. Absent on an older server: treat as off. */
   justAcme?: JustAcmeModuleSettings;
+  justDhcp?: JustDhcpModuleSettings;
+}
+
+export interface JustDhcpModuleSettings {
+  enabled: boolean;
 }
 
 /** The JustACME module switch. */
@@ -3782,4 +3787,61 @@ export const api = {
   getRestart: (signal?: AbortSignal) => getJson<RestartInfo>("/api/restart", signal),
   restart: (nodes: string[] = [], sequential = true) =>
     sendJson<void>("POST", "/api/restart", { nodes, sequential }),
+
+  justDhcp: (signal?: AbortSignal) => getJson<DhcpView>("/api/dhcp", signal),
+  updateDhcpConfig: (body: DhcpConfigUpdate) =>
+    sendJson<DhcpView>("PUT", "/api/dhcp/config", body),
+  deleteDhcpLease: (mac: string) =>
+    sendJson<void>("DELETE", `/api/dhcp/leases/${encodeURIComponent(mac)}`),
 };
+
+// -- DHCP types --
+
+export interface DhcpView {
+  enabled: boolean;
+  config: DhcpConfigView;
+  leases: DhcpLease[];
+  poolTotal: number;
+  poolUsed: number;
+}
+
+export interface DhcpConfigView {
+  interface: string;
+  poolStart: string;
+  poolEnd: string;
+  subnetMask: string;
+  gateway: string;
+  dnsServers: string[];
+  domain: string | null;
+  leaseDurationSecs: number;
+  staticLeases: DhcpStaticLease[];
+}
+
+export interface DhcpLease {
+  mac: string;
+  ip: string;
+  hostname: string | null;
+  grantedAt: number;
+  expiresAt: number;
+  remainingSecs: number;
+  isStatic: boolean;
+}
+
+export interface DhcpStaticLease {
+  mac: string;
+  ip: string;
+  hostname: string | null;
+}
+
+export interface DhcpConfigUpdate {
+  enabled?: boolean;
+  interface?: string;
+  poolStart?: string;
+  poolEnd?: string;
+  subnetMask?: string;
+  gateway?: string;
+  dnsServers?: string[];
+  domain?: string;
+  leaseDurationSecs?: number;
+  staticLeases?: DhcpStaticLease[];
+}
