@@ -21,6 +21,7 @@ members = [
     "crates/justdns-store",
     "crates/justdns-web",
     "crates/justdns-zone",
+    "crates/justdns-dhcp",
     "crates/justdns",
 ]
 
