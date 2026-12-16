@@ -5,6 +5,18 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.2-rc1] - 2026-12-16 (Beta)
+
+### JustDHCP (new module)
+- Built-in DHCPv4 server: automatically assign IPv4 addresses, gateway and DNS to devices on the network.
+- Address pool (start/end IP, subnet, gateway, DNS, domain, lease duration).
+- Static assignments (MAC to fixed IP).
+- Lease table in the UI: MAC, IP, hostname, expiry, static/dynamic.
+- Activatable as a module under Settings > Modules.
+- Auto-start: server starts automatically when enabled, stops when disabled.
+- Lease persistence: leases saved every 5 minutes and on shutdown, restored on start.
+- HA preparation: lease sync interface for cluster replication, failover-ready.
+
 ## [0.59.1-rc2] - 2026-12-15 (Beta)
 
 - Query log: transport per query is visible (DoT/DoH tag on the row, transport in the detail) and filterable, several at once. Export and download take the filter along.
