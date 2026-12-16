@@ -220,8 +220,23 @@ pub(crate) async fn put_config(
         cfg.static_leases = parsed;
     }
 
+    let was_enabled = state.dhcp.config().enabled;
+    let now_enabled = cfg.enabled;
+
     state.dhcp.save_config(&cfg);
     state.dhcp.server().reload_config();
+
+    // Server starten/stoppen bei Aenderung
+    if now_enabled && !was_enabled && !state.dhcp.is_running() {
+        let dhcp = state.dhcp.clone();
+        tokio::spawn(async move {
+            if dhcp.start().await {
+                dhcp.run_loop().await;
+            }
+        });
+    } else if !now_enabled && was_enabled {
+        state.dhcp.stop();
+    }
 
     info!(
         user = %identity.username,

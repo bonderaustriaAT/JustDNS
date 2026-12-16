@@ -799,6 +799,22 @@ async fn run() -> ExitCode {
 
     spawn_dns_selftest(config.listen);
 
+    // DHCP-Server: als Hintergrundtask starten wenn aktiviert.
+    // Laeuft nur auf dem Hauptnode (Cluster-Rolle wird im Web-Server geprueft;
+    // hier starten wir den UDP-Listener, der Server selbst ignoriert Pakete
+    // wenn disabled).
+    let dhcp_handle = {
+        let dhcp = dhcp.clone();
+        tokio::spawn(async move {
+            // Warten bis Config geladen, dann ggf. starten
+            if dhcp.config().enabled {
+                if dhcp.start().await {
+                    dhcp.run_loop().await;
+                }
+            }
+        })
+    };
+
     tokio::select! {
         result = server.run(config.listen) => {
             if let Err(error) = result {
@@ -822,6 +838,10 @@ async fn run() -> ExitCode {
                 .record();
         }
     }
+
+    // DHCP-Server sauber stoppen und Leases speichern.
+    dhcp.stop();
+    dhcp_handle.abort();
 
     // Release our handle and let the query-log writer flush its final batch.
     drop(store);
