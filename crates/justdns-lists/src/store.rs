@@ -1561,6 +1561,7 @@ impl ListStore {
                 label: "Eigene Blockliste".to_owned(),
                 key: OWN_BLOCK_KEY.into(),
                 set: Arc::new(own),
+                rules: Arc::new(justdns_filter::RuleSet::new()),
             });
         }
 
@@ -1570,11 +1571,13 @@ impl ListStore {
                 continue;
             }
             if let Some(set) = feed_sets.get(&sub.id).cloned() {
+                let rs = stream_rule_set(&self.cache_file(&sub.id));
                 sources.push(BlockSource {
                     category: BlockCategory::Custom,
                     label: sub.name.clone(),
                     key: sub.id.as_str().into(),
                     set,
+                    rules: Arc::new(rs),
                 });
             }
         }
@@ -1871,6 +1874,13 @@ fn stream_domain_set(path: &Path) -> Option<DomainSet> {
     }
     set.shrink_to_fit();
     Some(set)
+}
+
+fn stream_rule_set(path: &Path) -> justdns_filter::RuleSet {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return justdns_filter::RuleSet::new();
+    };
+    justdns_filter::RuleSet::from_rules(&text)
 }
 
 /// Whether a feed line is a usable rule for `kind`: an IPv4 address or range

@@ -9,12 +9,14 @@
 mod domain;
 mod ip;
 mod phishing;
+pub mod rule;
 mod services;
 mod trackers;
 
 pub use domain::{
     DomainSet, FEED_INDEX_MAX, FeedIndex, FeedIndexBuilder, parse_allow_rule, parse_rule,
 };
+pub use rule::{RuleSet, parse_line_extended};
 pub use ip::{BUILTIN_ANSWER_ALLOW, IpBlocker, IpSet};
 pub use phishing::{
     BRANDS, Brand, BrandGroup, PhishingConfig, PhishingDetector, PhishingHit, PhishingKind,
@@ -86,16 +88,32 @@ pub struct BlockSource {
     pub key: Arc<str>,
     /// The domains this source blocks, shared with every other consumer.
     pub set: Arc<DomainSet>,
+    /// Extended rules with options ($dnstype, $important, @@, $denyallow).
+    pub rules: Arc<RuleSet>,
 }
 
 /// Erste passende Quelle samt Regel, in Quellen-Reihenfolge. Sichten auf
 /// denselben [`FeedIndex`] teilen sich einen Suffix-Durchlauf.
-fn first_match<'s, 'n>(
+fn first_match<'s>(
     sources: &'s [BlockSource],
-    name: &'n str,
-) -> Option<(&'s BlockSource, &'n str)> {
-    let mut walked: Option<(*const FeedIndex, domain::SuffixMasks<'n>)> = None;
+    name: &str,
+    qtype: u16,
+) -> Option<(&'s BlockSource, String)> {
+    // Phase 1: $important block rules win over everything.
     for source in sources {
+        if let Some(r) = source.rules.find_important_block(name, qtype, None) {
+            return Some((source, r.domain.clone()));
+        }
+    }
+
+    let mut walked: Option<(*const FeedIndex, domain::SuffixMasks<'_>)> = None;
+    for source in sources {
+        // Extended exception rules: @@-rules in this source exempt the name.
+        if source.rules.find_exception(name, qtype, None) {
+            continue;
+        }
+
+        // Plain domain match via DomainSet.
         let rule = match source.set.view() {
             Some((index, bit)) => {
                 let ptr = Arc::as_ptr(index);
@@ -114,7 +132,11 @@ fn first_match<'s, 'n>(
             None => source.set.matching_normalised(name),
         };
         if let Some(rule) = rule {
-            return Some((source, rule));
+            return Some((source, rule.to_owned()));
+        }
+        // Extended block rules (non-important, with $dnstype etc.)
+        if let Some(r) = source.rules.find_block(name, qtype, None) {
+            return Some((source, r.domain.clone()));
         }
     }
     None
@@ -170,7 +192,7 @@ impl Blocker {
         if self.allow.load().blocks_normalised(name) {
             return None;
         }
-        first_match(&self.custom.load(), name).map(|(source, _)| source.category)
+        first_match(&self.custom.load(), name, 0).map(|(source, _)| source.category)
     }
 
     /// Whether `name` is blocked under the current lists.
@@ -185,7 +207,7 @@ impl Blocker {
         if self.allow.load().blocks_normalised(name) {
             return None;
         }
-        first_match(&self.custom.load(), name).map(|(source, rule)| BlockMatch {
+        first_match(&self.custom.load(), name, 0).map(|(source, rule)| BlockMatch {
             category: source.category,
             rule: rule.to_owned(),
             list: Some(source.label.clone()),
@@ -288,6 +310,12 @@ impl Policy {
     /// list. The allow sets are checked first and override every block source and
     /// a pause. A pause then blocks everything else as [`BlockCategory::Custom`].
     pub fn classify(&self, name: &str) -> Option<BlockCategory> {
+        self.classify_ext(name, 0)
+    }
+
+    /// Like [`classify`](Self::classify) but with DNS query type for extended
+    /// rule matching ($dnstype).
+    pub fn classify_ext(&self, name: &str, qtype: u16) -> Option<BlockCategory> {
         let name = &domain::normalise(name);
         if self.allows(name) {
             return None;
@@ -295,7 +323,7 @@ impl Policy {
         if self.block_all.is_some() {
             return Some(BlockCategory::Custom);
         }
-        first_match(&self.block_sources, name).map(|(source, _)| source.category)
+        first_match(&self.block_sources, name, qtype).map(|(source, _)| source.category)
     }
 
     /// Whether `name` is blocked under this policy.
@@ -306,6 +334,11 @@ impl Policy {
     /// The key of the source that blocks `name`: `None` when not blocked, an
     /// empty key for a pause or a source without a list row.
     pub fn block_list(&self, name: &str) -> Option<Arc<str>> {
+        self.block_list_ext(name, 0)
+    }
+
+    /// Like [`block_list`](Self::block_list) with DNS query type.
+    pub fn block_list_ext(&self, name: &str, qtype: u16) -> Option<Arc<str>> {
         let name = &domain::normalise(name);
         if self.allows(name) {
             return None;
@@ -313,7 +346,7 @@ impl Policy {
         if self.block_all.is_some() {
             return Some(Arc::from(""));
         }
-        self.block_list_source(name)
+        self.block_list_source(name, qtype)
     }
 
     /// Wie [`block_list`], aber ohne Pause-Sperre: fuer Antwort-Pruefungen, deren
@@ -326,18 +359,23 @@ impl Policy {
         if self.allows(name) {
             return None;
         }
-        self.block_list_source(name)
+        self.block_list_source(name, 0)
     }
 
     /// Erste treffende Blockquelle, ohne Freigabe- und Pause-Pruefung.
-    fn block_list_source(&self, name: &str) -> Option<Arc<str>> {
-        first_match(&self.block_sources, name).map(|(source, _)| Arc::clone(&source.key))
+    fn block_list_source(&self, name: &str, qtype: u16) -> Option<Arc<str>> {
+        first_match(&self.block_sources, name, qtype).map(|(source, _)| Arc::clone(&source.key))
     }
 
     /// Explain why `name` is blocked: the category, the exact rule that matched,
     /// and — for a custom source — the list's display name. The allow sets still
     /// win, so an allow-listed name explains to `None`.
     pub fn explain(&self, name: &str) -> Option<BlockMatch> {
+        self.explain_ext(name, 0)
+    }
+
+    /// Like [`explain`](Self::explain) with DNS query type.
+    pub fn explain_ext(&self, name: &str, qtype: u16) -> Option<BlockMatch> {
         let name = &domain::normalise(name);
         if self.allows(name) {
             return None;
@@ -349,7 +387,7 @@ impl Policy {
                 list: Some(label.clone()),
             });
         }
-        first_match(&self.block_sources, name).map(|(source, rule)| BlockMatch {
+        first_match(&self.block_sources, name, qtype).map(|(source, rule)| BlockMatch {
             category: source.category,
             rule: rule.to_owned(),
             list: Some(source.label.clone()),
@@ -436,7 +474,13 @@ impl PolicyEngine {
     /// The key of the list that blocks `name` for `client`, see
     /// [`Policy::block_list`]. `None` when not blocked.
     pub fn block_list(&self, client: IpAddr, name: &str) -> Option<Arc<str>> {
-        self.resolved.load().policy_for(client).block_list(name)
+        self.block_list_ext(client, name, 0)
+    }
+
+    /// Like [`block_list`](Self::block_list) with DNS query type for extended
+    /// rule matching.
+    pub fn block_list_ext(&self, client: IpAddr, name: &str, qtype: u16) -> Option<Arc<str>> {
+        self.resolved.load().policy_for(client).block_list_ext(name, qtype)
     }
 
     /// Wie [`block_list`], aber fuer Pruefungen an der fertigen Antwort, siehe
@@ -497,6 +541,7 @@ mod tests {
             label: "Feed".into(),
             key: "".into(),
             set: Arc::new(DomainSet::from_rules("doubleclick.net\n")),
+            rules: Arc::new(RuleSet::new()),
         }]);
         assert!(b.blocks("doubleclick.net"), "blocked before allow-listing");
 
@@ -517,6 +562,7 @@ mod tests {
             label: "Eigene Blockliste".into(),
             key: "".into(),
             set: Arc::new(DomainSet::from_rules("tracker.test\n")),
+            rules: Arc::new(RuleSet::new()),
         }]);
         assert_eq!(b.classify("tracker.test"), Some(BlockCategory::Custom));
         assert_eq!(b.classify("a.tracker.test"), Some(BlockCategory::Custom));
@@ -536,12 +582,14 @@ mod tests {
                 label: "Eigene Blockliste".into(),
                 key: "".into(),
                 set: Arc::new(DomainSet::from_rules("mine.test\n")),
+                rules: Arc::new(RuleSet::new()),
             },
             BlockSource {
                 category: BlockCategory::Custom,
                 label: "Hagezi Normal".into(),
                 key: "".into(),
                 set: Arc::new(DomainSet::from_rules("ads.feed.test\n")),
+                rules: Arc::new(RuleSet::new()),
             },
         ]);
 
@@ -562,6 +610,7 @@ mod tests {
             label: "Eigene Blockliste".into(),
             key: "".into(),
             set: Arc::new(DomainSet::from_rules("intra.test\n")),
+            rules: Arc::new(RuleSet::new()),
         }]);
         b.set_allow(Arc::new(DomainSet::from_rules("intra.test\n")));
         assert!(!b.blocks("intra.test"), "allow wins over custom block");
@@ -575,6 +624,7 @@ mod tests {
             label: label.to_owned(),
             key: label.into(),
             set: Arc::new(DomainSet::from_rules(rules)),
+            rules: Arc::new(RuleSet::from_rules(rules)),
         }
     }
 
@@ -624,6 +674,7 @@ mod tests {
             label: key.to_owned(),
             key: key.into(),
             set: Arc::new(index.view(bit)),
+            rules: Arc::new(RuleSet::new()),
         }
     }
 

@@ -119,6 +119,7 @@ impl Catalog {
                 label: "Eigene Blockliste".to_owned(),
                 key: justdns_lists::OWN_BLOCK_KEY.into(),
                 set: Arc::clone(&self.own_block),
+                rules: Arc::new(justdns_filter::RuleSet::new()),
             });
         }
         sources.extend(extra_block);
@@ -129,6 +130,7 @@ impl Catalog {
                     label: feed.label.clone(),
                     key: feed.id.as_str().into(),
                     set: Arc::clone(&feed.set),
+                    rules: Arc::new(justdns_filter::RuleSet::new()),
                 });
             }
         }
@@ -139,6 +141,7 @@ impl Catalog {
                     label: service.name.clone(),
                     key: service.id.as_str().into(),
                     set: Arc::clone(&service.set),
+                    rules: Arc::new(justdns_filter::RuleSet::new()),
                 });
             }
         }
@@ -174,6 +177,7 @@ fn adhoc_block(label: String, domains: &[String]) -> Option<BlockSource> {
         label,
         key: "".into(),
         set: Arc::new(set),
+        rules: Arc::new(justdns_filter::RuleSet::new()),
     })
 }
 
