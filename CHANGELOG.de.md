@@ -6,6 +6,14 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.2-rc4] - 2026-12-17 (Beta)
+
+### Filterung
+- Erweiterte Adblock-Syntax: `@@`-Ausnahmen, `$important`, `$dnstype` (A, AAAA, MX etc.), `$denyallow` in Blocklisten.
+- Prioritaet: `$important`-Regeln gewinnen gegen Ausnahmen.
+- DNS-Abfragetyp wird aus der Query durchgereicht, `$dnstype`-Filter wirkt live.
+- Abo-Listen werden automatisch auf erweiterte Regeln geparst.
+
 ## [0.59.2-rc3] - 2026-12-17 (Beta)
 
 ### Dienste sperren
