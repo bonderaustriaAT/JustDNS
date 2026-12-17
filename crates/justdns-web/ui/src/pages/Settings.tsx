@@ -3269,7 +3269,7 @@ function JustDhcpModuleTile({
       desc={t("settings.module.dhcp.desc")}
       on={current.enabled}
       to="/justdhcp"
-      chip={null}
+      chip="Beta"
       onToggle={(v) => onChange({ ...modules, justDhcp: { ...current, enabled: v } })}
     />
   );

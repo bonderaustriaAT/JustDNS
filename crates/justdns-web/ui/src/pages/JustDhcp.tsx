@@ -123,6 +123,7 @@ export function JustDhcp() {
       <div className={styles.header}>
         <span className={styles.headerIcon}>{ICONS.justdhcp}</span>
         <h2 className={styles.headerTitle}>{t("dhcp.title")}</h2>
+        <span className={styles.betaBadge}>Beta</span>
       </div>
 
       {error && <p className={styles.error}>{error}</p>}

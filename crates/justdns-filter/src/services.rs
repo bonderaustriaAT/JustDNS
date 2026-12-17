@@ -70,7 +70,7 @@ pub fn service(id: &str) -> Option<&'static Service> {
 const CATEGORIES: &[&str] = &[
     "social", "video", "messaging", "gaming", "music", "streaming",
     "shopping", "news", "gambling", "dating", "vpn", "email",
-    "productivity", "education", "crypto", "adult",
+    "productivity", "education", "crypto", "adult", "ki",
 ];
 
 static SERVICES: &[Service] = &[
@@ -224,7 +224,7 @@ static SERVICES: &[Service] = &[
     Service { id: "linear", name: "Linear", category: "productivity", domains: &["linear.app"] },
     // ═══════════════════════ Education ═══════════════════════
     Service { id: "wikipedia", name: "Wikipedia", category: "education", domains: &["wikipedia.org", "wikimedia.org", "wikidata.org"] },
-    Service { id: "chatgpt", name: "ChatGPT", category: "education", domains: &["chat.openai.com", "openai.com", "chatgpt.com"] },
+    Service { id: "chatgpt", name: "ChatGPT", category: "ki", domains: &["chat.openai.com", "openai.com", "chatgpt.com"] },
     Service { id: "quizlet", name: "Quizlet", category: "education", domains: &["quizlet.com"] },
     Service { id: "duolingo", name: "Duolingo", category: "education", domains: &["duolingo.com"] },
     Service { id: "coursera", name: "Coursera", category: "education", domains: &["coursera.org"] },
@@ -247,6 +247,24 @@ static SERVICES: &[Service] = &[
     Service { id: "xnxx", name: "XNXX", category: "adult", domains: &["xnxx.com"] },
     Service { id: "stripchat", name: "Stripchat", category: "adult", domains: &["stripchat.com"] },
     Service { id: "chaturbate", name: "Chaturbate", category: "adult", domains: &["chaturbate.com"] },
+    // ═══════════════════════ KI ═══════════════════════
+    Service { id: "claude", name: "Claude", category: "ki", domains: &["claude.ai", "anthropic.com"] },
+    Service { id: "gemini", name: "Google Gemini", category: "ki", domains: &["gemini.google.com", "bard.google.com", "aistudio.google.com"] },
+    Service { id: "copilot", name: "Microsoft Copilot", category: "ki", domains: &["copilot.microsoft.com", "copilot.cloud.microsoft"] },
+    Service { id: "perplexity", name: "Perplexity", category: "ki", domains: &["perplexity.ai"] },
+    Service { id: "mistral", name: "Mistral", category: "ki", domains: &["chat.mistral.ai", "mistral.ai"] },
+    Service { id: "huggingface", name: "Hugging Face", category: "ki", domains: &["huggingface.co"] },
+    Service { id: "midjourney", name: "Midjourney", category: "ki", domains: &["midjourney.com"] },
+    Service { id: "stability", name: "Stability AI", category: "ki", domains: &["stability.ai", "dreamstudio.ai"] },
+    Service { id: "poe", name: "Poe", category: "ki", domains: &["poe.com"] },
+    Service { id: "character", name: "Character.AI", category: "ki", domains: &["character.ai"] },
+    Service { id: "deepseek", name: "DeepSeek", category: "ki", domains: &["deepseek.com", "chat.deepseek.com"] },
+    Service { id: "you-com", name: "You.com", category: "ki", domains: &["you.com"] },
+    Service { id: "jasper", name: "Jasper", category: "ki", domains: &["jasper.ai"] },
+    Service { id: "writesonic", name: "Writesonic", category: "ki", domains: &["writesonic.com"] },
+    Service { id: "runway", name: "Runway", category: "ki", domains: &["runwayml.com", "app.runwayml.com"] },
+    Service { id: "elevenlabs", name: "ElevenLabs", category: "ki", domains: &["elevenlabs.io"] },
+    Service { id: "suno", name: "Suno", category: "ki", domains: &["suno.com", "app.suno.ai"] },
 ];
 
 #[cfg(test)]
