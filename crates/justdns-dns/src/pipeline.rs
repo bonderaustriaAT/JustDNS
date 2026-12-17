@@ -587,7 +587,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         // blocked host fails at once) or NXDOMAIN (the name simply does not exist).
         if !blocking_paused && filtered {
             if let Some(engine) = &self.policy_engine {
-                if let Some(list) = engine.block_list(client, name) {
+                if let Some(list) = engine.block_list_ext(client, name, u16::from(query.query_type())) {
                     self.write_block_answer(query, response);
                     return Answered::blocked_by(BlockStage::NameBlock, list);
                 }
@@ -1362,6 +1362,7 @@ mod tests {
                     label: "Eigene Blockliste".into(),
                     key: "own".into(),
                     set: std::sync::Arc::new(DomainSet::from_rules("ads.example\n")),
+                    rules: std::sync::Arc::new(justdns_filter::RuleSet::new()),
                 }],
             ),
             vec![],
@@ -1726,6 +1727,7 @@ mod tests {
                     label: "idn".into(),
                     key: "".into(),
                     set: Arc::new(DomainSet::from_rules("xn--mnchen-3ya.example\n")),
+                    rules: Arc::new(justdns_filter::RuleSet::new()),
                 }],
             ),
             vec![],
@@ -3267,6 +3269,7 @@ mod tests {
                     label: "Liste".into(),
                     key: "list".into(),
                     set: std::sync::Arc::new(DomainSet::from_rules(rules)),
+                    rules: std::sync::Arc::new(justdns_filter::RuleSet::new()),
                 }]
             };
             let pause = |policy: Policy| match source {
@@ -3425,6 +3428,7 @@ mod tests {
                             set: std::sync::Arc::new(DomainSet::from_rules(
                                 "allowed.example\nxn--bcher-kva.example\n",
                             )),
+                            rules: std::sync::Arc::new(justdns_filter::RuleSet::new()),
                         }],
                     ),
                     vec![],
@@ -3480,6 +3484,7 @@ mod tests {
                             label: "Liste".into(),
                             key: "list".into(),
                             set: std::sync::Arc::new(DomainSet::from_rules(rules)),
+                            rules: std::sync::Arc::new(justdns_filter::RuleSet::new()),
                         }],
                     )
                     .with_own_allow(std::sync::Arc::new(DomainSet::new())),
