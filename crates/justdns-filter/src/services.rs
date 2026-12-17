@@ -66,7 +66,8 @@ pub fn service(id: &str) -> Option<&'static Service> {
 }
 
 /// All known categories, in display order.
-pub const CATEGORIES: &[&str] = &[
+#[cfg(test)]
+const CATEGORIES: &[&str] = &[
     "social", "video", "messaging", "gaming", "music", "streaming",
     "shopping", "news", "gambling", "dating", "vpn", "email",
     "productivity", "education", "crypto", "adult",
