@@ -10,7 +10,11 @@ import { useAuth } from "../state/auth";
 import styles from "./BlockedServices.module.css";
 
 /** The catalogue categories in the order the filter shows them. */
-const CATEGORY_ORDER = ["social", "video", "messaging", "gaming", "music"] as const;
+const CATEGORY_ORDER = [
+  "social", "video", "messaging", "gaming", "music", "streaming",
+  "shopping", "news", "gambling", "dating", "vpn", "email",
+  "productivity", "education", "crypto", "adult",
+] as const;
 
 /** Fill `{name}` slots of a template with bold values. */
 function rich(template: string, vars: Record<string, ReactNode>): ReactNode[] {
