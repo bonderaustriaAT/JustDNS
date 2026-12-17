@@ -6,6 +6,17 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.2-rc3] - 2026-12-17 (Beta)
+
+### Dienste sperren
+- Katalog von 18 auf 159 Dienste erweitert, in 16 Kategorien (Social, Video, Messaging, Gaming, Musik, Streaming, Shopping, Nachrichten, Gluecksspiel, Dating, VPN, E-Mail, Produktivitaet, Bildung, Krypto, Erwachsene).
+
+### Listen
+- Treffer-Badge pro Liste ist jetzt ein klickbarer Link: oeffnet das Protokoll gefiltert auf diese Liste.
+
+### Uebersicht + Statistik
+- "Am haeufigsten geblockt"-Ueberschrift verlinkt ins Protokoll (gefiltert auf geblockte Anfragen).
+
 ## [0.59.2-rc2] - 2026-12-17 (Beta)
 
 ### JustDHCP

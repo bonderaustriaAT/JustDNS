@@ -5,6 +5,17 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.2-rc3] - 2026-12-17 (Beta)
+
+### Blocked services
+- Catalog expanded from 18 to 159 services in 16 categories (social, video, messaging, gaming, music, streaming, shopping, news, gambling, dating, VPN, email, productivity, education, crypto, adult).
+
+### Lists
+- Hit badge per list is now a clickable link: opens the query log filtered to that list.
+
+### Overview + Statistics
+- "Most blocked" heading links to the query log (filtered to blocked queries).
+
 ## [0.59.2-rc2] - 2026-12-17 (Beta)
 
 ### JustDHCP
