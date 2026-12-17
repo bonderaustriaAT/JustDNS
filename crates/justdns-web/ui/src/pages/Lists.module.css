@@ -1171,6 +1171,11 @@
   font: 600 0.733rem var(--font-body);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  text-decoration: none;
+}
+
+a.hits:hover {
+  background: color-mix(in srgb, var(--s-block) 22%, transparent);
 }
 
 .hits[data-zero] {

@@ -555,14 +555,28 @@ function useListHits(): Map<string, number> | null {
   return hits;
 }
 
-/** "x Treffer heute" for an active block list. */
-function HitsBadge({ count }: { count: number }) {
+/** "x Treffer heute" for an active block list. Clickable → Protokoll with list filter. */
+function HitsBadge({ count, listId }: { count: number; listId?: string }) {
   const { t, locale } = useI18n();
+  const label =
+    count === 1
+      ? t("lists.hitsTodayOne")
+      : t("lists.hitsToday", { n: count.toLocaleString(locale) });
+
+  if (listId && count > 0) {
+    return (
+      <Link
+        className={styles.hits}
+        to={`/protokoll?list=${encodeURIComponent(listId)}`}
+        title={t("lists.showInLog")}
+      >
+        {label}
+      </Link>
+    );
+  }
   return (
     <span className={styles.hits} data-zero={count === 0 || undefined}>
-      {count === 1
-        ? t("lists.hitsTodayOne")
-        : t("lists.hitsToday", { n: count.toLocaleString(locale) })}
+      {label}
     </span>
   );
 }
@@ -628,7 +642,7 @@ function PresetCard({
         {preset.active && sub ? (
           <div className={styles.presetMeta}>
             <p className={styles.presetStatus}>{feedStatusText(sub, t, lang)}</p>
-            {preset.kind === "block" && hits !== undefined ? <HitsBadge count={hits} /> : null}
+            {preset.kind === "block" && hits !== undefined ? <HitsBadge count={hits} listId={sub?.id} /> : null}
           </div>
         ) : (
           <span />
@@ -725,7 +739,7 @@ function FeedRow({
             </span>
           ) : null}
           {feed.enabled && feed.kind === "block" && hits !== undefined ? (
-            <HitsBadge count={hits} />
+            <HitsBadge count={hits} listId={feed.id} />
           ) : null}
         </span>
         <span className={styles.rowDesc} title={feed.url}>

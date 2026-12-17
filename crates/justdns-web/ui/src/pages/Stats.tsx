@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   api,
@@ -1392,10 +1393,10 @@ export function Stats() {
 
         <div className={styles.tablesRow}>
           <div className={styles.card}>
-            <span className={styles.cardTitle}>{t("stats.topBlocked")}</span>
+            <Link className={styles.cardTitle} to="/protokoll">{t("stats.topBlocked")}</Link>
             <div className={styles.list}>
               {(range?.topBlocked ?? []).map((entry) => (
-                <div key={entry.name} className={styles.listRow}>
+                <Link key={entry.name} className={styles.listRow} to={`/protokoll?q=${encodeURIComponent(entry.name)}`}>
                   <span className={styles.listName} title={entry.name}>
                     {entry.name}
                   </span>
@@ -1410,7 +1411,7 @@ export function Stats() {
                     </span>
                     <span className={styles.listCount}>{nf.format(entry.count)}</span>
                   </span>
-                </div>
+                </Link>
               ))}
               {(range?.topBlocked ?? []).length === 0 && (
                 <div className={styles.empty}>{t("stats.noData")}</div>
