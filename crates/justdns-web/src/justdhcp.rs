@@ -18,6 +18,26 @@ use super::{AppState, Identity, record};
 
 type DhcpApiError = (StatusCode, String);
 
+fn detect_default_interface() -> String {
+    if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/net/route")
+            .ok()
+            .and_then(|content| {
+                content.lines().skip(1).find_map(|line| {
+                    let cols: Vec<&str> = line.split_whitespace().collect();
+                    if cols.len() >= 2 && cols[1] == "00000000" {
+                        Some(cols[0].to_owned())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
 fn bad(msg: &str) -> DhcpApiError {
     (StatusCode::BAD_REQUEST, msg.to_owned())
 }
@@ -89,7 +109,11 @@ fn build_view(dhcp: &DhcpService) -> DhcpView {
     DhcpView {
         enabled: cfg.enabled,
         config: DhcpConfigView {
-            interface: cfg.interface.clone(),
+            interface: if cfg.interface.is_empty() {
+                detect_default_interface()
+            } else {
+                cfg.interface.clone()
+            },
             pool_start: cfg.pool.start.to_string(),
             pool_end: cfg.pool.end.to_string(),
             subnet_mask: cfg.subnet_mask.to_string(),

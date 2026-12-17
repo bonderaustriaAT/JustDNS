@@ -1,5 +1,5 @@
 .page {
-  max-width: 800px;
+  max-width: 820px;
   margin: 0 auto;
   padding: 1rem;
 }
@@ -10,82 +10,246 @@
 .error {
   color: var(--danger);
   margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg-danger, rgba(220,38,38,0.08));
+  border-radius: var(--radius);
+  font-size: 0.9em;
 }
-.usage {
+.header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.headerIcon {
+  width: 28px;
+  height: 28px;
+  color: var(--accent, #3b82f6);
+}
+.headerTitle {
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+/* Status cards */
+.statusRow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.stat {
+  background: var(--surface-2, #fff);
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+}
+.statLabel {
+  font-size: 0.75rem;
   color: var(--text-secondary);
+  margin-bottom: 0.25rem;
+}
+.statVal {
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+.statAccent {
+  color: var(--accent, #3b82f6);
+}
+.statSuccess {
+  color: var(--success, #16a34a);
+}
+.poolBar {
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  margin-top: 0.35rem;
+  overflow: hidden;
+}
+.poolFill {
+  height: 100%;
+  background: var(--accent, #3b82f6);
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+
+/* Cards */
+.card {
+  background: var(--surface-2, #fff);
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
   margin-bottom: 1rem;
 }
-.form {
+.cardTitle {
+  font-size: 0.95rem;
+  font-weight: 500;
+  margin-bottom: 0.75rem;
   display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.fieldset {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 0.5rem;
+  color: var(--text-secondary);
 }
-.fieldset legend {
-  font-weight: 600;
-  padding: 0 0.5rem;
+
+/* Field grid */
+.fieldGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
 }
-.fieldset label {
+.fieldFull {
+  grid-column: 1 / -1;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.field label {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.field input,
+.field select {
+  height: 36px;
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0 0.625rem;
+  font-size: 0.875rem;
+  background: var(--surface-1, #f9f9f9);
+  color: var(--text-primary);
+}
+.autoBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.65rem;
+  color: var(--success, #16a34a);
+  background: var(--bg-success, rgba(22,163,74,0.08));
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius);
+  margin-left: 0.25rem;
+}
+.leaseDurRow {
   display: flex;
   align-items: center;
   gap: 0.5rem;
 }
-.fieldset label > input {
+.leaseDurRow select {
   flex: 1;
-  min-width: 0;
 }
 .hint {
   color: var(--text-secondary);
-  font-size: 0.85em;
+  font-size: 0.8em;
   white-space: nowrap;
 }
+
+/* Tables */
 .table {
   width: 100%;
   border-collapse: collapse;
-}
-.table th,
-.table td {
-  text-align: left;
-  padding: 0.35rem 0.5rem;
-  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
 }
 .table th {
-  font-weight: 600;
-  font-size: 0.85em;
+  text-align: left;
+  font-weight: 500;
+  font-size: 0.75rem;
   color: var(--text-secondary);
+  padding: 0.5rem 0.625rem;
+  border-bottom: 0.5px solid var(--border);
+}
+.table td {
+  padding: 0.5rem 0.625rem;
+  border-bottom: 0.5px solid var(--border);
+}
+.table tr:hover td {
+  background: var(--fill-ghost-hover, rgba(0,0,0,0.03));
+}
+.mac {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.8rem;
 }
 .table input {
   width: 100%;
+  height: 30px;
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0 0.5rem;
+  font-size: 0.8rem;
+  background: var(--surface-1, #f9f9f9);
+  color: var(--text-primary);
 }
+
+/* Badges */
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+.badgeStatic {
+  background: var(--bg-accent, rgba(59,130,246,0.08));
+  color: var(--accent, #3b82f6);
+}
+.badgeDynamic {
+  background: var(--bg-neutral, rgba(0,0,0,0.04));
+  color: var(--text-secondary);
+}
+
+/* Buttons */
 .removeBtn {
   background: none;
   border: none;
-  color: var(--danger);
-  font-size: 1.2em;
+  color: var(--text-secondary);
+  font-size: 1rem;
   cursor: pointer;
   padding: 0 0.25rem;
+  transition: color 0.15s;
+}
+.removeBtn:hover {
+  color: var(--danger, #dc2626);
 }
 .addBtn {
-  background: none;
-  border: 1px solid var(--border);
+  height: 30px;
+  width: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0.5px solid var(--border);
   border-radius: var(--radius);
   cursor: pointer;
-  padding: 0 0.5rem;
-  font-size: 1.1em;
+  font-size: 1.1rem;
+  color: var(--accent, #3b82f6);
+}
+.btnRow {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
 }
 .saveBtn {
-  align-self: flex-start;
+  height: 36px;
+  padding: 0 1rem;
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+  font-weight: 500;
+  background: var(--fill-primary, #191919);
+  color: var(--on-primary, #fff);
+  border: none;
+  cursor: pointer;
 }
-.leaseSection {
-  margin-top: 2rem;
-}
-.leaseSection h3 {
-  margin-bottom: 0.5rem;
+.discardBtn {
+  height: 36px;
+  padding: 0 1rem;
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+  font-weight: 500;
+  background: transparent;
+  border: 0.5px solid var(--border);
+  color: var(--text-primary);
+  cursor: pointer;
 }

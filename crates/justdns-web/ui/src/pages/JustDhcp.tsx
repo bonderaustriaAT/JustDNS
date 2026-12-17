@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, apiErrorText, type DhcpView, type DhcpStaticLease } from "../lib/api";
+import { ICONS } from "../lib/icons";
 import { useI18n } from "../lib/i18n";
 import { useSettings } from "../state/settings";
 import styles from "./JustDhcp.module.css";
@@ -12,6 +13,8 @@ function formatExpiry(secs: number): string {
   return `${m}m`;
 }
 
+const LEASE_HOURS = [1, 2, 4, 8, 12, 24, 48, 168];
+
 export function JustDhcp() {
   const { t } = useI18n();
   const { settings } = useSettings();
@@ -21,7 +24,6 @@ export function JustDhcp() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Form state
   const [iface, setIface] = useState("");
   const [poolStart, setPoolStart] = useState("");
   const [poolEnd, setPoolEnd] = useState("");
@@ -32,7 +34,6 @@ export function JustDhcp() {
   const [leaseDuration, setLeaseDuration] = useState(24);
   const [statics, setStatics] = useState<DhcpStaticLease[]>([]);
 
-  // New static row
   const [newMac, setNewMac] = useState("");
   const [newIp, setNewIp] = useState("");
   const [newHostname, setNewHostname] = useState("");
@@ -106,67 +107,102 @@ export function JustDhcp() {
     }
   };
 
+  const poolPct = view && view.poolTotal > 0
+    ? Math.round((view.poolUsed / view.poolTotal) * 100)
+    : 0;
+
+  const leaseDurLabel = (h: number) => {
+    if (h < 24) return `${h} ${t("dhcp.hours")}`;
+    if (h === 24) return `1 ${t("dhcp.day")}`;
+    if (h === 48) return `2 ${t("dhcp.days")}`;
+    return `7 ${t("dhcp.days")}`;
+  };
+
   return (
     <div className={styles.page}>
-      <h2>{t("dhcp.title")}</h2>
+      <div className={styles.header}>
+        <span className={styles.headerIcon}>{ICONS.justdhcp}</span>
+        <h2 className={styles.headerTitle}>{t("dhcp.title")}</h2>
+      </div>
 
       {error && <p className={styles.error}>{error}</p>}
 
       {view && (
-        <p className={styles.usage}>
-          {t("dhcp.poolUsage")
-            .replace("{used}", String(view.poolUsed))
-            .replace("{total}", String(view.poolTotal))}
-        </p>
+        <div className={styles.statusRow}>
+          <div className={styles.stat}>
+            <div className={styles.statLabel}>{t("dhcp.poolUsageLabel")}</div>
+            <div className={`${styles.statVal} ${styles.statAccent}`}>
+              {view.poolUsed} / {view.poolTotal}
+            </div>
+            <div className={styles.poolBar}>
+              <div className={styles.poolFill} style={{ width: `${poolPct}%` }} />
+            </div>
+          </div>
+          <div className={styles.stat}>
+            <div className={styles.statLabel}>{t("dhcp.leases")}</div>
+            <div className={styles.statVal}>{view.leases.length}</div>
+          </div>
+          <div className={styles.stat}>
+            <div className={styles.statLabel}>{t("dhcp.staticLeases")}</div>
+            <div className={styles.statVal}>{statics.length}</div>
+          </div>
+          <div className={styles.stat}>
+            <div className={styles.statLabel}>Server</div>
+            <div className={`${styles.statVal} ${view.enabled ? styles.statSuccess : ""}`}>
+              {view.enabled ? t("dhcp.serverActive") : t("dhcp.serverInactive")}
+            </div>
+          </div>
+        </div>
       )}
 
-      <form onSubmit={save} className={styles.form}>
-        <fieldset className={styles.fieldset}>
-          <legend>{t("dhcp.pool")}</legend>
-          <label>
-            {t("dhcp.interface")}
-            <input value={iface} onChange={(e) => setIface(e.target.value)} placeholder="eth0" />
-          </label>
-          <label>
-            {t("dhcp.poolStart")}
-            <input value={poolStart} onChange={(e) => setPoolStart(e.target.value)} placeholder="192.168.1.100" />
-          </label>
-          <label>
-            {t("dhcp.poolEnd")}
-            <input value={poolEnd} onChange={(e) => setPoolEnd(e.target.value)} placeholder="192.168.1.250" />
-          </label>
-          <label>
-            {t("dhcp.subnetMask")}
-            <input value={subnetMask} onChange={(e) => setSubnetMask(e.target.value)} placeholder="255.255.255.0" />
-          </label>
-          <label>
-            {t("dhcp.gateway")}
-            <input value={gateway} onChange={(e) => setGateway(e.target.value)} placeholder="192.168.1.1" />
-          </label>
-          <label>
-            {t("dhcp.dnsServers")}
-            <input value={dnsServers} onChange={(e) => setDnsServers(e.target.value)} placeholder="192.168.1.2, 8.8.8.8" />
-          </label>
-          <label>
-            {t("dhcp.domain")}
-            <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="lan" />
-          </label>
-          <label>
-            {t("dhcp.leaseDuration")}
-            <input
-              type="number"
-              min={1}
-              value={leaseDuration}
-              onChange={(e) => setLeaseDuration(Number(e.target.value))}
-            />
-            <span className={styles.hint}>
-              {t("dhcp.leaseDurationHours").replace("{h}", String(leaseDuration))}
-            </span>
-          </label>
-        </fieldset>
+      <form onSubmit={save}>
+        <div className={styles.card}>
+          <div className={styles.cardTitle}>{t("dhcp.pool")}</div>
+          <div className={styles.fieldGrid}>
+            <div className={`${styles.field} ${styles.fieldFull}`}>
+              <label>
+                {t("dhcp.interface")}
+                {iface && <span className={styles.autoBadge}>{t("dhcp.autoDetected")}</span>}
+              </label>
+              <input value={iface} onChange={(e) => setIface(e.target.value)} placeholder="eth0" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.poolStart")}</label>
+              <input value={poolStart} onChange={(e) => setPoolStart(e.target.value)} placeholder="192.168.1.100" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.poolEnd")}</label>
+              <input value={poolEnd} onChange={(e) => setPoolEnd(e.target.value)} placeholder="192.168.1.250" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.subnetMask")}</label>
+              <input value={subnetMask} onChange={(e) => setSubnetMask(e.target.value)} placeholder="255.255.255.0" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.gateway")}</label>
+              <input value={gateway} onChange={(e) => setGateway(e.target.value)} placeholder="192.168.1.1" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.dnsServers")}</label>
+              <input value={dnsServers} onChange={(e) => setDnsServers(e.target.value)} placeholder="192.168.1.2" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.domain")}</label>
+              <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="lan" />
+            </div>
+            <div className={styles.field}>
+              <label>{t("dhcp.leaseDuration")}</label>
+              <select value={leaseDuration} onChange={(e) => setLeaseDuration(Number(e.target.value))}>
+                {LEASE_HOURS.map((h) => (
+                  <option key={h} value={h}>{leaseDurLabel(h)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
 
-        <fieldset className={styles.fieldset}>
-          <legend>{t("dhcp.staticLeases")}</legend>
+        <div className={styles.card}>
+          <div className={styles.cardTitle}>{t("dhcp.staticLeases")}</div>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -179,7 +215,7 @@ export function JustDhcp() {
             <tbody>
               {statics.map((s, i) => (
                 <tr key={i}>
-                  <td>{s.mac}</td>
+                  <td className={styles.mac}>{s.mac}</td>
                   <td>{s.ip}</td>
                   <td>{s.hostname ?? ""}</td>
                   <td>
@@ -190,7 +226,7 @@ export function JustDhcp() {
                 </tr>
               ))}
               <tr>
-                <td><input value={newMac} onChange={(e) => setNewMac(e.target.value)} placeholder="aa:bb:cc:dd:ee:ff" /></td>
+                <td><input className={styles.mac} value={newMac} onChange={(e) => setNewMac(e.target.value)} placeholder="aa:bb:cc:dd:ee:ff" /></td>
                 <td><input value={newIp} onChange={(e) => setNewIp(e.target.value)} placeholder="192.168.1.10" /></td>
                 <td><input value={newHostname} onChange={(e) => setNewHostname(e.target.value)} placeholder="server" /></td>
                 <td>
@@ -199,53 +235,62 @@ export function JustDhcp() {
               </tr>
             </tbody>
           </table>
-        </fieldset>
+        </div>
 
-        <button type="submit" className={styles.saveBtn} disabled={saving}>
-          {t("dhcp.save")}
-        </button>
-      </form>
-
-      {view && view.leases.length > 0 && (
-        <section className={styles.leaseSection}>
-          <h3>{t("dhcp.leases")}</h3>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>{t("dhcp.leasesMac")}</th>
-                <th>{t("dhcp.leasesIp")}</th>
-                <th>{t("dhcp.leasesHostname")}</th>
-                <th>{t("dhcp.leasesExpires")}</th>
-                <th>{t("dhcp.leasesStatic")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {view.leases.map((l) => (
-                <tr key={l.mac}>
-                  <td>{l.mac}</td>
-                  <td>{l.ip}</td>
-                  <td>{l.hostname ?? ""}</td>
-                  <td>{formatExpiry(l.remainingSecs)}</td>
-                  <td>{l.isStatic ? "✓" : ""}</td>
-                  <td>
-                    {!l.isStatic && (
-                      <button
-                        type="button"
-                        className={styles.removeBtn}
-                        onClick={() => deleteLease(l.mac)}
-                        title={t("dhcp.leasesDelete")}
-                      >
-                        &times;
-                      </button>
-                    )}
-                  </td>
+        {view && view.leases.length > 0 && (
+          <div className={styles.card}>
+            <div className={styles.cardTitle}>{t("dhcp.leases")}</div>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>{t("dhcp.leasesMac")}</th>
+                  <th>{t("dhcp.leasesIp")}</th>
+                  <th>{t("dhcp.leasesHostname")}</th>
+                  <th>{t("dhcp.leasesExpires")}</th>
+                  <th>{t("dhcp.leasesStatic")}</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
+              </thead>
+              <tbody>
+                {view.leases.map((l) => (
+                  <tr key={l.mac}>
+                    <td className={styles.mac}>{l.mac}</td>
+                    <td>{l.ip}</td>
+                    <td>{l.hostname ?? ""}</td>
+                    <td>{l.isStatic ? "–" : formatExpiry(l.remainingSecs)}</td>
+                    <td>
+                      <span className={`${styles.badge} ${l.isStatic ? styles.badgeStatic : styles.badgeDynamic}`}>
+                        {l.isStatic ? t("dhcp.static") : t("dhcp.dynamic")}
+                      </span>
+                    </td>
+                    <td>
+                      {!l.isStatic && (
+                        <button
+                          type="button"
+                          className={styles.removeBtn}
+                          onClick={() => deleteLease(l.mac)}
+                          title={t("dhcp.leasesDelete")}
+                        >
+                          &times;
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className={styles.btnRow}>
+          <button type="submit" className={styles.saveBtn} disabled={saving}>
+            {t("dhcp.save")}
+          </button>
+          <button type="button" className={styles.discardBtn} onClick={load}>
+            {t("dhcp.discard")}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
