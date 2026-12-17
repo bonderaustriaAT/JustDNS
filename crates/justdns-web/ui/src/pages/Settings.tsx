@@ -3264,7 +3264,7 @@ function JustDhcpModuleTile({
   const current = modules.justDhcp ?? { enabled: false };
   return (
     <ModuleRow
-      icon={ICONS.justconnect}
+      icon={ICONS.justdhcp}
       name={t("settings.module.dhcp.name")}
       desc={t("settings.module.dhcp.desc")}
       on={current.enabled}
