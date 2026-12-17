@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.2-rc2] - 2026-12-17 (Beta)
+
+### JustDHCP
+- Dedicated DHCP icon (network radar) instead of wrong JustConnect icon.
+- Nav icon now visible.
+- UI redesign: status cards (pool usage, active leases, server status), card layout, pool bar, static/dynamic tags, save/discard buttons.
+- Network interface auto-detected and pre-filled.
+
 ## [0.59.2-rc1] - 2026-12-16 (Beta)
 
 ### JustDHCP (new module)
