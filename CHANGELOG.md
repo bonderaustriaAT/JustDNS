@@ -5,6 +5,46 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-17
+
+First stable release. Consolidates all betas since v0.59.0.
+
+### JustDHCP (Beta Module)
+- DHCPv4 server as a standalone module.
+- Address pool, static leases, lease table.
+- Automatic interface detection, manual override.
+- HA: lease persistence and failover preparation.
+- UI design A: status cards, pool meter, dedicated icon.
+
+### Blocked Services
+- Catalogue expanded to 176 services in 17 categories.
+- New category AI Services: ChatGPT, Claude, Google Gemini, Microsoft Copilot, Perplexity, Mistral, DeepSeek, Midjourney, Stability AI, Poe, Character.AI, ElevenLabs, Suno and more.
+- 112 service icons from simple-icons (previously 16).
+
+### Filtering
+- Extended adblock syntax: `@@` exceptions, `$important`, `$dnstype`, `$denyallow`.
+- Priority: `$important` rules override exceptions.
+- Subscription lists automatically parsed for extended rules.
+
+### Query Log
+- Hide domains: enter multiple domains as tags, suffix match.
+- Filter by block list (dropdown, also in export).
+- Transport per query visible (DoT/DoH badge), filterable.
+- Cluster-wide purge with selectable time range.
+
+### Network + Docker
+- `network_mode: host` as default, real client IPs (IPv4+IPv6).
+- Installation guide for Docker, Raspberry Pi, Unraid, Proxmox, NAS.
+
+### Lists
+- Export shows list name instead of internal ID.
+- Hit badge per list links to the query log.
+- Top blocked entries linked.
+
+### General
+- JustDHCP UI on dark theme tokens.
+- Docs sync action for docs/guides.
+
 ## [0.59.2-rc4] - 2026-12-17 (Beta)
 
 ### Filtering
