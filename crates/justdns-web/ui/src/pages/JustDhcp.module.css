@@ -26,6 +26,16 @@
   height: 28px;
   color: var(--signal);
 }
+.betaBadge {
+  font-size: var(--step--2);
+  font-weight: 600;
+  color: var(--warning);
+  background: var(--warning-soft, rgba(234, 179, 8, 0.12));
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
 .headerTitle {
   font-size: var(--step-2);
   font-weight: 600;

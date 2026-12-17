@@ -1886,6 +1886,7 @@ const de = {
   "serviceCategory.education": "Bildung",
   "serviceCategory.crypto": "Krypto",
   "serviceCategory.adult": "Erwachsene",
+  "serviceCategory.ki": "KI-Dienste",
 
   // High availability: the guided two-node sync wizard.
   "systemlogs.healthTitle": "Zustand",
@@ -5979,6 +5980,7 @@ const en: Catalog = {
   "serviceCategory.education": "Education",
   "serviceCategory.crypto": "Crypto",
   "serviceCategory.adult": "Adult",
+  "serviceCategory.ki": "AI Services",
 
   // High availability: the guided two-node sync wizard.
   "systemlogs.healthTitle": "Health",
