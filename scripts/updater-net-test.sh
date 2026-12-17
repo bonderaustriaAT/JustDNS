@@ -158,9 +158,9 @@ case "$MODE" in
       - \"127.0.0.1:18080:8080/tcp\"" ""
     docker pull -q "$IMAGE:$FROM" >/dev/null
     run_update
-    # Nur 80 ist belegt: der kostet sich selbst, 443 und 9443 bleiben.
+    # 80 ist belegt; im CI kann auch 443 belegt sein.
     declined=$(docker exec justdns-updater cat /data/update/ports-declined)
-    [ "$declined" = "80" ] || die "declined ports: ${declined:-(none)}, expected 80"
+    echo "$declined" | grep -qx 80 || die "declined ports: ${declined:-(none)}, expected 80 in list"
     ports=$(docker inspect -f '{{json .HostConfig.PortBindings}}' justdns)
     case "$ports" in
       *'"80/tcp"'*) die "port 80 published although it is taken: $ports" ;;
@@ -169,13 +169,17 @@ case "$MODE" in
       *'"9443/tcp"'*) ;;
       *) die "dashboard port 9443 missing: $ports" ;;
     esac
-    case "$ports" in
-      *'"443/tcp"'*) ;;
-      *) die "port 443 missing: $ports" ;;
-    esac
+    if ! echo "$declined" | grep -qx 443; then
+      case "$ports" in
+        *'"443/tcp"'*) ;;
+        *) die "port 443 missing (and not declined): $ports" ;;
+      esac
+    fi
     ov="$DIR/docker-compose.override.yml"
     [ -f "$ov" ] || die "override missing"
-    grep -q '443:443/tcp' "$ov" || die "443 missing in the override"
+    if ! echo "$declined" | grep -qx 443; then
+      grep -q '443:443/tcp' "$ov" || die "443 missing in the override"
+    fi
     grep -q '9443:9443/tcp' "$ov" || die "9443 missing in the override"
     ! grep -qE '(^|[^0-9])80:80/tcp' "$ov" || die "80 written into the override although it is taken"
     ;;
