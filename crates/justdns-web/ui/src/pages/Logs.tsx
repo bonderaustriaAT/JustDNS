@@ -312,6 +312,7 @@ export function Logs() {
   // "?q=<domain>" from links elsewhere (e.g. the overview) pre-fills the search.
   const [searchParams] = useSearchParams();
   const paramQ = searchParams.get("q") ?? "";
+  const paramList = searchParams.get("list");
   const [input, setInput] = useState(paramQ);
   const [query, setQuery] = useState(paramQ);
   const [live, setLive] = useState(true);
@@ -333,7 +334,7 @@ export function Logs() {
   const [resolver, setResolver] = useState<string | null>(null);
   const [device, setDevice] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
-  const [blockList, setBlockList] = useState<string | null>(null);
+  const [blockList, setBlockList] = useState<string | null>(paramList);
   const [excludeDomains, setExcludeDomains] = useState<string[]>([]);
   const [excludeInput, setExcludeInput] = useState("");
   const [startStr, setStartStr] = useState("");
@@ -352,6 +353,10 @@ export function Logs() {
     setInput(paramQ);
     setQuery(paramQ);
   }, [paramQ]);
+
+  useEffect(() => {
+    if (paramList) setPanelOpen(true);
+  }, [paramList]);
 
   useEffect(() => {
     const id = setTimeout(() => setQuery(input), SEARCH_DEBOUNCE_MS);

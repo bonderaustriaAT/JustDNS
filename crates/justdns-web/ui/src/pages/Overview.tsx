@@ -415,7 +415,7 @@ export function Overview() {
             </div>
             <div>
               <h2>
-                {t("overview.topBlocked")}
+                <Link to="/protokoll">{t("overview.topBlocked")}</Link>
                 <span>{periodLabel}</span>
               </h2>
               <ol className={styles.rank}>
