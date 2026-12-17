@@ -6,6 +6,14 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [0.59.2-rc2] - 2026-12-17 (Beta)
+
+### JustDHCP
+- Eigenes DHCP-Icon (Netzwerk-Radar) statt falschem JustConnect-Icon.
+- Nav-Icon jetzt sichtbar.
+- UI-Redesign: Statuskarten (Pool-Auslastung, aktive Leases, Server-Status), Card-Layout, Pool-Balken, Tags statisch/dynamisch, Speichern/Verwerfen.
+- Netzwerk-Interface wird automatisch erkannt und vorausgefuellt.
+
 ## [0.59.2-rc1] - 2026-12-16 (Beta)
 
 ### JustDHCP (neues Modul)
