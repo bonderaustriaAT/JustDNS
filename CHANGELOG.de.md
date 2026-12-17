@@ -6,6 +6,46 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-17
+
+Erstes Stable-Release. Fasst alle Betas seit v0.59.0 zusammen.
+
+### JustDHCP (Beta-Modul)
+- DHCPv4-Server als eigenstaendiges Modul aktivierbar.
+- Adresspool, statische Zuweisungen, Lease-Tabelle.
+- Interface-Erkennung automatisch, manuell ueberschreibbar.
+- HA: Lease-Persistenz und Failover-Vorbereitung.
+- UI nach Entwurf A: Statuskarten, Pool-Balken, eigenes Icon.
+
+### Dienste sperren
+- Katalog auf 176 Dienste in 17 Kategorien erweitert.
+- Neue Kategorie KI-Dienste: ChatGPT, Claude, Google Gemini, Microsoft Copilot, Perplexity, Mistral, DeepSeek, Midjourney, Stability AI, Poe, Character.AI, ElevenLabs, Suno u.a.
+- 112 Dienste-Icons aus simple-icons (vorher 16).
+
+### Filterung
+- Erweiterte Adblock-Syntax: `@@`-Ausnahmen, `$important`, `$dnstype`, `$denyallow`.
+- Prioritaet: `$important`-Regeln gewinnen gegen Ausnahmen.
+- Abo-Listen werden automatisch auf erweiterte Regeln geparst.
+
+### Protokoll
+- Domains ausblenden: mehrere Domains als Tags eingeben, Suffix-Treffer.
+- Filter nach Blockliste (Dropdown, auch im Export).
+- Transport je Anfrage sichtbar (DoT/DoH-Badge), filterbar.
+- Clusterweit loeschen, Zeitraum waehlbar.
+
+### Netzwerk + Docker
+- `network_mode: host` als Standard, echte Client-IPs (IPv4+IPv6).
+- Installations-Guide fuer Docker, Raspberry Pi, Unraid, Proxmox, NAS.
+
+### Listen
+- Export zeigt Listennamen statt interner ID.
+- Treffer-Badge pro Liste als Link ins Protokoll.
+- Top-Blocked-Eintraege verlinkt.
+
+### Allgemein
+- JustDHCP UI auf Dark-Theme-Tokens.
+- Doku-Sync Action fuer docs/guides.
+
 ## [0.59.2-rc4] - 2026-12-17 (Beta)
 
 ### Filterung
