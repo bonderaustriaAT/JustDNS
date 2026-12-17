@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [0.59.2-rc4] - 2026-12-17 (Beta)
+
+### Filtering
+- Extended adblock syntax: `@@` exceptions, `$important`, `$dnstype` (A, AAAA, MX etc.), `$denyallow` in block lists.
+- Priority: `$important` rules win over exceptions.
+- DNS query type is passed through, `$dnstype` filter works live.
+- Subscription lists are automatically parsed for extended rules.
+
 ## [0.59.2-rc3] - 2026-12-17 (Beta)
 
 ### Blocked services
