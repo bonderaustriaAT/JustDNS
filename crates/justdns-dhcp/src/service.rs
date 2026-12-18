@@ -10,34 +10,41 @@ use arc_swap::ArcSwap;
 use tracing::{info, warn};
 
 use crate::config::DhcpConfig;
-use crate::lease::{Lease, LeaseStore};
+use crate::lease::{DhcpEvent, EventLog, Lease, LeaseStore};
 use crate::server::DhcpServer;
 
-/// Facade that owns the config file, the server and the lease store.
+/// DNS-Registrierungs-Callback: (hostname, ip, add_or_remove)
+pub type DnsCallback = Arc<dyn Fn(&str, Ipv4Addr, bool) + Send + Sync>;
+
 pub struct DhcpService {
     config: Arc<ArcSwap<DhcpConfig>>,
     server: DhcpServer,
     path: PathBuf,
     leases_path: PathBuf,
+    events_path: PathBuf,
     running: AtomicBool,
+    dns_callback: std::sync::RwLock<Option<DnsCallback>>,
 }
 
 impl DhcpService {
-    /// Load config from `path`; missing or broken file -> defaults (disabled).
     pub fn load(path: impl AsRef<Path>, server_ip: Ipv4Addr) -> Arc<Self> {
         let path = path.as_ref().to_owned();
         let leases_path = path.with_extension("leases.json");
-        let cfg = match std::fs::read_to_string(&path) {
+        let events_path = path.with_extension("events.json");
+
+        let mut cfg = match std::fs::read_to_string(&path) {
             Ok(json) => serde_json::from_str::<DhcpConfig>(&json).unwrap_or_else(|e| {
                 warn!(?e, "DHCP-Config defekt, verwende Standard");
                 DhcpConfig::default()
             }),
             Err(_) => DhcpConfig::default(),
         };
+        cfg.migrate_legacy();
+
         let shared = Arc::new(ArcSwap::from_pointee(cfg));
         let server = DhcpServer::new(shared.clone(), server_ip);
 
-        // Leases von Festplatte laden
+        // Leases laden
         if let Ok(json) = std::fs::read_to_string(&leases_path) {
             if let Ok(leases) = serde_json::from_str::<Vec<Lease>>(&json) {
                 let store = server.leases();
@@ -50,12 +57,26 @@ impl DhcpService {
             }
         }
 
+        // Events laden
+        if let Ok(json) = std::fs::read_to_string(&events_path) {
+            if let Ok(events) = serde_json::from_str::<Vec<DhcpEvent>>(&json) {
+                let log = EventLog::from_vec(events);
+                // Events in bestehenden Store uebernehmen
+                for ev in log.all() {
+                    server.leases().events.push(ev);
+                }
+                info!("DHCP-Events von Festplatte geladen");
+            }
+        }
+
         Arc::new(Self {
             config: shared,
             server,
             path,
             leases_path,
+            events_path,
             running: AtomicBool::new(false),
+            dns_callback: std::sync::RwLock::new(None),
         })
     }
 
@@ -84,7 +105,6 @@ impl DhcpService {
         self.running.load(Ordering::Relaxed)
     }
 
-    /// Leases auf Festplatte speichern.
     pub fn persist_leases(&self) {
         let all = self.server.leases().all_active();
         if let Ok(json) = serde_json::to_string_pretty(&all) {
@@ -94,12 +114,26 @@ impl DhcpService {
         }
     }
 
-    /// Alle Leases als serialisierbarer Vec (fuer HA-Sync).
+    pub fn persist_events(&self) {
+        let all = self.server.leases().events.all();
+        if let Ok(json) = serde_json::to_string_pretty(&all) {
+            if let Err(e) = std::fs::write(&self.events_path, json.as_bytes()) {
+                warn!(?e, "DHCP-Events konnten nicht gespeichert werden");
+            }
+        }
+    }
+
+    pub fn persist_all(&self) {
+        self.persist_leases();
+        self.persist_events();
+    }
+
+    // --- HA-Sync ---
+
     pub fn leases_snapshot(&self) -> Vec<Lease> {
         self.server.leases().all_active()
     }
 
-    /// Leases von einem Peer uebernehmen (HA-Sync, nur Follower).
     pub fn apply_leases(&self, leases: Vec<Lease>) {
         let store = self.server.leases();
         for lease in leases {
@@ -109,8 +143,32 @@ impl DhcpService {
         }
     }
 
-    /// Server starten (non-blocking, spawnt intern).
-    /// Gibt true zurueck wenn der Server gestartet wurde.
+    // --- DNS-Integration ---
+
+    pub fn set_dns_callback(&self, cb: DnsCallback) {
+        *self.dns_callback.write().unwrap() = Some(cb);
+    }
+
+    pub fn register_dns(&self, hostname: &str, ip: Ipv4Addr) {
+        if !self.config.load().dns_registration {
+            return;
+        }
+        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
+            cb(hostname, ip, true);
+        }
+    }
+
+    pub fn unregister_dns(&self, hostname: &str, ip: Ipv4Addr) {
+        if !self.config.load().dns_registration {
+            return;
+        }
+        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
+            cb(hostname, ip, false);
+        }
+    }
+
+    // --- Server Lifecycle ---
+
     pub async fn start(&self) -> bool {
         if self.running.load(Ordering::Relaxed) {
             return false;
@@ -124,17 +182,14 @@ impl DhcpService {
         true
     }
 
-    /// Server stoppen.
     pub fn stop(&self) {
         if self.running.swap(false, Ordering::Relaxed) {
             self.server.stop();
-            self.persist_leases();
-            info!("DHCP-Server gestoppt, Leases gespeichert");
+            self.persist_all();
+            info!("DHCP-Server gestoppt, Leases+Events gespeichert");
         }
     }
 
-    /// Hauptschleife: startet den UDP-Server und persistiert Leases periodisch.
-    /// Laeuft bis stop() oder Fehler.
     pub async fn run_loop(&self) {
         let persist_interval = std::time::Duration::from_secs(300);
         let mut persist_timer = tokio::time::interval(persist_interval);
@@ -151,11 +206,12 @@ impl DhcpService {
                         warn!("DHCP-Server-Fehler: {e}");
                     }
                     self.running.store(false, Ordering::Relaxed);
-                    self.persist_leases();
+                    self.persist_all();
                     return;
                 }
                 _ = persist_timer.tick() => {
-                    self.persist_leases();
+                    self.persist_all();
+                    self.server.leases().declined.cleanup();
                 }
             }
         }

@@ -1032,7 +1032,12 @@ fn router(state: AppState) -> Router {
         .route("/api/cert-options", get(justacme::get_cert_options))
         .route("/api/dhcp", get(justdhcp::get_view))
         .route("/api/dhcp/config", put(justdhcp::put_config))
+        .route("/api/dhcp/pools", post(justdhcp::create_pool))
+        .route("/api/dhcp/pools/{id}", put(justdhcp::update_pool).delete(justdhcp::delete_pool))
+        .route("/api/dhcp/leases", get(justdhcp::get_leases))
         .route("/api/dhcp/leases/{mac}", delete(justdhcp::delete_lease))
+        .route("/api/dhcp/leases/{mac}/static", post(justdhcp::convert_to_static))
+        .route("/api/dhcp/events", get(justdhcp::get_events))
         // Die Datei-Wege nehmen ein Archiv in base64, darum ein eigener
         // Koerper-Rahmen statt der 2 MB des Vorgabewerts.
         .route(
@@ -6314,6 +6319,10 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for order in &acme.orders {
         put("acmeOrder", &order.id, serde_json::to_value(order));
     }
+    // DHCP-Leases: MAC als Entity-Id.
+    for lease in state.dhcp.leases_snapshot() {
+        put("dhcpLease", &lease.mac.to_string(), serde_json::to_value(&lease));
+    }
     // Pass through what this build cannot read, overriding a stale local copy.
     for (name, entities) in state.ha.foreign() {
         collections.entry(name).or_default().extend(entities);
@@ -6374,7 +6383,7 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
 /// Node reached over HTTPS once (redirect allowed).
 const WEB_HTTPS_MARKER: &str = "web-https-reachable";
 
-const HA_KNOWN_COLLECTIONS: [&str; 32] = [
+const HA_KNOWN_COLLECTIONS: [&str; 33] = [
     "settings",
     "blockPage",
     // Entferntes Feature: nur noch gelistet, damit Eintraege aelterer Nodes nicht
@@ -6409,6 +6418,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 32] = [
     "acmeSettings",
     "acmeProvider",
     "acmeOrder",
+    "dhcpLease",
 ];
 
 /// One API token in the HA snapshot, with its account.
@@ -6488,6 +6498,7 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "acmeSettings" => ok::<justacme::AcmeSettings>(value),
         "acmeProvider" => ok::<justacme::AcmeProvider>(value),
         "acmeOrder" => ok::<justacme::AcmeOrder>(value),
+        "dhcpLease" => ok::<justdns_dhcp::Lease>(value),
         _ => false,
     }
 }
@@ -7286,6 +7297,13 @@ fn ha_apply(
         }
         None => state.config.resume_blocking(),
     }
+
+    // DHCP-Leases vom Peer uebernehmen.
+    let dhcp_leases: Vec<justdns_dhcp::Lease> = ha_collect(collections, "dhcpLease")?;
+    if !dhcp_leases.is_empty() {
+        state.dhcp.apply_leases(dhcp_leases);
+    }
+
     Ok(())
 }
 
@@ -13136,6 +13154,14 @@ mod tests {
             zones,
             connect: test_connect(),
             acme: test_acme(config_for_acme),
+            dhcp: justdns_dhcp::DhcpService::load(
+                std::env::temp_dir().join(format!(
+                    "justdns-web-dhcp-{}-{}.json",
+                    std::process::id(),
+                    PORT_COUNTER.fetch_add(1, Ordering::Relaxed),
+                )),
+                std::net::Ipv4Addr::LOCALHOST,
+            ),
             remember_key: Arc::new(
                 justdns_auth::remember::RememberKey::load_or_create(
                     std::env::temp_dir().join(format!(

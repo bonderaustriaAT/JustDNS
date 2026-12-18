@@ -598,6 +598,52 @@ async fn run() -> ExitCode {
         },
     );
 
+    // DHCP → DNS: bei Lease-Vergabe A-Record in JustZone eintragen/entfernen.
+    {
+        let zones_for_dhcp = zones.clone();
+        dhcp.set_dns_callback(std::sync::Arc::new(move |hostname: &str, ip: std::net::Ipv4Addr, add: bool| {
+            let zone_name = "dhcp".to_owned();
+            let mut current = zones_for_dhcp.snapshot();
+            let zone_idx = current.iter().position(|z| z.name == zone_name);
+            if add {
+                let record = justdns_zone::ZoneRecord {
+                    label: hostname.to_owned(),
+                    kind: justdns_zone::RecordKind::Address,
+                    ips: vec![std::net::IpAddr::V4(ip)],
+                    aliases: Vec::new(),
+                    target: String::new(),
+                    ttl: Some(60),
+                    enabled: true,
+                    note: String::new(),
+                    cert: Default::default(),
+                };
+                match zone_idx {
+                    Some(idx) => {
+                        let zone = &mut current[idx];
+                        zone.records.retain(|r| r.label != hostname);
+                        zone.records.push(record);
+                    }
+                    None => {
+                        current.push(justdns_zone::Zone {
+                            name: zone_name,
+                            enabled: true,
+                            default_ttl: 60,
+                            unknown: Default::default(),
+                            note: "DHCP-Leases".to_owned(),
+                            records: vec![record],
+                        });
+                    }
+                }
+            } else if let Some(idx) = zone_idx {
+                current[idx].records.retain(|r| !(r.label == hostname && r.ips.contains(&std::net::IpAddr::V4(ip))));
+                if current[idx].records.is_empty() {
+                    current.remove(idx);
+                }
+            }
+            let _ = zones_for_dhcp.replace(current);
+        }));
+    }
+
     // JustPort access lists: device groups.
     port.set_clients(clients.clone());
     // JustPort HTTPS: certificate per own domain, JustACME order to its certificate.

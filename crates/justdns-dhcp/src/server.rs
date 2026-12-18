@@ -5,14 +5,17 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
-use dhcproto::v4::{DhcpOption, Message, MessageType, Opcode, OptionCode, Decodable, Decoder, Encodable, Encoder};
+use dhcproto::v4::{
+    DhcpOption, Decodable, Decoder, Encodable, Encoder, Message, MessageType, Opcode, OptionCode,
+};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
-use crate::config::{DhcpConfig, MacAddr};
-use crate::lease::{Lease, LeaseStore};
+use crate::config::{DhcpConfig, DhcpPool, MacAddr};
+use dhcproto::v4::relay::{RelayCode, RelayInfo};
+use crate::lease::{DhcpEventType, Lease, LeaseStore, now_secs};
 use crate::pool;
 
 pub struct DhcpServer {
@@ -36,7 +39,6 @@ impl DhcpServer {
     pub fn new(config: Arc<ArcSwap<DhcpConfig>>, server_ip: Ipv4Addr) -> Self {
         let (stop_tx, _) = watch::channel(false);
         let leases = LeaseStore::new();
-        // Statische Leases laden
         leases.load_static(&config.load().static_leases);
         Self {
             config,
@@ -50,24 +52,21 @@ impl DhcpServer {
         &self.leases
     }
 
-    /// Config-Aenderung uebernehmen (statische Leases neu laden).
     pub fn reload_config(&self) {
         let cfg = self.config.load();
         self.leases.load_static(&cfg.static_leases);
     }
 
-    /// Server starten. Blockiert bis stop() oder Fehler.
     pub async fn run(&self) -> Result<(), DhcpError> {
         let socket = bind_dhcp_socket()?;
-        let udp = UdpSocket::from_std(socket.into())?;
+        let udp = UdpSocket::from_std(socket)?;
         let mut stop_rx = self.stop_tx.subscribe();
         let mut buf = vec![0u8; 1500];
         info!("DHCP-Server gestartet auf 0.0.0.0:67");
 
-        // Cleanup-Timer: abgelaufene Leases alle 60s entfernen
         let leases_cleanup = self.leases.clone();
         let mut cleanup_interval = tokio::time::interval(std::time::Duration::from_secs(60));
-        cleanup_interval.tick().await; // erster Tick sofort
+        cleanup_interval.tick().await;
 
         loop {
             tokio::select! {
@@ -89,6 +88,7 @@ impl DhcpServer {
                     if n > 0 {
                         debug!("{n} abgelaufene Leases entfernt");
                     }
+                    leases_cleanup.declined.cleanup();
                 }
                 _ = stop_rx.changed() => {
                     if *stop_rx.borrow() {
@@ -113,7 +113,7 @@ impl DhcpServer {
         let mac = MacAddr::from_bytes(msg.chaddr())?;
         let msg_type = msg.opts().get(OptionCode::MessageType)?;
         let msg_type = match msg_type {
-            DhcpOption::MessageType(t) => t.clone(),
+            DhcpOption::MessageType(t) => *t,
             _ => return None,
         };
 
@@ -122,9 +122,13 @@ impl DhcpServer {
             return None;
         }
 
+        // Option 82 (Relay Agent Info) -> giaddr bestimmen
+        let giaddr = extract_giaddr(&msg);
+        let vendor_class = extract_vendor_class(&msg);
+
         match msg_type {
-            MessageType::Discover => self.handle_discover(&msg, &mac, &cfg),
-            MessageType::Request => self.handle_request(&msg, &mac, &cfg),
+            MessageType::Discover => self.handle_discover(&msg, &mac, &cfg, giaddr, vendor_class.as_deref()),
+            MessageType::Request => self.handle_request(&msg, &mac, &cfg, giaddr, vendor_class.as_deref()),
             MessageType::Release => {
                 self.handle_release(&mac);
                 None
@@ -142,12 +146,18 @@ impl DhcpServer {
         msg: &Message,
         mac: &MacAddr,
         cfg: &DhcpConfig,
+        giaddr: Option<Ipv4Addr>,
+        vendor_class: Option<&str>,
     ) -> Option<Vec<u8>> {
         let requested = requested_ip(msg);
-        let ip = pool::allocate_ip(cfg, &self.leases, mac, requested)?;
+        let (ip, pool_id) = pool::allocate_ip(cfg, &self.leases, mac, requested, giaddr, vendor_class)?;
+        let pool = cfg.pools.iter().find(|p| p.id == pool_id)?;
 
-        debug!("DISCOVER von {mac} -> OFFER {ip}");
-        Some(self.build_reply(msg, MessageType::Offer, ip, cfg))
+        self.leases.log_event(DhcpEventType::Discover, mac, ip, None, &pool_id, None);
+
+        debug!("DISCOVER von {mac} -> OFFER {ip} (Pool: {})", pool.name);
+        self.leases.log_event(DhcpEventType::Offer, mac, ip, None, &pool_id, None);
+        Some(self.build_reply(msg, MessageType::Offer, ip, pool))
     }
 
     fn handle_request(
@@ -155,11 +165,13 @@ impl DhcpServer {
         msg: &Message,
         mac: &MacAddr,
         cfg: &DhcpConfig,
+        giaddr: Option<Ipv4Addr>,
+        vendor_class: Option<&str>,
     ) -> Option<Vec<u8>> {
-        let requested = requested_ip(msg).or(Some(Ipv4Addr::from(msg.yiaddr())));
-        let ip = pool::allocate_ip(cfg, &self.leases, mac, requested)?;
+        let requested = requested_ip(msg).or(Some(msg.yiaddr()));
+        let (ip, pool_id) = pool::allocate_ip(cfg, &self.leases, mac, requested, giaddr, vendor_class)?;
+        let pool = cfg.pools.iter().find(|p| p.id == pool_id)?;
 
-        // Hostname aus Option 12
         let hostname = msg
             .opts()
             .get(OptionCode::Hostname)
@@ -171,29 +183,54 @@ impl DhcpServer {
         let lease = Lease {
             mac: mac.clone(),
             ip,
-            hostname,
-            granted_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-            duration_secs: cfg.lease_duration_secs,
+            hostname: hostname.clone(),
+            granted_at: now_secs(),
+            duration_secs: pool.lease_duration_secs,
             is_static: cfg.static_leases.iter().any(|s| s.mac == *mac),
+            pool_id: pool_id.clone(),
         };
         self.leases.upsert(lease);
 
-        debug!("REQUEST von {mac} -> ACK {ip}");
-        Some(self.build_reply(msg, MessageType::Ack, ip, cfg))
+        self.leases.log_event(
+            DhcpEventType::Ack,
+            mac,
+            ip,
+            hostname.as_deref(),
+            &pool_id,
+            None,
+        );
+
+        debug!("REQUEST von {mac} -> ACK {ip} (Pool: {})", pool.name);
+        Some(self.build_reply(msg, MessageType::Ack, ip, pool))
     }
 
     fn handle_release(&self, mac: &MacAddr) {
         if let Some(lease) = self.leases.remove(mac) {
+            self.leases.log_event(
+                DhcpEventType::Release,
+                mac,
+                lease.ip,
+                lease.hostname.as_deref(),
+                &lease.pool_id,
+                None,
+            );
             debug!("RELEASE von {mac}, IP {} freigegeben", lease.ip);
         }
     }
 
     fn handle_decline(&self, mac: &MacAddr) {
         if let Some(lease) = self.leases.remove(mac) {
-            debug!("DECLINE von {mac}, IP {} verworfen", lease.ip);
+            // IP fuer 1h sperren
+            self.leases.declined.add(lease.ip, now_secs() + 3600);
+            self.leases.log_event(
+                DhcpEventType::Decline,
+                mac,
+                lease.ip,
+                lease.hostname.as_deref(),
+                &lease.pool_id,
+                Some("IP 1h gesperrt".into()),
+            );
+            debug!("DECLINE von {mac}, IP {} fuer 1h gesperrt", lease.ip);
         }
     }
 
@@ -202,7 +239,7 @@ impl DhcpServer {
         request: &Message,
         msg_type: MessageType,
         offered_ip: Ipv4Addr,
-        cfg: &DhcpConfig,
+        pool: &DhcpPool,
     ) -> Vec<u8> {
         let mut reply = Message::default();
         reply.set_opcode(Opcode::BootReply);
@@ -213,31 +250,51 @@ impl DhcpServer {
         reply.set_giaddr(request.giaddr());
         reply.set_chaddr(request.chaddr());
 
+        // PXE: next-server + boot-filename
+        if let Some(ns) = pool.next_server {
+            reply.set_siaddr(ns);
+        }
+        if let Some(ref bf) = pool.boot_filename {
+            reply.set_fname_str(bf);
+        }
+
         let opts = reply.opts_mut();
         opts.insert(DhcpOption::MessageType(msg_type));
         opts.insert(DhcpOption::ServerIdentifier(self.server_ip));
-        opts.insert(DhcpOption::AddressLeaseTime(cfg.lease_duration_secs));
-        opts.insert(DhcpOption::SubnetMask(cfg.subnet_mask));
+        opts.insert(DhcpOption::AddressLeaseTime(pool.lease_duration_secs));
+        opts.insert(DhcpOption::SubnetMask(pool.subnet_mask));
 
-        let routers = vec![cfg.gateway];
-        opts.insert(DhcpOption::Router(routers));
+        if let Some(gw) = pool.gateway {
+            opts.insert(DhcpOption::Router(vec![gw]));
+        }
 
-        let dns = if cfg.dns_servers.is_empty() {
+        let dns = if pool.dns_servers.is_empty() {
             vec![self.server_ip]
         } else {
-            cfg.dns_servers.clone()
+            pool.dns_servers.clone()
         };
         opts.insert(DhcpOption::DomainNameServer(dns));
 
-        if let Some(ref domain) = cfg.domain {
+        if let Some(ref domain) = pool.domain {
             opts.insert(DhcpOption::DomainName(domain.clone()));
         }
 
-        // Renewal (T1) = 50%, Rebinding (T2) = 87.5%
-        opts.insert(DhcpOption::Renewal(cfg.lease_duration_secs / 2));
-        opts.insert(DhcpOption::Rebinding(
-            cfg.lease_duration_secs * 7 / 8,
-        ));
+        // NTP-Server (Option 42)
+        if !pool.ntp_servers.is_empty() {
+            opts.insert(DhcpOption::NtpServers(pool.ntp_servers.clone()));
+        }
+
+        // Custom Options
+        for co in &pool.custom_options {
+            opts.insert(DhcpOption::Unknown(dhcproto::v4::UnknownOption::new(
+                OptionCode::Unknown(co.code),
+                co.value.clone(),
+            )));
+        }
+
+        // T1/T2
+        opts.insert(DhcpOption::Renewal(pool.lease_duration_secs / 2));
+        opts.insert(DhcpOption::Rebinding(pool.lease_duration_secs * 7 / 8));
 
         let mut buf = Vec::new();
         reply.encode(&mut Encoder::new(&mut buf)).ok();
@@ -245,7 +302,6 @@ impl DhcpServer {
     }
 }
 
-/// Gewuenschte IP aus Option 50 lesen.
 fn requested_ip(msg: &Message) -> Option<Ipv4Addr> {
     msg.opts()
         .get(OptionCode::RequestedIpAddress)
@@ -255,7 +311,30 @@ fn requested_ip(msg: &Message) -> Option<Ipv4Addr> {
         })
 }
 
-/// UDP-Socket fuer DHCP (Port 67, Broadcast).
+/// giaddr aus dem Paket, ggf. ueber Option 82 (Relay Agent)
+fn extract_giaddr(msg: &Message) -> Option<Ipv4Addr> {
+    let gi = msg.giaddr();
+    if gi != Ipv4Addr::UNSPECIFIED {
+        return Some(gi);
+    }
+    // Option 82 Suboption 5 (Link Selection)
+    if let Some(DhcpOption::RelayAgentInformation(info)) = msg.opts().get(OptionCode::RelayAgentInformation) {
+        if let Some(RelayInfo::LinkSelection(addr)) = info.get(RelayCode::LinkSelection) {
+            return Some(*addr);
+        }
+    }
+    None
+}
+
+fn extract_vendor_class(msg: &Message) -> Option<String> {
+    msg.opts()
+        .get(OptionCode::ClassIdentifier)
+        .and_then(|opt| match opt {
+            DhcpOption::ClassIdentifier(vc) => Some(String::from_utf8_lossy(vc).into_owned()),
+            _ => None,
+        })
+}
+
 fn bind_dhcp_socket() -> Result<std::net::UdpSocket, std::io::Error> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;

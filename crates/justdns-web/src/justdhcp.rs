@@ -3,20 +3,36 @@
 
 use std::net::Ipv4Addr;
 
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use justdns_audit::AuditEntry;
-use justdns_dhcp::config::{MacAddr, StaticLease};
-use justdns_dhcp::lease::Lease;
+use justdns_dhcp::config::{
+    CustomDhcpOption, DhcpPool, ExcludeRange, MacAddr, StaticLease, uuid_v4, validate_pools,
+};
+use justdns_dhcp::lease::{DhcpEvent, Lease};
 use justdns_dhcp::service::DhcpService;
 
 use super::{AppState, Identity, record};
 
 type DhcpApiError = (StatusCode, String);
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
+    if s.len() % 2 != 0 {
+        return Err("ungerade Hex-Laenge".into());
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| format!("ungueltige Hex-Stelle: {}", &s[i..i + 2])))
+        .collect()
+}
 
 fn detect_default_interface() -> String {
     if cfg!(target_os = "linux") {
@@ -42,30 +58,59 @@ fn bad(msg: &str) -> DhcpApiError {
     (StatusCode::BAD_REQUEST, msg.to_owned())
 }
 
-// -- View types --
+fn not_found(msg: &str) -> DhcpApiError {
+    (StatusCode::NOT_FOUND, msg.to_owned())
+}
+
+// --- View-Typen ---
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DhcpView {
     pub enabled: bool,
-    pub config: DhcpConfigView,
+    pub interface: String,
+    pub conflict_detection: bool,
+    pub dns_registration: bool,
+    pub pools: Vec<PoolView>,
+    pub static_leases: Vec<StaticLeaseView>,
     pub leases: Vec<LeaseView>,
-    pub pool_total: u32,
-    pub pool_used: u32,
+    pub events: Vec<DhcpEvent>,
+    pub pool_stats: Vec<PoolStat>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DhcpConfigView {
-    pub interface: String,
-    pub pool_start: String,
-    pub pool_end: String,
+pub struct PoolView {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub range_start: String,
+    pub range_end: String,
+    pub exclude_ranges: Vec<ExcludeRangeView>,
     pub subnet_mask: String,
-    pub gateway: String,
+    pub gateway: Option<String>,
     pub dns_servers: Vec<String>,
     pub domain: Option<String>,
     pub lease_duration_secs: u32,
-    pub static_leases: Vec<StaticLeaseView>,
+    pub next_server: Option<String>,
+    pub boot_filename: Option<String>,
+    pub ntp_servers: Vec<String>,
+    pub custom_options: Vec<CustomOptionView>,
+    pub vendor_class_match: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludeRangeView {
+    pub start: String,
+    pub end: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomOptionView {
+    pub code: u8,
+    pub value: String,
 }
 
 #[derive(Serialize)]
@@ -74,6 +119,7 @@ pub struct StaticLeaseView {
     pub mac: String,
     pub ip: String,
     pub hostname: Option<String>,
+    pub pool_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -86,6 +132,17 @@ pub struct LeaseView {
     pub expires_at: u64,
     pub remaining_secs: u64,
     pub is_static: bool,
+    pub pool_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolStat {
+    pub pool_id: String,
+    pub pool_name: String,
+    pub total: u32,
+    pub used: u32,
+    pub available: u32,
 }
 
 impl From<&Lease> for LeaseView {
@@ -98,63 +155,109 @@ impl From<&Lease> for LeaseView {
             expires_at: l.expires_at(),
             remaining_secs: l.remaining_secs(),
             is_static: l.is_static,
+            pool_id: l.pool_id.clone(),
         }
+    }
+}
+
+fn pool_to_view(p: &DhcpPool) -> PoolView {
+    PoolView {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        enabled: p.enabled,
+        range_start: p.range_start.to_string(),
+        range_end: p.range_end.to_string(),
+        exclude_ranges: p
+            .exclude_ranges
+            .iter()
+            .map(|r| ExcludeRangeView {
+                start: r.start.to_string(),
+                end: r.end.to_string(),
+            })
+            .collect(),
+        subnet_mask: p.subnet_mask.to_string(),
+        gateway: p.gateway.map(|ip| ip.to_string()),
+        dns_servers: p.dns_servers.iter().map(|ip| ip.to_string()).collect(),
+        domain: p.domain.clone(),
+        lease_duration_secs: p.lease_duration_secs,
+        next_server: p.next_server.map(|ip| ip.to_string()),
+        boot_filename: p.boot_filename.clone(),
+        ntp_servers: p.ntp_servers.iter().map(|ip| ip.to_string()).collect(),
+        custom_options: p
+            .custom_options
+            .iter()
+            .map(|co| CustomOptionView {
+                code: co.code,
+                value: hex_encode(&co.value),
+            })
+            .collect(),
+        vendor_class_match: p.vendor_class_match.clone(),
     }
 }
 
 fn build_view(dhcp: &DhcpService) -> DhcpView {
     let cfg = dhcp.config();
     let leases = dhcp.leases().all_active();
-    let pool_used = leases.iter().filter(|l| cfg.pool.contains(l.ip)).count() as u32;
+    let events = dhcp.leases().events.query(None, 100, 0);
+
+    let pool_stats: Vec<PoolStat> = cfg
+        .pools
+        .iter()
+        .map(|p| {
+            let used = leases.iter().filter(|l| l.pool_id == p.id).count() as u32;
+            let total = p.size();
+            PoolStat {
+                pool_id: p.id.clone(),
+                pool_name: p.name.clone(),
+                total,
+                used,
+                available: total.saturating_sub(used),
+            }
+        })
+        .collect();
+
     DhcpView {
         enabled: cfg.enabled,
-        config: DhcpConfigView {
-            interface: if cfg.interface.is_empty() {
-                detect_default_interface()
-            } else {
-                cfg.interface.clone()
-            },
-            pool_start: cfg.pool.start.to_string(),
-            pool_end: cfg.pool.end.to_string(),
-            subnet_mask: cfg.subnet_mask.to_string(),
-            gateway: cfg.gateway.to_string(),
-            dns_servers: cfg.dns_servers.iter().map(|ip| ip.to_string()).collect(),
-            domain: cfg.domain.clone(),
-            lease_duration_secs: cfg.lease_duration_secs,
-            static_leases: cfg
-                .static_leases
-                .iter()
-                .map(|s| StaticLeaseView {
-                    mac: s.mac.to_string(),
-                    ip: s.ip.to_string(),
-                    hostname: s.hostname.clone(),
-                })
-                .collect(),
+        interface: if cfg.interface.is_empty() {
+            detect_default_interface()
+        } else {
+            cfg.interface.clone()
         },
+        conflict_detection: cfg.conflict_detection,
+        dns_registration: cfg.dns_registration,
+        pools: cfg.pools.iter().map(pool_to_view).collect(),
+        static_leases: cfg
+            .static_leases
+            .iter()
+            .map(|s| StaticLeaseView {
+                mac: s.mac.to_string(),
+                ip: s.ip.to_string(),
+                hostname: s.hostname.clone(),
+                pool_id: s.pool_id.clone(),
+            })
+            .collect(),
         leases: leases.iter().map(LeaseView::from).collect(),
-        pool_total: cfg.pool.size(),
-        pool_used,
+        events,
+        pool_stats,
     }
 }
 
-// -- Handlers --
+// --- Handler ---
 
+/// GET /api/dhcp
 pub(crate) async fn get_view(State(state): State<AppState>) -> Json<DhcpView> {
     Json(build_view(&state.dhcp))
 }
+
+// --- Config Update ---
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DhcpConfigUpdate {
     pub enabled: Option<bool>,
     pub interface: Option<String>,
-    pub pool_start: Option<String>,
-    pub pool_end: Option<String>,
-    pub subnet_mask: Option<String>,
-    pub gateway: Option<String>,
-    pub dns_servers: Option<Vec<String>>,
-    pub domain: Option<String>,
-    pub lease_duration_secs: Option<u32>,
+    pub conflict_detection: Option<bool>,
+    pub dns_registration: Option<bool>,
     pub static_leases: Option<Vec<StaticLeaseInput>>,
 }
 
@@ -164,8 +267,10 @@ pub struct StaticLeaseInput {
     pub mac: String,
     pub ip: String,
     pub hostname: Option<String>,
+    pub pool_id: Option<String>,
 }
 
+/// PUT /api/dhcp/config
 pub(crate) async fn put_config(
     State(state): State<AppState>,
     identity: Identity,
@@ -179,50 +284,11 @@ pub(crate) async fn put_config(
     if let Some(interface) = body.interface {
         cfg.interface = interface.trim().to_owned();
     }
-    if let Some(ref start) = body.pool_start {
-        cfg.pool.start = start
-            .parse::<Ipv4Addr>()
-            .map_err(|_| bad("pool_start: ungueltige IPv4"))?;
+    if let Some(cd) = body.conflict_detection {
+        cfg.conflict_detection = cd;
     }
-    if let Some(ref end) = body.pool_end {
-        cfg.pool.end = end
-            .parse::<Ipv4Addr>()
-            .map_err(|_| bad("pool_end: ungueltige IPv4"))?;
-    }
-    if u32::from(cfg.pool.start) > u32::from(cfg.pool.end) {
-        return Err(bad("pool_start muss kleiner als pool_end sein"));
-    }
-    if let Some(ref mask) = body.subnet_mask {
-        cfg.subnet_mask = mask
-            .parse::<Ipv4Addr>()
-            .map_err(|_| bad("subnet_mask: ungueltige IPv4"))?;
-    }
-    if let Some(ref gw) = body.gateway {
-        cfg.gateway = gw
-            .parse::<Ipv4Addr>()
-            .map_err(|_| bad("gateway: ungueltige IPv4"))?;
-    }
-    if let Some(ref servers) = body.dns_servers {
-        cfg.dns_servers = servers
-            .iter()
-            .map(|s| {
-                s.parse::<Ipv4Addr>()
-                    .map_err(|_| bad(&format!("dns_server: ungueltig: {s}")))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-    }
-    if let Some(domain) = body.domain {
-        cfg.domain = if domain.trim().is_empty() {
-            None
-        } else {
-            Some(domain.trim().to_owned())
-        };
-    }
-    if let Some(dur) = body.lease_duration_secs {
-        if dur < 120 {
-            return Err(bad("lease_duration_secs: mindestens 120"));
-        }
-        cfg.lease_duration_secs = dur;
+    if let Some(dr) = body.dns_registration {
+        cfg.dns_registration = dr;
     }
     if let Some(ref statics) = body.static_leases {
         let mut parsed = Vec::with_capacity(statics.len());
@@ -239,6 +305,7 @@ pub(crate) async fn put_config(
                 mac,
                 ip,
                 hostname: s.hostname.clone(),
+                pool_id: s.pool_id.clone(),
             });
         }
         cfg.static_leases = parsed;
@@ -250,7 +317,6 @@ pub(crate) async fn put_config(
     state.dhcp.save_config(&cfg);
     state.dhcp.server().reload_config();
 
-    // Server starten/stoppen bei Aenderung
     if now_enabled && !was_enabled && !state.dhcp.is_running() {
         let dhcp = state.dhcp.clone();
         tokio::spawn(async move {
@@ -262,20 +328,299 @@ pub(crate) async fn put_config(
         state.dhcp.stop();
     }
 
-    info!(
-        user = %identity.username,
-        enabled = cfg.enabled,
-        "DHCP-Config aktualisiert"
-    );
+    info!(user = %identity.username, enabled = cfg.enabled, "DHCP-Config aktualisiert");
     record(&state, AuditEntry::success(&identity.username, "dhcp.config.update"));
 
     Ok(Json(build_view(&state.dhcp)))
 }
 
+// --- Pool CRUD ---
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolInput {
+    pub name: Option<String>,
+    pub enabled: Option<bool>,
+    pub range_start: Option<String>,
+    pub range_end: Option<String>,
+    pub exclude_ranges: Option<Vec<ExcludeRangeInput>>,
+    pub subnet_mask: Option<String>,
+    pub gateway: Option<String>,
+    pub dns_servers: Option<Vec<String>>,
+    pub domain: Option<String>,
+    pub lease_duration_secs: Option<u32>,
+    pub next_server: Option<String>,
+    pub boot_filename: Option<String>,
+    pub ntp_servers: Option<Vec<String>>,
+    pub custom_options: Option<Vec<CustomOptionInput>>,
+    pub vendor_class_match: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludeRangeInput {
+    pub start: String,
+    pub end: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomOptionInput {
+    pub code: u8,
+    pub value: String,
+}
+
+fn parse_ip(s: &str, field: &str) -> Result<Ipv4Addr, DhcpApiError> {
+    s.parse::<Ipv4Addr>()
+        .map_err(|_| bad(&format!("{field}: ungueltige IPv4")))
+}
+
+fn parse_ip_opt(s: &Option<String>, field: &str) -> Result<Option<Ipv4Addr>, DhcpApiError> {
+    match s {
+        Some(v) if v.trim().is_empty() => Ok(None),
+        Some(v) => Ok(Some(parse_ip(v, field)?)),
+        None => Ok(None),
+    }
+}
+
+fn parse_ip_vec(v: &[String], field: &str) -> Result<Vec<Ipv4Addr>, DhcpApiError> {
+    v.iter().map(|s| parse_ip(s, field)).collect()
+}
+
+fn apply_pool_input(pool: &mut DhcpPool, input: &PoolInput) -> Result<(), DhcpApiError> {
+    if let Some(ref name) = input.name {
+        pool.name = name.trim().to_owned();
+    }
+    if let Some(enabled) = input.enabled {
+        pool.enabled = enabled;
+    }
+    if let Some(ref start) = input.range_start {
+        pool.range_start = parse_ip(start, "range_start")?;
+    }
+    if let Some(ref end) = input.range_end {
+        pool.range_end = parse_ip(end, "range_end")?;
+    }
+    if u32::from(pool.range_start) > u32::from(pool.range_end) {
+        return Err(bad("range_start muss kleiner als range_end sein"));
+    }
+    if let Some(ref excludes) = input.exclude_ranges {
+        let mut parsed = Vec::new();
+        for ex in excludes {
+            let s = parse_ip(&ex.start, "exclude.start")?;
+            let e = parse_ip(&ex.end, "exclude.end")?;
+            if u32::from(s) > u32::from(e) {
+                return Err(bad("exclude: start > end"));
+            }
+            parsed.push(ExcludeRange { start: s, end: e });
+        }
+        pool.exclude_ranges = parsed;
+    }
+    if let Some(ref mask) = input.subnet_mask {
+        pool.subnet_mask = parse_ip(mask, "subnet_mask")?;
+    }
+    pool.gateway = parse_ip_opt(&input.gateway, "gateway")?;
+    if let Some(ref dns) = input.dns_servers {
+        pool.dns_servers = parse_ip_vec(dns, "dns_servers")?;
+    }
+    if let Some(ref domain) = input.domain {
+        pool.domain = if domain.trim().is_empty() {
+            None
+        } else {
+            Some(domain.trim().to_owned())
+        };
+    }
+    if let Some(dur) = input.lease_duration_secs {
+        if dur < 120 {
+            return Err(bad("lease_duration_secs: mindestens 120"));
+        }
+        pool.lease_duration_secs = dur;
+    }
+    pool.next_server = parse_ip_opt(&input.next_server, "next_server")?;
+    if let Some(ref bf) = input.boot_filename {
+        pool.boot_filename = if bf.trim().is_empty() {
+            None
+        } else {
+            Some(bf.trim().to_owned())
+        };
+    }
+    if let Some(ref ntp) = input.ntp_servers {
+        pool.ntp_servers = parse_ip_vec(ntp, "ntp_servers")?;
+    }
+    if let Some(ref cos) = input.custom_options {
+        let mut parsed = Vec::new();
+        for co in cos {
+            let bytes = hex_decode(&co.value)
+                .map_err(|e| bad(&format!("custom_option {}: {e}", co.code)))?;
+            parsed.push(CustomDhcpOption {
+                code: co.code,
+                value: bytes,
+            });
+        }
+        pool.custom_options = parsed;
+    }
+    if let Some(ref vc) = input.vendor_class_match {
+        pool.vendor_class_match = if vc.trim().is_empty() {
+            None
+        } else {
+            Some(vc.trim().to_owned())
+        };
+    }
+    Ok(())
+}
+
+/// POST /api/dhcp/pools
+pub(crate) async fn create_pool(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(input): Json<PoolInput>,
+) -> Result<(StatusCode, Json<PoolView>), DhcpApiError> {
+    let mut pool = DhcpPool {
+        id: uuid_v4(),
+        name: String::new(),
+        enabled: true,
+        range_start: Ipv4Addr::new(192, 168, 1, 100),
+        range_end: Ipv4Addr::new(192, 168, 1, 200),
+        exclude_ranges: Vec::new(),
+        subnet_mask: Ipv4Addr::new(255, 255, 255, 0),
+        gateway: None,
+        dns_servers: Vec::new(),
+        domain: None,
+        lease_duration_secs: 86400,
+        next_server: None,
+        boot_filename: None,
+        ntp_servers: Vec::new(),
+        custom_options: Vec::new(),
+        vendor_class_match: None,
+    };
+    apply_pool_input(&mut pool, &input)?;
+
+    if pool.name.is_empty() {
+        return Err(bad("Pool braucht einen Namen"));
+    }
+
+    let mut cfg = (**state.dhcp.config()).clone();
+    cfg.pools.push(pool.clone());
+    validate_pools(&cfg.pools).map_err(|e| bad(&e))?;
+
+    state.dhcp.save_config(&cfg);
+    state.dhcp.server().reload_config();
+
+    info!(user = %identity.username, pool = %pool.name, "Pool angelegt");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.pool.create")
+            .detail(&pool.name),
+    );
+
+    Ok((StatusCode::CREATED, Json(pool_to_view(&pool))))
+}
+
+/// PUT /api/dhcp/pools/:id
+pub(crate) async fn update_pool(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(pool_id): Path<String>,
+    Json(input): Json<PoolInput>,
+) -> Result<Json<PoolView>, DhcpApiError> {
+    let mut cfg = (**state.dhcp.config()).clone();
+    let pool = cfg
+        .pools
+        .iter_mut()
+        .find(|p| p.id == pool_id)
+        .ok_or_else(|| not_found("Pool nicht gefunden"))?;
+
+    apply_pool_input(pool, &input)?;
+    let view = pool_to_view(pool);
+
+    validate_pools(&cfg.pools).map_err(|e| bad(&e))?;
+
+    state.dhcp.save_config(&cfg);
+    state.dhcp.server().reload_config();
+
+    info!(user = %identity.username, pool = %view.name, "Pool aktualisiert");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.pool.update")
+            .detail(&view.name),
+    );
+
+    Ok(Json(view))
+}
+
+/// DELETE /api/dhcp/pools/:id
+pub(crate) async fn delete_pool(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(pool_id): Path<String>,
+) -> Result<StatusCode, DhcpApiError> {
+    let mut cfg = (**state.dhcp.config()).clone();
+    let idx = cfg
+        .pools
+        .iter()
+        .position(|p| p.id == pool_id)
+        .ok_or_else(|| not_found("Pool nicht gefunden"))?;
+    let removed = cfg.pools.remove(idx);
+
+    state.dhcp.save_config(&cfg);
+    state.dhcp.server().reload_config();
+
+    info!(user = %identity.username, pool = %removed.name, "Pool geloescht");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.pool.delete")
+            .detail(&removed.name),
+    );
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- Leases ---
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaseQuery {
+    pub pool: Option<String>,
+    pub search: Option<String>,
+}
+
+/// GET /api/dhcp/leases
+pub(crate) async fn get_leases(
+    State(state): State<AppState>,
+    Query(q): Query<LeaseQuery>,
+) -> Json<Vec<LeaseView>> {
+    let all = state.dhcp.leases().all_active();
+    let filtered: Vec<LeaseView> = all
+        .iter()
+        .filter(|l| {
+            if let Some(ref pid) = q.pool {
+                if l.pool_id != *pid {
+                    return false;
+                }
+            }
+            if let Some(ref search) = q.search {
+                let s = search.to_lowercase();
+                let mac_match = l.mac.to_string().contains(&s);
+                let ip_match = l.ip.to_string().contains(&s);
+                let host_match = l
+                    .hostname
+                    .as_ref()
+                    .is_some_and(|h| h.to_lowercase().contains(&s));
+                if !mac_match && !ip_match && !host_match {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(LeaseView::from)
+        .collect();
+    Json(filtered)
+}
+
+/// DELETE /api/dhcp/leases/:mac
 pub(crate) async fn delete_lease(
     State(state): State<AppState>,
     identity: Identity,
-    axum::extract::Path(mac_str): axum::extract::Path<String>,
+    Path(mac_str): Path<String>,
 ) -> Result<StatusCode, DhcpApiError> {
     let mac: MacAddr = mac_str
         .parse()
@@ -294,6 +639,68 @@ pub(crate) async fn delete_lease(
         );
         Ok(StatusCode::NO_CONTENT)
     } else {
-        Err((StatusCode::NOT_FOUND, "Lease nicht gefunden".to_owned()))
+        Err(not_found("Lease nicht gefunden"))
     }
+}
+
+/// POST /api/dhcp/leases/:mac/static
+pub(crate) async fn convert_to_static(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(mac_str): Path<String>,
+) -> Result<Json<StaticLeaseView>, DhcpApiError> {
+    let mac: MacAddr = mac_str
+        .parse()
+        .map_err(|e: String| (StatusCode::BAD_REQUEST, e))?;
+    let sl = state
+        .dhcp
+        .leases()
+        .convert_to_static(&mac)
+        .ok_or_else(|| not_found("Lease nicht gefunden oder bereits statisch"))?;
+
+    // In Config uebernehmen
+    let mut cfg = (**state.dhcp.config()).clone();
+    if !cfg.static_leases.iter().any(|s| s.mac == sl.mac) {
+        cfg.static_leases.push(sl.clone());
+    }
+    state.dhcp.save_config(&cfg);
+
+    info!(user = %identity.username, mac = %mac, ip = %sl.ip, "Lease -> statisch");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.lease.to_static")
+            .detail(&format!("{mac} -> {}", sl.ip)),
+    );
+
+    Ok(Json(StaticLeaseView {
+        mac: sl.mac.to_string(),
+        ip: sl.ip.to_string(),
+        hostname: sl.hostname,
+        pool_id: sl.pool_id,
+    }))
+}
+
+// --- Events ---
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventQuery {
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    pub pool: Option<String>,
+}
+
+/// GET /api/dhcp/events
+pub(crate) async fn get_events(
+    State(state): State<AppState>,
+    Query(q): Query<EventQuery>,
+) -> Json<Vec<DhcpEvent>> {
+    let limit = q.limit.unwrap_or(100).min(1000);
+    let offset = q.offset.unwrap_or(0);
+    let events = state
+        .dhcp
+        .leases()
+        .events
+        .query(q.pool.as_deref(), limit, offset);
+    Json(events)
 }
