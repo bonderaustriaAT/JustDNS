@@ -23,7 +23,7 @@ pub struct DhcpService {
     leases_path: PathBuf,
     events_path: PathBuf,
     running: AtomicBool,
-    dns_callback: Option<DnsCallback>,
+    dns_callback: std::sync::RwLock<Option<DnsCallback>>,
 }
 
 impl DhcpService {
@@ -76,7 +76,7 @@ impl DhcpService {
             leases_path,
             events_path,
             running: AtomicBool::new(false),
-            dns_callback: None,
+            dns_callback: std::sync::RwLock::new(None),
         })
     }
 
@@ -145,11 +145,15 @@ impl DhcpService {
 
     // --- DNS-Integration ---
 
+    pub fn set_dns_callback(&self, cb: DnsCallback) {
+        *self.dns_callback.write().unwrap() = Some(cb);
+    }
+
     pub fn register_dns(&self, hostname: &str, ip: Ipv4Addr) {
         if !self.config.load().dns_registration {
             return;
         }
-        if let Some(ref cb) = self.dns_callback {
+        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
             cb(hostname, ip, true);
         }
     }
@@ -158,7 +162,7 @@ impl DhcpService {
         if !self.config.load().dns_registration {
             return;
         }
-        if let Some(ref cb) = self.dns_callback {
+        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
             cb(hostname, ip, false);
         }
     }
