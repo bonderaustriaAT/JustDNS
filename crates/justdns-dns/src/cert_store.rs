@@ -204,8 +204,9 @@ impl CertStore {
     }
 
     /// Re-sign minted certificates not from the current JustDNS CA or due for
-    /// renewal, names and addresses kept. Returns the changed ids.
-    pub fn reissue_auto(&self) -> Vec<String> {
+    /// renewal, names and addresses kept. `default_ips` are added as SANs to
+    /// the standard certificate so the dashboard is reachable by IP.
+    pub fn reissue_auto(&self, default_ips: &[IpAddr]) -> Vec<String> {
         let Some(ca) = self.local_ca() else {
             return Vec::new();
         };
@@ -235,7 +236,17 @@ impl CertStore {
                         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty chain"))?;
                     names_of(leaf)
                 })
-                .and_then(|(common_name, sans)| issue_into(&path, &ca, &common_name, sans));
+                .and_then(|(common_name, mut sans)| {
+                    // Standard-Cert: lokale IPs als SAN hinzufuegen
+                    if id == DEFAULT_ID {
+                        for ip in default_ips {
+                            if !sans.iter().any(|s| matches!(s, SanType::IpAddress(a) if a == ip)) {
+                                sans.push(SanType::IpAddress(*ip));
+                            }
+                        }
+                    }
+                    issue_into(&path, &ca, &common_name, sans)
+                });
             match result {
                 Ok(()) => {
                     info!(%id, "issued a certificate from the JustDNS CA");
@@ -1021,14 +1032,14 @@ mod tests {
         // Before the CA: own CA, lifetimes within the public maximum.
         let info = store.info(DEFAULT_ID).unwrap();
         assert!(info.not_after_ms - info.not_before_ms < 201 * 86_400_000);
-        assert!(store.reissue_auto().is_empty(), "no CA set");
+        assert!(store.reissue_auto(&[]).is_empty(), "no CA set");
 
         let ca = LocalCa::open(dir.join("ca")).unwrap();
         store.set_local_ca(ca.clone());
-        assert!(store.reissue_auto().is_empty(), "CA without root");
+        assert!(store.reissue_auto(&[]).is_empty(), "CA without root");
         ca.ensure().unwrap();
-        assert_eq!(store.reissue_auto(), vec![DEFAULT_ID.to_owned()]);
-        assert!(store.reissue_auto().is_empty());
+        assert_eq!(store.reissue_auto(&[]), vec![DEFAULT_ID.to_owned()]);
+        assert!(store.reissue_auto(&[]).is_empty());
         assert_eq!(store.ca_pem(DEFAULT_ID).unwrap(), ca.ca_pem());
         assert!(!dir.join("certs").join(DEFAULT_ID).join(CA_KEY).exists());
         let info = store.info(DEFAULT_ID).unwrap();
@@ -1040,10 +1051,10 @@ mod tests {
         assert_eq!(store.ca_pem(&id).unwrap(), ca.ca_pem());
         let (cert, key) = mint_pair_pem("up.lan");
         let uploaded = store.upload("up", &cert, &key).unwrap();
-        assert!(store.reissue_auto().is_empty());
+        assert!(store.reissue_auto(&[]).is_empty());
 
         ca.rotate().unwrap();
-        let mut changed = store.reissue_auto();
+        let mut changed = store.reissue_auto(&[]);
         changed.sort();
         let mut expected = vec![DEFAULT_ID.to_owned(), id.clone()];
         expected.sort();
@@ -1060,7 +1071,7 @@ mod tests {
         store.renew(&id, &cert, &key).unwrap();
         assert_eq!(store.info(&id).unwrap().kind, CertKind::Uploaded);
         ca.rotate().unwrap();
-        assert_eq!(store.reissue_auto(), vec![DEFAULT_ID.to_owned()]);
+        assert_eq!(store.reissue_auto(&[]), vec![DEFAULT_ID.to_owned()]);
         assert_eq!(store.info(&id).unwrap().sans, vec!["own.lan".to_owned()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
