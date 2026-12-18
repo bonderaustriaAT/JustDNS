@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc4] - 2026-12-18 (Beta)
+
+### Certificates
+- Added missing changelogs (rc2, rc3).
+
 ## [1.1.0-rc3] - 2026-12-18 (Beta)
 
 ### Certificates
