@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc2] - 2026-12-18 (Beta)
+
+### JustDHCP
+- Fixed camelCase mismatch between UI and backend that crashed the page on load.
+
 ## [1.1.0-rc1] - 2026-12-18 (Beta)
 
 ### JustDHCP

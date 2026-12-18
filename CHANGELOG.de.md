@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc2] - 2026-12-18 (Beta)
+
+### JustDHCP
+- camelCase-Mismatch zwischen UI und Backend behoben, Seite crashte beim Laden.
+
 ## [1.1.0-rc1] - 2026-12-18 (Beta)
 
 ### JustDHCP
