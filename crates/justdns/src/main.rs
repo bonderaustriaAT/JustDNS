@@ -489,11 +489,23 @@ async fn run() -> ExitCode {
     // The shared certificate store backs DoT/DoH and the module web server. It seeds a
     // default self-signed certificate on first start, importing the single-cert
     // era's material from `tls_dir` when present.
+    // Collect the local IPs so the default certificate covers IP-based access.
+    let cert_ips: Vec<std::net::IpAddr> = {
+        let listen_ip = config.web_listen.ip();
+        if !listen_ip.is_unspecified() {
+            vec![listen_ip]
+        } else {
+            justdns_web::support::system::local_ipv4()
+                .into_iter()
+                .filter_map(|s| s.parse::<std::net::IpAddr>().ok())
+                .collect()
+        }
+    };
     let certs = match CertStore::load_or_init(
         &config.certs_dir,
         Some(config.tls_dir.as_path()),
         &settings.encrypted_dns.hostname,
-        &[],
+        &cert_ips,
     ) {
         Ok(store) => {
             justdns_journal::ok(justdns_journal::Area::Tls, "cert-store")
