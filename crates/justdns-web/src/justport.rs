@@ -1371,7 +1371,11 @@ pub(crate) fn tend_local_ca_held(state: &AppState) {
             }
         }
         if let Some(store) = &state.certs {
-            let changed = store.reissue_auto();
+            let ips: Vec<std::net::IpAddr> = crate::support::system::local_ipv4()
+                .into_iter()
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            let changed = store.reissue_auto(&ips);
             if !changed.is_empty() {
                 match &state.cert_reload {
                     Some(reload) => reload(),
