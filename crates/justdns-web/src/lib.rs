@@ -1032,7 +1032,12 @@ fn router(state: AppState) -> Router {
         .route("/api/cert-options", get(justacme::get_cert_options))
         .route("/api/dhcp", get(justdhcp::get_view))
         .route("/api/dhcp/config", put(justdhcp::put_config))
+        .route("/api/dhcp/pools", post(justdhcp::create_pool))
+        .route("/api/dhcp/pools/{id}", put(justdhcp::update_pool).delete(justdhcp::delete_pool))
+        .route("/api/dhcp/leases", get(justdhcp::get_leases))
         .route("/api/dhcp/leases/{mac}", delete(justdhcp::delete_lease))
+        .route("/api/dhcp/leases/{mac}/static", post(justdhcp::convert_to_static))
+        .route("/api/dhcp/events", get(justdhcp::get_events))
         // Die Datei-Wege nehmen ein Archiv in base64, darum ein eigener
         // Koerper-Rahmen statt der 2 MB des Vorgabewerts.
         .route(

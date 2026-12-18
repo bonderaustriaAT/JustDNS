@@ -7,7 +7,7 @@ pub mod pool;
 pub mod server;
 pub mod service;
 
-pub use config::DhcpConfig;
-pub use lease::{Lease, LeaseStore};
+pub use config::{DhcpConfig, DhcpPool};
+pub use lease::{DhcpEvent, DhcpEventType, Lease, LeaseStore};
 pub use server::DhcpServer;
 pub use service::DhcpService;
