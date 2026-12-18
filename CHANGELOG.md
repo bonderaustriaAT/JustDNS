@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc5] - 2026-12-18 (Beta)
+
+### Certificates
+- Standard cert now includes local IP addresses as SAN on CA reissue; dashboard reachable by IP (Safari fix).
+
+### JustDHCP
+- Empty-state icon too large, displayed more compactly.
+
 ## [1.1.0-rc4] - 2026-12-18 (Beta)
 
 ### Certificates

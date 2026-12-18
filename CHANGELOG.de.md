@@ -6,6 +6,14 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc5] - 2026-12-18 (Beta)
+
+### Zertifikate
+- Standard-Cert bekommt lokale IP-Adressen als SAN bei CA-Neuausstellung; Dashboard per IP erreichbar (Safari-Fix).
+
+### JustDHCP
+- Empty-State Icon zu gross, kompakter dargestellt.
+
 ## [1.1.0-rc4] - 2026-12-18 (Beta)
 
 ### Zertifikate
