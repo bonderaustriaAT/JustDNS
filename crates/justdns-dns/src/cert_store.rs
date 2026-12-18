@@ -499,14 +499,26 @@ impl CertStore {
             return Ok(());
         }
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let has_default = self.ids.read().unwrap().iter().any(|id| id == DEFAULT_ID);
         for record in records {
+            // The default certificate is node-local (minted for this node's
+            // hostname and IPs at first start). A peer's default carries a
+            // different subject, so accepting it would break the dashboard TLS
+            // for every client that connects by IP or local hostname.
+            if record.id == DEFAULT_ID && has_default {
+                continue;
+            }
             self.write_record(record)?;
         }
         // Drop certificates that are no longer in the merged set (deleted on a
         // peer). The set is non-empty, so the store never ends up empty.
+        // The default certificate is always kept (node-local).
         let keep: std::collections::HashSet<&str> = records.iter().map(|r| r.id.as_str()).collect();
         let existing = scan_ids(&self.dir)?;
         for id in existing {
+            if id == DEFAULT_ID {
+                continue;
+            }
             if !keep.contains(id.as_str()) {
                 let _ = std::fs::remove_dir_all(self.dir.join(&id));
             }
@@ -1140,13 +1152,15 @@ mod tests {
         );
         assert!(store_b.build_config(None, ALPN_DOT).is_ok());
 
-        // A valid pair lands and leaves no temp files behind.
+        // The default certificate is node-local: a valid sync from A must
+        // not overwrite B's default (different hostname).
         store_b
             .replace_from_records(&store_a.export_all())
             .expect("apply");
-        assert_ne!(
+        assert_eq!(
             std::fs::read(dir_b.join(DEFAULT_ID).join(LEAF_CERT)).unwrap(),
-            before
+            before,
+            "node-local default cert must survive HA sync"
         );
         let leftovers = std::fs::read_dir(dir_b.join(DEFAULT_ID))
             .unwrap()
@@ -1154,6 +1168,45 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn ha_sync_never_overwrites_the_default_cert() {
+        let dir_a = temp_dir();
+        let store_a = CertStore::load_or_init(&dir_a, None, "peer.example", &[]).unwrap();
+        let dir_b = temp_dir();
+        let store_b = CertStore::load_or_init(&dir_b, None, "local.lan", &[]).unwrap();
+        let local_cert = std::fs::read(dir_b.join(DEFAULT_ID).join(LEAF_CERT)).unwrap();
+        let local_info = store_b.info(DEFAULT_ID).unwrap();
+        assert!(local_info.sans.contains(&"local.lan".to_owned()));
+
+        // Peer A exports its default (CN=peer.example) + an extra cert.
+        let extra = store_a.generate("Extra", "extra.lan", &[]).unwrap();
+        let records = store_a.export_all();
+        assert!(records.iter().any(|r| r.id == DEFAULT_ID));
+
+        store_b.replace_from_records(&records).unwrap();
+
+        // B's default is untouched; the extra cert arrived.
+        assert_eq!(
+            std::fs::read(dir_b.join(DEFAULT_ID).join(LEAF_CERT)).unwrap(),
+            local_cert,
+        );
+        let info = store_b.info(DEFAULT_ID).unwrap();
+        assert!(
+            info.sans.contains(&"local.lan".to_owned()),
+            "default cert must keep the local hostname"
+        );
+        assert!(store_b.exists(&extra));
+
+        // Default is not deleted even when the peer's set lacks it.
+        store_a.delete(DEFAULT_ID).ok(); // may fail (last cert), so also try extra
+        let _ = store_a.generate("Another", "y.lan", &[]);
+        store_b.replace_from_records(&store_a.export_all()).unwrap();
+        assert!(store_b.exists(DEFAULT_ID), "default must never be removed by sync");
+
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
     }
