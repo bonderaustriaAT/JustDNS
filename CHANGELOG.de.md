@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc4] - 2026-12-18 (Beta)
+
+### Zertifikate
+- Changelogs nachgeliefert (rc2, rc3).
+
 ## [1.1.0-rc3] - 2026-12-18 (Beta)
 
 ### Zertifikate
