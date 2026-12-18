@@ -14,45 +14,45 @@ interface DhcpPool {
   id: string;
   name: string;
   enabled: boolean;
-  range_start: string;
-  range_end: string;
-  exclude_ranges: { start: string; end: string }[];
-  subnet_mask: string;
+  rangeStart: string;
+  rangeEnd: string;
+  excludeRanges: { start: string; end: string }[];
+  subnetMask: string;
   gateway: string | null;
-  dns_servers: string[];
+  dnsServers: string[];
   domain: string | null;
-  lease_duration_secs: number;
-  next_server: string | null;
-  boot_filename: string | null;
-  ntp_servers: string[];
-  custom_options: { code: number; value: string }[];
-  vendor_class_match: string | null;
+  leaseDurationSecs: number;
+  nextServer: string | null;
+  bootFilename: string | null;
+  ntpServers: string[];
+  customOptions: { code: number; value: string }[];
+  vendorClassMatch: string | null;
 }
 
 interface Lease {
   mac: string;
   ip: string;
   hostname: string | null;
-  granted_at: number;
-  expires_at: number;
-  remaining_secs: number;
-  is_static: boolean;
-  pool_id: string;
+  grantedAt: number;
+  expiresAt: number;
+  remainingSecs: number;
+  isStatic: boolean;
+  poolId: string;
 }
 
 interface DhcpEvent {
   timestamp: number;
-  event_type: "discover" | "offer" | "request" | "ack" | "nak" | "release" | "decline" | "expire" | "conflict";
+  eventType: "discover" | "offer" | "request" | "ack" | "nak" | "release" | "decline" | "expire" | "conflict";
   mac: string;
   ip: string;
   hostname: string | null;
-  pool_id: string;
+  poolId: string;
   details: string | null;
 }
 
 interface PoolStat {
-  pool_id: string;
-  pool_name: string;
+  poolId: string;
+  poolName: string;
   total: number;
   used: number;
   available: number;
@@ -61,13 +61,13 @@ interface PoolStat {
 interface DhcpView {
   enabled: boolean;
   interface: string;
-  conflict_detection: boolean;
-  dns_registration: boolean;
+  conflictDetection: boolean;
+  dnsRegistration: boolean;
   pools: DhcpPool[];
-  static_leases: { mac: string; ip: string; hostname: string | null; pool_id: string | null }[];
+  staticLeases: { mac: string; ip: string; hostname: string | null; poolId: string | null }[];
   leases: Lease[];
   events: DhcpEvent[];
-  pool_stats: PoolStat[];
+  poolStats: PoolStat[];
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -87,14 +87,14 @@ function formatDuration(secs: number): string {
 }
 
 function leaseExpiry(l: Lease): number {
-  return l.expires_at;
+  return l.expiresAt;
 }
 
 function leaseRemainingPct(l: Lease): number {
-  const total = l.expires_at - l.granted_at;
+  const total = l.expiresAt - l.grantedAt;
   if (total <= 0) return 0;
   const now = Date.now() / 1000;
-  const remaining = l.expires_at - now;
+  const remaining = l.expiresAt - now;
   if (remaining <= 0) return 0;
   return remaining / total;
 }
@@ -111,19 +111,19 @@ function emptyPool(): Omit<DhcpPool, "id"> {
   return {
     name: "",
     enabled: true,
-    range_start: "",
-    range_end: "",
-    exclude_ranges: [],
-    subnet_mask: "255.255.255.0",
+    rangeStart: "",
+    rangeEnd: "",
+    excludeRanges: [],
+    subnetMask: "255.255.255.0",
     gateway: null,
-    dns_servers: [],
+    dnsServers: [],
     domain: null,
-    lease_duration_secs: 86400,
-    next_server: null,
-    boot_filename: null,
-    ntp_servers: [],
-    custom_options: [],
-    vendor_class_match: null,
+    leaseDurationSecs: 86400,
+    nextServer: null,
+    bootFilename: null,
+    ntpServers: [],
+    customOptions: [],
+    vendorClassMatch: null,
   };
 }
 
@@ -135,7 +135,7 @@ async function fetchDhcp(signal?: AbortSignal): Promise<DhcpView> {
   return r.json();
 }
 
-async function putConfig(body: Partial<Pick<DhcpView, "enabled" | "interface" | "conflict_detection" | "dns_registration">>): Promise<void> {
+async function putConfig(body: Partial<Pick<DhcpView, "enabled" | "interface" | "conflictDetection" | "dnsRegistration">>): Promise<void> {
   const r = await fetch("/api/dhcp/config", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -250,21 +250,21 @@ function PoolEditor({ pool, stat, isOpen, onToggle, onSave, onDelete, t }: PoolE
   const usagePct = stat ? Math.round((stat.used / Math.max(stat.total, 1)) * 100) : 0;
 
   // Exclude ranges
-  const addExclude = () => set("exclude_ranges", [...merged.exclude_ranges, { start: "", end: "" }]);
-  const removeExclude = (i: number) => set("exclude_ranges", merged.exclude_ranges.filter((_, idx) => idx !== i));
+  const addExclude = () => set("excludeRanges", [...merged.excludeRanges, { start: "", end: "" }]);
+  const removeExclude = (i: number) => set("excludeRanges", merged.excludeRanges.filter((_, idx) => idx !== i));
   const setExclude = (i: number, field: "start" | "end", v: string) => {
-    const copy = [...merged.exclude_ranges];
+    const copy = [...merged.excludeRanges];
     copy[i] = { ...copy[i], [field]: v };
-    set("exclude_ranges", copy);
+    set("excludeRanges", copy);
   };
 
   // Custom options
-  const addCustom = () => set("custom_options", [...merged.custom_options, { code: 0, value: "" }]);
-  const removeCustom = (i: number) => set("custom_options", merged.custom_options.filter((_, idx) => idx !== i));
+  const addCustom = () => set("customOptions", [...merged.customOptions, { code: 0, value: "" }]);
+  const removeCustom = (i: number) => set("customOptions", merged.customOptions.filter((_, idx) => idx !== i));
   const setCustom = (i: number, field: "code" | "value", v: string) => {
-    const copy = [...merged.custom_options];
+    const copy = [...merged.customOptions];
     copy[i] = { ...copy[i], [field]: field === "code" ? Number(v) : v };
-    set("custom_options", copy);
+    set("customOptions", copy);
   };
 
   return (
@@ -273,7 +273,7 @@ function PoolEditor({ pool, stat, isOpen, onToggle, onSave, onDelete, t }: PoolE
         <span className={styles.poolChevron} data-open={isOpen}><ChevronIcon /></span>
         <div className={styles.poolInfo}>
           <span className={styles.poolName}>{merged.name || t("dhcp.unnamedPool")}</span>
-          <span className={styles.poolRange}>{merged.range_start} – {merged.range_end}</span>
+          <span className={styles.poolRange}>{merged.rangeStart} – {merged.rangeEnd}</span>
         </div>
         {stat && (
           <>
@@ -310,15 +310,15 @@ function PoolEditor({ pool, stat, isOpen, onToggle, onSave, onDelete, t }: PoolE
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.poolStart")}</label>
-                  <input className={styles.input} value={merged.range_start} onChange={e => set("range_start", e.target.value)} placeholder="192.168.1.100" data-invalid={merged.range_start !== "" && !validIp(merged.range_start)} />
+                  <input className={styles.input} value={merged.rangeStart} onChange={e => set("rangeStart", e.target.value)} placeholder="192.168.1.100" data-invalid={merged.rangeStart !== "" && !validIp(merged.rangeStart)} />
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.poolEnd")}</label>
-                  <input className={styles.input} value={merged.range_end} onChange={e => set("range_end", e.target.value)} placeholder="192.168.1.250" data-invalid={merged.range_end !== "" && !validIp(merged.range_end)} />
+                  <input className={styles.input} value={merged.rangeEnd} onChange={e => set("rangeEnd", e.target.value)} placeholder="192.168.1.250" data-invalid={merged.rangeEnd !== "" && !validIp(merged.rangeEnd)} />
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.subnetMask")}</label>
-                  <input className={styles.input} value={merged.subnet_mask} onChange={e => set("subnet_mask", e.target.value)} placeholder="255.255.255.0" />
+                  <input className={styles.input} value={merged.subnetMask} onChange={e => set("subnetMask", e.target.value)} placeholder="255.255.255.0" />
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.gateway")}</label>
@@ -326,7 +326,7 @@ function PoolEditor({ pool, stat, isOpen, onToggle, onSave, onDelete, t }: PoolE
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.dnsServers")}</label>
-                  <input className={styles.input} value={merged.dns_servers.join(", ")} onChange={e => set("dns_servers", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} placeholder="192.168.1.2" />
+                  <input className={styles.input} value={merged.dnsServers.join(", ")} onChange={e => set("dnsServers", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} placeholder="192.168.1.2" />
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.domain")}</label>
@@ -334,18 +334,18 @@ function PoolEditor({ pool, stat, isOpen, onToggle, onSave, onDelete, t }: PoolE
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label}>{t("dhcp.leaseDuration")}</label>
-                  <select className={styles.select} value={Math.round(merged.lease_duration_secs / 3600)} onChange={e => set("lease_duration_secs", Number(e.target.value) * 3600)}>
+                  <select className={styles.select} value={Math.round(merged.leaseDurationSecs / 3600)} onChange={e => set("leaseDurationSecs", Number(e.target.value) * 3600)}>
                     {LEASE_HOURS.map(h => <option key={h} value={h}>{leaseDurLabel(h, t)}</option>)}
                   </select>
                 </div>
               </div>
 
               {/* Exclude ranges */}
-              {merged.exclude_ranges.length > 0 && (
+              {merged.excludeRanges.length > 0 && (
                 <div style={{ marginTop: 16 }}>
                   <label className={styles.label}>{t("dhcp.excludeRanges")}</label>
                   <div className={styles.excludeList}>
-                    {merged.exclude_ranges.map((r, i) => (
+                    {merged.excludeRanges.map((r, i) => (
                       <div key={i} className={styles.excludeRow}>
                         <input className={styles.input} value={r.start} onChange={e => setExclude(i, "start", e.target.value)} placeholder={t("dhcp.poolStart")} />
                         <span className={styles.muted}>–</span>
@@ -370,29 +370,29 @@ function PoolEditor({ pool, stat, isOpen, onToggle, onSave, onDelete, t }: PoolE
                       {t("dhcp.nextServer")}
                       <InfoHint label={t("dhcp.nextServer")} text={t("dhcp.nextServerHint")} />
                     </label>
-                    <input className={styles.input} value={merged.next_server ?? ""} onChange={e => set("next_server", e.target.value || null)} placeholder="192.168.1.5" />
+                    <input className={styles.input} value={merged.nextServer ?? ""} onChange={e => set("nextServer", e.target.value || null)} placeholder="192.168.1.5" />
                   </div>
                   <div className={styles.field}>
                     <label className={styles.label}>
                       {t("dhcp.bootFilename")}
                       <InfoHint label={t("dhcp.bootFilename")} text={t("dhcp.bootFilenameHint")} />
                     </label>
-                    <input className={styles.input} value={merged.boot_filename ?? ""} onChange={e => set("boot_filename", e.target.value || null)} placeholder="pxelinux.0" />
+                    <input className={styles.input} value={merged.bootFilename ?? ""} onChange={e => set("bootFilename", e.target.value || null)} placeholder="pxelinux.0" />
                   </div>
                   <div className={styles.field}>
                     <label className={styles.label}>{t("dhcp.ntpServers")}</label>
-                    <input className={styles.input} value={merged.ntp_servers.join(", ")} onChange={e => set("ntp_servers", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} placeholder="pool.ntp.org" />
+                    <input className={styles.input} value={merged.ntpServers.join(", ")} onChange={e => set("ntpServers", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} placeholder="pool.ntp.org" />
                   </div>
                   <div className={styles.field}>
                     <label className={styles.label}>
                       {t("dhcp.vendorClass")}
                       <InfoHint label={t("dhcp.vendorClass")} text={t("dhcp.vendorClassHint")} />
                     </label>
-                    <input className={styles.input} value={merged.vendor_class_match ?? ""} onChange={e => set("vendor_class_match", e.target.value || null)} placeholder="PXEClient" />
+                    <input className={styles.input} value={merged.vendorClassMatch ?? ""} onChange={e => set("vendorClassMatch", e.target.value || null)} placeholder="PXEClient" />
                   </div>
                   <div className={`${styles.field} ${styles.fieldFull}`}>
                     <label className={styles.label}>{t("dhcp.customOptions")}</label>
-                    {merged.custom_options.map((o, i) => (
+                    {merged.customOptions.map((o, i) => (
                       <div key={i} className={styles.customRow}>
                         <input className={`${styles.input} ${styles.customCode}`} type="number" value={o.code} onChange={e => setCustom(i, "code", e.target.value)} placeholder="Code" />
                         <input className={`${styles.input} ${styles.customValue}`} value={o.value} onChange={e => setCustom(i, "value", e.target.value)} placeholder={t("dhcp.value")} />
@@ -470,8 +470,8 @@ export function JustDhcp() {
       const data = await fetchDhcp();
       setView(data);
       setIface(data.interface);
-      setConflictDetection(data.conflict_detection);
-      setDnsRegistration(data.dns_registration);
+      setConflictDetection(data.conflictDetection);
+      setDnsRegistration(data.dnsRegistration);
       setLeases(data.leases);
       setEvents(data.events);
       setPools(data.pools);
@@ -487,7 +487,7 @@ export function JustDhcp() {
 
   // ── Config handlers ────────────────────────────────────────────
 
-  const saveConfig = async (patch: Partial<Pick<DhcpView, "enabled" | "interface" | "conflict_detection" | "dns_registration">>) => {
+  const saveConfig = async (patch: Partial<Pick<DhcpView, "enabled" | "interface" | "conflictDetection" | "dnsRegistration">>) => {
     setError("");
     try { await putConfig(patch); }
     catch (e) { setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e)); }
@@ -495,12 +495,12 @@ export function JustDhcp() {
 
   const handleToggleConflict = (v: boolean) => {
     setConflictDetection(v);
-    saveConfig({ conflict_detection: v });
+    saveConfig({ conflictDetection: v });
   };
 
   const handleToggleDns = (v: boolean) => {
     setDnsRegistration(v);
-    saveConfig({ dns_registration: v });
+    saveConfig({ dnsRegistration: v });
   };
 
   // ── Pool CRUD ──────────────────────────────────────────────────
@@ -569,10 +569,10 @@ export function JustDhcp() {
 
   // ── Filtered views ─────────────────────────────────────────────
 
-  const staticLeases = useMemo(() => leases.filter(l => l.is_static), [leases]);
+  const staticLeases = useMemo(() => leases.filter(l => l.isStatic), [leases]);
   const activeLeases = useMemo(() => {
-    let list = leases.filter(l => !l.is_static);
-    if (leasePoolFilter) list = list.filter(l => l.pool_id === leasePoolFilter);
+    let list = leases.filter(l => !l.isStatic);
+    if (leasePoolFilter) list = list.filter(l => l.poolId === leasePoolFilter);
     if (leaseSearch) {
       const q = leaseSearch.toLowerCase();
       list = list.filter(l =>
@@ -586,8 +586,8 @@ export function JustDhcp() {
 
   const filteredEvents = useMemo(() => {
     let list = events;
-    if (eventPoolFilter) list = list.filter(e => e.pool_id === eventPoolFilter);
-    if (eventTypeFilter) list = list.filter(e => e.event_type === eventTypeFilter);
+    if (eventPoolFilter) list = list.filter(e => e.poolId === eventPoolFilter);
+    if (eventTypeFilter) list = list.filter(e => e.eventType === eventTypeFilter);
     return list;
   }, [events, eventPoolFilter, eventTypeFilter]);
 
@@ -599,8 +599,8 @@ export function JustDhcp() {
 
   // ── Stats ──────────────────────────────────────────────────────
 
-  const totalUsed = view ? view.pool_stats.reduce((s, p) => s + p.used, 0) : 0;
-  const totalFree = view ? view.pool_stats.reduce((s, p) => s + p.available, 0) : 0;
+  const totalUsed = view ? view.poolStats.reduce((s, p) => s + p.used, 0) : 0;
+  const totalFree = view ? view.poolStats.reduce((s, p) => s + p.available, 0) : 0;
   const totalAddresses = totalUsed + totalFree;
 
   // ── Confirm dialog handler ─────────────────────────────────────
@@ -715,7 +715,7 @@ export function JustDhcp() {
           <PoolEditor
             key={pool.id}
             pool={pool}
-            stat={view?.pool_stats.find(s => s.pool_id === pool.id)}
+            stat={view?.poolStats.find(s => s.poolId === pool.id)}
             isOpen={openPoolId === pool.id}
             onToggle={() => setOpenPoolId(openPoolId === pool.id ? null : pool.id)}
             onSave={fields => handleUpdatePool(pool.id, fields)}
@@ -762,7 +762,7 @@ export function JustDhcp() {
                       <td className={styles.mono}>{l.mac}</td>
                       <td className={styles.mono}>{l.ip}</td>
                       <td>{l.hostname ?? ""}</td>
-                      <td>{poolNameMap.get(l.pool_id) ?? l.pool_id}</td>
+                      <td>{poolNameMap.get(l.poolId) ?? l.poolId}</td>
                       <td>
                         <button type="button" className={`${styles.btnIcon} ${styles.btnIconDanger}`} onClick={() => handleDeleteLease(l.mac)} title={t("dhcp.leasesDelete")}>
                           <TrashIcon />
@@ -821,8 +821,8 @@ export function JustDhcp() {
                       <td className={styles.mono}>{l.ip}</td>
                       <td className={styles.mono}>{l.mac}</td>
                       <td>{l.hostname ?? ""}</td>
-                      <td>{poolNameMap.get(l.pool_id) ?? l.pool_id}</td>
-                      <td>{formatTs(l.granted_at, locale)}</td>
+                      <td>{poolNameMap.get(l.poolId) ?? l.poolId}</td>
+                      <td>{formatTs(l.grantedAt, locale)}</td>
                       <td>{formatDuration(Math.max(0, leaseExpiry(l) - Date.now() / 1000))}</td>
                       <td style={{ display: "flex", gap: 6 }}>
                         <button type="button" className={`${styles.btnSecondary} ${styles.btnSmall}`} onClick={() => handleMakeStatic(l.mac)} title={t("dhcp.makeStatic")}>
@@ -883,10 +883,10 @@ export function JustDhcp() {
                     {filteredEvents.map((ev, i) => (
                       <tr key={`${ev.timestamp}-${ev.mac}-${i}`}>
                         <td style={{ whiteSpace: "nowrap" }}>{formatTs(ev.timestamp, locale)}</td>
-                        <td><span className={styles.evtBadge} data-type={ev.event_type}>{ev.event_type.toUpperCase()}</span></td>
+                        <td><span className={styles.evtBadge} data-type={ev.eventType}>{ev.eventType.toUpperCase()}</span></td>
                         <td className={styles.mono}>{ev.mac}</td>
                         <td className={styles.mono}>{ev.ip}</td>
-                        <td>{poolNameMap.get(ev.pool_id) ?? ev.pool_id}</td>
+                        <td>{poolNameMap.get(ev.poolId) ?? ev.poolId}</td>
                         <td style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ev.details ?? ""}</td>
                       </tr>
                     ))}
@@ -935,7 +935,7 @@ function NewPoolCard({ t, onCreate, onCancel }: {
     setDraft(d => ({ ...d, [k]: v }));
   };
 
-  const canSave = draft.name.trim() !== "" && validIp(draft.range_start) && validIp(draft.range_end);
+  const canSave = draft.name.trim() !== "" && validIp(draft.rangeStart) && validIp(draft.rangeEnd);
 
   const handleSubmit = async () => {
     if (!canSave) return;
@@ -960,15 +960,15 @@ function NewPoolCard({ t, onCreate, onCancel }: {
           </div>
           <div className={styles.field}>
             <label className={styles.label}>{t("dhcp.poolStart")}</label>
-            <input className={styles.input} value={draft.range_start} onChange={e => set("range_start", e.target.value)} placeholder="192.168.1.100" data-invalid={draft.range_start !== "" && !validIp(draft.range_start)} />
+            <input className={styles.input} value={draft.rangeStart} onChange={e => set("rangeStart", e.target.value)} placeholder="192.168.1.100" data-invalid={draft.rangeStart !== "" && !validIp(draft.rangeStart)} />
           </div>
           <div className={styles.field}>
             <label className={styles.label}>{t("dhcp.poolEnd")}</label>
-            <input className={styles.input} value={draft.range_end} onChange={e => set("range_end", e.target.value)} placeholder="192.168.1.250" data-invalid={draft.range_end !== "" && !validIp(draft.range_end)} />
+            <input className={styles.input} value={draft.rangeEnd} onChange={e => set("rangeEnd", e.target.value)} placeholder="192.168.1.250" data-invalid={draft.rangeEnd !== "" && !validIp(draft.rangeEnd)} />
           </div>
           <div className={styles.field}>
             <label className={styles.label}>{t("dhcp.subnetMask")}</label>
-            <input className={styles.input} value={draft.subnet_mask} onChange={e => set("subnet_mask", e.target.value)} placeholder="255.255.255.0" />
+            <input className={styles.input} value={draft.subnetMask} onChange={e => set("subnetMask", e.target.value)} placeholder="255.255.255.0" />
           </div>
           <div className={styles.field}>
             <label className={styles.label}>{t("dhcp.gateway")}</label>
@@ -976,11 +976,11 @@ function NewPoolCard({ t, onCreate, onCancel }: {
           </div>
           <div className={styles.field}>
             <label className={styles.label}>{t("dhcp.dnsServers")}</label>
-            <input className={styles.input} value={draft.dns_servers.join(", ")} onChange={e => set("dns_servers", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} placeholder="192.168.1.2" />
+            <input className={styles.input} value={draft.dnsServers.join(", ")} onChange={e => set("dnsServers", e.target.value.split(",").map(s => s.trim()).filter(Boolean))} placeholder="192.168.1.2" />
           </div>
           <div className={styles.field}>
             <label className={styles.label}>{t("dhcp.leaseDuration")}</label>
-            <select className={styles.select} value={Math.round(draft.lease_duration_secs / 3600)} onChange={e => set("lease_duration_secs", Number(e.target.value) * 3600)}>
+            <select className={styles.select} value={Math.round(draft.leaseDurationSecs / 3600)} onChange={e => set("leaseDurationSecs", Number(e.target.value) * 3600)}>
               {LEASE_HOURS.map(h => <option key={h} value={h}>{leaseDurLabel(h, t)}</option>)}
             </select>
           </div>

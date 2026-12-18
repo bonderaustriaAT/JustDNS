@@ -55,6 +55,7 @@ pub fn now_secs() -> u64 {
 // --- Event-Log ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DhcpEvent {
     pub timestamp: u64,
     pub event_type: DhcpEventType,
