@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc3] - 2026-12-18 (Beta)
+
+### Certificates
+- Added missing changelog for rc2.
+
 ## [1.1.0-rc2] - 2026-12-18 (Beta)
 
 ### JustDHCP
