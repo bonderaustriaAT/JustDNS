@@ -78,6 +78,11 @@
   text-align: center;
 }
 
+.off > svg {
+  width: 48px;
+  height: 48px;
+}
+
 /* Global config bar */
 .configBar {
   display: flex;
@@ -725,7 +730,7 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 40px 20px;
+  padding: 24px 20px;
   color: var(--text-muted);
   text-align: center;
 }

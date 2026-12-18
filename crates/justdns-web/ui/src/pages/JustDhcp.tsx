@@ -704,7 +704,7 @@ export function JustDhcp() {
         {pools.length === 0 && !addingPool && (
           <div className={styles.card}>
             <div className={styles.empty}>
-              <NetworkIcon />
+              <div className={styles.emptyIcon}><NetworkIcon /></div>
               <div className={styles.emptyTitle}>{t("dhcp.noPoolsTitle")}</div>
               <div className={styles.emptySub}>{t("dhcp.noPoolsSub")}</div>
             </div>
