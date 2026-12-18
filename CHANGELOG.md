@@ -5,6 +5,28 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc1] - 2026-12-18 (Beta)
+
+### JustDHCP
+- Multiple DHCP pools with per-pool options (subnet, gateway, DNS, NTP, domain, lease duration).
+- Exclude ranges within a pool.
+- Pool selection by giaddr (relay/VLAN), vendor class, first-free.
+- PXE/TFTP boot (next-server, boot-filename) per pool.
+- Vendor/client class matching for device-specific assignment.
+- Option 82 relay agent info (DHCP relay support).
+- Conflict detection: ICMP ping before allocation, declined IPs temporarily blocked.
+- DNS integration: A records in zone "dhcp" auto-created/removed on lease grant/expiry.
+- Event log: Discover/Offer/Ack/Release/Decline/Expire/Conflict (ring buffer 10k).
+- HA failover: leases synced between cluster nodes (collection dhcpLease).
+- Convert dynamic leases to static assignments.
+- Backward-compatible config migration (single pool to multi pool).
+- UI: accordion pool cards with utilization bars, lease search/filter, color-coded event log.
+- Guides de+en for all features.
+
+### Certificates
+- HA sync no longer overwrites the default certificate.
+- SAN entries (IPs) in default cert correct.
+
 ## [1.0.0] - 2026-12-17
 
 First stable release. Consolidates all betas since v0.59.0.
