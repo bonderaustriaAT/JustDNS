@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc3] - 2026-12-18 (Beta)
+
+### Zertifikate
+- Changelog fuer rc2 nachgeliefert.
+
 ## [1.1.0-rc2] - 2026-12-18 (Beta)
 
 ### JustDHCP
