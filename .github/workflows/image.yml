@@ -284,6 +284,93 @@ jobs:
           cache-from: type=gha,scope=harvester
           cache-to: type=gha,mode=max,scope=harvester
 
+  # Native Release-Assets: dasselbe Binary wie im Image, nur als Tarball fuer
+  # eine Installation ohne Container (systemd, z. B. Debian-LXC). Es wird nicht
+  # ein zweites Mal kompiliert, sondern aus dem gerade veroeffentlichten Image
+  # entnommen: identisches Artefakt, kein zweiter 20-Minuten-Build, und NFS
+  # bleibt erhalten, weil libnfs.so.13 wie im Image mitgeliefert wird.
+  assets:
+    name: Release-Assets (nativ)
+    needs: merge
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_PAT }}
+
+      - name: Tarball je Architektur packen
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/assets"
+          mkdir -p "$out"
+          for arch in amd64 arm64; do
+            stage="$RUNNER_TEMP/stage-$arch/justdns-$TAG-linux-$arch"
+            mkdir -p "$stage/lib" "$stage/geoip"
+            # Der Container wird nur angelegt, nie gestartet: fuer `docker cp`
+            # braucht es keine Emulation der fremden Architektur.
+            docker pull --platform "linux/$arch" "$IMAGE:$TAG"
+            cid="$(docker create --platform "linux/$arch" "$IMAGE:$TAG")"
+            docker cp "$cid:/usr/local/bin/justdns" "$stage/justdns"
+            docker cp "$cid:/usr/share/justdns/geoip/." "$stage/geoip/" || true
+            docker cp "$cid:/usr/share/justdns/version" "$stage/version"
+            # libnfs liegt nur im amd64-Image unter /usr/local/lib; auf arm64
+            # ist das Feature nicht einkompiliert.
+            docker cp "$cid:/usr/local/lib/." "$stage/lib/" 2>/dev/null || true
+            docker rm "$cid" >/dev/null
+            rmdir "$stage/lib" 2>/dev/null || true
+
+            cp deploy/native/install.sh deploy/native/uninstall.sh "$stage/"
+            cp deploy/native/justdns.service deploy/native/env.example "$stage/"
+            chmod +x "$stage/install.sh" "$stage/uninstall.sh"
+
+            # Checksummen der Tarball-Inhalte; install.sh prueft sie vor dem
+            # ersten Schreibzugriff auf das System.
+            ( cd "$stage" && find . -type f ! -name SHA256SUMS -printf '%P\n' \
+                | sort | xargs sha256sum > SHA256SUMS )
+
+            tar -czf "$out/justdns-$TAG-linux-$arch.tar.gz" \
+              -C "$(dirname "$stage")" "$(basename "$stage")"
+          done
+          # Checksummen der Assets selbst, fuer den nativen Updater.
+          ( cd "$out" && sha256sum ./*.tar.gz > SHA256SUMS )
+          ls -lh "$out"
+
+      - name: Als Workflow-Artefakt sichern
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-assets
+          path: ${{ runner.temp }}/assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: An das Release haengen
+        # Das Release selbst wird weiterhin von Hand erstellt (Notes aus dem
+        # Changelog). Fehlt es noch, bricht der Lauf nicht ab: die Assets liegen
+        # als Workflow-Artefakt bereit und koennen danach angehaengt werden.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP"/assets/* --clobber
+            echo "Assets an Release $TAG angehaengt."
+          else
+            echo "::warning::Release $TAG existiert noch nicht. Assets liegen als Artefakt 'native-assets'; nach dem Anlegen des Releases anhaengen mit: gh release upload $TAG <dateien> --clobber"
+          fi
+
   # Tor 3: das Release-Tor. Laeuft im selben Lauf wie der Build, und das ist der
   # Punkt: die App bietet ein Tag nur an, wenn dieser Lauf gruen abgeschlossen
   # ist (release_runs in crates/justdns-web/src/update.rs). Was hier rot wird,

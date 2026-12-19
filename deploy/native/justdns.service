@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 JustDNS contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Native install (no container). Paths follow the FHS, not the image defaults:
+# data in /var/lib/justdns, key and settings in /etc/justdns, logs in
+# /var/log/justdns. Everything else resolves under JUSTDNS_DATA_DIR by itself,
+# so the environment file only needs the four paths the binary cannot guess.
+
+[Unit]
+Description=JustDNS
+Documentation=https://www.justdns.justfuture.at
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=justdns
+Group=justdns
+EnvironmentFile=/etc/justdns/env
+ExecStart=/usr/local/bin/justdns
+Restart=always
+RestartSec=2
+
+# Port 53 without root. CAP_NET_RAW and CAP_NET_BROADCAST are what the DHCP
+# module needs; drop both lines if DHCP stays off.
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_BROADCAST
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_BROADCAST
+
+# The installer creates these; systemd keeps the ownership right.
+StateDirectory=justdns
+LogsDirectory=justdns
+ConfigurationDirectory=justdns
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+ReadWritePaths=/var/lib/justdns /var/log/justdns /etc/justdns
+
+[Install]
+WantedBy=multi-user.target
