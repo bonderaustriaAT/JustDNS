@@ -24,7 +24,7 @@ passende Variante, und das Update per Klick funktioniert genauso. Ein 32-bit-Sys
 |---|---|---|
 | Raspberry Pi 5, Pi 500, CM5 | 2 bis 16 GB | Empfohlen. Am meisten Reserve, NVMe-SSD möglich. |
 | Raspberry Pi 4, Pi 400, CM4 | 2 bis 8 GB | Empfohlen. Für jeden Haushalt mehr als genug. |
-| Raspberry Pi 4 | 1 GB | Läuft, aber knapp. Protokoll-Aufbewahrung kurz halten. |
+| Raspberry Pi 4 | 1 GB | Entspricht der Empfehlung. Auf dem Pi kommt das Betriebssystem dazu, deshalb Protokoll-Aufbewahrung kurz halten. |
 | Raspberry Pi 3 B, 3 B+ | 1 GB | Läuft für kleine Haushalte. Langsamer Netzwerkanschluss, wenig Reserve. |
 | Raspberry Pi 2 B v1.2, 3 A+ | 1 GB / 512 MB | Nicht empfohlen. Zu langsam oder zu wenig RAM. |
 | Raspberry Pi Zero 2 W | 512 MB | Nicht unterstützt. Zu wenig RAM für Filterlisten und Protokoll-Datenbank. |

@@ -13,7 +13,9 @@ die im Container keinen Docker-Dienst wollen.
 
 - Proxmox VE oder einen anderen LXC-Host
 - Eine Debian-Vorlage, Debian 13 oder neuer
-- 1 Kern und 1 GB Arbeitsspeicher, 8 GB Platte
+- 2 Kerne, 1 GB Arbeitsspeicher und 6 GB Platte, wie unter
+  [Hardware](installation.de.md#hardware) empfohlen. Es geht auch mit 1 Kern,
+  512 MB und 4 GB, dann ohne Zusatzmodule und mit kurzer Protokoll-Aufbewahrung.
 - Eine eigene IP für den Container
 
 Ein unprivilegierter Container reicht. `nesting` wird nicht gebraucht.
@@ -24,8 +26,8 @@ Auf dem Proxmox-Host:
 
 ```sh
 pct create 120 local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst \
-  --hostname justdns --cores 1 --memory 1024 --swap 512 \
-  --rootfs local-lvm:8 --net0 name=eth0,bridge=vmbr0,ip=dhcp \
+  --hostname justdns --cores 2 --memory 1024 --swap 512 \
+  --rootfs local-lvm:6 --net0 name=eth0,bridge=vmbr0,ip=dhcp \
   --unprivileged 1 --onboot 1
 pct start 120
 ```

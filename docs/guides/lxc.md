@@ -13,7 +13,9 @@ everyone who does not want a Docker daemon inside the container.
 
 - Proxmox VE or another LXC host
 - A Debian template, Debian 13 or newer
-- 1 core and 1 GB of memory, 8 GB of disk
+- 2 cores, 1 GB of memory and 6 GB of disk, as recommended under
+  [hardware](installation.md#hardware). One core, 512 MB and 4 GB work too, then
+  without extra modules and with short log retention.
 - An IP address of its own for the container
 
 An unprivileged container is enough. `nesting` is not needed.
@@ -24,8 +26,8 @@ On the Proxmox host:
 
 ```sh
 pct create 120 local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst \
-  --hostname justdns --cores 1 --memory 1024 --swap 512 \
-  --rootfs local-lvm:8 --net0 name=eth0,bridge=vmbr0,ip=dhcp \
+  --hostname justdns --cores 2 --memory 1024 --swap 512 \
+  --rootfs local-lvm:6 --net0 name=eth0,bridge=vmbr0,ip=dhcp \
   --unprivileged 1 --onboot 1
 pct start 120
 ```

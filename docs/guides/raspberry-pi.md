@@ -23,7 +23,7 @@ itself, and the one-click update works the same way. A 32-bit system (armhf) is
 |---|---|---|
 | Raspberry Pi 5, Pi 500, CM5 | 2 to 16 GB | Recommended. Most headroom, NVMe SSD possible. |
 | Raspberry Pi 4, Pi 400, CM4 | 2 to 8 GB | Recommended. More than enough for any household. |
-| Raspberry Pi 4 | 1 GB | Works, but tight. Keep the log retention short. |
+| Raspberry Pi 4 | 1 GB | Matches the recommendation. On a Pi the operating system comes on top, so keep the log retention short. |
 | Raspberry Pi 3 B, 3 B+ | 1 GB | Works for small households. Slow network port, little headroom. |
 | Raspberry Pi 2 B v1.2, 3 A+ | 1 GB / 512 MB | Not recommended. Too slow or too little RAM. |
 | Raspberry Pi Zero 2 W | 512 MB | Not supported. Too little RAM for block lists and the query log database. |
