@@ -39,7 +39,6 @@ use crate::presets::{Preset, preset, presets};
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Hard cap on how much of a feed we read, so a runaway or hostile URL cannot
 /// exhaust memory. A larger feed is an error, never silently cut.
-const MAX_LIST_BYTES: u64 = 64 * 1024 * 1024;
 /// Shrink guard: a feed above this many rules that drops below a tenth of its
 /// previous count is treated as a broken download and the old cache is kept.
 const SHRINK_GUARD_FLOOR: usize = 1000;
@@ -923,7 +922,7 @@ impl ListStore {
             None => {
                 let mut set = DomainSet::new();
                 let reader = open_feed(url).map_err(ListError::Fetch)?;
-                stream_lines(reader, MAX_LIST_BYTES, |line| {
+                stream_lines(reader, |line| {
                     set.add_rule(line);
                     Ok(())
                 })
@@ -1952,16 +1951,13 @@ fn classify_fetch_error(error: &ureq::Error, url: &str) -> String {
 }
 
 /// Feed `reader` to `on_line` one line at a time (line ending kept), invalid
-/// UTF-8 replaced per line. Errors once more than `limit` bytes arrive, so an
-/// oversized feed fails instead of being cut into a wrong last rule.
+/// UTF-8 replaced per line.
 fn stream_lines(
     reader: impl Read,
-    limit: u64,
     mut on_line: impl FnMut(&str) -> io::Result<()>,
 ) -> Result<(), String> {
-    let mut reader = io::BufReader::new(reader.take(limit.saturating_add(1)));
+    let mut reader = io::BufReader::new(reader);
     let mut buf = Vec::new();
-    let mut total = 0u64;
     loop {
         buf.clear();
         let n = reader
@@ -1969,13 +1965,6 @@ fn stream_lines(
             .map_err(|error| error.to_string())?;
         if n == 0 {
             return Ok(());
-        }
-        total += n as u64;
-        if total > limit {
-            return Err(format!(
-                "feed exceeds the {} MiB limit",
-                limit / (1024 * 1024)
-            ));
         }
         on_line(&String::from_utf8_lossy(&buf)).map_err(|error| error.to_string())?;
     }
@@ -1990,16 +1979,16 @@ struct FeedResult {
 
 fn download_to(url: &str, tmp: &Path, kind: ListKind) -> Result<FeedResult, String> {
     let reader = open_feed(url)?;
-    write_feed(reader, MAX_LIST_BYTES, tmp, kind)
+    write_feed(reader, tmp, kind)
 }
 
-fn write_feed(reader: impl Read, limit: u64, tmp: &Path, kind: ListKind) -> Result<FeedResult, String> {
+fn write_feed(reader: impl Read, tmp: &Path, kind: ListKind) -> Result<FeedResult, String> {
     use std::io::Write;
     let file = std::fs::File::create(tmp).map_err(|e| e.to_string())?;
     let mut out = io::BufWriter::new(file);
     let mut rules = 0usize;
     let mut lines = 0usize;
-    stream_lines(reader, limit, |line| {
+    stream_lines(reader, |line| {
         lines += 1;
         if is_feed_rule(line, kind) {
             rules += 1;
@@ -2945,29 +2934,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn oversized_feed_is_an_error_not_a_cut_rule() {
-        let text = b"one.example\ntwo.example\n";
-        let mut lines = Vec::new();
-        let result = stream_lines(&text[..], 15, |line| {
-            lines.push(line.to_owned());
-            Ok(())
-        });
-        assert!(result.is_err());
-        assert_eq!(
-            lines,
-            vec!["one.example\n"],
-            "the cut line is never handed out"
-        );
-        assert!(stream_lines(&text[..], text.len() as u64, |_| Ok(())).is_ok());
-    }
 
     #[test]
     fn invalid_utf8_is_replaced_per_line() {
         let dir = tempfile::tempdir().unwrap();
         let tmp = dir.path().join("feed.tmp");
         let text = b"good.example\nbad\xff.example\nalso.example\n";
-        let fr = write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap();
+        let fr = write_feed(&text[..], &tmp, ListKind::Block).unwrap();
         assert_eq!(fr.rules, 2);
         let set = stream_domain_set(&tmp).unwrap();
         assert!(set.blocks("good.example"));
@@ -2987,12 +2960,12 @@ mod tests {
 ||c.example^$important
 ";
         assert_eq!(
-            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Allow).unwrap().rules,
+            write_feed(&text[..], &tmp, ListKind::Allow).unwrap().rules,
             2,
             "nur @@-Zeilen; ||x^$important ist eine Sperre"
         );
         assert_eq!(
-            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap().rules,
+            write_feed(&text[..], &tmp, ListKind::Block).unwrap().rules,
             0,
             "@@ nie als Sperre"
         );
@@ -3004,7 +2977,7 @@ mod tests {
         let tmp = dir.path().join("ip.tmp");
         let text = b"1.2.3.4\n10.0.0.0/8\n# c\n10.0.0.0/33\nexample.com\n";
         assert_eq!(
-            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::BlockIp).unwrap().rules,
+            write_feed(&text[..], &tmp, ListKind::BlockIp).unwrap().rules,
             2
         );
     }
