@@ -57,6 +57,11 @@ Die Zeile mit `sha256sum -c` ist kein Beiwerk: sie muss `OK` melden, bevor du
 weitermachst. Das Installationsskript prüft die Dateien im Archiv noch einmal
 gegen die mitgelieferte Liste, bevor es irgendetwas schreibt.
 
+Das Skript holt dabei zwei Pakete nach, die das fertige Image ohnehin mitbringt:
+`smbclient` für die Sicherung auf eine Freigabe und `curl` für das Ein-Klick-Update.
+Soll es die Paketverwaltung nicht anfassen, setze `JUSTDNS_SKIP_DEPS=yes` davor;
+dann nennt es am Ende, was fehlt.
+
 Am Ende nennt das Skript die Adresse der Oberfläche. Öffne
 `https://<IP des Containers>:9443` und folge der
 [Ersteinrichtung](setup.de.md).
@@ -137,8 +142,11 @@ systemctl restart justdns
 
 ## Backup
 
-Mit dem automatischen Backup auf eine NAS musst du nichts weiter tun, siehe
-[Backup](backup.de.md). Von Hand sicherst du drei Dinge:
+Das automatische Backup auf eine NAS läuft wie im Container, über SMB oder NFS,
+siehe [Backup](backup.de.md). Beides ist nach der Installation sofort nutzbar: der
+Installer bringt `smbclient` mit, und die Bibliothek für NFS liegt im Archiv.
+
+Von Hand sicherst du drei Dinge:
 
 ```sh
 systemctl stop justdns

@@ -131,7 +131,27 @@ if [ "$upgrade" != yes ] \
   echo
 fi
 
-command -v smbclient >/dev/null 2>&1 || echo "note: smbclient is missing; scheduled backups to an SMB share need it (apt install smbclient)"
+# The image installs curl and smbclient into its runtime, so both features work
+# there out of the box. A bare LXC has neither, and a feature that silently does
+# nothing is worse than one that is missing, so they are pulled in here as well.
+# JUSTDNS_SKIP_DEPS=yes leaves the system alone, for hosts without apt or where
+# packages are managed elsewhere.
+need=
+command -v smbclient >/dev/null 2>&1 || need="$need smbclient"
+if [ "$with_updater" = yes ] && ! command -v curl >/dev/null 2>&1; then
+  need="$need curl"
+fi
+if [ -n "$need" ] && [ "${JUSTDNS_SKIP_DEPS:-no}" != yes ] \
+  && command -v apt-get >/dev/null 2>&1; then
+  echo "installing what the backup and update features need:$need"
+  # Never fatal: a missing package costs one feature, a failed install must not
+  # cost the whole installation.
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+  # shellcheck disable=SC2086
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $need >/dev/null 2>&1 || true
+fi
+command -v smbclient >/dev/null 2>&1 \
+  || echo "note: smbclient is missing; scheduled backups to an SMB share need it (apt install smbclient)"
 if [ "$with_updater" = yes ] && ! command -v curl >/dev/null 2>&1; then
   echo "note: curl is missing; one-click updates need it (apt install curl)"
 fi

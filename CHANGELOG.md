@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc9] - 2026-12-19 (Beta)
+
+### Installation
+- Installing in an LXC without Docker now brings backups to a share along with it. The installer pulls in `smbclient` and `curl`, the same packages the finished image carries.
+- To keep it away from the package manager, set `JUSTDNS_SKIP_DEPS=yes` in front of the call.
+
 ## [1.1.0-rc8] - 2026-12-19 (Beta)
 
 ### Lists
