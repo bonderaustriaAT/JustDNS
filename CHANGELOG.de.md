@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc8] - 2026-12-19 (Beta)
+
+### Listen
+- Grössenlimit (64 MiB) für eigene Listen entfernt, beliebig grosse Listen werden jetzt unterstützt
+
 ## [1.1.0-rc7] - 2026-12-19 (Beta)
 
 ### Installation

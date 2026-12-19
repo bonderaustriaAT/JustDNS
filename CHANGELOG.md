@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc8] - 2026-12-19 (Beta)
+
+### Lists
+- Removed size limit (64 MiB) for custom lists, arbitrarily large lists are now supported
+
 ## [1.1.0-rc7] - 2026-12-19 (Beta)
 
 ### Installation
