@@ -353,6 +353,11 @@ process_request() {
     fi
   else
     rm -f "$STATE_FILE"
+    # Die Installationsausgabe gehoert ins Journal: updater.log ist eine Kopie
+    # davon, und nur das landet im Diagnose-Paket. Ohne diese Zeilen bliebe der
+    # eigentliche Grund allein im Arbeitsverzeichnis des Containers liegen.
+    echo "install failed, last lines of install.log:"
+    tail -n 20 "$WORK/install.log" 2>/dev/null | sed 's/^/  install: /'
     if rollback; then
       write_status rolled_back "install failed, went back to $current"
     else

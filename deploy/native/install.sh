@@ -114,8 +114,11 @@ fi
 systemctl daemon-reload
 
 # Port 53 is the usual collision in a fresh LXC. Report it, decide nothing: a
-# host may legitimately run its own resolver on another address.
-if ss -lnu 2>/dev/null | grep -q ':53 ' || ss -lnt 2>/dev/null | grep -q ':53 '; then
+# host may legitimately run its own resolver on another address. On an update the
+# listener is our own service, and warning about it would be wrong, so the check
+# only runs on a first install.
+if [ "$upgrade" != yes ] \
+  && { ss -lnu 2>/dev/null | grep -q ':53 ' || ss -lnt 2>/dev/null | grep -q ':53 '; }; then
   echo
   echo "WARNING: something already listens on port 53."
   if systemctl is-active --quiet systemd-resolved 2>/dev/null; then

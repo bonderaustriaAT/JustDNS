@@ -8,6 +8,10 @@ One click takes a backup, pulls the new version and restarts the container — n
 SSH, no `docker` commands. If the new version does not come up healthy, the updater
 rolls back to the previous one by itself.
 
+This guide describes the Docker route. If JustDNS runs without Docker as a systemd
+service, it works the same way for you; what differs underneath is in
+[install without Docker](#install-without-docker-systemd).
+
 ## Seeing that an update is available
 
 Every instance quietly checks the Docker registry (ghcr.io) for the latest release tag
@@ -263,6 +267,43 @@ docker ps -a --filter name=updater
   [Any other install: add the updater](#any-other-install-add-the-updater).
 - If it runs but the heartbeat stays old, it is not attached to the same data volume as
   JustDNS. Recreate the updater with the same volume for `/data`.
+
+## Install without Docker (systemd)
+
+In an LXC without Docker everything above still applies in spirit, only the
+machinery behind it differs. Setting it up is covered in
+[LXC without Docker](lxc.md); these are the differences when updating:
+
+- The new version comes from the files attached to a release, not from the
+  registry. A tag without a matching archive is therefore never offered.
+- Before anything is unpacked, the archive is checked against the checksum list
+  published next to it. If it does not match, the updater stops and leaves
+  everything untouched.
+- Instead of a new container, the updater swaps the program and restarts the
+  service through systemd. The previous build stays behind as `justdns.prev`.
+- If the service does not come up cleanly, the updater goes back to that build and
+  reports `rolled_back` in the interface. Coming up is not judged by "running"
+  alone, but by the service not restarting for several seconds.
+- Going from the last pre-release to the stable below it does not count as a
+  downgrade and is allowed. Real downgrades are refused.
+
+Rolling back by hand works like this:
+
+```sh
+systemctl stop justdns
+mv /usr/local/bin/justdns.prev /usr/local/bin/justdns
+mv /usr/share/justdns/version.prev /usr/share/justdns/version
+systemctl start justdns
+```
+
+What the updater did is in `/var/lib/justdns/update/updater.log`, and therefore in
+the diagnostics bundle as well. The full install output sits next to it in
+`/var/lib/justdns-update/install.log`; when an update fails, the updater copies its
+last lines into its own log.
+
+An install set up with `JUSTDNS_WITH_UPDATER=no` has no updater. The interface then
+only reports new versions; updating works like the first install, so fetch the
+archive, check the checksum, run `./install.sh`.
 
 ## For the technically curious
 

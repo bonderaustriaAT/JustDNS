@@ -51,6 +51,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [Import from Pi-hole and AdGuard](guides/uebernahme.md) | Bring blocklist subscriptions, block and allow rules and devices over from an existing install, live or from a file; it only adds, and never accounts or passwords |
 | [Backup & restore](guides/backup.md) | Save your whole configuration to a file and bring it back |
 | [JustDNS on the Raspberry Pi](guides/raspberry-pi.md) | Installing on a Pi with a 64-bit OS, which models fit |
+| [JustDNS in an LXC without Docker](guides/lxc.md) | Installing as a systemd service in a Debian LXC, paths, updates, DHCP and port 53 |
 | [Updating JustDNS](guides/updates.md) | Check GitHub and update in one click, with an automatic backup |
 | [High availability](guides/high-availability.md) | Run up to four nodes that stay in sync, so any one of them can answer |
 | [Encryption at rest](guides/secrets-at-rest.md) | Your accounts and secret settings are encrypted on disk, automatically — a stolen volume or backup is useless without the key |

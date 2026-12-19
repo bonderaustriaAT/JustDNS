@@ -51,6 +51,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [Übernahme aus Pi-hole und AdGuard](guides/uebernahme.de.md) | Blocklisten-Abos, Block- und Freigaberegeln und Geräte aus einer vorhandenen Installation übernehmen, live oder aus einer Datei; es wird nur ergänzt, Konten und Passwörter nie |
 | [Sicherung & Wiederherstellung](guides/backup.de.md) | Die ganze Konfiguration in eine Datei sichern und zurückholen |
 | [JustDNS auf dem Raspberry Pi](guides/raspberry-pi.de.md) | Installation auf einem Pi mit 64-bit-System, welche Modelle passen |
+| [JustDNS im LXC ohne Docker](guides/lxc.de.md) | Installation als systemd-Dienst im Debian-LXC, Pfade, Updates, DHCP und Port 53 |
 | [JustDNS aktualisieren](guides/updates.de.md) | Auf GitHub prüfen und mit einem Klick updaten, mit automatischer Sicherung |
 | [Hochverfügbarkeit](guides/high-availability.de.md) | Bis zu vier Knoten betreiben, die synchron bleiben, sodass jeder von ihnen antworten kann |
 | [Verschlüsselung im Ruhezustand](guides/secrets-at-rest.de.md) | Konten und geheime Einstellungen liegen automatisch verschlüsselt auf der Platte — ein geklautes Volume oder Backup ist ohne den Schlüssel wertlos |
