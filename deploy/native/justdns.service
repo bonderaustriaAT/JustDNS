@@ -19,14 +19,18 @@ Type=simple
 User=justdns
 Group=justdns
 EnvironmentFile=/etc/justdns/env
+# libnfs travels with the tarball and lives apart from the system libraries.
+Environment=LD_LIBRARY_PATH=/usr/local/lib/justdns/lib
 ExecStart=/usr/local/bin/justdns
 Restart=always
 RestartSec=2
 
-# Port 53 without root. CAP_NET_RAW and CAP_NET_BROADCAST are what the DHCP
-# module needs; drop both lines if DHCP stays off.
-AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_BROADCAST
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_BROADCAST
+# Port 53 without root. The DHCP module needs two more, CAP_NET_RAW and
+# CAP_NET_BROADCAST; they are left out on purpose, because CAP_NET_RAW also
+# allows reading and forging packets on every interface. For DHCP, append them
+# to both lines in a drop-in (systemctl edit justdns).
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 
 # The installer creates these; systemd keeps the ownership right. The modes are
 # spelled out because systemd defaults to 0755 and would otherwise complain
@@ -40,6 +44,12 @@ ConfigurationDirectoryMode=0750
 
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 ProtectSystem=strict
 ProtectHome=true
 ProtectKernelTunables=true

@@ -19,11 +19,23 @@ ExecStart=/usr/local/lib/justdns/updater.sh
 Restart=always
 RestartSec=5
 
+# Root, but only over the paths an update actually touches. install.sh replaces
+# the program, this script, the bundled databases and both unit files, so those
+# are listed; /usr/bin, /boot, /home, /root and the rest of /etc stay read-only.
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /usr/local/lib/justdns /usr/share/justdns
+ReadWritePaths=/var/lib/justdns /var/lib/justdns-keys /var/lib/justdns-update
+ReadWritePaths=/etc/justdns /etc/systemd/system
 NoNewPrivileges=true
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
 RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target

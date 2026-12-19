@@ -8,12 +8,16 @@
 # Safe to run again on a newer tarball: that replaces the binary, the unit and
 # the bundled databases, and leaves /var/lib/justdns, /etc/justdns/env and the
 # at-rest key untouched.
+#
+# Unpack somewhere only root can write (/root, or a directory with mode 0700).
+# From a world-writable place like /tmp a local user could swap files between
+# the checksum test and the copies below.
 set -eu
 
 BIN_DIR=/usr/local/bin
-LIB_DIR=/usr/local/lib
 SHARE_DIR=/usr/share/justdns
 CONF_DIR=/etc/justdns
+LIB_DIR=/usr/local/lib/justdns
 LIBEXEC_DIR=/usr/local/lib/justdns
 DATA_DIR=/var/lib/justdns
 KEY_DIR=/var/lib/justdns-keys
@@ -56,18 +60,24 @@ install -d -m 0755 "$SHARE_DIR/geoip" "$LIBEXEC_DIR"
 # dashboard reporting a version that is not installed, and the updater would
 # then refuse both a retry and the way back.
 if [ "$upgrade" = yes ]; then
-  cp -p "$BIN_DIR/justdns" "$BIN_DIR/justdns.prev"
-  [ -f "$SHARE_DIR/version" ] && cp -p "$SHARE_DIR/version" "$SHARE_DIR/version.prev"
+  # Only when the program really differs, otherwise a second run with the same
+  # tarball would overwrite the fallback with the very version it falls back from.
+  if ! cmp -s "$SRC/justdns" "$BIN_DIR/justdns"; then
+    cp -p "$BIN_DIR/justdns" "$BIN_DIR/justdns.prev"
+    [ -f "$SHARE_DIR/version" ] && cp -p "$SHARE_DIR/version" "$SHARE_DIR/version.prev"
+  fi
 fi
 install -m 0755 "$SRC/justdns" "$BIN_DIR/justdns.new"
 mv -f "$BIN_DIR/justdns.new" "$BIN_DIR/justdns"
 
 # The NFS backup transport links libnfs.so.13. The binary is built on Debian 12,
 # Debian 13 ships a different SONAME, so the matching object travels with the
-# tarball instead of coming from apt.
+# tarball instead of coming from apt. It goes into its own directory and the unit
+# points LD_LIBRARY_PATH at it: that leaves the system-wide linker cache alone,
+# so no ldconfig and no write access to /etc is needed.
 if [ -d "$SRC/lib" ]; then
-  cp -a "$SRC/lib/." "$LIB_DIR/"
-  ldconfig
+  install -d -m 0755 "$LIB_DIR/lib"
+  cp -a "$SRC/lib/." "$LIB_DIR/lib/"
 fi
 
 [ -d "$SRC/geoip" ] && cp -a "$SRC/geoip/." "$SHARE_DIR/geoip/"
@@ -168,7 +178,11 @@ fi
 # from inside the updater, and a restart would kill the update halfway.
 if [ "$with_updater" = yes ]; then
   systemctl enable justdns-updater >/dev/null 2>&1 || true
-  systemctl is-active --quiet justdns-updater || systemctl start justdns-updater
+  if ! systemctl is-active --quiet justdns-updater; then
+    # Never fatal: the main service is already healthy at this point, and a
+    # failing updater must not make a one-click update roll itself back.
+    systemctl start justdns-updater || echo "note: the updater did not start, see journalctl -u justdns-updater" >&2
+  fi
 fi
 
 echo

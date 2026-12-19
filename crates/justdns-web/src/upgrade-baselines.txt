@@ -11,6 +11,10 @@
 #                          (.github/workflows/upgrade-chain.yml)
 #   letzte Zeile -> neues Tag   bei jedem Release (upgrade-test.yml)
 #
+# Eine neue Zeile braucht auch ein Release-Asset (Tarball je Architektur), sonst
+# bietet eine native Installation eine Stufe an, die ihr Updater nicht holen kann:
+# sie liest nur Releases mit passendem Asset.
+#
 # Eine Zeile wird nur ergänzt, nie entfernt oder umgeschrieben: eine entfernte
 # Stufe nimmt alten Installationen den geprüften Weg nach oben.
 #
