@@ -1526,9 +1526,9 @@ impl ListStore {
         std::fs::create_dir_all(&self.inner.cache_dir).map_err(|e| e.to_string())?;
         let path = self.cache_file(&target.id);
         let tmp = path.with_extension("txt.tmp");
-        let result = download_to(&target.url, &tmp, target.kind).and_then(|count| {
-            check_feed_count(count, target.previous, path.exists())?;
-            Ok(count)
+        let result = download_to(&target.url, &tmp, target.kind).and_then(|fr| {
+            check_feed_count(fr.rules, fr.lines, target.previous, path.exists())?;
+            Ok(fr.rules)
         });
         let count = match result {
             Ok(count) => count,
@@ -1637,12 +1637,13 @@ impl FeedTarget {
 /// Reject a download that yields no rules or shrank sharply against a cached
 /// previous version: an error page or truncated feed must not replace a good
 /// list.
-fn check_feed_count(count: usize, previous: Option<usize>, has_cache: bool) -> Result<(), String> {
+fn check_feed_count(count: usize, lines: usize, previous: Option<usize>, has_cache: bool) -> Result<(), String> {
     if count == 0 {
+        let base = format!("Liste geladen ({lines} Zeilen), aber keine Regeln erkannt");
         return Err(if has_cache {
-            "feed returned no usable rules; previous list kept".to_owned()
+            format!("{base}; vorherige Liste beibehalten")
         } else {
-            "feed returned no usable rules".to_owned()
+            base
         });
     }
     if let Some(previous) = previous {
@@ -1911,30 +1912,43 @@ fn is_feed_rule(line: &str, kind: ListKind) -> bool {
 /// Open `url` for reading, guarded against link-local/metadata targets, with
 /// a timeout and no redirects.
 fn open_feed(url: &str) -> Result<ureq::BodyReader<'static>, String> {
-    // SSRF guard: a hand-added subscription URL is fetched by the node itself, so
-    // refuse one that aims at the cloud metadata endpoint or another link-local
-    // address before any connection is made. The agent's resolver checks again
-    // on the addresses it actually dials (DNS rebinding).
     if justdns_netguard::host_is_disallowed(url) {
         return Err(
             "feed URL points at a link-local/metadata address and is not allowed".to_owned(),
         );
     }
-    // Redirects are not followed: otherwise a public URL could 302 to the metadata
-    // endpoint and slip past the host guard above. A feed that redirects surfaces
-    // as a fetch error (shown in the UI) and the operator uses the final URL.
     let response = justdns_netguard::guarded_agent(FETCH_TIMEOUT)
         .get(url)
         .call()
-        .map_err(|error| error.to_string())?;
-    // With redirects disabled a 3xx is returned rather than followed; treat any
-    // non-success status as a fetch failure so a redirected feed never reads as an
-    // empty (zero-rule) list.
+        .map_err(|error| classify_fetch_error(&error, url))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("feed fetch returned HTTP {}", status.as_u16()));
+        return Err(format!("HTTP {} bei {url}", status.as_u16()));
     }
     Ok(response.into_body().into_reader())
+}
+
+fn classify_fetch_error(error: &ureq::Error, url: &str) -> String {
+    match error {
+        ureq::Error::Timeout(kind) => {
+            format!("Zeitüberschreitung ({kind:?}) bei {url}")
+        }
+        ureq::Error::HostNotFound => {
+            format!("DNS-Fehler: Host nicht gefunden fuer {url}")
+        }
+        ureq::Error::RedirectFailed => {
+            format!("Redirect fehlgeschlagen bei {url}")
+        }
+        ureq::Error::Io(io_err) => {
+            let msg = io_err.to_string();
+            if msg.contains("tls") || msg.contains("certificate") || msg.contains("ssl") || msg.contains("Certificate") {
+                format!("TLS-Fehler: {msg}")
+            } else {
+                format!("Verbindungsfehler: {msg}")
+            }
+        }
+        other => format!("{other} bei {url}"),
+    }
 }
 
 /// Feed `reader` to `on_line` one line at a time (line ending kept), invalid
@@ -1969,24 +1983,31 @@ fn stream_lines(
 
 /// Download `url` into `tmp` line by line, counting usable rules for `kind`.
 /// The body is never held in memory whole.
-fn download_to(url: &str, tmp: &Path, kind: ListKind) -> Result<usize, String> {
+struct FeedResult {
+    rules: usize,
+    lines: usize,
+}
+
+fn download_to(url: &str, tmp: &Path, kind: ListKind) -> Result<FeedResult, String> {
     let reader = open_feed(url)?;
     write_feed(reader, MAX_LIST_BYTES, tmp, kind)
 }
 
-fn write_feed(reader: impl Read, limit: u64, tmp: &Path, kind: ListKind) -> Result<usize, String> {
+fn write_feed(reader: impl Read, limit: u64, tmp: &Path, kind: ListKind) -> Result<FeedResult, String> {
     use std::io::Write;
     let file = std::fs::File::create(tmp).map_err(|e| e.to_string())?;
     let mut out = io::BufWriter::new(file);
-    let mut count = 0usize;
+    let mut rules = 0usize;
+    let mut lines = 0usize;
     stream_lines(reader, limit, |line| {
+        lines += 1;
         if is_feed_rule(line, kind) {
-            count += 1;
+            rules += 1;
         }
         out.write_all(line.as_bytes())
     })?;
     out.flush().map_err(|e| e.to_string())?;
-    Ok(count)
+    Ok(FeedResult { rules, lines })
 }
 
 /// A short, collision-resistant id for a hand-added subscription.
@@ -2910,16 +2931,16 @@ mod tests {
 
     #[test]
     fn shrink_guard_needs_a_large_previous_and_a_cache() {
-        assert!(check_feed_count(0, None, false).is_err());
-        assert!(check_feed_count(0, Some(5), true).is_err());
-        assert!(check_feed_count(50, Some(5000), true).is_err());
+        assert!(check_feed_count(0, 10, None, false).is_err());
+        assert!(check_feed_count(0, 10, Some(5), true).is_err());
+        assert!(check_feed_count(50, 100, Some(5000), true).is_err());
         assert!(
-            check_feed_count(50, Some(5000), false).is_ok(),
+            check_feed_count(50, 100, Some(5000), false).is_ok(),
             "no cache to keep"
         );
-        assert!(check_feed_count(600, Some(5000), true).is_ok());
+        assert!(check_feed_count(600, 1000, Some(5000), true).is_ok());
         assert!(
-            check_feed_count(1, Some(900), true).is_ok(),
+            check_feed_count(1, 10, Some(900), true).is_ok(),
             "small feeds may shrink"
         );
     }
@@ -2946,8 +2967,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tmp = dir.path().join("feed.tmp");
         let text = b"good.example\nbad\xff.example\nalso.example\n";
-        let count = write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap();
-        assert_eq!(count, 2);
+        let fr = write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap();
+        assert_eq!(fr.rules, 2);
         let set = stream_domain_set(&tmp).unwrap();
         assert!(set.blocks("good.example"));
         assert!(
@@ -2966,12 +2987,12 @@ mod tests {
 ||c.example^$important
 ";
         assert_eq!(
-            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Allow).unwrap(),
+            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Allow).unwrap().rules,
             2,
             "nur @@-Zeilen; ||x^$important ist eine Sperre"
         );
         assert_eq!(
-            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap(),
+            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::Block).unwrap().rules,
             0,
             "@@ nie als Sperre"
         );
@@ -2983,7 +3004,7 @@ mod tests {
         let tmp = dir.path().join("ip.tmp");
         let text = b"1.2.3.4\n10.0.0.0/8\n# c\n10.0.0.0/33\nexample.com\n";
         assert_eq!(
-            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::BlockIp).unwrap(),
+            write_feed(&text[..], MAX_LIST_BYTES, &tmp, ListKind::BlockIp).unwrap().rules,
             2
         );
     }
