@@ -429,6 +429,15 @@
   block-size: 16px;
 }
 
+.standErrorDetail {
+  font-weight: 400;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  display: block;
+  margin-block-start: 2px;
+  word-break: break-word;
+}
+
 .standLoading {
   display: flex;
   flex-direction: column;

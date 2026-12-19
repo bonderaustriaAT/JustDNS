@@ -695,9 +695,12 @@ function FeedRow({
     stand = <span className={styles.standOff}>{t("lists.feedOff")}</span>;
   } else if (feed.lastError) {
     stand = (
-      <span className={styles.standError} title={feed.lastError}>
+      <span className={styles.standError}>
         <Glyph name="alert" />
-        {t("lists.feedFailed")}
+        <span>{t("lists.feedFailed")}</span>
+        {feed.lastError && (
+          <span className={styles.standErrorDetail}>{feed.lastError}</span>
+        )}
       </span>
     );
   } else if (loading) {
