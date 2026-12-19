@@ -230,9 +230,30 @@ pub(crate) fn runtime_kind() -> &'static str {
     if Path::new("/run/.containerenv").exists() {
         return "podman";
     }
+    // systemd schreibt die Art des Containers hierher, fuer alle lesbar. Die
+    // Pruefung muss vor /proc/1/environ stehen: das gehoert root, und als eigener
+    // Dienstbenutzer sieht man es nicht, weshalb ein LXC sich sonst als host meldet.
+    if let Some(kind) = read_trim("/run/systemd/container") {
+        if let Some(name) = runtime_from_systemd(&kind) {
+            return name;
+        }
+    }
     let lxc = read_trim("/proc/1/environ").is_some_and(|e| e.contains("container=lxc"))
         || read_trim("/proc/1/cgroup").is_some_and(|c| c.contains("lxc"));
     if lxc { "lxc" } else { "host" }
+}
+
+/// Was systemd in `/run/systemd/container` meldet, auf unsere Namen gebracht.
+fn runtime_from_systemd(kind: &str) -> Option<&'static str> {
+    match kind {
+        "lxc" | "lxc-libvirt" => Some("lxc"),
+        "docker" => Some("docker"),
+        "podman" => Some("podman"),
+        // systemd-nspawn, openvz und alles Weitere: ein Container ist es, aber
+        // keiner, fuer den die Oberflaeche eigene Werte hat.
+        "" => None,
+        _ => Some("lxc"),
+    }
 }
 
 /// Wer den Prozess nach einem Neustart wieder startet. `none`: niemand, ein
@@ -947,6 +968,19 @@ MemFree:  100 kB
             parse_mount(info, "/database"),
             Some(("root".into(), String::new()))
         );
+    }
+
+    #[test]
+    fn the_runtime_comes_from_what_systemd_reports() {
+        // Im LXC ist /proc/1/environ fuer den Dienstbenutzer gesperrt, diese Datei
+        // nicht; ohne sie meldet sich ein Container faelschlich als host.
+        assert_eq!(runtime_from_systemd("lxc"), Some("lxc"));
+        assert_eq!(runtime_from_systemd("lxc-libvirt"), Some("lxc"));
+        assert_eq!(runtime_from_systemd("docker"), Some("docker"));
+        assert_eq!(runtime_from_systemd("podman"), Some("podman"));
+        // Unbekannte Art: immer noch ein Container, nur kein eigener Zweig.
+        assert_eq!(runtime_from_systemd("systemd-nspawn"), Some("lxc"));
+        assert_eq!(runtime_from_systemd(""), None);
     }
 
     #[test]

@@ -19,7 +19,9 @@
 #   cleanup                   Container entfernen
 #
 # Umgebung: NT_PVE (Host), NT_BUILD/NT_NODE (CTIDs), NT_TEMPLATE, NT_BRIDGE,
-#           NT_IMAGE (Image-Tag als Quelle des Binaries), NT_PASS.
+#           NT_IMAGE (Image-Tag als Quelle des Binaries), NT_PASS,
+#           NT_BINARY (ein selbst gebautes Linux-Binary statt des Images; damit
+#           laesst sich ein Stand testen, fuer den es noch kein Image gibt).
 set -euo pipefail
 
 PVE="${NT_PVE:-192.168.20.9}"
@@ -29,6 +31,7 @@ TEMPLATE="${NT_TEMPLATE:-local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst}"
 BRIDGE="${NT_BRIDGE:-vmbr0}"
 STORAGE="${NT_STORAGE:-local-lvm}"
 IMAGE_TAG="${NT_IMAGE:-}"
+LOCAL_BINARY="${NT_BINARY:-}"
 PASS="${NT_PASS:-native-update-test-pass-1}"
 USER_NAME="${NT_USER:-admin}"
 PORT="${NT_PORT:-8000}"
@@ -98,6 +101,13 @@ cmd_prepare() {
   inb "apt-get update -qq && apt-get install -y -qq skopeo jq python3 curl >/dev/null 2>&1"
   inn "apt-get update -qq && apt-get install -y -qq curl dnsutils jq >/dev/null 2>&1"
   inb "mkdir -p /root/native /srv"
+  if [ -n "$LOCAL_BINARY" ]; then
+    [ -f "$LOCAL_BINARY" ] || die "NT_BINARY zeigt auf nichts: $LOCAL_BINARY"
+    say "Eigenes Binary uebertragen"
+    scp -q -o BatchMode=yes "$LOCAL_BINARY" "root@$PVE:/tmp/own-justdns"
+    pve "pct push $BUILD_ID /tmp/own-justdns /root/own-justdns; rm -f /tmp/own-justdns"
+    inb "chmod +x /root/own-justdns"
+  fi
   say "Installationsdateien uebertragen"
   local src; src="$(cd "$(dirname "$0")/../deploy/native" && pwd)"
   for f in install.sh uninstall.sh updater.sh justdns.service justdns-updater.service env.example; do
@@ -126,7 +136,11 @@ cmd_build() {
     fi
     s=\$W/justdns-$ver-linux-amd64
     rm -rf \$s; mkdir -p \$s/lib \$s/geoip
-    cp \$W/rootfs/usr/local/bin/justdns \$s/justdns
+    if [ -f /root/own-justdns ]; then
+      cp /root/own-justdns \$s/justdns
+    else
+      cp \$W/rootfs/usr/local/bin/justdns \$s/justdns
+    fi
     cp -a \$W/rootfs/usr/share/justdns/geoip/. \$s/geoip/ 2>/dev/null || true
     echo $ver > \$s/version
     cp -a \$W/rootfs/usr/local/lib/. \$s/lib/ 2>/dev/null || true
