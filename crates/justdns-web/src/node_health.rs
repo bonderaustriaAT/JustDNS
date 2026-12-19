@@ -82,6 +82,10 @@ pub struct NodeHealth {
     /// `docker`, `podman`, `lxc` oder `host`.
     #[serde(default)]
     pub runtime: String,
+    /// Was den Prozess wieder hochbringt: `systemd`, der Container-Daemon, `none`.
+    /// Leer bei Nodes, die das Feld noch nicht kennen.
+    #[serde(default)]
+    pub supervisor: String,
     /// Docker-Netz: `host`, `bridge` oder `own` (macvlan/ipvlan).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub net: String,
@@ -131,6 +135,7 @@ impl NodeHealth {
         for text in [
             &mut self.name,
             &mut self.runtime,
+            &mut self.supervisor,
             &mut self.net,
             &mut self.channel,
         ] {
@@ -176,6 +181,7 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
     NodeHealth {
         name: state.config.get().instance_name,
         runtime: runtime.to_owned(),
+        supervisor: supervisor_kind().to_owned(),
         net: net_mode().unwrap_or_default().to_owned(),
         ram: cgroup
             .as_ref()
@@ -227,6 +233,26 @@ pub(crate) fn runtime_kind() -> &'static str {
     let lxc = read_trim("/proc/1/environ").is_some_and(|e| e.contains("container=lxc"))
         || read_trim("/proc/1/cgroup").is_some_and(|c| c.contains("lxc"));
     if lxc { "lxc" } else { "host" }
+}
+
+/// Wer den Prozess nach einem Neustart wieder startet. `none`: niemand, ein
+/// Neustart aus der Oberflaeche beendet ihn dann endgueltig.
+pub(crate) fn supervisor_kind() -> &'static str {
+    // systemd setzt INVOCATION_ID je Unit; nur dann beobachtet es diesen Prozess.
+    supervisor_from(std::env::var_os("INVOCATION_ID").is_some(), runtime_kind())
+}
+
+/// Entscheidung ohne Umgebung, damit sie pruefbar ist. Ein nativer LXC meldet als
+/// Laufzeit weiter `lxc` und hat trotzdem systemd: beides ist unabhaengig.
+fn supervisor_from(under_systemd: bool, runtime: &str) -> &'static str {
+    if under_systemd {
+        return "systemd";
+    }
+    match runtime {
+        "docker" => "docker",
+        "podman" => "podman",
+        _ => "none",
+    }
 }
 
 /// Docker-Netzmodus, sonst `None`.
@@ -921,6 +947,19 @@ MemFree:  100 kB
             parse_mount(info, "/database"),
             Some(("root".into(), String::new()))
         );
+    }
+
+    #[test]
+    fn supervisor_follows_systemd_before_the_container() {
+        // Nativ im LXC: Laufzeit bleibt lxc, der Supervisor ist systemd.
+        assert_eq!(supervisor_from(true, "lxc"), "systemd");
+        assert_eq!(supervisor_from(true, "host"), "systemd");
+        // Im Container haelt der Daemon den Dienst am Leben.
+        assert_eq!(supervisor_from(false, "docker"), "docker");
+        assert_eq!(supervisor_from(false, "podman"), "podman");
+        // Von Hand gestartet beobachtet ihn niemand, danach warnt die Oberflaeche.
+        assert_eq!(supervisor_from(false, "host"), "none");
+        assert_eq!(supervisor_from(false, "lxc"), "none");
     }
 
     #[test]

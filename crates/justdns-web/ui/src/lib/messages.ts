@@ -1445,9 +1445,9 @@ const de = {
   "settings.autoBackupNfsHint":
     "Bei NFS ist „Freigabe“ der Export-Pfad (z. B. /volume1/backups). Der NFS-Server regelt den Zugriff über die IP der Node; Benutzer und Passwort entfallen. Auf der NAS muss der Export nicht-reservierte Ports erlauben (insecure) und der Node-IP Schreibrechte geben, sonst lehnt der Server mit MNT3ERR_ACCES ab. Lässt sich das nicht setzen, nutze SMB.",
   "settings.autoBackupNfsUnavailable":
-    "NFS gibt es in dieser Version nicht (Raspberry Pi bzw. arm64). Sichere hier per Samba/SMB, das kann praktisch jede NAS.",
+    "NFS gibt es in dieser Version nicht. Sichere hier per Samba/SMB, das kann praktisch jede NAS.",
   "settings.autoBackupNfsUnavailableSet":
-    "Hier ist noch NFS eingestellt, das gibt es in dieser Version aber nicht (Raspberry Pi bzw. arm64). Stell auf Samba um, sonst schlägt das automatische Backup fehl.",
+    "Hier ist noch NFS eingestellt, das gibt es in dieser Version aber nicht. Stell auf Samba um, sonst schlägt das automatische Backup fehl.",
   "settings.autoBackupHost": "Host",
   "settings.autoBackupHostPlaceholder": "z. B. 192.168.20.10",
   "settings.autoBackupShare": "Freigabe",
@@ -2004,7 +2004,7 @@ const de = {
   "health.foot": "RAM, CPU und Festplatte werden im Container gemessen (cgroup und Mount von /data). Werte des Hosts zählen hier nicht mit.",
   "health.restart": "Neustart",
   "health.restartConfirm": "{name} wird beendet und vom Supervisor neu gestartet. DNS pausiert kurz.",
-  "health.restartHostWarn": "Diese Node läuft direkt auf dem Host (kein Container). Ein Neustart beendet den Dienst; er kommt nur zurück, wenn ein Supervisor (systemd, init) ihn beobachtet.",
+  "health.restartHostWarn": "Für diese Node ist kein Supervisor erkennbar, der den Dienst beobachtet. Ein Neustart beendet ihn, und er kommt nicht von allein zurück. Unter systemd oder in einem Container mit Neustartregel ist das kein Thema.",
   "health.restartOther": "{name} neu starten",
   "restart.now": "Jetzt neu starten",
   "restart.later": "Später",
@@ -5597,9 +5597,9 @@ const en: Catalog = {
   "settings.autoBackupNfsHint":
     'For NFS, "Share" is the export path (e.g. /volume1/backups). The NFS server grants access by the node\'s IP; user and password do not apply. On the NAS the export must allow non-reserved ports (insecure) and give the node\'s IP write access, otherwise the server rejects with MNT3ERR_ACCES. If that cannot be set, use SMB.',
   "settings.autoBackupNfsUnavailable":
-    "NFS is not available in this version (Raspberry Pi / arm64). Back up over Samba/SMB here, which practically every NAS supports.",
+    "NFS is not available in this version. Back up over Samba/SMB here, which practically every NAS supports.",
   "settings.autoBackupNfsUnavailableSet":
-    "NFS is still selected here, but this version does not include it (Raspberry Pi / arm64). Switch to Samba, otherwise automatic backups will fail.",
+    "NFS is still selected here, but this version does not include it. Switch to Samba, otherwise automatic backups will fail.",
   "settings.autoBackupHost": "Host",
   "settings.autoBackupHostPlaceholder": "e.g. 192.168.20.10",
   "settings.autoBackupShare": "Share",
@@ -6148,7 +6148,7 @@ const en: Catalog = {
   "health.foot": "RAM, CPU and disk are measured inside the container (cgroup and the mount of /data). Host values are not counted here.",
   "health.restart": "Restart",
   "health.restartConfirm": "{name} will be stopped and restarted by its supervisor. DNS pauses briefly.",
-  "health.restartHostWarn": "This node runs directly on the host (no container). A restart stops the service; it only comes back if a supervisor (systemd, init) is watching it.",
+  "health.restartHostWarn": "No supervisor is watching the service on this node. A restart stops it and it will not come back on its own. Under systemd, or in a container with a restart policy, this does not apply.",
   "health.restartOther": "Restart {name}",
   "restart.now": "Restart now",
   "restart.later": "Later",
