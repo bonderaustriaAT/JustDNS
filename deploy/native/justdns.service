@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Native install (no container). Paths follow the FHS, not the image defaults:
-# data in /var/lib/justdns, key and settings in /etc/justdns, logs in
-# /var/log/justdns. Everything else resolves under JUSTDNS_DATA_DIR by itself,
-# so the environment file only needs the four paths the binary cannot guess.
+# data in /var/lib/justdns, settings in /etc/justdns, logs in /var/log/justdns.
+# The at-rest key sits in /var/lib/justdns-keys, apart from the data directory
+# like the image keeps /keys apart from /data: a copied data directory must not
+# also decrypt the sealed files. Everything else resolves under
+# JUSTDNS_DATA_DIR by itself, so the environment file only needs four paths.
 
 [Unit]
 Description=JustDNS
@@ -26,10 +28,15 @@ RestartSec=2
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_BROADCAST
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_BROADCAST
 
-# The installer creates these; systemd keeps the ownership right.
+# The installer creates these; systemd keeps the ownership right. The modes are
+# spelled out because systemd defaults to 0755 and would otherwise complain
+# about the stricter mode the installer sets.
 StateDirectory=justdns
+StateDirectoryMode=0750
 LogsDirectory=justdns
+LogsDirectoryMode=0750
 ConfigurationDirectory=justdns
+ConfigurationDirectoryMode=0750
 
 NoNewPrivileges=true
 PrivateTmp=true
@@ -40,7 +47,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictNamespaces=true
 RestrictRealtime=true
-ReadWritePaths=/var/lib/justdns /var/log/justdns /etc/justdns
+ReadWritePaths=/var/lib/justdns /var/lib/justdns-keys /var/log/justdns /etc/justdns
 
 [Install]
 WantedBy=multi-user.target

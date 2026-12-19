@@ -15,6 +15,7 @@ LIB_DIR=/usr/local/lib
 SHARE_DIR=/usr/share/justdns
 CONF_DIR=/etc/justdns
 DATA_DIR=/var/lib/justdns
+KEY_DIR=/var/lib/justdns-keys
 LOG_DIR=/var/log/justdns
 UNIT=/etc/systemd/system/justdns.service
 USER=justdns
@@ -40,6 +41,9 @@ if ! id "$USER" >/dev/null 2>&1; then
 fi
 
 install -d -m 0750 -o "$USER" -g "$USER" "$DATA_DIR" "$LOG_DIR"
+# The service creates the at-rest key on first boot, so this directory belongs
+# to it, not to root. Kept apart from the data directory on purpose.
+install -d -m 0700 -o "$USER" -g "$USER" "$KEY_DIR"
 install -d -m 0750 -o root -g "$USER" "$CONF_DIR"
 install -d -m 0755 "$SHARE_DIR/geoip"
 
@@ -89,16 +93,40 @@ fi
 
 command -v smbclient >/dev/null 2>&1 || echo "note: smbclient is missing; scheduled backups to an SMB share need it (apt install smbclient)"
 
-systemctl enable --now justdns
+systemctl enable justdns
+
+# `enable --now` alone would leave a running service on the old binary, which is
+# still the one in memory. An update therefore restarts and checks the result.
+if [ "$upgrade" = yes ] && systemctl is-active --quiet justdns; then
+  systemctl restart justdns
+else
+  systemctl start justdns
+fi
+
+i=0
+while [ $i -lt 10 ]; do
+  systemctl is-active --quiet justdns && break
+  i=$((i + 1)); sleep 1
+done
+
+if ! systemctl is-active --quiet justdns; then
+  echo >&2
+  echo "JustDNS did not come up. See: journalctl -u justdns -n 30" >&2
+  if [ "$upgrade" = yes ]; then
+    echo "To go back to the previous version:" >&2
+    echo "  cp -p $BIN_DIR/justdns.prev $BIN_DIR/justdns && systemctl restart justdns" >&2
+  fi
+  exit 1
+fi
 
 echo
 if [ "$upgrade" = yes ]; then
-  echo "JustDNS updated. Previous binary kept as $BIN_DIR/justdns.prev"
+  echo "JustDNS updated and restarted. Previous binary kept as $BIN_DIR/justdns.prev"
 else
   echo "JustDNS installed."
   echo "  data:     $DATA_DIR"
   echo "  settings: $CONF_DIR/env"
-  echo "  key:      $CONF_DIR/master.key (created on first boot, back it up separately)"
+  echo "  key:      $KEY_DIR/master.key (created on first boot, back it up separately)"
 fi
 echo "  status:   systemctl status justdns"
 echo "  web UI:   http://<this host>:8080"
