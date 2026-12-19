@@ -6,6 +6,14 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc6] - 2026-12-19 (Beta)
+
+### Listen
+- Redirects bei URL-Abonnements behoben (bis 5 Hops, SSRF-Guard prueft jedes Ziel).
+- User-Agent Header gesetzt (CDN-403 vermieden).
+- Fehlergrund bei fehlgeschlagener Aktualisierung direkt sichtbar statt nur im Tooltip.
+- Spezifische Fehlermeldungen: HTTP-Status + URL, DNS/TLS/Timeout klassifiziert, Zeilenanzahl bei 0 Regeln.
+
 ## [1.1.0-rc5] - 2026-12-18 (Beta)
 
 ### Zertifikate

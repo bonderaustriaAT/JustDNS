@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc6] - 2026-12-19 (Beta)
+
+### Lists
+- Fixed redirects for URL subscriptions (up to 5 hops, SSRF guard checks each target).
+- User-Agent header set (avoids CDN 403 errors).
+- Error reason for failed updates shown directly instead of tooltip only.
+- Specific error messages: HTTP status + URL, DNS/TLS/timeout classified, line count on 0 rules.
+
 ## [1.1.0-rc5] - 2026-12-18 (Beta)
 
 ### Certificates
