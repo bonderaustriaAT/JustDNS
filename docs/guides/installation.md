@@ -64,7 +64,7 @@ know it from other containers.
 
 JustDNS with Docker in a privileged or unprivileged LXC container on Proxmox VE:
 
-1. Create a Debian or Ubuntu LXC (1 CPU, 512 MB RAM is enough)
+1. Create a Debian or Ubuntu LXC (figures under [hardware](#hardware))
 2. Install Docker inside the LXC (official guide)
 3. Continue with [Docker Compose](#docker-compose-recommended)
 
@@ -86,10 +86,34 @@ On a NAS with Docker support (Synology DSM 7.2+, QNAP Container Station):
 ## Requirements
 
 - **Operating system**: Linux (amd64 or arm64), 64-bit
-- **Docker**: Engine 20.10+ with Compose plugin
-- **RAM**: from 256 MB (recommended: 512 MB+, depending on lists and log retention)
-- **Storage**: from 200 MB for image + data
+- **Docker**: Engine 20.10+ with Compose plugin (not needed for [LXC without Docker](lxc.md))
 - **Network**: port 53 (DNS) must be free
+
+### Hardware
+
+The figures apply to both paths, with Docker and as a systemd service. Without
+Docker it takes slightly less, because no second service runs alongside.
+
+| Profile | What runs with it | Cores | RAM | Disk |
+|---|---|---|---|---|
+| **Minimum** | Default lists, 7 days of log retention, no extra modules | 1 | 512 MB | 4 GB |
+| **Recommended** | Several block lists, 30 days of log retention, phishing protection without NRD, DoT/DoH, DHCP | 2 | 1 GB | 6 GB |
+| **Full** | Plus NRD over 30 days, response addresses against IP lists, recursive mode, decision trace, 90 days of log retention, HA cluster | 2 | 2 GB | 8 GB |
+
+To work it out more precisely, when only one feature is added:
+
+| Feature | Added cost | Where |
+|---|---|---|
+| NRD detection, 14 days | around 86 MB | RAM |
+| NRD detection, 30 days | around 184 MB | RAM |
+| Block lists | roughly 25 to 30 MB per million domains | RAM |
+| Recursive mode | its own cache instead of an upstream | RAM |
+| Decision trace | a ring in memory | RAM |
+| Log retention | grows with days and number of devices | disk |
+| Update | keeps the previous build for a moment | disk |
+
+One core is enough to answer queries; the second keeps a list refresh from slowing
+resolution down.
 
 ## Next steps
 

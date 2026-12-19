@@ -65,7 +65,7 @@ Container; mit Docker bleibt alles so, wie du es von anderen Containern kennst.
 JustDNS mit Docker in einem privilegierten oder unprivilegierten LXC-Container auf
 Proxmox VE:
 
-1. Einen Debian- oder Ubuntu-LXC anlegen (1 CPU, 512 MB RAM reichen)
+1. Einen Debian- oder Ubuntu-LXC anlegen (Werte siehe [Hardware](#hardware))
 2. Im LXC Docker installieren (offizielle Anleitung)
 3. Weiter wie unter [Docker Compose](#docker-compose-empfohlen)
 
@@ -87,10 +87,34 @@ Auf einer NAS mit Docker-Unterstützung (Synology DSM 7.2+, QNAP Container Stati
 ## Voraussetzungen
 
 - **Betriebssystem**: Linux (amd64 oder arm64), 64-bit
-- **Docker**: Engine 20.10+ mit Compose-Plugin
-- **RAM**: ab 256 MB (Empfehlung: 512 MB+, je nach Listen und Protokoll)
-- **Speicher**: ab 200 MB für Image + Daten
+- **Docker**: Engine 20.10+ mit Compose-Plugin (entfällt bei [LXC ohne Docker](lxc.de.md))
 - **Netzwerk**: Port 53 (DNS) muss frei sein
+
+### Hardware
+
+Die Werte gelten für beide Wege, mit Docker wie als systemd-Dienst. Ohne Docker
+braucht es etwas weniger, weil kein zweiter Dienst mitläuft.
+
+| Profil | Was dabei läuft | Kerne | RAM | Platte |
+|---|---|---|---|---|
+| **Minimum** | Standardlisten, Protokoll 7 Tage, keine Zusatzmodule | 1 | 512 MB | 4 GB |
+| **Empfehlung** | Mehrere Filterlisten, Protokoll 30 Tage, Phishing-Schutz ohne NRD, DoT/DoH, DHCP | 2 | 1 GB | 6 GB |
+| **Vollausbau** | Zusätzlich NRD 30 Tage, Antwort-Adressen gegen IP-Listen, rekursiver Modus, Entscheidungs-Trace, Protokoll 90 Tage, HA-Cluster | 2 | 2 GB | 8 GB |
+
+Willst du genauer rechnen, weil nur eine Funktion dazukommt:
+
+| Funktion | Aufschlag | Worauf |
+|---|---|---|
+| NRD-Erkennung, 14 Tage | rund 86 MB | RAM |
+| NRD-Erkennung, 30 Tage | rund 184 MB | RAM |
+| Filterlisten | grob 25 bis 30 MB je Million Domains | RAM |
+| Rekursiver Modus | eigener Cache statt Upstream | RAM |
+| Entscheidungs-Trace | Ring im Arbeitsspeicher | RAM |
+| Protokoll-Aufbewahrung | wächst mit Tagen und Zahl der Geräte | Platte |
+| Update | hält kurzzeitig den vorigen Stand vor | Platte |
+
+Ein Kern genügt zum Beantworten der Anfragen; der zweite sorgt dafür, dass ein
+Listen-Abgleich die Auflösung nicht ausbremst.
 
 ## Nächste Schritte
 
