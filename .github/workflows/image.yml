@@ -332,8 +332,10 @@ jobs:
             rmdir "$stage/lib" 2>/dev/null || true
 
             cp deploy/native/install.sh deploy/native/uninstall.sh "$stage/"
-            cp deploy/native/justdns.service deploy/native/env.example "$stage/"
-            chmod +x "$stage/install.sh" "$stage/uninstall.sh"
+            cp deploy/native/updater.sh "$stage/"
+            cp deploy/native/justdns.service deploy/native/justdns-updater.service "$stage/"
+            cp deploy/native/env.example "$stage/"
+            chmod +x "$stage/install.sh" "$stage/uninstall.sh" "$stage/updater.sh"
 
             # Checksummen der Tarball-Inhalte; install.sh prueft sie vor dem
             # ersten Schreibzugriff auf das System.

@@ -9,12 +9,13 @@ set -eu
 
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo ./uninstall.sh)" >&2; exit 1; }
 
+systemctl disable --now justdns-updater 2>/dev/null || true
 systemctl disable --now justdns 2>/dev/null || true
-rm -f /etc/systemd/system/justdns.service
+rm -f /etc/systemd/system/justdns.service /etc/systemd/system/justdns-updater.service
 systemctl daemon-reload
 
 rm -f /usr/local/bin/justdns /usr/local/bin/justdns.prev
-rm -rf /usr/share/justdns
+rm -rf /usr/share/justdns /usr/local/lib/justdns /var/lib/justdns-update
 
 echo "Service and program removed."
 echo "Kept: /var/lib/justdns (data), /var/lib/justdns-keys (key), /etc/justdns (settings), /var/log/justdns"

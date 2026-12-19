@@ -14,10 +14,12 @@ BIN_DIR=/usr/local/bin
 LIB_DIR=/usr/local/lib
 SHARE_DIR=/usr/share/justdns
 CONF_DIR=/etc/justdns
+LIBEXEC_DIR=/usr/local/lib/justdns
 DATA_DIR=/var/lib/justdns
 KEY_DIR=/var/lib/justdns-keys
 LOG_DIR=/var/log/justdns
 UNIT=/etc/systemd/system/justdns.service
+UPDATER_UNIT=/etc/systemd/system/justdns-updater.service
 USER=justdns
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -41,15 +43,21 @@ if ! id "$USER" >/dev/null 2>&1; then
 fi
 
 install -d -m 0750 -o "$USER" -g "$USER" "$DATA_DIR" "$LOG_DIR"
+# The app files update requests here and the updater answers in the same place.
+install -d -m 0750 -o "$USER" -g "$USER" "$DATA_DIR/update"
 # The service creates the at-rest key on first boot, so this directory belongs
 # to it, not to root. Kept apart from the data directory on purpose.
 install -d -m 0700 -o "$USER" -g "$USER" "$KEY_DIR"
 install -d -m 0750 -o root -g "$USER" "$CONF_DIR"
-install -d -m 0755 "$SHARE_DIR/geoip"
+install -d -m 0755 "$SHARE_DIR/geoip" "$LIBEXEC_DIR"
 
-# Keep the previous binary so the updater (and a human) can roll back.
+# Keep the previous binary so the updater (and a human) can roll back. The
+# version file goes with it: rolling back the program alone would leave the
+# dashboard reporting a version that is not installed, and the updater would
+# then refuse both a retry and the way back.
 if [ "$upgrade" = yes ]; then
   cp -p "$BIN_DIR/justdns" "$BIN_DIR/justdns.prev"
+  [ -f "$SHARE_DIR/version" ] && cp -p "$SHARE_DIR/version" "$SHARE_DIR/version.prev"
 fi
 install -m 0755 "$SRC/justdns" "$BIN_DIR/justdns.new"
 mv -f "$BIN_DIR/justdns.new" "$BIN_DIR/justdns"
@@ -74,6 +82,25 @@ fi
 install -m 0644 "$SRC/env.example" "$CONF_DIR/env.example"
 
 install -m 0644 "$SRC/justdns.service" "$UNIT"
+
+# The updater is optional: without it the dashboard only reports a new version
+# and the operator runs install.sh of the newer tarball by hand.
+if [ -f "$SRC/updater.sh" ] && [ "${JUSTDNS_WITH_UPDATER:-yes}" = yes ]; then
+  # Atomic on purpose: the running updater reads its own script from disk as it
+  # goes, so overwriting in place could corrupt the process mid-update. A
+  # rename leaves the old inode to the running shell and the new file to the
+  # next start, which the updater triggers itself once it is idle.
+  _tmp="$(mktemp "$LIBEXEC_DIR/.updater.XXXXXX")"
+  cat "$SRC/updater.sh" > "$_tmp"
+  chmod 0755 "$_tmp"
+  mv -f "$_tmp" "$LIBEXEC_DIR/updater.sh"
+  install -m 0644 "$SRC/justdns-updater.service" "$UPDATER_UNIT"
+  install -d -m 0750 -o root -g "$USER" /var/lib/justdns-update
+  with_updater=yes
+else
+  with_updater=no
+fi
+
 systemctl daemon-reload
 
 # Port 53 is the usual collision in a fresh LXC. Report it, decide nothing: a
@@ -92,6 +119,9 @@ if ss -lnu 2>/dev/null | grep -q ':53 ' || ss -lnt 2>/dev/null | grep -q ':53 ';
 fi
 
 command -v smbclient >/dev/null 2>&1 || echo "note: smbclient is missing; scheduled backups to an SMB share need it (apt install smbclient)"
+if [ "$with_updater" = yes ] && ! command -v curl >/dev/null 2>&1; then
+  echo "note: curl is missing; one-click updates need it (apt install curl)"
+fi
 
 systemctl enable justdns
 
@@ -103,30 +133,56 @@ else
   systemctl start justdns
 fi
 
+# `is-active` alone says nothing here: the unit is Type=simple with
+# Restart=always, so a binary that exits at once still reports active for a
+# moment and then flaps. A healthy service is active, in substate running, and
+# has stopped collecting restarts.
+healthy() {
+  [ "$(systemctl show justdns -p ActiveState --value)" = active ] || return 1
+  [ "$(systemctl show justdns -p SubState --value)" = running ] || return 1
+  _n="$(systemctl show justdns -p NRestarts --value)"
+  sleep 3
+  [ "$(systemctl show justdns -p ActiveState --value)" = active ] || return 1
+  [ "$(systemctl show justdns -p NRestarts --value)" = "$_n" ]
+}
+
 i=0
-while [ $i -lt 10 ]; do
-  systemctl is-active --quiet justdns && break
-  i=$((i + 1)); sleep 1
+while [ $i -lt 8 ]; do
+  healthy && break
+  i=$((i + 1)); sleep 2
 done
 
-if ! systemctl is-active --quiet justdns; then
+if ! healthy; then
   echo >&2
   echo "JustDNS did not come up. See: journalctl -u justdns -n 30" >&2
   if [ "$upgrade" = yes ]; then
     echo "To go back to the previous version:" >&2
-    echo "  cp -p $BIN_DIR/justdns.prev $BIN_DIR/justdns && systemctl restart justdns" >&2
+    echo "  cp -p $BIN_DIR/justdns.prev $BIN_DIR/justdns" >&2
+    echo "  cp -p $SHARE_DIR/version.prev $SHARE_DIR/version" >&2
+    echo "  systemctl restart justdns" >&2
   fi
   exit 1
+fi
+
+# Never restarted from here: during a one-click update this very script runs
+# from inside the updater, and a restart would kill the update halfway.
+if [ "$with_updater" = yes ]; then
+  systemctl enable justdns-updater >/dev/null 2>&1 || true
+  systemctl is-active --quiet justdns-updater || systemctl start justdns-updater
 fi
 
 echo
 if [ "$upgrade" = yes ]; then
   echo "JustDNS updated and restarted. Previous binary kept as $BIN_DIR/justdns.prev"
+  if [ "$with_updater" = yes ]; then
+    echo "  the updater keeps running; its own unit was refreshed and applies on its next restart"
+  fi
 else
   echo "JustDNS installed."
   echo "  data:     $DATA_DIR"
   echo "  settings: $CONF_DIR/env"
   echo "  key:      $KEY_DIR/master.key (created on first boot, back it up separately)"
 fi
+[ "$with_updater" = yes ] && echo "  updater:  systemctl status justdns-updater"
 echo "  status:   systemctl status justdns"
 echo "  web UI:   http://<this host>:8080"
