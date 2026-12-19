@@ -379,7 +379,7 @@ jobs:
   # erreicht also keinen Nutzer, auch wenn das Image schon in der Registry liegt.
   release-gate:
     name: Release gate
-    needs: merge
+    needs: [merge, assets]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -446,6 +446,51 @@ jobs:
           if [ -n "$missing" ]; then
             echo "::error::Stufen-Images fehlen in der Registry:$missing"
             exit 1
+          fi
+
+      - name: Artefakte haengen am Release
+        # Die native Installation aktualisiert ueber Release-Assets, nicht ueber
+        # die Registry. Fehlt ein Tarball, laeuft dort jedes Update ins Leere,
+        # waehrend der Container-Weg nichts davon merkt.
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            # Das Release wird nach dem Tag von Hand angelegt, mit den Notizen aus
+            # dem Changelog. Solange es fehlt, ist nichts kaputt, es ist nur noch
+            # nicht fertig; die Artefakte liegen am Lauf.
+            echo "::warning::Release $TAG gibt es noch nicht. Nach dem Anlegen die Artefakte anhaengen: gh release upload $TAG justdns-$TAG-linux-amd64.tar.gz justdns-$TAG-linux-arm64.tar.gz SHA256SUMS"
+            exit 0
+          fi
+          have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          missing=
+          for want in "justdns-$TAG-linux-amd64.tar.gz" "justdns-$TAG-linux-arm64.tar.gz" SHA256SUMS; do
+            printf '%s\n' "$have" | grep -qxF "$want" || missing="$missing $want"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Release $TAG fehlen Artefakte:$missing"
+            exit 1
+          fi
+          echo "Artefakte fuer $TAG vollstaendig" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stufen bleiben nativ erreichbar
+        # Eine Stufe ohne Artefakte kann eine native Installation nicht nehmen.
+        # Releases von vor der nativen Auslieferung haben keine, das ist bekannt
+        # und kein Fehler, muss aber sichtbar bleiben.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          without=
+          for step in $(bash scripts/upgrade-test.sh steps); do
+            names=$(gh release view "$step" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            case "$names" in
+              *"justdns-$step-linux-amd64.tar.gz"*) echo "  $step: Artefakte da" >> "$GITHUB_STEP_SUMMARY" ;;
+              *) without="$without $step" ;;
+            esac
+          done
+          if [ -n "$without" ]; then
+            echo "::warning::Stufen ohne Artefakte, von dort kommt eine native Installation nicht weiter:$without"
           fi
 
   # Upgrade + rollback test against the images just published (every tested step
