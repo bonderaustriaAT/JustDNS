@@ -141,26 +141,29 @@ fn check_addrs(addrs: &[SocketAddr]) -> Result<(), ureq::Error> {
     Ok(())
 }
 
-/// Agent for an outbound path outside this crate, with its own timeout: no
-/// redirects and only dials addresses checked by [`GuardedResolver`]. One policy
-/// for every outbound way out of the node.
+/// Agent for an outbound path outside this crate, with its own timeout.
+/// Follows up to 5 redirects; each hop is resolved through [`GuardedResolver`]
+/// so a redirect to a metadata address is still blocked. One policy for every
+/// outbound way out of the node.
 pub fn guarded_agent_with(timeout: Duration) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
-        .max_redirects(0)
+        .max_redirects(5)
+        .user_agent(concat!("JustDNS/", env!("CARGO_PKG_VERSION")))
         .build();
     ureq::Agent::with_parts(config, DefaultConnector::new(), GuardedResolver::default())
 }
 
-/// Shared agent for outbound feed fetches: no redirects, global timeout, and
-/// only dials addresses checked by [`GuardedResolver`]. The timeout of the
+/// Shared agent for outbound feed fetches: global timeout, up to 5 redirects,
+/// and only dials addresses checked by [`GuardedResolver`]. The timeout of the
 /// first call wins.
 pub fn guarded_agent(timeout: Duration) -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
-            .max_redirects(0)
+            .max_redirects(5)
+            .user_agent(concat!("JustDNS/", env!("CARGO_PKG_VERSION")))
             .build();
         ureq::Agent::with_parts(config, DefaultConnector::new(), GuardedResolver::default())
     })
