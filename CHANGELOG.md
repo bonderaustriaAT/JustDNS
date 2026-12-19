@@ -5,6 +5,20 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc7] - 2026-12-19 (Beta)
+
+### Installation
+- JustDNS now also runs in a Debian LXC without Docker, as an ordinary systemd service. Guide: [LXC without Docker](docs/guides/lxc.md).
+- Every release now carries an archive per architecture along with checksums.
+- One-click updates from the web interface work there as usual, including a return to the previous version if the service does not come up cleanly.
+
+### Health
+- An LXC is recognised as a container again. Memory and disk show the container's figures instead of the host's.
+- The note that a restart would stop the service for good only appears when nothing would actually start it again.
+
+### Backup
+- The NFS note no longer blames the Raspberry Pi or arm64.
+
 ## [1.1.0-rc6] - 2026-12-19 (Beta)
 
 ### Lists
