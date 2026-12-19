@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc9] - 2026-12-19 (Beta)
+
+### Installation
+- Die Installation im LXC ohne Docker bringt die Sicherung auf eine Freigabe jetzt direkt mit. Der Installer holt `smbclient` und `curl` nach, so wie das fertige Image sie enthält.
+- Wer die Paketverwaltung nicht angefasst haben will, setzt `JUSTDNS_SKIP_DEPS=yes` vor den Aufruf.
+
 ## [1.1.0-rc8] - 2026-12-19 (Beta)
 
 ### Listen

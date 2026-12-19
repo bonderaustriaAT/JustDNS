@@ -57,6 +57,11 @@ The `sha256sum -c` line is not decoration: it has to say `OK` before you go on. 
 installer checks the files inside the archive once more against the list that
 travels with it, before it writes anything at all.
 
+While doing so the script pulls in two packages the finished image carries anyway:
+`smbclient` for backups to a share and `curl` for one-click updates. To keep it away
+from the package manager, set `JUSTDNS_SKIP_DEPS=yes` in front of it; it then names
+what is missing at the end.
+
 At the end the script prints the address of the web interface. Open
 `https://<container IP>:9443` and follow the [first run](setup.md).
 
@@ -133,8 +138,11 @@ systemctl restart justdns
 
 ## Backup
 
-With automatic backups to a NAS there is nothing else to do, see
-[backup](backup.md). By hand, three things need saving:
+Automatic backups to a NAS work as they do in the container, over SMB or NFS, see
+[backup](backup.md). Both are ready right after the install: the installer brings
+`smbclient` along, and the library for NFS travels in the archive.
+
+By hand, three things need saving:
 
 ```sh
 systemctl stop justdns
