@@ -42,6 +42,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_FETCH_BYTES: u64 = 2 * 1024 * 1024;
 /// Standard-Registry fuer Release-Images.
 const DEFAULT_REGISTRY: &str = "ghcr.io";
+/// Dateiname eines nativen Release-Assets: `justdns-<tag>-linux-<arch>.tar.gz`.
+const ASSET_PREFIX: &str = "justdns-";
 /// Newest release tags checked for a published image per refresh.
 const MAX_IMAGE_PROBES: usize = 5;
 /// Release workflow; a tag is offered only after its run finished green.
@@ -460,12 +462,45 @@ struct UpdaterHeartbeat {
     features: Vec<String>,
 }
 
+/// Woher die Liste der angebotenen Versionen kommt. Beide Quellen liefern nur
+/// Tags, zu denen das Artefakt wirklich veroeffentlicht ist, damit die Anzeige
+/// kein Ziel anbietet, das niemand installieren kann.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ReleaseSource {
+    /// Container-Installation: Image-Tags aus der Registry, kein API-Limit.
+    #[default]
+    Registry,
+    /// Native Installation: Release-Assets mit passendem Tarball je Architektur.
+    Assets,
+}
+
+impl ReleaseSource {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "registry" | "image" => Some(Self::Registry),
+            "assets" | "asset" | "native" => Some(Self::Assets),
+            _ => None,
+        }
+    }
+}
+
+/// Architektur im Asset-Namen (`amd64`, `arm64`); sonst die Rust-Bezeichnung.
+fn asset_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
 /// Checks GitHub for newer releases and mediates the on-disk update protocol.
 /// Cheap to share behind an `Arc`; the cached result sits behind an `RwLock`.
 pub struct UpdateChecker {
     repo: String,
     /// Image path in the registry, e.g. `owner/justdns`.
     image: String,
+    /// Woher die Versionsliste kommt (Registry oder Release-Assets).
+    source: ReleaseSource,
     current_raw: String,
     data_dir: PathBuf,
     cache: RwLock<Cached>,
@@ -566,9 +601,16 @@ impl UpdateChecker {
             .ok()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| repo.to_lowercase());
+        // Quelle setzt der Installationsweg, nicht der Nutzer in der UI: ein
+        // nativer Installer traegt `assets` in die Umgebungsdatei ein.
+        let source = std::env::var("JUSTDNS_UPDATE_SOURCE")
+            .ok()
+            .and_then(|value| ReleaseSource::parse(&value))
+            .unwrap_or_default();
         Self {
             current_raw: version.to_owned(),
             image,
+            source,
             repo,
             data_dir,
             cache: RwLock::new(Cached::default()),
@@ -789,9 +831,7 @@ impl UpdateChecker {
     /// und das auch nur, wenn ein neueres Release gefunden wurde. So fallen statt
     /// 4-6 GitHub-Aufrufe pro Check nur noch 0-1 an.
     fn fetch_latest(&self, channel: UpdateChannel) -> Result<(String, Option<String>), GhError> {
-        let tags: Vec<String> = self
-            .registry_tags()
-            .ok_or_else(|| GhError::Other("registry not reachable".to_owned()))?;
+        let tags: Vec<String> = self.source_tags()?;
         let mut candidates: Vec<(Release, &String)> = tags
             .iter()
             .filter_map(|tag| Release::parse(tag).map(|parsed| (parsed, tag)))
@@ -801,8 +841,8 @@ impl UpdateChecker {
             return Err(GhError::Other("no release tags found".to_owned()));
         }
         candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
-        // Tags aus der Registry existieren nur fuer veroeffentlichte Images,
-        // ein separater image_published-Check entfaellt. Der Workflow-Status
+        // Beide Quellen listen nur veroeffentlichte Artefakte (Image-Tag bzw.
+        // Release-Asset), ein separater Nachschlag je Tag entfaellt. Der Workflow-Status
         // (Build komplett und gruen) wird weiterhin geprueft, damit ein Tag,
         // dessen Build noch laeuft oder fehlgeschlagen ist, nicht angeboten wird.
         let names: Vec<&str> = candidates.iter().map(|(_, name)| name.as_str()).collect();
@@ -810,14 +850,20 @@ impl UpdateChecker {
         let latest = match pick_published(&names, MAX_IMAGE_PROBES, |tag| {
             let run = runs.as_ref().and_then(|r| r.get(tag).copied());
             tag_gate(run, strict, || {
-                // Image ist in der Registry (sonst waere der Tag nicht in der Liste).
+                // Artefakt ist da, sonst stuende der Tag nicht in der Liste.
                 Some(true)
             })
         }) {
             Some(tag) => tag.to_owned(),
             None => match self.gh.limited_until(now_ms()) {
                 Some(until) if strict => return Err(GhError::Limited(until)),
-                _ => return Err(GhError::Other("no release image published yet".to_owned())),
+                _ => {
+                    let what = match self.source {
+                        ReleaseSource::Registry => "no release image published yet",
+                        ReleaseSource::Assets => "no release asset published yet",
+                    };
+                    return Err(GhError::Other(what.to_owned()));
+                }
             },
         };
 
@@ -904,6 +950,34 @@ impl UpdateChecker {
             .read_to_string(&mut body)
             .ok()?;
         serde_json::from_str::<RegistryToken>(&body).ok().map(|t| t.token)
+    }
+
+    /// Die Versionsliste der eingestellten Quelle.
+    fn source_tags(&self) -> Result<Vec<String>, GhError> {
+        match self.source {
+            ReleaseSource::Registry => self
+                .registry_tags()
+                .ok_or_else(|| GhError::Other("registry not reachable".to_owned())),
+            ReleaseSource::Assets => self.asset_tags(),
+        }
+    }
+
+    /// Tags, zu denen ein Tarball fuer diese Architektur am Release haengt.
+    /// Laeuft ueber `gh_get`, also mit ETag-Cache und derselben Limit-Sperre wie
+    /// die uebrigen GitHub-Aufrufe.
+    fn asset_tags(&self) -> Result<Vec<String>, GhError> {
+        // Bewusst 30 statt 100: `gh_get` schneidet bei MAX_FETCH_BYTES ab statt zu
+        // scheitern, und 100 Releases mit je mehreren Assets kommen dieser Grenze
+        // nahe. Ein abgeschnittener Rumpf waere nicht lesbar und wuerde den
+        // Update-Hinweis still verstummen lassen. Fuer die hoechste Version
+        // reichen die neuesten Eintraege, GitHub liefert absteigend.
+        let url = format!(
+            "https://api.github.com/repos/{}/releases?per_page=30",
+            self.repo
+        );
+        let body = self.gh_get(&url)?;
+        parse_release_assets(&body, asset_arch())
+            .ok_or_else(|| GhError::Other("release list unreadable".to_owned()))
     }
 
     /// Tags aus der Registry (ohne GitHub-API-Limit). `None`: nicht erreichbar.
@@ -1258,6 +1332,37 @@ fn parse_registry_tags(body: &str) -> Option<Vec<String>> {
     }
     serde_json::from_str::<TagList>(body).ok()?.tags
 }
+/// Tags aus der Release-Liste, zu denen ein Tarball fuer `arch` haengt. Entwuerfe
+/// bleiben aussen vor: ihre Assets sind nicht oeffentlich abrufbar.
+fn parse_release_assets(body: &str, arch: &str) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Asset {
+        #[serde(default)]
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Release {
+        #[serde(default)]
+        tag_name: String,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        assets: Vec<Asset>,
+    }
+    let releases: Vec<Release> = serde_json::from_str(body).ok()?;
+    Some(
+        releases
+            .into_iter()
+            .filter(|release| !release.draft && !release.tag_name.is_empty())
+            .filter(|release| {
+                let wanted = format!("{ASSET_PREFIX}{}-linux-{arch}.tar.gz", release.tag_name);
+                release.assets.iter().any(|asset| asset.name == wanted)
+            })
+            .map(|release| release.tag_name)
+            .collect(),
+    )
+}
+
 /// Pull the `## [x.y.z]` section for `tag` out of a Keep-a-Changelog file. The
 /// returned Markdown runs from that heading up to (but not including) the next
 /// `## ` heading. Returns `None` if no matching section is found.
@@ -1545,6 +1650,7 @@ mod tests {
         UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
             image: DEFAULT_REPO.to_lowercase(),
+            source: ReleaseSource::default(),
             current_raw: "v0.43.2".to_owned(),
             data_dir: std::env::temp_dir(),
             cache: RwLock::new(Cached::default()),
@@ -1619,6 +1725,36 @@ mod tests {
             Some(vec!["latest".to_owned(), "v1.0.0".to_owned(), "v1.1.0-rc1".to_owned()])
         );
         assert_eq!(parse_registry_tags(r#"{"name":"x"}"#), None);
+    }
+
+    #[test]
+    fn release_assets_only_count_with_a_matching_tarball() {
+        let body = r#"[
+            {"tag_name":"v1.2.0","draft":false,"assets":[
+                {"name":"justdns-v1.2.0-linux-amd64.tar.gz"},
+                {"name":"SHA256SUMS"}]},
+            {"tag_name":"v1.1.0","draft":false,"assets":[
+                {"name":"justdns-v1.1.0-linux-arm64.tar.gz"}]},
+            {"tag_name":"v1.0.0","draft":false,"assets":[]},
+            {"tag_name":"v0.9.0","draft":true,"assets":[
+                {"name":"justdns-v0.9.0-linux-amd64.tar.gz"}]}
+        ]"#;
+        // Nur das Release mit Tarball fuer diese Architektur, Entwurf bleibt aussen vor.
+        assert_eq!(parse_release_assets(body, "amd64"), Some(vec!["v1.2.0".to_owned()]));
+        assert_eq!(parse_release_assets(body, "arm64"), Some(vec!["v1.1.0".to_owned()]));
+        // Eine Architektur ohne Tarball liefert eine leere Liste, keinen Fehler.
+        assert_eq!(parse_release_assets(body, "riscv64"), Some(Vec::new()));
+        assert_eq!(parse_release_assets("{}", "amd64"), None);
+    }
+
+    #[test]
+    fn release_source_reads_the_usual_spellings() {
+        assert_eq!(ReleaseSource::parse("assets"), Some(ReleaseSource::Assets));
+        assert_eq!(ReleaseSource::parse("  Native "), Some(ReleaseSource::Assets));
+        assert_eq!(ReleaseSource::parse("registry"), Some(ReleaseSource::Registry));
+        assert_eq!(ReleaseSource::parse("ghcr"), None);
+        // Ohne Angabe bleibt es beim Container-Weg.
+        assert_eq!(ReleaseSource::default(), ReleaseSource::Registry);
     }
 
     #[test]
@@ -1753,6 +1889,7 @@ mod tests {
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
             image: DEFAULT_REPO.to_lowercase(),
+            source: ReleaseSource::default(),
             current_raw: "v0.43.2".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
@@ -1794,6 +1931,7 @@ mod tests {
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
             image: DEFAULT_REPO.to_lowercase(),
+            source: ReleaseSource::default(),
             current_raw: "v0.44.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
@@ -1828,6 +1966,7 @@ mod tests {
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
             image: DEFAULT_REPO.to_lowercase(),
+            source: ReleaseSource::default(),
             current_raw: "v0.56.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),
@@ -1883,6 +2022,7 @@ mod tests {
         let checker = UpdateChecker {
             repo: DEFAULT_REPO.to_owned(),
             image: DEFAULT_REPO.to_lowercase(),
+            source: ReleaseSource::default(),
             current_raw: "v0.44.0".to_owned(),
             data_dir: dir.clone(),
             cache: RwLock::new(Cached::default()),

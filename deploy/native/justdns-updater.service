@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 JustDNS contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The native counterpart to the updater sidecar. Runs as root because it
+# replaces the program in /usr/local/bin and restarts the service; it therefore
+# gets no sandbox over those paths. It takes only a version string from the
+# dashboard, never a download target.
+
+[Unit]
+Description=JustDNS updater
+Documentation=https://www.justdns.justfuture.at
+After=network-online.target justdns.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/justdns/env
+ExecStart=/usr/local/lib/justdns/updater.sh
+Restart=always
+RestartSec=5
+
+# Root, but only over the paths an update actually touches. install.sh replaces
+# the program, this script, the bundled databases and both unit files, so those
+# are listed; /usr/bin, /boot, /home, /root and the rest of /etc stay read-only.
+ProtectSystem=strict
+ReadWritePaths=/usr/local/bin /usr/local/lib/justdns /usr/share/justdns
+ReadWritePaths=/var/lib/justdns /var/lib/justdns-keys /var/lib/justdns-update
+ReadWritePaths=/etc/justdns /etc/systemd/system
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -284,13 +284,102 @@ jobs:
           cache-from: type=gha,scope=harvester
           cache-to: type=gha,mode=max,scope=harvester
 
+  # Native Release-Assets: dasselbe Binary wie im Image, nur als Tarball fuer
+  # eine Installation ohne Container (systemd, z. B. Debian-LXC). Es wird nicht
+  # ein zweites Mal kompiliert, sondern aus dem gerade veroeffentlichten Image
+  # entnommen: identisches Artefakt, kein zweiter 20-Minuten-Build, und NFS
+  # bleibt erhalten, weil libnfs.so.13 wie im Image mitgeliefert wird.
+  assets:
+    name: Release-Assets (nativ)
+    needs: merge
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_PAT }}
+
+      - name: Tarball je Architektur packen
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/assets"
+          mkdir -p "$out"
+          for arch in amd64 arm64; do
+            stage="$RUNNER_TEMP/stage-$arch/justdns-$TAG-linux-$arch"
+            mkdir -p "$stage/lib" "$stage/geoip"
+            # Der Container wird nur angelegt, nie gestartet: fuer `docker cp`
+            # braucht es keine Emulation der fremden Architektur.
+            docker pull --platform "linux/$arch" "$IMAGE:$TAG"
+            cid="$(docker create --platform "linux/$arch" "$IMAGE:$TAG")"
+            docker cp "$cid:/usr/local/bin/justdns" "$stage/justdns"
+            docker cp "$cid:/usr/share/justdns/geoip/." "$stage/geoip/" || true
+            docker cp "$cid:/usr/share/justdns/version" "$stage/version"
+            # libnfs liegt nur im amd64-Image unter /usr/local/lib; auf arm64
+            # ist das Feature nicht einkompiliert.
+            docker cp "$cid:/usr/local/lib/." "$stage/lib/" 2>/dev/null || true
+            docker rm "$cid" >/dev/null
+            rmdir "$stage/lib" 2>/dev/null || true
+
+            cp deploy/native/install.sh deploy/native/uninstall.sh "$stage/"
+            cp deploy/native/updater.sh "$stage/"
+            cp deploy/native/justdns.service deploy/native/justdns-updater.service "$stage/"
+            cp deploy/native/env.example "$stage/"
+            chmod +x "$stage/install.sh" "$stage/uninstall.sh" "$stage/updater.sh"
+
+            # Checksummen der Tarball-Inhalte; install.sh prueft sie vor dem
+            # ersten Schreibzugriff auf das System.
+            ( cd "$stage" && find . -type f ! -name SHA256SUMS -printf '%P\n' \
+                | sort | xargs sha256sum > SHA256SUMS )
+
+            tar -czf "$out/justdns-$TAG-linux-$arch.tar.gz" \
+              -C "$(dirname "$stage")" "$(basename "$stage")"
+          done
+          # Checksummen der Assets selbst, fuer den nativen Updater.
+          ( cd "$out" && sha256sum ./*.tar.gz > SHA256SUMS )
+          ls -lh "$out"
+
+      - name: Als Workflow-Artefakt sichern
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-assets
+          path: ${{ runner.temp }}/assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: An das Release haengen
+        # Das Release selbst wird weiterhin von Hand erstellt (Notes aus dem
+        # Changelog). Fehlt es noch, bricht der Lauf nicht ab: die Assets liegen
+        # als Workflow-Artefakt bereit und koennen danach angehaengt werden.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP"/assets/* --clobber
+            echo "Assets an Release $TAG angehaengt."
+          else
+            echo "::warning::Release $TAG existiert noch nicht. Assets liegen als Artefakt 'native-assets'; nach dem Anlegen des Releases anhaengen mit: gh release upload $TAG <dateien> --clobber"
+          fi
+
   # Tor 3: das Release-Tor. Laeuft im selben Lauf wie der Build, und das ist der
   # Punkt: die App bietet ein Tag nur an, wenn dieser Lauf gruen abgeschlossen
   # ist (release_runs in crates/justdns-web/src/update.rs). Was hier rot wird,
   # erreicht also keinen Nutzer, auch wenn das Image schon in der Registry liegt.
   release-gate:
     name: Release gate
-    needs: merge
+    needs: [merge, assets]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -357,6 +446,51 @@ jobs:
           if [ -n "$missing" ]; then
             echo "::error::Stufen-Images fehlen in der Registry:$missing"
             exit 1
+          fi
+
+      - name: Artefakte haengen am Release
+        # Die native Installation aktualisiert ueber Release-Assets, nicht ueber
+        # die Registry. Fehlt ein Tarball, laeuft dort jedes Update ins Leere,
+        # waehrend der Container-Weg nichts davon merkt.
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            # Das Release wird nach dem Tag von Hand angelegt, mit den Notizen aus
+            # dem Changelog. Solange es fehlt, ist nichts kaputt, es ist nur noch
+            # nicht fertig; die Artefakte liegen am Lauf.
+            echo "::warning::Release $TAG gibt es noch nicht. Nach dem Anlegen die Artefakte anhaengen: gh release upload $TAG justdns-$TAG-linux-amd64.tar.gz justdns-$TAG-linux-arm64.tar.gz SHA256SUMS"
+            exit 0
+          fi
+          have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          missing=
+          for want in "justdns-$TAG-linux-amd64.tar.gz" "justdns-$TAG-linux-arm64.tar.gz" SHA256SUMS; do
+            printf '%s\n' "$have" | grep -qxF "$want" || missing="$missing $want"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Release $TAG fehlen Artefakte:$missing"
+            exit 1
+          fi
+          echo "Artefakte fuer $TAG vollstaendig" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stufen bleiben nativ erreichbar
+        # Eine Stufe ohne Artefakte kann eine native Installation nicht nehmen.
+        # Releases von vor der nativen Auslieferung haben keine, das ist bekannt
+        # und kein Fehler, muss aber sichtbar bleiben.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          without=
+          for step in $(bash scripts/upgrade-test.sh steps); do
+            names=$(gh release view "$step" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            case "$names" in
+              *"justdns-$step-linux-amd64.tar.gz"*) echo "  $step: Artefakte da" >> "$GITHUB_STEP_SUMMARY" ;;
+              *) without="$without $step" ;;
+            esac
+          done
+          if [ -n "$without" ]; then
+            echo "::warning::Stufen ohne Artefakte, von dort kommt eine native Installation nicht weiter:$without"
           fi
 
   # Upgrade + rollback test against the images just published (every tested step

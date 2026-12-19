@@ -1,8 +1,9 @@
 # Installation
 
-JustDNS läuft überall dort, wo Docker läuft — auf einem Linux-Server, in einer VM,
-in einem LXC-Container oder auf einem Raspberry Pi. Das Image ist fertig gebaut und
-multi-arch (`linux/amd64`, `linux/arm64`).
+JustDNS läuft auf einem Linux-Server, in einer VM, in einem LXC-Container oder auf
+einem Raspberry Pi. In den meisten Fällen über Docker; das Image ist fertig gebaut
+und multi-arch (`linux/amd64`, `linux/arm64`). In einem Debian-LXC geht es auch
+ganz ohne Docker, als systemd-Dienst.
 
 ## Installationswege
 
@@ -11,7 +12,8 @@ multi-arch (`linux/amd64`, `linux/arm64`).
 | **Docker Compose** | Linux-Server, VM, LXC | [Docker-Anleitung](docker.md) |
 | **Raspberry Pi** | Pi 3B+ / 4 / 5 (64-bit) | [Raspberry-Pi-Anleitung](raspberry-pi.md) |
 | **Unraid** | Unraid-Server (Community Apps) | [Unraid](#unraid) |
-| **Proxmox LXC** | Proxmox VE | [Proxmox LXC](#proxmox-lxc) |
+| **Proxmox LXC** | Proxmox VE, mit Docker im Container | [Proxmox LXC](#proxmox-lxc) |
+| **LXC ohne Docker** | Debian-LXC, ohne Docker-Dienst | [LXC-Anleitung](lxc.de.md) |
 | **Synology / QNAP** | NAS mit Docker-Unterstützung | [NAS](#synology--qnap) |
 
 ## Docker Compose (empfohlen)
@@ -55,7 +57,13 @@ Das Template liegt in
 
 ## Proxmox LXC
 
-JustDNS in einem privilegierten oder unprivilegierten LXC-Container auf Proxmox VE:
+Im LXC gibt es zwei Wege. Mit Docker im Container, wie hier beschrieben, oder ganz
+ohne Docker als systemd-Dienst, siehe [LXC ohne Docker](lxc.de.md). Ohne Docker
+braucht es kein `nesting`, weniger Arbeitsspeicher und keinen zweiten Dienst im
+Container; mit Docker bleibt alles so, wie du es von anderen Containern kennst.
+
+JustDNS mit Docker in einem privilegierten oder unprivilegierten LXC-Container auf
+Proxmox VE:
 
 1. Einen Debian- oder Ubuntu-LXC anlegen (1 CPU, 512 MB RAM reichen)
 2. Im LXC Docker installieren (offizielle Anleitung)

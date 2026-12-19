@@ -6,6 +6,20 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc7] - 2026-12-19 (Beta)
+
+### Installation
+- JustDNS läuft im Debian-LXC jetzt auch ohne Docker, als gewöhnlicher systemd-Dienst. Anleitung: [LXC ohne Docker](docs/guides/lxc.de.md).
+- An jedem Release liegt ab sofort ein Archiv je Architektur samt Prüfsummen.
+- Ein-Klick-Update aus der Oberfläche funktioniert dort wie gewohnt, mit Rücksprung auf die vorige Version, falls der Dienst nicht sauber hochkommt.
+
+### Zustand
+- Ein LXC wird wieder als Container erkannt. Arbeitsspeicher und Festplatte zeigen die Werte des Containers statt der des Hosts.
+- Der Hinweis, dass ein Neustart den Dienst endgültig beendet, erscheint nur noch, wenn den Dienst wirklich niemand wieder startet.
+
+### Sicherung
+- Der Hinweis zu NFS nennt nicht mehr fälschlich Raspberry Pi oder arm64 als Grund.
+
 ## [1.1.0-rc6] - 2026-12-19 (Beta)
 
 ### Listen

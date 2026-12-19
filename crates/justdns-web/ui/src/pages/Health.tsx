@@ -35,14 +35,17 @@ function worst(tones: Tone[]): Tone {
 
 type UpdaterState = "ok" | "old" | "silent" | "missing" | "unknown" | "none";
 
-/** Zustand des Updater-Containers. `none` = kein Updater vorgesehen (Unraid, LXC, Host). */
+/** Zustand des Updaters. `none` = keiner vorgesehen: Unraid, oder eine native
+ * Installation, die ohne den Updater-Dienst eingerichtet wurde. */
 function updaterState(node: HealthNode): UpdaterState {
   const u = node.updater;
   if (!u) return "unknown";
   if (u.unraid) return "none";
   if (u.present) return u.selfupdate === false ? "old" : "ok";
   if (u.beatMs != null) return "silent";
-  // Ohne Bericht keine Laufzeit bekannt: kein Docker-Befehl raten.
+  // Ohne Bericht keine Laufzeit bekannt: kein Docker-Befehl raten. Nativ meldet
+  // sich der Updater ueber denselben Herzschlag, fehlt er, hat der Betreiber ihn
+  // bei der Installation abgewaehlt, und ein Docker-Befehl waere dort falsch.
   const runtime = node.health?.runtime;
   if (!runtime) return "unknown";
   if (runtime !== "docker" && runtime !== "podman") return "none";
@@ -270,7 +273,9 @@ function NodeCard({ node, nowMs, canRestart }: { node: HealthNode; nowMs: number
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const name = nodeName(node, t);
-  const isHost = h?.runtime === "host";
+  // Warnen, wenn den Prozess niemand wieder startet. Aeltere Nodes melden noch
+  // kein Feld; dort gilt die alte Annahme, dass nur ein Container beobachtet wird.
+  const noSupervisor = h ? (h.supervisor ? h.supervisor === "none" : h.runtime === "host") : false;
   return (
     <article className={styles.card} data-tone={tone} aria-labelledby={`node-${node.nodeId}`}>
       <header className={styles.cardHead}>
@@ -366,7 +371,7 @@ function NodeCard({ node, nowMs, canRestart }: { node: HealthNode; nowMs: number
         <ConfirmDialog
           title={node.isSelf ? t("health.restart") : t("health.restartOther", { name })}
           body={t("health.restartConfirm", { name })}
-          details={isHost ? <p className={styles.hostWarn}>{t("health.restartHostWarn")}</p> : undefined}
+          details={noSupervisor ? <p className={styles.hostWarn}>{t("health.restartHostWarn")}</p> : undefined}
           confirmLabel={t("restart.now")}
           cancelLabel={t("restart.cancel")}
           busy={restarting}

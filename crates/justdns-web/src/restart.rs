@@ -51,6 +51,8 @@ pub(crate) struct RestartInfo {
     pending: Vec<&'static str>,
     /// Laufzeit, damit die Oberfläche ohne Supervisor warnen kann.
     runtime: &'static str,
+    /// Wer den Prozess wieder startet: `systemd`, Container-Daemon oder `none`.
+    supervisor: &'static str,
     /// Läuft gerade ein Neustart mehrerer Knoten.
     #[serde(skip_serializing_if = "Option::is_none")]
     job: Option<Job>,
@@ -118,6 +120,7 @@ pub(crate) async fn info(State(state): State<AppState>) -> Json<RestartInfo> {
     Json(RestartInfo {
         pending: pending(&state),
         runtime: runtime(),
+        supervisor: crate::node_health::supervisor_kind(),
         job: read_job(),
     })
 }

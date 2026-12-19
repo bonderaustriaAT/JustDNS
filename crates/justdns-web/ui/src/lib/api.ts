@@ -2617,6 +2617,8 @@ export interface HealthDisk {
 export interface NodeHealth {
   name: string;
   runtime: "docker" | "podman" | "lxc" | "host" | string;
+  /** Wer den Prozess wieder startet. Leer oder fehlend bei aelteren Nodes. */
+  supervisor?: "systemd" | "docker" | "podman" | "none" | string;
   net?: "host" | "bridge" | "own";
   ram?: HealthRam;
   cpuPct?: number;

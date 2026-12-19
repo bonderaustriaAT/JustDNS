@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 JustDNS contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Native install (no container). Paths follow the FHS, not the image defaults:
+# data in /var/lib/justdns, settings in /etc/justdns, logs in /var/log/justdns.
+# The at-rest key sits in /var/lib/justdns-keys, apart from the data directory
+# like the image keeps /keys apart from /data: a copied data directory must not
+# also decrypt the sealed files. Everything else resolves under
+# JUSTDNS_DATA_DIR by itself, so the environment file only needs four paths.
+
+[Unit]
+Description=JustDNS
+Documentation=https://www.justdns.justfuture.at
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=justdns
+Group=justdns
+EnvironmentFile=/etc/justdns/env
+# libnfs travels with the tarball and lives apart from the system libraries.
+Environment=LD_LIBRARY_PATH=/usr/local/lib/justdns/lib
+ExecStart=/usr/local/bin/justdns
+Restart=always
+RestartSec=2
+
+# Port 53 without root. The DHCP module needs two more, CAP_NET_RAW and
+# CAP_NET_BROADCAST; they are left out on purpose, because CAP_NET_RAW also
+# allows reading and forging packets on every interface. For DHCP, append them
+# to both lines in a drop-in (systemctl edit justdns).
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# The installer creates these; systemd keeps the ownership right. The modes are
+# spelled out because systemd defaults to 0755 and would otherwise complain
+# about the stricter mode the installer sets.
+StateDirectory=justdns
+StateDirectoryMode=0750
+LogsDirectory=justdns
+LogsDirectoryMode=0750
+ConfigurationDirectory=justdns
+ConfigurationDirectoryMode=0750
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+ReadWritePaths=/var/lib/justdns /var/lib/justdns-keys /var/log/justdns /etc/justdns
+
+[Install]
+WantedBy=multi-user.target

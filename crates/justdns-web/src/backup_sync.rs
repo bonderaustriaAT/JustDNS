@@ -510,9 +510,9 @@ fn nfs_transport(_cfg: &BackupSync) -> Result<Box<dyn BackupTransport>, String> 
 /// NFS transport compiled in.
 pub const NFS_AVAILABLE: bool = cfg!(feature = "nfs");
 
-/// Error without NFS transport (arm64 / Raspberry Pi).
+/// Error without NFS transport (arm64, or a build without the feature).
 pub const NFS_UNAVAILABLE: &str =
-    "NFS ist in dieser Version nicht enthalten (Raspberry Pi bzw. arm64). Bitte SMB/Samba nutzen.";
+    "NFS ist in dieser Version nicht enthalten. Bitte SMB/Samba nutzen.";
 
 /// The dated file name for a backup taken at `now_ms` (UTC), chronologically
 /// sortable by plain string order.
