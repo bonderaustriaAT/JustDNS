@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc12] - 2026-12-20 (Beta)
+
+### Administration
+- Password reset via CLI: `justdns reset-password <user>` sets a new password, `justdns list-users` lists all accounts.
+- Password reset via environment variable: `JUSTDNS_RESET_PASSWORD=user:password` resets the password on container start (for Docker).
+
 ## [1.1.0-rc11] - 2026-12-20 (Beta)
 
 ### Authentication

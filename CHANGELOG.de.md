@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc12] - 2026-12-20 (Beta)
+
+### Verwaltung
+- Passwort-Zuruecksetzung per CLI: `justdns reset-password <user>` setzt ein neues Passwort, `justdns list-users` zeigt alle Konten.
+- Passwort-Zuruecksetzung per Umgebungsvariable: `JUSTDNS_RESET_PASSWORD=user:passwort` setzt das Passwort beim Containerstart (fuer Docker).
+
 ## [1.1.0-rc11] - 2026-12-20 (Beta)
 
 ### Anmeldung
