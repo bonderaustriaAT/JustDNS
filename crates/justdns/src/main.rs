@@ -225,14 +225,14 @@ fn cmd_reset_password(username: &str, password: Option<&str>) -> ExitCode {
     let new_pw = match password {
         Some(pw) => pw.to_owned(),
         None => {
-            let pw1 = match rpassword::prompt_password_stderr("New password: ") {
+            let pw1 = match rpassword::prompt_password("New password: ") {
                 Ok(pw) => pw,
                 Err(e) => {
                     eprintln!("cannot read password: {e}");
                     return ExitCode::FAILURE;
                 }
             };
-            let pw2 = match rpassword::prompt_password_stderr("Repeat password: ") {
+            let pw2 = match rpassword::prompt_password("Repeat password: ") {
                 Ok(pw) => pw,
                 Err(e) => {
                     eprintln!("cannot read password: {e}");
