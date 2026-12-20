@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
+use clap::{Parser, Subcommand};
+
 use justdns_audit::AuditStore;
 use justdns_auth::{DEFAULT_SESSION_TTL, SessionStore, UserStore};
 use justdns_clients::ClientStore;
@@ -103,7 +105,39 @@ const STARTUP_REPORT_DELAY: Duration = Duration::from_secs(15);
 /// The idle rebuild thread wakes this often to tick its liveness.
 const REBUILD_IDLE_TICK: Duration = Duration::from_secs(60);
 
+#[derive(Parser)]
+#[command(name = "justdns", version, about = "JustDNS — self-hosted DNS server")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// List all accounts (username + role)
+    ListUsers,
+    /// Reset a user's password
+    ResetPassword {
+        /// The username whose password to reset
+        username: String,
+        /// New password (omit for interactive prompt)
+        #[arg(long)]
+        password: Option<String>,
+    },
+}
+
 fn main() -> ExitCode {
+    let cli = Cli::parse();
+
+    if let Some(command) = cli.command {
+        return match command {
+            Commands::ListUsers => cmd_list_users(),
+            Commands::ResetPassword { username, password } => {
+                cmd_reset_password(&username, password.as_deref())
+            }
+        };
+    }
+
     // Vor allen Threads: glibc-Arenen begrenzen.
     tune_allocator();
     match tokio::runtime::Builder::new_multi_thread()
@@ -113,6 +147,112 @@ fn main() -> ExitCode {
         Ok(runtime) => runtime.block_on(run()),
         Err(error) => {
             eprintln!("cannot start the async runtime: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn resolve_paths() -> (PathBuf, PathBuf) {
+    let data_dir = env::var("JUSTDNS_DATA_DIR")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let auth_path = env::var("JUSTDNS_AUTH_PATH")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| match &data_dir {
+            Some(dir) => dir.join("auth.json"),
+            None => PathBuf::from("auth.json"),
+        });
+    let key_path = env::var("JUSTDNS_SECRET_KEY_PATH")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("master.key"));
+    (auth_path, key_path)
+}
+
+fn cmd_list_users() -> ExitCode {
+    let (auth_path, key_path) = resolve_paths();
+    let sealer = match Sealer::load_or_create(&key_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot load secret key: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let store = match UserStore::load(&auth_path, &sealer) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot load accounts: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let users = store.list();
+    if users.is_empty() {
+        println!("no accounts configured");
+        return ExitCode::SUCCESS;
+    }
+    println!("{:<20} {:<10}", "USERNAME", "ROLE");
+    println!("{}", "-".repeat(32));
+    for u in &users {
+        println!("{:<20} {:<10}", u.username, format!("{:?}", u.role));
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_reset_password(username: &str, password: Option<&str>) -> ExitCode {
+    let (auth_path, key_path) = resolve_paths();
+    let sealer = match Sealer::load_or_create(&key_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot load secret key: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let store = match UserStore::load(&auth_path, &sealer) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot load accounts: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !store.exists(username) {
+        eprintln!("user '{username}' does not exist");
+        return ExitCode::FAILURE;
+    }
+    let new_pw = match password {
+        Some(pw) => pw.to_owned(),
+        None => {
+            let pw1 = match rpassword::prompt_password_stderr("New password: ") {
+                Ok(pw) => pw,
+                Err(e) => {
+                    eprintln!("cannot read password: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let pw2 = match rpassword::prompt_password_stderr("Repeat password: ") {
+                Ok(pw) => pw,
+                Err(e) => {
+                    eprintln!("cannot read password: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if pw1 != pw2 {
+                eprintln!("passwords do not match");
+                return ExitCode::FAILURE;
+            }
+            pw1
+        }
+    };
+    match store.set_password(username, &new_pw) {
+        Ok(()) => {
+            println!("password for '{username}' has been reset");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("cannot set password: {e}");
             ExitCode::FAILURE
         }
     }
@@ -251,6 +391,36 @@ async fn run() -> ExitCode {
         }
     };
     info!(configured = users.is_configured(), "loaded account store");
+
+    // Env-based password reset: JUSTDNS_RESET_PASSWORD=username:password
+    if let Ok(value) = env::var("JUSTDNS_RESET_PASSWORD") {
+        // SAFETY: remove_var is safe here, single-threaded init before tokio workers.
+        #[allow(deprecated)]
+        unsafe {
+            env::remove_var("JUSTDNS_RESET_PASSWORD");
+        }
+        let (name, pw) = match value.split_once(':') {
+            Some(pair) => pair,
+            None => {
+                error!("JUSTDNS_RESET_PASSWORD: expected format username:password");
+                return ExitCode::FAILURE;
+            }
+        };
+        if !users.exists(name) {
+            error!(username = name, "JUSTDNS_RESET_PASSWORD: user does not exist");
+            return ExitCode::FAILURE;
+        }
+        match users.set_password(name, pw) {
+            Ok(()) => {
+                warn!(username = name, "password reset via JUSTDNS_RESET_PASSWORD");
+            }
+            Err(e) => {
+                error!(username = name, %e, "JUSTDNS_RESET_PASSWORD: cannot set password");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
     let sessions = SessionStore::new(DEFAULT_SESSION_TTL);
 
     let (store, writer) = match Store::open(&config.db_path, RECENT_CAPACITY) {
