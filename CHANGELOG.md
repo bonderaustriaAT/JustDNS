@@ -5,7 +5,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [1.1.0-rc10] - 2026-12-20 (Beta)
+## [1.1.0-rc11] - 2026-12-20 (Beta)
 
 ### Authentication
 - Logout now reliably clears session and remember cookies even when login and logout use different protocols (HTTP/HTTPS).

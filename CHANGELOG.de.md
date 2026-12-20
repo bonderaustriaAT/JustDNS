@@ -6,7 +6,7 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-## [1.1.0-rc10] - 2026-12-20 (Beta)
+## [1.1.0-rc11] - 2026-12-20 (Beta)
 
 ### Anmeldung
 - Logout loescht Session- und Remember-Cookie jetzt zuverlaessig, auch wenn Login und Logout ueber unterschiedliche Protokolle (HTTP/HTTPS) laufen.
