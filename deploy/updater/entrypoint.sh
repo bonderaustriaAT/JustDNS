@@ -842,6 +842,13 @@ migrate_ports_marker() {
 decline_port() {
   { cat "$PORTS_DECLINED" 2>/dev/null || true; printf '%s\n' "$1"; } \
     | grep -E '^[0-9]+$' | sort -u | put_file "$PORTS_DECLINED" || true
+  # Override aktualisieren: render_override filtert abgelehnte Ports.
+  if override_plain; then
+    if ! render_override '' ''; then
+      # Keine Ports/Volumes uebrig: Override entfernen.
+      [ -z "$(override_section volumes)" ] && rm -f "$OVERRIDE_FILE"
+    fi
+  fi
 }
 
 # Fehlt dem laufenden Container ein gewollter Port, legt das Sidecar ihn im
@@ -964,7 +971,14 @@ render_override() {
   # Leer schreiben wuerde eine ungueltige Compose-Datei ergeben.
   [ -n "${1:-}" ] || [ -n "${2:-}" ] || [ -n "$(override_section ports)" ] || [ -n "$(override_section volumes)" ] || return 1
   _rp=$(printf '%s\n%s\n' "$(override_section ports)" "${1:-}" | grep -E '^      - ' | awk '!seen[$0]++' || true)
+  # Abgelehnte Ports nicht in die Override schreiben.
+  if [ -f "$PORTS_DECLINED" ] && [ -n "$_rp" ]; then
+    _rp_filter=$(awk '{printf "\"" $0 ":" $0 "/|"}' "$PORTS_DECLINED" 2>/dev/null | sed 's/|$//')
+    [ -n "$_rp_filter" ] && _rp=$(printf '%s\n' "$_rp" | grep -vE "$_rp_filter" || true)
+  fi
   _rv=$(override_section volumes)
+  # Nach dem Filtern: nichts uebrig -> Override waere leer/ungueltig.
+  [ -n "$_rp" ] || [ -n "$_rv" ] || [ -n "${1:-}" ] || [ -n "${2:-}" ] || return 1
   if [ -n "${2:-}" ]; then
     case "$2" in
       *'"'*|*'\'*) return 1 ;;
