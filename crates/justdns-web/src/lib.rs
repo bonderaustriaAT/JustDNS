@@ -853,7 +853,7 @@ form-action 'self'; \
 script-src 'self'; \
 style-src 'self' 'unsafe-inline'; \
 font-src 'self'; \
-img-src 'self' data:; \
+img-src 'self' data: blob:; \
 connect-src 'self'; \
 worker-src 'self'; \
 manifest-src 'self'";
