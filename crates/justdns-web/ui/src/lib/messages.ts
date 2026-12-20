@@ -1376,7 +1376,7 @@ const de = {
   "settings.metrics.on": "Aktiv",
   "settings.metrics.off": "Aus",
   "settings.metrics.pathHint": "Scrape-Pfad: GET /metrics mit Header „Authorization: Bearer <Token>“.",
-  “settings.cacheDesc”: “Wie der Cache arbeitet, steuerst du über das Geschwindigkeitsprofil unter „Upstream-Server”. Hier legst du die Größe des Caches fest, wie lange Geräte geblockte Antworten behalten, und leerst den Cache manuell.”,
+  "settings.cacheDesc": "Wie der Cache arbeitet, steuerst du über das Geschwindigkeitsprofil unter „Upstream-Server”. Hier legst du die Größe des Caches fest, wie lange Geräte geblockte Antworten behalten, und leerst den Cache manuell.",
   "settings.hz.grp.blockAnswers": "Geblockte Antworten",
   "settings.blockTtlLabel": "TTL geblockter Antworten",
   "settings.blockTtlDesc": "Wie lange Geräte eine geblockte Antwort zwischenspeichern. Vorgabe 10 Sekunden.",
