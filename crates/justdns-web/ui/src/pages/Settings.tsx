@@ -3763,7 +3763,7 @@ export function Settings() {
                             pendingKeys.has(k as SettingsKey),
                           )) ||
                         (category.id === "verschluesselung" && pendingKeys.has("encryptUpstream")) ||
-                        (category.id === "cache" && pendingKeys.has("blockTtlSecs")) ||
+                        (category.id === "cache" && (pendingKeys.has("blockTtlSecs") || pendingKeys.has("cacheSizeMb"))) ||
                         (category.id === "netzwerk" && (pendingKeys.has("ipv6") || pendingKeys.has("metricsToken") || pendingKeys.has("privateClientsOnly") || pendingKeys.has("listenIpv6"))) ||
                         (category.id === "protokoll" &&
                           ["queryLog", "logRetentionDays", "activeWindowSecs"].some((k) => pendingKeys.has(k as SettingsKey)));
@@ -4140,6 +4140,32 @@ export function Settings() {
                               aria-label={t("settings.blockTtlAria")}
                             />
                             <span>{t("settings.blockTtlUnit")}</span>
+                          </label>
+                        }
+                      />
+                    </Card>
+                  </Group>
+                  <Group title={t("settings.hz.grp.cacheSize")}>
+                    <Card>
+                      <Row
+                        label={t("settings.cacheSizeMbLabel")}
+                        description={t("settings.cacheSizeMbDesc")}
+                        details={t("settings.cacheSizeMbDetails")}
+                        control={
+                          <label className={styles.number}>
+                            <input
+                              className={styles.input}
+                              data-num
+                              type="number"
+                              min={8}
+                              max={1024}
+                              value={s.cacheSizeMb ?? 64}
+                              onChange={(e) =>
+                                update("cacheSizeMb", Math.min(1024, Math.max(8, Math.round(Number(e.target.value) || 64))))
+                              }
+                              aria-label={t("settings.cacheSizeMbAria")}
+                            />
+                            <span>MB</span>
                           </label>
                         }
                       />

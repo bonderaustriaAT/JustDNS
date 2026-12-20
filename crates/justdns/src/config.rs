@@ -16,7 +16,7 @@ use justdns_dns::upstream::{Upstream, UpstreamConfig, UpstreamMode};
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:53";
 const DEFAULT_WEB_LISTEN: &str = "0.0.0.0:8080";
-const DEFAULT_CACHE_CAPACITY: u64 = 10_000;
+pub(crate) const DEFAULT_CACHE_CAPACITY: u64 = 10_000;
 const DEFAULT_DB_PATH: &str = "queries.duckdb";
 const DEFAULT_CONFIG_PATH: &str = "config.json";
 const DEFAULT_AUTH_PATH: &str = "auth.json";
