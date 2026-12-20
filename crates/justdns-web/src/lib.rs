@@ -1667,6 +1667,19 @@ fn forget_cookie(name: &'static str, secure: bool) -> Cookie<'static> {
     cookie
 }
 
+/// Loeschhinweise je Name doppelt: mit und ohne Secure.
+fn forget_cookie_headers(
+    names: &[&'static str],
+) -> axum::response::AppendHeaders<Vec<(header::HeaderName, String)>> {
+    let mut lines = Vec::with_capacity(names.len() * 2);
+    for name in names {
+        for secure in [true, false] {
+            lines.push((header::SET_COOKIE, forget_cookie(name, secure).to_string()));
+        }
+    }
+    axum::response::AppendHeaders(lines)
+}
+
 /// Whether the box has an admin yet, and who (if anyone) the caller is logged in
 /// as. The UI reads this on load to choose between first-run setup, the login
 /// screen and the dashboard.
@@ -1694,8 +1707,9 @@ async fn auth_state(
     https: Option<axum::Extension<web_https::ViaHttps>>,
     headers: HeaderMap,
     jar: CookieJar,
-) -> (CookieJar, Json<AuthState>) {
+) -> impl IntoResponse {
     let secure = state.cookie_secure || is_https(&https, &headers);
+    let mut forget: &[&'static str] = &[];
     let mut username = jar
         .get(SESSION_COOKIE)
         .and_then(|cookie| state.sessions.username_for(cookie.value()));
@@ -1714,6 +1728,9 @@ async fn auth_state(
                     jar = jar.add(session_cookie(token, secure));
                     username = Some(name);
                 }
+            } else {
+                // Ungueltiges Remember-Cookie beim Browser entfernen.
+                forget = &[REMEMBER_COOKIE];
             }
         }
     }
@@ -1725,6 +1742,7 @@ async fn auth_state(
     let authenticated = username.is_some();
     (
         jar,
+        forget_cookie_headers(forget),
         Json(AuthState {
             configured: state.users.is_configured(),
             authenticated,
@@ -2486,13 +2504,7 @@ async fn auth_enroll_confirm(
 
 /// End the current session and clear the cookie. Always succeeds, even without a
 /// valid session, so a stale cookie can always be cleared.
-async fn auth_logout(
-    State(state): State<AppState>,
-    https: Option<axum::Extension<web_https::ViaHttps>>,
-    headers: HeaderMap,
-    jar: CookieJar,
-) -> (CookieJar, StatusCode) {
-    let secure = state.cookie_secure || is_https(&https, &headers);
+async fn auth_logout(State(state): State<AppState>, jar: CookieJar) -> impl IntoResponse {
     if let Some(token) = cookie_token(&jar) {
         if let Some(username) = state.sessions.username_for(&token) {
             record(
@@ -2503,9 +2515,8 @@ async fn auth_logout(
         state.sessions.remove(&token);
     }
     (
-        jar.add(forget_cookie(SESSION_COOKIE, secure))
-            .add(forget_cookie(REMEMBER_COOKIE, secure)),
         StatusCode::NO_CONTENT,
+        forget_cookie_headers(&[SESSION_COOKIE, REMEMBER_COOKIE]),
     )
 }
 
@@ -18358,6 +18369,18 @@ mod tests {
             assert!(
                 line.contains("Max-Age=0") || line.contains("Expires="),
                 "{name} ohne Hoechstalter: {line}"
+            );
+            let own: Vec<&String> = set
+                .iter()
+                .filter(|line| line.starts_with(&format!("{name}=")))
+                .collect();
+            assert!(
+                own.iter().any(|line| line.contains("Secure")),
+                "{name} ohne Secure-Variante: {set:?}"
+            );
+            assert!(
+                own.iter().any(|line| !line.contains("Secure")),
+                "{name} ohne Variante ohne Secure: {set:?}"
             );
         }
     }
