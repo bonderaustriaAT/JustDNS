@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc14] - 2026-12-20 (Beta)
+
+### JustHome
+- Eigenes Hintergrundfoto hochladen funktioniert wieder (CSP blockierte die Vorschau).
+
 ## [1.1.0-rc13] - 2026-12-20 (Beta)
 
 ### Updater

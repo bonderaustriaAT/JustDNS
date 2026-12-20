@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc14] - 2026-12-20 (Beta)
+
+### JustHome
+- Custom background photo upload works again (CSP blocked the preview).
+
 ## [1.1.0-rc13] - 2026-12-20 (Beta)
 
 ### Updater
