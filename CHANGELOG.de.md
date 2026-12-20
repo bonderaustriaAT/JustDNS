@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc13] - 2026-12-20 (Beta)
+
+### Updater
+- Abgelehnter Port (z.B. 443 belegt) wird jetzt aus der Override-Datei entfernt, damit ein spaeteres `docker compose up` nicht am selben Port scheitert.
+
 ## [1.1.0-rc12] - 2026-12-20 (Beta)
 
 ### Verwaltung

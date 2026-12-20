@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc13] - 2026-12-20 (Beta)
+
+### Updater
+- A declined port (e.g. 443 already in use) is now removed from the override file so a later `docker compose up` no longer fails on the same port.
+
 ## [1.1.0-rc12] - 2026-12-20 (Beta)
 
 ### Administration
