@@ -6,7 +6,10 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-## [1.1.0-rc15] - 2026-12-20 (Beta)
+## [1.1.0-rc16] - 2026-12-20 (Beta)
+
+### CLI
+- Passwort-Reset kompatibel mit rpassword 7.x.
 
 ### JustHome
 - Eigenes Hintergrundfoto hochladen funktioniert jetzt auch in der Designer-Ansicht (globale CSP fehlte ebenfalls blob:).

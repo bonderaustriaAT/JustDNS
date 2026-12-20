@@ -5,7 +5,10 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [1.1.0-rc15] - 2026-12-20 (Beta)
+## [1.1.0-rc16] - 2026-12-20 (Beta)
+
+### CLI
+- Password reset compatible with rpassword 7.x.
 
 ### JustHome
 - Custom background photo upload now also works in the designer view (global CSP was also missing blob:).
