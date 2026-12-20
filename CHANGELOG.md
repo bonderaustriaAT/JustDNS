@@ -5,6 +5,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc10] - 2026-12-20 (Beta)
+
+### Authentication
+- Logout now reliably clears session and remember cookies even when login and logout use different protocols (HTTP/HTTPS).
+- Invalid remember cookies are removed on the next page load instead of lingering for 30 days.
+
+### Settings
+- DNS cache size is now configurable (8 to 1024 MB), default remains 64 MB.
+
 ## [1.1.0-rc9] - 2026-12-19 (Beta)
 
 ### Installation

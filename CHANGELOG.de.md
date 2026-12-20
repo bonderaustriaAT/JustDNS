@@ -6,6 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc10] - 2026-12-20 (Beta)
+
+### Anmeldung
+- Logout loescht Session- und Remember-Cookie jetzt zuverlaessig, auch wenn Login und Logout ueber unterschiedliche Protokolle (HTTP/HTTPS) laufen.
+- Ungueltige Remember-Cookies werden beim naechsten Seitenaufruf automatisch entfernt statt 30 Tage liegen zu bleiben.
+
+### Einstellungen
+- DNS-Cache-Groesse einstellbar (8 bis 1024 MB), Standard bleibt 64 MB.
+
 ## [1.1.0-rc9] - 2026-12-19 (Beta)
 
 ### Installation
