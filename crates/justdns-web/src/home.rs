@@ -1599,7 +1599,7 @@ fn security_headers(nonce: &str) -> Vec<(&'static str, String)> {
         (
             "content-security-policy",
             format!(
-                "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+                "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data: blob:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
             ),
         ),
         ("x-content-type-options", "nosniff".to_owned()),
