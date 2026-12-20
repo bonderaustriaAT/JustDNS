@@ -149,6 +149,10 @@ once on, it links to its page. See [Privacy dashboard](privacy-trackers.md). The
   (NODATA). Empty answers and NXDOMAIN carry a SOA record with this
   value as its minimum, so they are not cached longer either. Short means an allow or
   pause takes effect on devices almost at once.
+- **DNS cache size**: how much memory the DNS cache may use, default 64 MB,
+  allowed 8 to 1024 MB. More cache means fewer upstream queries and faster
+  answers, but costs RAM. A change requires a restart. Overridden by the
+  environment variable `JUSTDNS_CACHE_CAPACITY` when set.
 - **Clear DNS cache**: drop every cached answer now, so the next lookup for each
   name is fresh. Useful after changing lists or resolvers.
 

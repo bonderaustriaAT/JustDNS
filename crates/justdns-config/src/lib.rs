@@ -1291,6 +1291,13 @@ pub struct Settings {
     /// JustDNS directly. Requires a container restart.
     #[serde(default)]
     pub listen_ipv6: bool,
+    /// DNS-Cache-Groesse in Megabyte (8..1024). Neustart noetig.
+    #[serde(default = "default_cache_size_mb")]
+    pub cache_size_mb: u32,
+}
+
+fn default_cache_size_mb() -> u32 {
+    64
 }
 
 /// Dashboard over HTTPS on its own port. Off by default; the HTTP port stays.
@@ -1342,6 +1349,7 @@ impl Default for Settings {
             web_https: WebHttps::default(),
             private_clients_only: false,
             listen_ipv6: false,
+            cache_size_mb: default_cache_size_mb(),
         }
     }
 }

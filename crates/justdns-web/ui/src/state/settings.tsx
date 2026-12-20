@@ -71,6 +71,7 @@ const SERVER_DEFAULTS: ServerSettings = {
   modules: DEFAULT_MODULES,
   privateClientsOnly: false,
   listenIpv6: false,
+  cacheSizeMb: 64,
 };
 
 const EXPERT_KEY = "justdns.expertMode";

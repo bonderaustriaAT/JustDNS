@@ -232,6 +232,8 @@ export interface ServerSettings {
   privateClientsOnly?: boolean;
   /// Bind listeners on [::] (dual-stack) instead of 0.0.0.0. Restart needed.
   listenIpv6?: boolean;
+  /// DNS-Cache-Groesse in MB (8..1024). Neustart noetig.
+  cacheSizeMb?: number;
 }
 
 /** Warn only (mark the query) or block it outright, chosen per category. Matches

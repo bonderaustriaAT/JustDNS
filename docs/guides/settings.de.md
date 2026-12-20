@@ -158,6 +158,10 @@ Siehe [Privacy-Dashboard](privacy-trackers.de.md). Das Modul **Conditional Forwa
   tragen einen SOA-Eintrag mit diesem Wert als Minimum, damit auch sie nicht länger
   gecacht werden. Kurz heißt: Eine Freigabe oder Pause greift auf den Geräten fast
   sofort.
+- **DNS-Cache-Größe**: wie viel Arbeitsspeicher der DNS-Cache belegen darf, Vorgabe
+  64 MB, erlaubt 8 bis 1024 MB. Mehr Cache bedeutet weniger Upstream-Anfragen und
+  schnellere Antworten, kostet aber RAM. Änderung erfordert einen Neustart. Wird
+  per Umgebungsvariable `JUSTDNS_CACHE_CAPACITY` überschrieben, falls gesetzt.
 - **DNS-Cache leeren**: jetzt jede gecachte Antwort verwerfen, sodass die nächste
   Anfrage pro Name frisch ist. Praktisch nach Änderungen an Listen oder Upstream-Servern.
 

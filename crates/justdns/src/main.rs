@@ -45,7 +45,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
-use crate::config::Config;
+use crate::config::{Config, DEFAULT_CACHE_CAPACITY};
 use crate::endpoints::{EndpointSupervisor, PortalSupervisor};
 use crate::observer::StoreObserver;
 
@@ -455,7 +455,13 @@ async fn run() -> ExitCode {
     // change retunes it live. One cache, shared by the resolver pipeline and the
     // web layer's "clear cache" action (the handle is cheap to clone).
     let cache_tuning = justdns_dns::cache::shared_tuning(cache_tuning_for(settings.speed_profile));
-    let cache = DnsCache::with_tuning(config.cache_capacity, cache_tuning.clone());
+    let cache_capacity = if config.cache_capacity != DEFAULT_CACHE_CAPACITY {
+        config.cache_capacity
+    } else {
+        let mb = settings.cache_size_mb.clamp(8, 1024) as u64;
+        mb * 1024 * 1024
+    };
+    let cache = DnsCache::with_tuning(cache_capacity, cache_tuning.clone());
     let pipeline = Pipeline::new(
         cache.clone(),
         Arc::new(shared_router.clone()),
