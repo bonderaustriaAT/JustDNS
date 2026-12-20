@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc15] - 2026-12-20 (Beta)
+
+### JustHome
+- Eigenes Hintergrundfoto hochladen funktioniert jetzt auch in der Designer-Ansicht (globale CSP fehlte ebenfalls blob:).
+
 ## [1.1.0-rc14] - 2026-12-20 (Beta)
 
 ### JustHome

@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc15] - 2026-12-20 (Beta)
+
+### JustHome
+- Custom background photo upload now also works in the designer view (global CSP was also missing blob:).
+
 ## [1.1.0-rc14] - 2026-12-20 (Beta)
 
 ### JustHome
