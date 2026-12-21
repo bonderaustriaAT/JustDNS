@@ -5,103 +5,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [1.1.0-rc17] - 2026-12-21 (Beta)
+## [1.1.0] - 2026-12-21
 
-### Filtering and lists
-- Blocking a host from the query log now removes it from the allow list, and allowing removes it from the block list.
-
-## [1.1.0-rc16] - 2026-12-20 (Beta)
-
-### CLI
-- Password reset compatible with rpassword 7.x.
-
-### JustHome
-- Custom background photo upload now also works in the designer view (global CSP was also missing blob:).
-
-## [1.1.0-rc14] - 2026-12-20 (Beta)
-
-### JustHome
-- Custom background photo upload works again (CSP blocked the preview).
-
-## [1.1.0-rc13] - 2026-12-20 (Beta)
-
-### Updater
-- A declined port (e.g. 443 already in use) is now removed from the override file so a later `docker compose up` no longer fails on the same port.
-
-## [1.1.0-rc12] - 2026-12-20 (Beta)
-
-### Administration
-- Password reset via CLI: `justdns reset-password <user>` sets a new password, `justdns list-users` lists all accounts.
-- Password reset via environment variable: `JUSTDNS_RESET_PASSWORD=user:password` resets the password on container start (for Docker).
-
-## [1.1.0-rc11] - 2026-12-20 (Beta)
-
-### Authentication
-- Logout now reliably clears session and remember cookies even when login and logout use different protocols (HTTP/HTTPS).
-- Invalid remember cookies are removed on the next page load instead of lingering for 30 days.
-
-### Settings
-- DNS cache size is now configurable (8 to 1024 MB), default remains 64 MB.
-
-## [1.1.0-rc9] - 2026-12-19 (Beta)
-
-### Installation
-- Installing in an LXC without Docker now brings backups to a share along with it. The installer pulls in `smbclient` and `curl`, the same packages the finished image carries.
-- To keep it away from the package manager, set `JUSTDNS_SKIP_DEPS=yes` in front of the call.
-
-## [1.1.0-rc8] - 2026-12-19 (Beta)
-
-### Lists
-- Removed size limit (64 MiB) for custom lists, arbitrarily large lists are now supported
-
-## [1.1.0-rc7] - 2026-12-19 (Beta)
-
-### Installation
-- JustDNS now also runs in a Debian LXC without Docker, as an ordinary systemd service. Guide: [LXC without Docker](docs/guides/lxc.md).
-- Every release now carries an archive per architecture along with checksums.
-- One-click updates from the web interface work there as usual, including a return to the previous version if the service does not come up cleanly.
-
-### Health
-- An LXC is recognised as a container again. Memory and disk show the container's figures instead of the host's.
-- The note that a restart would stop the service for good only appears when nothing would actually start it again.
-
-### Backup
-- The NFS note no longer blames the Raspberry Pi or arm64.
-
-## [1.1.0-rc6] - 2026-12-19 (Beta)
-
-### Lists
-- Fixed redirects for URL subscriptions (up to 5 hops, SSRF guard checks each target).
-- User-Agent header set (avoids CDN 403 errors).
-- Error reason for failed updates shown directly instead of tooltip only.
-- Specific error messages: HTTP status + URL, DNS/TLS/timeout classified, line count on 0 rules.
-
-## [1.1.0-rc5] - 2026-12-18 (Beta)
-
-### Certificates
-- Standard cert now includes local IP addresses as SAN on CA reissue; dashboard reachable by IP (Safari fix).
-
-### JustDHCP
-- Empty-state icon too large, displayed more compactly.
-
-## [1.1.0-rc4] - 2026-12-18 (Beta)
-
-### Certificates
-- Added missing changelogs (rc2, rc3).
-
-## [1.1.0-rc3] - 2026-12-18 (Beta)
-
-### Certificates
-- Added missing changelog for rc2.
-
-## [1.1.0-rc2] - 2026-12-18 (Beta)
-
-### JustDHCP
-- Fixed camelCase mismatch between UI and backend that crashed the page on load.
-
-## [1.1.0-rc1] - 2026-12-18 (Beta)
-
-### JustDHCP
+### JustDHCP (Beta Module)
 - Multiple DHCP pools with per-pool options (subnet, gateway, DNS, NTP, domain, lease duration).
 - Exclude ranges within a pool.
 - Pool selection by giaddr (relay/VLAN), vendor class, first-free.
@@ -115,11 +21,49 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Convert dynamic leases to static assignments.
 - Backward-compatible config migration (single pool to multi pool).
 - UI: accordion pool cards with utilization bars, lease search/filter, color-coded event log.
-- Guides de+en for all features.
+
+### Installation (Beta)
+- JustDNS now also runs in a Debian LXC without Docker, as a systemd service. Guide: [LXC without Docker](docs/guides/lxc.md).
+- Archive per architecture with checksums on every release.
+- One-click updates with rollback if the service does not come up.
+- Installer pulls in `smbclient` and `curl`; `JUSTDNS_SKIP_DEPS=yes` skips this.
+
+### Filtering and lists
+- Blocking a host from the query log removes it from the allow list, allowing removes it from the block list.
+- Fixed redirects for URL subscriptions (up to 5 hops, SSRF guard checks each target).
+- User-Agent header set (avoids CDN 403 errors).
+- Error reason for failed updates shown directly instead of tooltip only.
+- Specific error messages: HTTP status + URL, DNS/TLS/timeout classified, line count on 0 rules.
+- Removed size limit (64 MiB) for custom lists, arbitrarily large lists are now supported.
 
 ### Certificates
 - HA sync no longer overwrites the default certificate.
 - SAN entries (IPs) in default cert correct.
+- Standard cert now includes local IP addresses as SAN on CA reissue; dashboard reachable by IP (Safari fix).
+
+### Authentication
+- Logout reliably clears session and remember cookies even with HTTP/HTTPS mix.
+- Invalid remember cookies are removed on the next page load.
+
+### Administration
+- Password reset via CLI: `justdns reset-password <user>` sets a new password, `justdns list-users` lists all accounts.
+- Password reset via environment variable: `JUSTDNS_RESET_PASSWORD=user:password` resets the password on container start (Docker).
+
+### Settings
+- DNS cache size configurable (8 to 1024 MB), default remains 64 MB.
+
+### Updater
+- A declined port is removed from the override file so `docker compose up` no longer fails on the same port.
+
+### JustHome
+- Custom background photo upload works again (CSP fix, including designer view).
+
+### Health
+- LXC recognised as a container. Memory and disk show container figures instead of host.
+- Restart note only shown when actually needed.
+
+### Backup
+- NFS note no longer blames Raspberry Pi or arm64.
 
 ## [1.0.0] - 2026-12-17
 
