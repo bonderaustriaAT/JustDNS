@@ -1092,6 +1092,7 @@ impl ListStore {
         // (and dedups repeats within `domains`) instead of re-scanning the bucket.
         let mut seen: std::collections::HashSet<String> =
             bucket.iter().map(|entry| entry.domain.clone()).collect();
+        let mut added_domains: Vec<String> = Vec::new();
         let mut added = 0usize;
         for domain in domains {
             let Some(normalised) = which.parse(domain) else {
@@ -1100,6 +1101,7 @@ impl ListStore {
             if !seen.insert(normalised.clone()) {
                 continue;
             }
+            added_domains.push(normalised.clone());
             bucket.push(ListEntry {
                 domain: normalised,
                 note: note.clone(),
@@ -1108,7 +1110,13 @@ impl ListStore {
             added += 1;
         }
         if added > 0 {
-            bucket.sort_by(|a, b| a.domain.cmp(&b.domain));
+            // Gegenliste: alle hinzugefuegten Hosts dort entfernen.
+            let remove_set: std::collections::HashSet<&str> =
+                added_domains.iter().map(|s| s.as_str()).collect();
+            which.opposite().bucket_mut(&mut lists)
+                .retain(|e| !remove_set.contains(e.domain.as_str()));
+            which.bucket_mut(&mut lists)
+                .sort_by(|a, b| a.domain.cmp(&b.domain));
             self.persist(&lists)?;
             self.rebuild(&lists);
             drop(lists);
@@ -1165,6 +1173,9 @@ impl ListStore {
             .ok_or_else(|| ListError::InvalidDomain(domain.to_owned()))?;
         let note = clean_note(note);
         let mut lists = self.write();
+        // Gegenliste: Host dort entfernen, damit Allow/Block nicht kollidieren.
+        let opposite = which.opposite().bucket_mut(&mut lists);
+        opposite.retain(|e| e.domain != normalised);
         let bucket = which.bucket_mut(&mut lists);
         match bucket.iter_mut().find(|entry| entry.domain == normalised) {
             // A re-add updates the note only when one was supplied.
@@ -1712,6 +1723,13 @@ impl Which {
         }
     }
 
+    fn opposite(self) -> Self {
+        match self {
+            Which::Allow => Which::Block,
+            Which::Block => Which::Allow,
+        }
+    }
+
     fn bucket_mut(self, lists: &mut UserLists) -> &mut Vec<ListEntry> {
         match self {
             Which::Allow => &mut lists.allow,
@@ -2133,11 +2151,15 @@ mod tests {
 
         store.add_allow("doubleclick.net", None).unwrap();
         assert!(!blocker.blocks("doubleclick.net"), "allow entry wins, live");
+        assert!(
+            store.view().block.is_empty(),
+            "block entry removed by add_allow"
+        );
 
         store.remove_allow("doubleclick.net").unwrap();
         assert!(
-            blocker.blocks("doubleclick.net"),
-            "removing it restores the block"
+            !blocker.blocks("doubleclick.net"),
+            "block was already removed, domain is unblocked"
         );
     }
 
@@ -2631,23 +2653,27 @@ mod tests {
     #[test]
     fn a_switched_off_allow_stops_overriding_a_block() {
         let (_dir, store, blocker) = store();
-        store.add_block("doubleclick.net", None).unwrap();
+        // Erst allow anlegen, dann block: block loescht allow-Eintrag.
         store.add_allow("doubleclick.net", None).unwrap();
-        assert!(!blocker.blocks("doubleclick.net"), "the allow wins");
+        assert!(!blocker.blocks("doubleclick.net"), "allowed");
 
+        // Jetzt von Hand block hinzufuegen (loescht allow).
+        store.add_block("doubleclick.net", None).unwrap();
+        assert!(blocker.blocks("doubleclick.net"), "block after allow cleanup");
+        assert!(store.view().allow.is_empty(), "allow removed");
+
+        // Erneut allow: loescht block.
+        store.add_allow("doubleclick.net", None).unwrap();
+        assert!(!blocker.blocks("doubleclick.net"), "allow wins again");
+        assert!(store.view().block.is_empty(), "block removed");
+
+        // Abschalten: Allow deaktiviert, kein Block vorhanden.
         store.set_allow_enabled("doubleclick.net", false).unwrap();
-        assert!(
-            blocker.blocks("doubleclick.net"),
-            "a switched-off allow opens nothing"
-        );
-        assert_eq!(store.view().allow.len(), 1, "but it stays listed");
+        assert_eq!(store.view().allow.len(), 1, "stays listed");
         assert!(
             store.resolved().allow.is_empty(),
             "out of the merged allow set"
         );
-
-        store.set_allow_enabled("doubleclick.net", true).unwrap();
-        assert!(!blocker.blocks("doubleclick.net"), "back on, wins again");
     }
 
     #[test]
@@ -3268,5 +3294,44 @@ b.example
         let before = store.snapshot();
         store.replace(before.clone()).unwrap();
         assert_eq!(store.snapshot(), before, "HA-Abgleich bleibt stabil");
+    }
+
+    #[test]
+    fn add_block_removes_from_allow() {
+        let (_dir, store, blocker) = store();
+        store.add_allow("example.com", None).unwrap();
+        assert!(store.view().allow.iter().any(|e| e.domain == "example.com"));
+
+        store.add_block("example.com", None).unwrap();
+        assert!(blocker.blocks("example.com"));
+        assert!(!store.view().allow.iter().any(|e| e.domain == "example.com"));
+    }
+
+    #[test]
+    fn add_allow_removes_from_block() {
+        let (_dir, store, blocker) = store();
+        store.add_block("example.com", None).unwrap();
+        assert!(blocker.blocks("example.com"));
+
+        store.add_allow("example.com", None).unwrap();
+        assert!(!blocker.blocks("example.com"));
+        assert!(!store.view().block.iter().any(|e| e.domain == "example.com"));
+        assert!(store.view().allow.iter().any(|e| e.domain == "example.com"));
+    }
+
+    #[test]
+    fn add_many_blocks_removes_from_allow() {
+        let (_dir, store, _blocker) = store();
+        store.add_allow("a.com", None).unwrap();
+        store.add_allow("b.com", None).unwrap();
+        store.add_allow("keep.com", None).unwrap();
+
+        store.add_blocks(&["a.com", "b.com"], None).unwrap();
+        let view = store.view();
+        assert!(!view.allow.iter().any(|e| e.domain == "a.com"));
+        assert!(!view.allow.iter().any(|e| e.domain == "b.com"));
+        assert!(view.allow.iter().any(|e| e.domain == "keep.com"));
+        assert!(view.block.iter().any(|e| e.domain == "a.com"));
+        assert!(view.block.iter().any(|e| e.domain == "b.com"));
     }
 }

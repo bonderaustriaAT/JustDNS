@@ -94,8 +94,9 @@ code, source, answers, resolved addresses, duration and the full time) and the
 [decision trace](decision-trace.md). For a blocked entry it also names the **list** and
 the **rule** that matches the name today. Admins and editors get a one-click fix right
 there: **Add to allow list** for a blocked name, **Add to block list** for one that got
-through. It acts on exactly the name of that row. On a cluster follower the button is
-hidden, because changes are made on the main node.
+through. It acts on exactly the name of that row. If the name already sits on the
+opposite list, it is removed there first so the two lists never contradict each other.
+On a cluster follower the button is hidden, because changes are made on the main node.
 
 ## Downloading
 

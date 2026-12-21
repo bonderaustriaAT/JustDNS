@@ -102,8 +102,10 @@ Zeit) und den [Entscheidungs-Trace](decision-trace.de.md). Bei einem geblockten 
 nennt es zusätzlich die **Liste** und die **Regel**, die den Namen heute trifft. Admins
 und Editoren bekommen direkt dort eine Ein-Klick-Korrektur: **Auf Freigabeliste setzen**
 für einen geblockten Namen, **Zur Blockliste hinzufügen** für einen, der durchkam. Sie
-wirkt auf genau den Namen dieser Zeile. Auf einem Follower im Cluster fehlt der Knopf,
-weil Änderungen auf der Hauptnode gemacht werden.
+wirkt auf genau den Namen dieser Zeile. Steht der Name bereits auf der Gegenliste,
+wird er dort automatisch entfernt, damit sich die beiden Listen nicht widersprechen.
+Auf einem Follower im Cluster fehlt der Knopf, weil Änderungen auf der Hauptnode
+gemacht werden.
 
 ## Herunterladen
 
