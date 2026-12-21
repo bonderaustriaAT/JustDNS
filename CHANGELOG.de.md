@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.0-rc17] - 2026-12-21 (Beta)
+
+### Filter und Listen
+- Blockieren im Protokoll entfernt den Host jetzt von der Erlauben-Liste, Erlauben entfernt ihn von der Blockieren-Liste.
+
 ## [1.1.0-rc16] - 2026-12-20 (Beta)
 
 ### CLI

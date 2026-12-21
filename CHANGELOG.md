@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.0-rc17] - 2026-12-21 (Beta)
+
+### Filtering and lists
+- Blocking a host from the query log now removes it from the allow list, and allowing removes it from the block list.
+
 ## [1.1.0-rc16] - 2026-12-20 (Beta)
 
 ### CLI
