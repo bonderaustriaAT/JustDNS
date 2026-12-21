@@ -123,6 +123,14 @@ enum Commands {
         /// New password (omit for interactive prompt)
         #[arg(long)]
         password: Option<String>,
+        /// Also remove MFA (TOTP + recovery codes)
+        #[arg(long)]
+        clear_mfa: bool,
+    },
+    /// Remove MFA (TOTP + recovery codes) without changing the password
+    ClearMfa {
+        /// The username whose MFA to remove
+        username: String,
     },
 }
 
@@ -132,9 +140,10 @@ fn main() -> ExitCode {
     if let Some(command) = cli.command {
         return match command {
             Commands::ListUsers => cmd_list_users(),
-            Commands::ResetPassword { username, password } => {
-                cmd_reset_password(&username, password.as_deref())
+            Commands::ResetPassword { username, password, clear_mfa } => {
+                cmd_reset_password(&username, password.as_deref(), clear_mfa)
             }
+            Commands::ClearMfa { username } => cmd_clear_mfa(&username)
         };
     }
 
@@ -202,7 +211,7 @@ fn cmd_list_users() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn cmd_reset_password(username: &str, password: Option<&str>) -> ExitCode {
+fn cmd_reset_password(username: &str, password: Option<&str>, clear_mfa: bool) -> ExitCode {
     let (auth_path, key_path) = resolve_paths();
     let sealer = match Sealer::load_or_create(&key_path) {
         Ok(s) => s,
@@ -248,11 +257,61 @@ fn cmd_reset_password(username: &str, password: Option<&str>) -> ExitCode {
     };
     match store.set_password(username, &new_pw) {
         Ok(()) => {
-            println!("password for '{username}' has been reset");
+            if clear_mfa {
+                if store.mfa_enabled(username) {
+                    if let Err(e) = store.clear_mfa(username) {
+                        eprintln!("password reset, but cannot clear MFA: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                    println!("password and MFA for '{username}' have been reset");
+                } else {
+                    println!("password for '{username}' has been reset (MFA was not active)");
+                }
+            } else if store.mfa_enabled(username) {
+                println!("password for '{username}' has been reset (MFA is still active)");
+            } else {
+                println!("password for '{username}' has been reset");
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("cannot set password: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_clear_mfa(username: &str) -> ExitCode {
+    let (auth_path, key_path) = resolve_paths();
+    let sealer = match Sealer::load_or_create(&key_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot load secret key: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let store = match UserStore::load(&auth_path, &sealer) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot load accounts: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !store.exists(username) {
+        eprintln!("user '{username}' does not exist");
+        return ExitCode::FAILURE;
+    }
+    if !store.mfa_enabled(username) {
+        println!("user '{username}' has no active MFA");
+        return ExitCode::SUCCESS;
+    }
+    match store.clear_mfa(username) {
+        Ok(()) => {
+            println!("MFA for '{username}' has been removed");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("cannot clear MFA: {e}");
             ExitCode::FAILURE
         }
     }
@@ -418,6 +477,32 @@ async fn run() -> ExitCode {
                 error!(username = name, %e, "JUSTDNS_RESET_PASSWORD: cannot set password");
                 return ExitCode::FAILURE;
             }
+        }
+    }
+
+    // Env-based MFA reset: JUSTDNS_CLEAR_MFA=username
+    if let Ok(name) = env::var("JUSTDNS_CLEAR_MFA") {
+        #[allow(deprecated)]
+        unsafe {
+            env::remove_var("JUSTDNS_CLEAR_MFA");
+        }
+        let name = name.trim();
+        if !users.exists(name) {
+            error!(username = name, "JUSTDNS_CLEAR_MFA: user does not exist");
+            return ExitCode::FAILURE;
+        }
+        if users.mfa_enabled(name) {
+            match users.clear_mfa(name) {
+                Ok(()) => {
+                    warn!(username = name, "MFA cleared via JUSTDNS_CLEAR_MFA");
+                }
+                Err(e) => {
+                    error!(username = name, %e, "JUSTDNS_CLEAR_MFA: cannot clear MFA");
+                    return ExitCode::FAILURE;
+                }
+            }
+        } else {
+            info!(username = name, "JUSTDNS_CLEAR_MFA: user has no active MFA");
         }
     }
 

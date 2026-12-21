@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### Verwaltung
+- MFA-Reset per CLI: `justdns clear-mfa <user>` entfernt TOTP und Recovery-Codes ohne Passwort-Aenderung.
+- `justdns reset-password --clear-mfa` setzt Passwort und MFA gleichzeitig zurueck.
+- MFA-Reset per Umgebungsvariable: `JUSTDNS_CLEAR_MFA=user` entfernt MFA beim Containerstart (Docker).
+
 ## [1.1.0] - 2026-12-21
 
 ### JustDHCP (Beta-Modul)

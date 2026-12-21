@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+### Administration
+- MFA reset via CLI: `justdns clear-mfa <user>` removes TOTP and recovery codes without changing the password.
+- `justdns reset-password --clear-mfa` resets password and MFA at the same time.
+- MFA reset via environment variable: `JUSTDNS_CLEAR_MFA=user` removes MFA on container start (Docker).
+
 ## [1.1.0] - 2026-12-21
 
 ### JustDHCP (Beta Module)
