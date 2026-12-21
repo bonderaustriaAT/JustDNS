@@ -6,6 +6,8 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.1-rc1] - 2026-12-21 (Beta)
+
 ### Verwaltung
 - MFA-Reset per CLI: `justdns clear-mfa <user>` entfernt TOTP und Recovery-Codes ohne Passwort-Aenderung.
 - `justdns reset-password --clear-mfa` setzt Passwort und MFA gleichzeitig zurueck.

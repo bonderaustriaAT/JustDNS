@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.1-rc1] - 2026-12-21 (Beta)
+
 ### Administration
 - MFA reset via CLI: `justdns clear-mfa <user>` removes TOTP and recovery codes without changing the password.
 - `justdns reset-password --clear-mfa` resets password and MFA at the same time.
