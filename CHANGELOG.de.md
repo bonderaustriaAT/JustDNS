@@ -6,6 +6,22 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.1-rc2] - 2026-12-22 (Beta)
+
+### JustConnect
+- Kopieren und Einfuegen im Terminal: Strg+Umschalt+C und Strg+Umschalt+V, auf dem Mac Cmd+C und Cmd+V.
+- Rechtsklick auf markierten Text kopiert ihn, Rechtsklick auf ein Wort markiert es.
+
+### JustDHCP
+- Geraete koennen ihre Adresse jetzt verlaengern: der Server traegt seine eigene Adresse in die Antwort ein. Ohne eigene DNS-Server im Pool bekommen Geraete diese Adresse als DNS.
+- Die eingestellte Netzwerkkarte wird auch benutzt. Bei mehreren Netzen wird nur noch auf der gewaehlten Karte geantwortet, nicht mehr auf allen. Das Auswahlfeld zeigt die vorhandenen Karten.
+- Die Konflikt-Erkennung prueft Adressen jetzt wirklich. Belegte Adressen werden uebersprungen, eine Stunde gesperrt und im Ereignis-Log vermerkt. Adressen, die ein Geraet schon hat, werden nicht geprueft.
+- Im Verbund vergibt nur noch der Hauptnode Adressen. Vorher konnten mehrere Nodes gleichzeitig antworten.
+- DHCP braucht das Netzwerk des Rechners. Im Bridge-Netz laesst es sich nicht mehr einschalten, der Grund steht auf der Seite und auf der Seite Zustand. Native Installation, Host-Netz, macvlan und ipvlan gehen wie bisher.
+- Ein Gateway wird nur noch mitgeschickt, wenn es ins Netz des Pools passt.
+- Vergebene Adressen werden binnen Sekunden gesichert statt alle fuenf Minuten, und so geschrieben, dass ein Stromausfall die Datei nicht zerstoert.
+- Ereignisse heissen jetzt auf Deutsch und Englisch statt in Grossbuchstaben, und es gibt den Eintrag Konflikt.
+
 ## [1.1.1-rc1] - 2026-12-21 (Beta)
 
 ### Verwaltung

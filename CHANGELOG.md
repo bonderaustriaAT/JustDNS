@@ -5,6 +5,22 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.1-rc2] - 2026-12-22 (Beta)
+
+### JustConnect
+- Copy and paste in the terminal: Ctrl+Shift+C and Ctrl+Shift+V, on a Mac Cmd+C and Cmd+V.
+- Right-clicking selected text copies it, right-clicking a word selects it.
+
+### JustDHCP
+- Devices can renew their address now: the server puts its own address into the reply. Without pool DNS servers, devices get that address as their resolver.
+- The configured interface is actually used. With several networks only the chosen interface is answered on, no longer all of them. The field lists the available interfaces.
+- Conflict detection really checks addresses now. An address in use is skipped, blocked for an hour and noted in the event log. Addresses a device already holds are not checked.
+- In a cluster only the primary node hands out addresses. Several nodes could answer at the same time before.
+- DHCP needs the machine's network. In bridge mode it can no longer be switched on, and the reason is shown on the page and on the Health page. Native installs, host networking, macvlan and ipvlan work as before.
+- A gateway is only sent when it fits the pool's network.
+- Assigned addresses are saved within seconds instead of every five minutes, and written so a power cut cannot destroy the file.
+- Events are named in German and English instead of capitals, and there is a Conflict entry.
+
 ## [1.1.1-rc1] - 2026-12-21 (Beta)
 
 ### Administration
