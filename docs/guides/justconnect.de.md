@@ -110,6 +110,18 @@ Fehlt das, öffnet sich die Seite normal, aber jede Sitzung bricht sofort mit *D
 JustDNS ließ sich nicht öffnen* ab. Den genauen Grund schreibt JustDNS ins Log, die Zeilen beginnen
 mit `JustConnect: WebSocket` bzw. `JustConnect: no WebSocket upgrade`.
 
+## Kopieren und Einfuegen
+
+Im Terminal stehen diese Tastenkuerzel zur Verfuegung:
+
+| Aktion     | Windows / Linux          | macOS        |
+|------------|--------------------------|--------------|
+| Kopieren   | `Strg + Shift + C`       | `Cmd + C`    |
+| Einfuegen  | `Strg + Shift + V`       | `Cmd + V`    |
+
+Rechtsklick auf markierten Text kopiert ihn in die Zwischenablage.
+Rechtsklick auf ein Wort markiert es.
+
 ## Grenzen
 
 - Nur Adressen im lokalen Netz: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`

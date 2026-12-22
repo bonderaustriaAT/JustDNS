@@ -134,8 +134,36 @@ export default function ConnectTerminal({
       lineHeight: 1.25,
       cursorBlink: true,
       scrollback: 5000,
+      rightClickSelectsWord: true,
       allowProposedApi: false,
     });
+
+    // Ctrl+Shift+C = kopieren, Ctrl+Shift+V = einfuegen
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown") return true;
+      const mod = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
+      if (mod && event.code === "KeyC" && term.hasSelection()) {
+        void navigator.clipboard.writeText(term.getSelection());
+        return false;
+      }
+      if (mod && event.code === "KeyV") {
+        void navigator.clipboard.readText().then((text) => { if (text) term.paste(text); });
+        return false;
+      }
+      // macOS: Cmd+C/V
+      if (event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.code === "KeyC" && term.hasSelection()) {
+          void navigator.clipboard.writeText(term.getSelection());
+          return false;
+        }
+        if (event.code === "KeyV") {
+          void navigator.clipboard.readText().then((text) => { if (text) term.paste(text); });
+          return false;
+        }
+      }
+      return true;
+    });
+
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.open(box);
@@ -147,9 +175,19 @@ export default function ConnectTerminal({
     const encoder = new TextEncoder();
     const data = term.onData((text) => send(encoder.encode(text)));
     const resize = term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
+
+    // Rechtsklick-Kontextmenue: kopieren/einfuegen
+    function onContextMenu(event: MouseEvent) {
+      if (!term.hasSelection()) return;
+      event.preventDefault();
+      void navigator.clipboard.writeText(term.getSelection());
+    }
+    box.addEventListener("contextmenu", onContextMenu);
+
     const observer = new ResizeObserver(() => fit());
     observer.observe(box);
     return () => {
+      box.removeEventListener("contextmenu", onContextMenu);
       observer.disconnect();
       data.dispose();
       resize.dispose();
