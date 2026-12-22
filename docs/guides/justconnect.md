@@ -102,6 +102,18 @@ Without it the page opens normally, but every session stops right away with *The
 JustDNS did not open*. JustDNS writes the exact reason to its log, the lines start with
 `JustConnect: WebSocket` or `JustConnect: no WebSocket upgrade`.
 
+## Copy and paste
+
+The terminal supports these keyboard shortcuts:
+
+| Action | Windows / Linux        | macOS      |
+|--------|------------------------|------------|
+| Copy   | `Ctrl + Shift + C`     | `Cmd + C`  |
+| Paste  | `Ctrl + Shift + V`     | `Cmd + V`  |
+
+Right-clicking selected text copies it to the clipboard.
+Right-clicking a word selects it.
+
 ## Limits
 
 - Only addresses in the local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
