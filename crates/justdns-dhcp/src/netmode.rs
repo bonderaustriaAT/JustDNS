@@ -98,8 +98,10 @@ pub fn interfaces() -> Vec<String> {
     let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
         return Vec::new();
     };
+    // /sys/class/net enthaelt auch Dateien wie bonding_masters.
     let mut names: Vec<String> = entries
         .filter_map(Result::ok)
+        .filter(|e| e.path().join("address").exists())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n != "lo")
         .collect();
@@ -109,7 +111,11 @@ pub fn interfaces() -> Vec<String> {
 
 /// Ob es diese Netzwerkkarte gibt.
 pub fn interface_exists(name: &str) -> bool {
-    !name.is_empty() && Path::new("/sys/class/net").join(name).exists()
+    !name.is_empty()
+        && Path::new("/sys/class/net")
+            .join(name)
+            .join("address")
+            .exists()
 }
 
 /// Adresse aus 172.16.0.0/12 ohne weitere LAN-Adresse: Docker-Bridge.
