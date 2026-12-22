@@ -91,7 +91,7 @@ fn select_pool<'a>(
     active.into_iter().find(|p| has_free_ip(p, leases))
 }
 
-fn subnet_contains(network_ip: Ipv4Addr, mask: Ipv4Addr, ip: Ipv4Addr) -> bool {
+pub fn subnet_contains(network_ip: Ipv4Addr, mask: Ipv4Addr, ip: Ipv4Addr) -> bool {
     let m = u32::from(mask);
     (u32::from(network_ip) & m) == (u32::from(ip) & m)
 }

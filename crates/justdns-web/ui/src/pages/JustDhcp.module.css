@@ -562,7 +562,7 @@
 }
 
 .evtBadge[data-type="release"],
-.evtBadge[data-type="expire"] {
+.evtBadge[data-type="expired"] {
   background: var(--warn-soft);
   color: var(--warn);
 }
@@ -760,6 +760,26 @@
   background: var(--danger-soft);
   color: var(--text);
   font-size: 0.933rem;
+}
+
+.evtBadge[data-type="static_assign"] {
+  background: var(--cell0);
+  color: var(--text-muted);
+}
+
+/* Hinweis-Banner */
+.notice {
+  margin-top: 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  background: var(--warn-soft, var(--danger-soft));
+  color: var(--text);
+  font-size: 0.933rem;
+}
+
+.notice strong {
+  display: block;
+  margin-bottom: 2px;
 }
 
 /* Loading */

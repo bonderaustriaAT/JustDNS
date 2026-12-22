@@ -14,7 +14,21 @@ Important: only one DHCP server should be active on the network. Disable any exi
 
 Under **Settings** select the network interface JustDHCP listens on (e.g. `eth0`). With a single NIC JustDHCP detects the interface automatically.
 
+The field lists the machine's interfaces. The selection takes effect when the module starts: JustDHCP then answers on that interface only. Without a selection it answers on all of them. With several networks, set the interface so that nothing is answered on the guest network or towards the internet. The change takes effect after the module restarts.
+
+If the configured interface does not exist or the permissions are missing, DHCP keeps running and answers on all interfaces. The reason is written to the log.
+
+### Host networking is required
+
 In Docker the container must run with `network_mode: host` (default since v0.59.1-rc2). In bridge mode broadcast packets do not reach the container, so DHCP will not work.
+
+JustDNS checks this itself. If it detects bridge mode, the module cannot be switched on at all, the toggle stays disabled and the page gives the reason. It also does not listen at startup when a configuration brought along from elsewhere has the module enabled. The **Health** page then shows a hint.
+
+Allowed are: native installation in an LXC, a container with `network_mode: host`, and macvlan or ipvlan. Only the Docker bridge is blocked, because DHCP cannot work there.
+
+### In a cluster
+
+Only the primary node hands out addresses. The other nodes listen but do not answer, otherwise a device would get conflicting replies. Leases are synced across the cluster, so a new primary does not hand out addresses twice. A node that is not handing out addresses shows a hint on the JustDHCP page.
 
 ## Pools
 
@@ -117,9 +131,13 @@ Each entry shows timestamp, involved MAC/IP, pool and details. The list can be f
 
 Before every address assignment JustDHCP sends an ICMP ping to check whether the address is already in use. If a device responds the address is skipped and the conflict is logged in the event log. The client receives the next free address.
 
-Conflict detection protects against duplicate IPs when a device has a static IP within the pool range or when another DHCP server was accidentally left active.
+Conflict detection protects against duplicate IPs when a device has a static IP within the pool range or when another DHCP server was accidentally left active. A conflicting address is blocked for an hour, and at most five addresses are tried per request.
 
-The feature can be enabled or disabled per pool. In networks with many clients disabling it can speed up assignment by eliminating the ping timeout.
+Addresses a device already holds are not checked: it would answer its own ping. Renewals and static assignments therefore run without any wait.
+
+If the container may not send ICMP, the check is not possible. JustDHCP then hands out addresses as it would without conflict detection, says so on the JustDHCP page and logs it once.
+
+The switch applies to the whole server, not per pool. In networks with many clients, switching it off speeds up assignment because the ping timeout goes away.
 
 ## DNS integration
 

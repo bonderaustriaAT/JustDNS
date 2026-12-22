@@ -13,6 +13,15 @@ use crate::config::DhcpConfig;
 use crate::lease::{DhcpEvent, EventLog, Lease, LeaseStore};
 use crate::server::DhcpServer;
 
+/// Erst in eine Nebendatei, dann umbenennen: ein Stromausfall mitten im
+/// Schreiben hinterlaesst sonst eine abgeschnittene Datei, und beim Laden
+/// waeren alle Leases weg.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
 /// DNS-Registrierungs-Callback: (hostname, ip, add_or_remove)
 pub type DnsCallback = Arc<dyn Fn(&str, Ipv4Addr, bool) + Send + Sync>;
 
@@ -23,6 +32,7 @@ pub struct DhcpService {
     leases_path: PathBuf,
     events_path: PathBuf,
     running: AtomicBool,
+    serving: Arc<AtomicBool>,
     dns_callback: std::sync::RwLock<Option<DnsCallback>>,
 }
 
@@ -42,7 +52,10 @@ impl DhcpService {
         cfg.migrate_legacy();
 
         let shared = Arc::new(ArcSwap::from_pointee(cfg));
-        let server = DhcpServer::new(shared.clone(), server_ip);
+        // Zu, bis der Webserver die Cluster-Rolle kennt: sonst vergibt ein
+        // Follower in den ersten Sekunden nach dem Start Adressen.
+        let serving = Arc::new(AtomicBool::new(false));
+        let server = DhcpServer::new(shared.clone(), server_ip, serving.clone());
 
         // Leases laden
         if let Ok(json) = std::fs::read_to_string(&leases_path) {
@@ -76,6 +89,7 @@ impl DhcpService {
             leases_path,
             events_path,
             running: AtomicBool::new(false),
+            serving,
             dns_callback: std::sync::RwLock::new(None),
         })
     }
@@ -101,14 +115,31 @@ impl DhcpService {
         self.server.leases()
     }
 
+    /// Im Cluster vergibt nur der Hauptnode, sonst bekaeme ein Geraet
+    /// widerspruechliche Antworten.
+    pub fn set_serving(&self, serving: bool) {
+        let before = self.serving.swap(serving, Ordering::Relaxed);
+        if before != serving {
+            if serving {
+                info!("DHCP vergibt Adressen: dieser Node ist der Hauptnode");
+            } else {
+                info!("DHCP vergibt keine Adressen: dieser Node ist nicht der Hauptnode");
+            }
+        }
+    }
+
+    pub fn is_serving(&self) -> bool {
+        self.serving.load(Ordering::Relaxed)
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
     }
 
     pub fn persist_leases(&self) {
         let all = self.server.leases().all_active();
-        if let Ok(json) = serde_json::to_string_pretty(&all) {
-            if let Err(e) = std::fs::write(&self.leases_path, json.as_bytes()) {
+        if let Ok(json) = serde_json::to_string(&all) {
+            if let Err(e) = write_atomic(&self.leases_path, json.as_bytes()) {
                 warn!(?e, "DHCP-Leases konnten nicht gespeichert werden");
             }
         }
@@ -116,8 +147,8 @@ impl DhcpService {
 
     pub fn persist_events(&self) {
         let all = self.server.leases().events.all();
-        if let Ok(json) = serde_json::to_string_pretty(&all) {
-            if let Err(e) = std::fs::write(&self.events_path, json.as_bytes()) {
+        if let Ok(json) = serde_json::to_string(&all) {
+            if let Err(e) = write_atomic(&self.events_path, json.as_bytes()) {
                 warn!(?e, "DHCP-Events konnten nicht gespeichert werden");
             }
         }
@@ -191,9 +222,13 @@ impl DhcpService {
     }
 
     pub async fn run_loop(&self) {
-        let persist_interval = std::time::Duration::from_secs(300);
-        let mut persist_timer = tokio::time::interval(persist_interval);
+        // Leases im kurzen Takt: nach einem Stromausfall gehen hoechstens die
+        // letzten Sekunden verloren. Die Ereignisdatei ist viel groesser und
+        // bleibt deshalb beim langen Takt, sonst leidet der Datentraeger.
+        let mut persist_timer = tokio::time::interval(std::time::Duration::from_secs(5));
         persist_timer.tick().await;
+        let mut events_timer = tokio::time::interval(std::time::Duration::from_secs(300));
+        events_timer.tick().await;
 
         loop {
             if !self.running.load(Ordering::Relaxed) {
@@ -210,8 +245,15 @@ impl DhcpService {
                     return;
                 }
                 _ = persist_timer.tick() => {
-                    self.persist_all();
+                    if self.server.leases().take_dirty() {
+                        self.persist_leases();
+                    }
                     self.server.leases().declined.cleanup();
+                }
+                _ = events_timer.tick() => {
+                    if self.server.leases().take_events_dirty() {
+                        self.persist_events();
+                    }
                 }
             }
         }

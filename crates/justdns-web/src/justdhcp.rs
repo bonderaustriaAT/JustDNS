@@ -68,7 +68,16 @@ fn not_found(msg: &str) -> DhcpApiError {
 #[serde(rename_all = "camelCase")]
 pub struct DhcpView {
     pub enabled: bool,
+    /// Netzwerkmodus und ob DHCP hier ueberhaupt laufen kann.
+    pub net_mode: justdns_dhcp::NetMode,
+    pub net_usable: bool,
+    /// Falsch, wenn im Cluster ein anderer Node vergibt.
+    pub serving: bool,
     pub interface: String,
+    /// Auswahl fuer die Oberflaeche.
+    pub interfaces: Vec<String>,
+    /// Konflikterkennung ist eingeschaltet und ICMP nutzbar.
+    pub conflict_detection_working: bool,
     pub conflict_detection: bool,
     pub dns_registration: bool,
     pub pools: Vec<PoolView>,
@@ -216,8 +225,15 @@ fn build_view(dhcp: &DhcpService) -> DhcpView {
         })
         .collect();
 
+    let net = justdns_dhcp::netmode::check();
     DhcpView {
         enabled: cfg.enabled,
+        net_mode: net.mode,
+        net_usable: net.usable,
+        serving: dhcp.is_serving(),
+        interfaces: justdns_dhcp::netmode::interfaces(),
+        conflict_detection_working: !cfg.conflict_detection
+            || justdns_dhcp::probe::is_available(),
         interface: if cfg.interface.is_empty() {
             detect_default_interface()
         } else {
@@ -240,6 +256,29 @@ fn build_view(dhcp: &DhcpService) -> DhcpView {
         events,
         pool_stats,
     }
+}
+
+/// Cluster ohne bestimmten Hauptnode: niemand vergibt, sonst alle.
+fn needs_primary(state: &AppState) -> bool {
+    let role = super::cluster_role(state);
+    role.primary_node_id.is_none() && state.ha.enabled() && !state.ha.peers().is_empty()
+}
+
+/// Dieser Node vergibt Adressen.
+pub(crate) fn may_serve(state: &AppState) -> bool {
+    super::cluster_role(state).is_primary && !needs_primary(state)
+}
+
+/// Haelt den Hauptnode-Riegel aktuell.
+pub(crate) fn spawn_role_watch(state: AppState) {
+    super::liveness::spawn_supervised("justdhcp-role", None, move || {
+        move || {
+            state.dhcp.set_serving(may_serve(&state));
+            // Kurzer Takt: beim Rollenwechsel vergibt sonst der alte
+            // Hauptnode weiter, waehrend der neue schon antwortet.
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    });
 }
 
 // --- Handler ---
@@ -279,6 +318,18 @@ pub(crate) async fn put_config(
     let mut cfg: justdns_dhcp::DhcpConfig = (**state.dhcp.config()).clone();
 
     if let Some(enabled) = body.enabled {
+        // Im Bridge-Netz erreichen die Rundrufe den Container nicht.
+        if enabled && !cfg.enabled {
+            let net = justdns_dhcp::netmode::check();
+            if net.blocked() {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "DHCP braucht das Netzwerk des Rechners: im Bridge-Netz \
+                     erreichen die Rundrufe den Container nicht"
+                        .to_owned(),
+                ));
+            }
+        }
         cfg.enabled = enabled;
     }
     if let Some(interface) = body.interface {

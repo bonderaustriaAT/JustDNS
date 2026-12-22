@@ -78,6 +78,7 @@ pub enum DhcpEventType {
     Decline,
     Expired,
     StaticAssign,
+    Conflict,
 }
 
 impl std::fmt::Display for DhcpEventType {
@@ -92,6 +93,7 @@ impl std::fmt::Display for DhcpEventType {
             Self::Decline => "decline",
             Self::Expired => "expired",
             Self::StaticAssign => "static_assign",
+            Self::Conflict => "conflict",
         };
         f.write_str(s)
     }
@@ -198,6 +200,11 @@ pub struct LeaseStore {
     inner: Arc<RwLock<LeaseMap>>,
     pub events: EventLog,
     pub declined: DeclinedIps,
+    /// Gesetzt bei jeder Lease-Aenderung, geleert beim Schreiben.
+    dirty: Arc<std::sync::atomic::AtomicBool>,
+    /// Gesetzt bei jedem Ereignis: die Ereignisdatei ist viel groesser und
+    /// wird deshalb seltener geschrieben.
+    events_dirty: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct LeaseMap {
@@ -214,6 +221,8 @@ impl Default for LeaseStore {
             })),
             events: EventLog::new(),
             declined: DeclinedIps::new(),
+            dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            events_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 }
@@ -223,7 +232,24 @@ impl LeaseStore {
         Self::default()
     }
 
+    /// True und zurueckgesetzt, wenn seit dem letzten Aufruf etwas geschah.
+    pub fn take_dirty(&self) -> bool {
+        self.dirty
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn mark_dirty(&self) {
+        self.dirty
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn take_events_dirty(&self) -> bool {
+        self.events_dirty
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn upsert(&self, lease: Lease) {
+        self.mark_dirty();
         let mut map = self.inner.write().unwrap();
         let old_ip = map.by_mac.get(&lease.mac).map(|old| old.ip);
         if let Some(old_ip) = old_ip {
@@ -255,6 +281,7 @@ impl LeaseStore {
     }
 
     pub fn remove(&self, mac: &MacAddr) -> Option<Lease> {
+        self.mark_dirty();
         let mut map = self.inner.write().unwrap();
         if let Some(lease) = map.by_mac.remove(mac) {
             map.by_ip.remove(&lease.ip);
@@ -265,6 +292,7 @@ impl LeaseStore {
     }
 
     pub fn cleanup_expired(&self) -> usize {
+        self.mark_dirty();
         let mut map = self.inner.write().unwrap();
         let expired: Vec<MacAddr> = map
             .by_mac
@@ -312,6 +340,7 @@ impl LeaseStore {
 
     /// Dynamischen Lease in statisch konvertieren. Gibt StaticLease zurueck.
     pub fn convert_to_static(&self, mac: &MacAddr) -> Option<crate::config::StaticLease> {
+        self.mark_dirty();
         let mut map = self.inner.write().unwrap();
         if let Some(lease) = map.by_mac.get_mut(mac) {
             if lease.is_static {
@@ -339,6 +368,8 @@ impl LeaseStore {
         pool_id: &str,
         details: Option<String>,
     ) {
+        self.events_dirty
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.events.push(DhcpEvent {
             timestamp: now_secs(),
             event_type,
@@ -391,6 +422,45 @@ mod tests {
             });
         }
         assert_eq!(log.len(), 10_000);
+    }
+
+    fn lease_for(last: u8) -> Lease {
+        Lease {
+            mac: MacAddr([0xaa, 0xbb, 0xcc, 0, 0, last]),
+            ip: Ipv4Addr::new(10, 0, 0, last),
+            hostname: None,
+            granted_at: now_secs(),
+            duration_secs: 3600,
+            is_static: false,
+            pool_id: "p1".into(),
+        }
+    }
+
+    #[test]
+    fn fresh_store_is_clean() {
+        assert!(!LeaseStore::new().take_dirty());
+    }
+
+    #[test]
+    fn upsert_marks_dirty_once() {
+        let store = LeaseStore::new();
+        store.upsert(lease_for(7));
+        assert!(store.take_dirty());
+        assert!(!store.take_dirty());
+    }
+
+    #[test]
+    fn remove_marks_dirty() {
+        let store = LeaseStore::new();
+        store.upsert(lease_for(8));
+        store.take_dirty();
+        store.remove(&MacAddr([0xaa, 0xbb, 0xcc, 0, 0, 8]));
+        assert!(store.take_dirty());
+    }
+
+    #[test]
+    fn conflict_event_has_its_own_name() {
+        assert_eq!(DhcpEventType::Conflict.to_string(), "conflict");
     }
 
     #[test]

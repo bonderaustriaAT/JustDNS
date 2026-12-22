@@ -703,6 +703,7 @@ pub async fn serve(
     );
     app_state.home.spawn_checks();
     justacme::spawn_renewer(app_state.clone());
+    justdhcp::spawn_role_watch(app_state.clone());
     justport::spawn_local_ca(app_state.clone());
 
     // Privacy module: the chaff generator runs for the life of the process but

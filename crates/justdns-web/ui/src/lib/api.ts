@@ -2634,6 +2634,7 @@ export interface NodeHealth {
   listEntries: number;
   feedsAt?: string;
   feedsError?: boolean;
+  dhcpBlocked?: boolean;
   latest?: string;
   updateAvailable?: boolean;
   channel: string;

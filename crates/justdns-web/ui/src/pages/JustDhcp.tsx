@@ -42,7 +42,7 @@ interface Lease {
 
 interface DhcpEvent {
   timestamp: number;
-  eventType: "discover" | "offer" | "request" | "ack" | "nak" | "release" | "decline" | "expire" | "conflict";
+  eventType: "discover" | "offer" | "request" | "ack" | "nak" | "release" | "decline" | "expired" | "static_assign" | "conflict";
   mac: string;
   ip: string;
   hostname: string | null;
@@ -59,6 +59,11 @@ interface PoolStat {
 }
 
 interface DhcpView {
+  netMode: "native" | "host" | "ownAddress" | "bridge";
+  netUsable: boolean;
+  serving: boolean;
+  interfaces: string[];
+  conflictDetectionWorking: boolean;
   enabled: boolean;
   interface: string;
   conflictDetection: boolean;
@@ -452,6 +457,7 @@ export function JustDhcp() {
 
   // Event filters
   const [eventPoolFilter, setEventPoolFilter] = useState("");
+  const eventLabel = (et: string) => t(`dhcp.event.${et}` as Parameters<typeof t>[0]);
   const [eventTypeFilter, setEventTypeFilter] = useState("");
   const [eventOffset, setEventOffset] = useState(0);
   const [hasMoreEvents, setHasMoreEvents] = useState(true);
@@ -641,12 +647,36 @@ export function JustDhcp() {
         <div className={styles.headerRight}>
           <span className={styles.toggleRow}>
             {t("dhcp.enabled")}
-            <Toggle checked={view?.enabled ?? false} onChange={v => saveConfig({ enabled: v })} label={t("dhcp.enabled")} />
+            <Toggle
+              checked={view?.enabled ?? false}
+              disabled={view ? !view.netUsable && !view.enabled : false}
+              onChange={v => saveConfig({ enabled: v })}
+              label={t("dhcp.enabled")}
+            />
           </span>
         </div>
       </div>
 
       <p className={styles.lead}>{t("dhcp.lead")}</p>
+
+      {view && !view.netUsable && (
+        <div className={styles.error}>
+          <strong>{t("dhcp.netBlocked")}</strong>
+          {t("dhcp.netBlockedText")}
+        </div>
+      )}
+
+      {view?.netMode === "ownAddress" && (
+        <div className={styles.notice}>{t("dhcp.netOwn")}</div>
+      )}
+
+      {view?.enabled && view.netUsable && !view.serving && (
+        <div className={styles.notice}>{t("dhcp.notServing")}</div>
+      )}
+
+      {view?.enabled && !view.conflictDetectionWorking && (
+        <div className={styles.notice}>{t("dhcp.probeBlocked")}</div>
+      )}
 
       {error && <div className={styles.error}>{error}</div>}
 
@@ -654,8 +684,14 @@ export function JustDhcp() {
       <div className={styles.configBar}>
         <div className={styles.configItem}>
           <span>{t("dhcp.interface")}</span>
-          <select value={iface} onChange={e => { setIface(e.target.value); saveConfig({ interface: e.target.value }); }}>
-            <option value={iface}>{iface || "eth0"}</option>
+          <select
+            title={t("dhcp.interfaceHint")}
+            value={iface}
+            onChange={e => { setIface(e.target.value); saveConfig({ interface: e.target.value }); }}
+          >
+            {(view?.interfaces?.length ? view.interfaces : [iface || "eth0"]).map(name => (
+              <option key={name} value={name}>{name}</option>
+            ))}
           </select>
         </div>
         <div className={styles.configSep} />
@@ -854,8 +890,8 @@ export function JustDhcp() {
             </select>
             <select className={styles.filterSelect} value={eventTypeFilter} onChange={e => setEventTypeFilter(e.target.value)}>
               <option value="">{t("dhcp.allTypes")}</option>
-              {["discover", "offer", "request", "ack", "nak", "release", "decline", "expire", "conflict"].map(et => (
-                <option key={et} value={et}>{et.toUpperCase()}</option>
+              {["discover", "offer", "request", "ack", "nak", "release", "decline", "expired", "static_assign", "conflict"].map(et => (
+                <option key={et} value={et}>{eventLabel(et)}</option>
               ))}
             </select>
           </div>
@@ -883,7 +919,7 @@ export function JustDhcp() {
                     {filteredEvents.map((ev, i) => (
                       <tr key={`${ev.timestamp}-${ev.mac}-${i}`}>
                         <td style={{ whiteSpace: "nowrap" }}>{formatTs(ev.timestamp, locale)}</td>
-                        <td><span className={styles.evtBadge} data-type={ev.eventType}>{ev.eventType.toUpperCase()}</span></td>
+                        <td><span className={styles.evtBadge} data-type={ev.eventType}>{eventLabel(ev.eventType)}</span></td>
                         <td className={styles.mono}>{ev.mac}</td>
                         <td className={styles.mono}>{ev.ip}</td>
                         <td>{poolNameMap.get(ev.poolId) ?? ev.poolId}</td>

@@ -14,7 +14,21 @@ Wichtig: Im Netzwerk darf nur ein DHCP-Server aktiv sein. Den Router-DHCP deakti
 
 Unter **Einstellungen** waehlt man das Netzwerk-Interface, auf dem JustDHCP lauscht (z.B. `eth0`). Bei einer einzelnen Netzwerkkarte erkennt JustDHCP das Interface automatisch.
 
+Das Auswahlfeld zeigt die Karten des Rechners. Die Auswahl wird beim Start uebernommen: JustDHCP antwortet dann nur auf dieser Karte. Ohne Auswahl antwortet es auf allen. Bei mehreren Netzen die Karte setzen, damit nicht ins Gastnetz oder Richtung Internet geantwortet wird. Die Aenderung wirkt nach einem Neustart des Moduls.
+
+Gibt es die eingetragene Karte nicht oder fehlen die Rechte, laeuft DHCP weiter und antwortet auf allen Karten. Der Grund steht im Protokoll.
+
+### Voraussetzung Host-Netzwerk
+
 In Docker muss der Container mit `network_mode: host` laufen (Standard seit v0.59.1-rc2). Im Bridge-Mode erreichen Broadcast-Pakete den Container nicht, DHCP funktioniert dann nicht.
+
+JustDNS prueft das selbst. Erkennt es den Bridge-Mode, laesst sich das Modul gar nicht erst einschalten, der Schalter bleibt gesperrt und die Seite nennt den Grund. Auch beim Start wird nicht gelauscht, wenn eine mitgebrachte Konfiguration das Modul eingeschaltet hat. Auf der Seite **Zustand** steht dann ein Hinweis.
+
+Erlaubt sind: native Installation im LXC, Container mit `network_mode: host` sowie macvlan und ipvlan. Nur die Docker-Bridge ist gesperrt, weil DHCP dort nicht funktionieren kann.
+
+### Im Cluster
+
+Adressen vergibt nur der Hauptnode. Die anderen Nodes lauschen zwar, antworten aber nicht, sonst bekaeme ein Geraet widerspruechliche Antworten. Die Leases werden im Cluster abgeglichen, ein neuer Hauptnode vergibt also nicht doppelt. Auf einem Node, der gerade nicht vergibt, steht ein Hinweis auf der Seite JustDHCP.
 
 ## Pools
 
@@ -115,11 +129,15 @@ Jeder Eintrag zeigt Zeitstempel, beteiligte MAC/IP, Pool und Details. Die Liste 
 
 ## Conflict Detection
 
-Vor jeder Adressvergabe prueft JustDHCP per ICMP-Ping, ob die Adresse bereits belegt ist. Antwortet ein Geraet, wird die Adresse uebersprungen und der Konflikt im Event-Log protokolliert. Der Client bekommt die naechste freie Adresse.
+Vor jeder Adressvergabe prueft JustDHCP per ICMP-Ping, ob die Adresse bereits belegt ist. Antwortet ein Geraet, wird die Adresse uebersprungen und eine Stunde gesperrt, der Konflikt landet im Event-Log. Der Client bekommt die naechste freie Adresse, hoechstens fuenf Adressen werden je Anfrage durchprobiert.
+
+Nicht geprueft werden Adressen, die das Geraet schon hat: auf einen Ping dorthin antwortet es selbst. Verlaengerungen und feste Vergaben laufen also ohne Wartezeit.
+
+Darf der Container kein ICMP senden, laesst sich nicht pruefen. JustDHCP vergibt dann wie ohne Konflikt-Erkennung, nennt das auf der Seite JustDHCP und schreibt es einmal ins Protokoll.
 
 Conflict Detection schuetzt vor doppelten IPs, wenn ein Geraet eine statische IP hat, die im Pool-Bereich liegt, oder wenn ein anderer DHCP-Server versehentlich noch aktiv war.
 
-Die Funktion laesst sich pro Pool ein- und ausschalten. In Netzen mit sehr vielen Clients kann das Abschalten die Vergabe beschleunigen, weil der Ping-Timeout entfaellt.
+Der Schalter gilt fuer den ganzen Server, nicht je Pool. In Netzen mit sehr vielen Clients beschleunigt das Abschalten die Vergabe, weil der Ping-Timeout entfaellt.
 
 ## DNS-Integration
 

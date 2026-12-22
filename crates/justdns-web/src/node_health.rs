@@ -89,6 +89,9 @@ pub struct NodeHealth {
     /// Docker-Netz: `host`, `bridge` oder `own` (macvlan/ipvlan).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub net: String,
+    /// DHCP ist an, kann im Bridge-Netz aber nicht vergeben.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dhcp_blocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ram: Option<Ram>,
     /// Anteil an den CPUs, die der Container nutzen darf, in Prozent.
@@ -183,6 +186,7 @@ pub(crate) fn collect(state: &AppState) -> NodeHealth {
         runtime: runtime.to_owned(),
         supervisor: supervisor_kind().to_owned(),
         net: net_mode().unwrap_or_default().to_owned(),
+        dhcp_blocked: state.dhcp.config().enabled && dhcp_net_blocked(),
         ram: cgroup
             .as_ref()
             .and_then(|cg| cg.ram(runtime == "lxc"))
@@ -274,6 +278,12 @@ fn supervisor_from(under_systemd: bool, runtime: &str) -> &'static str {
         "podman" => "podman",
         _ => "none",
     }
+}
+
+/// Der Netzmodus aendert sich nur mit einem Neustart: einmal ermitteln.
+fn dhcp_net_blocked() -> bool {
+    static BLOCKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BLOCKED.get_or_init(|| justdns_dhcp::netmode::check().blocked())
 }
 
 /// Docker-Netzmodus, sonst `None`.
