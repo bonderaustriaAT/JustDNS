@@ -475,6 +475,15 @@ function buildHints(data: ClusterHealth, t: T, lang: string): Hint[] {
         action: { label: t("nav.settings"), to: "/einstellungen" },
       });
     }
+    if (h.dhcpBlocked) {
+      hints.push({
+        key: `${node.nodeId}-dhcpnet`,
+        tone: "bad",
+        title: t("health.hint.dhcpnet", { name }),
+        text: t("health.hint.dhcpnetText"),
+        action: { label: t("health.docs"), href: docUrl(lang, "dhcp", t("health.anchor.dhcpnet")) },
+      });
+    }
     if (h.feedsError) {
       hints.push({ key: `${node.nodeId}-feeds`, tone: "warn", title: t("health.hint.feeds", { name }), action: { label: t("nav.lists"), to: "/listen/url" } });
     }

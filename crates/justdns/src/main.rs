@@ -1118,18 +1118,25 @@ async fn run() -> ExitCode {
 
     spawn_dns_selftest(config.listen);
 
-    // DHCP-Server: als Hintergrundtask starten wenn aktiviert.
-    // Laeuft nur auf dem Hauptnode (Cluster-Rolle wird im Web-Server geprueft;
-    // hier starten wir den UDP-Listener, der Server selbst ignoriert Pakete
-    // wenn disabled).
+    // DHCP-Server: als Hintergrundtask starten wenn aktiviert. Der Listener
+    // laeuft auf jedem Node, vergeben wird nur auf dem Hauptnode: den Riegel
+    // setzt der Web-Server ueber set_serving.
     let dhcp_handle = {
         let dhcp = dhcp.clone();
         tokio::spawn(async move {
-            // Warten bis Config geladen, dann ggf. starten
-            if dhcp.config().enabled {
-                if dhcp.start().await {
-                    dhcp.run_loop().await;
-                }
+            if !dhcp.config().enabled {
+                return;
+            }
+            // Eine Config von einem anderen Host kann hier nicht funktionieren.
+            let net = justdns_dhcp::netmode::check();
+            if net.blocked() {
+                warn!(
+                    "DHCP nicht gestartet: der Container laeuft im Bridge-Netz,                      Rundrufe erreichen ihn nicht. network_mode: host setzen."
+                );
+                return;
+            }
+            if dhcp.start().await {
+                dhcp.run_loop().await;
             }
         })
     };

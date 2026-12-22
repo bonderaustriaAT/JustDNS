@@ -16,12 +16,24 @@ use tracing::{debug, info, warn};
 use crate::config::{DhcpConfig, DhcpPool, MacAddr};
 use dhcproto::v4::relay::{RelayCode, RelayInfo};
 use crate::lease::{DhcpEventType, Lease, LeaseStore, now_secs};
+use crate::netmode::{self, default_gateway};
 use crate::pool;
+use crate::probe;
+
+/// Wartezeit je Konflikt-Ping.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
+/// Hoechstens so viele Adressen je Anfrage pruefen.
+const MAX_PROBE_TRIES: usize = 5;
+/// Konfliktadresse so lange sperren.
+const CONFLICT_BLOCK_SECS: u64 = 3600;
 
 pub struct DhcpServer {
     config: Arc<ArcSwap<DhcpConfig>>,
     leases: LeaseStore,
     server_ip: Ipv4Addr,
+    /// Je Pool einmal ermittelte Absenderadresse.
+    server_ips: std::sync::RwLock<std::collections::HashMap<String, Ipv4Addr>>,
+    serving: Arc<std::sync::atomic::AtomicBool>,
     stop_tx: watch::Sender<bool>,
 }
 
@@ -36,7 +48,11 @@ pub enum DhcpError {
 }
 
 impl DhcpServer {
-    pub fn new(config: Arc<ArcSwap<DhcpConfig>>, server_ip: Ipv4Addr) -> Self {
+    pub fn new(
+        config: Arc<ArcSwap<DhcpConfig>>,
+        server_ip: Ipv4Addr,
+        serving: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
         let (stop_tx, _) = watch::channel(false);
         let leases = LeaseStore::new();
         leases.load_static(&config.load().static_leases);
@@ -44,6 +60,8 @@ impl DhcpServer {
             config,
             leases,
             server_ip,
+            server_ips: std::sync::RwLock::new(std::collections::HashMap::new()),
+            serving,
             stop_tx,
         }
     }
@@ -52,13 +70,90 @@ impl DhcpServer {
         &self.leases
     }
 
+    /// Adresse, unter der dieser Server im Netz des Pools erreichbar ist.
+    /// Die eingestellte Adresse taugt nicht, wenn sie 0.0.0.0 ist: Clients
+    /// koennten dann nicht verlaengern und bekaemen 0.0.0.0 als DNS.
+    /// Einmal je Pool ermittelt, damit der Server Identifier zwischen
+    /// Angebot und Bestaetigung nicht wechselt.
+    fn server_ip_for(&self, pool: &DhcpPool) -> Ipv4Addr {
+        if let Some(ip) = self.server_ips.read().unwrap().get(&pool.id) {
+            return *ip;
+        }
+        let ip = self.resolve_server_ip(pool);
+        self.server_ips
+            .write()
+            .unwrap()
+            .insert(pool.id.clone(), ip);
+        ip
+    }
+
+    fn resolve_server_ip(&self, pool: &DhcpPool) -> Ipv4Addr {
+        // Nur brauchbar, wenn die Adresse im Netz des Pools liegt: sonst
+        // liefert der Kernel die Adresse der Standardroute, und Option 54
+        // und der DNS-Rueckfall zeigten in ein fremdes Netz.
+        if let Some(ip) = netmode::local_addr_towards(pool.range_start) {
+            if pool::subnet_contains(pool.range_start, pool.subnet_mask, ip) {
+                return ip;
+            }
+        }
+        if !self.server_ip.is_unspecified() {
+            return self.server_ip;
+        }
+        // Relay-Fall: der Client erreicht uns ueber das Gateway, die
+        // Adresse im eigenen Netz ist dann richtig.
+        netmode::local_addr_towards(Ipv4Addr::new(192, 0, 2, 1)).unwrap_or(self.server_ip)
+    }
+
+    /// Gepruefte Adresse oder die naechste freie.
+    fn free_ip(
+        &self,
+        cfg: &DhcpConfig,
+        mac: &MacAddr,
+        requested: Option<Ipv4Addr>,
+        giaddr: Option<Ipv4Addr>,
+        vendor_class: Option<&str>,
+    ) -> Option<(Ipv4Addr, String)> {
+        let mut tries = 0;
+        // Adresse, die dieses Geraet schon hat: ein Ping darauf beantwortet
+        // es selbst, das waere ein Konflikt gegen sich selbst.
+        let own = self.leases.get_by_mac(mac).map(|l| l.ip);
+        loop {
+            let (ip, pool_id) =
+                pool::allocate_ip(cfg, &self.leases, mac, requested, giaddr, vendor_class)?;
+            if !cfg.conflict_detection || own == Some(ip) {
+                return Some((ip, pool_id));
+            }
+            if tries >= MAX_PROBE_TRIES {
+                warn!("{ip} wird ohne Pruefung vergeben: zu viele Konflikte");
+                return Some((ip, pool_id));
+            }
+            if !probe::is_in_use(ip, PROBE_TIMEOUT) {
+                return Some((ip, pool_id));
+            }
+            warn!("{ip} antwortet bereits, wird gesperrt");
+            self.leases
+                .declined
+                .add(ip, now_secs() + CONFLICT_BLOCK_SECS);
+            self.leases.log_event(
+                DhcpEventType::Conflict,
+                mac,
+                ip,
+                None,
+                &pool_id,
+                Some("Adresse im Netz belegt".into()),
+            );
+            tries += 1;
+        }
+    }
+
     pub fn reload_config(&self) {
         let cfg = self.config.load();
         self.leases.load_static(&cfg.static_leases);
+        self.server_ips.write().unwrap().clear();
     }
 
     pub async fn run(&self) -> Result<(), DhcpError> {
-        let socket = bind_dhcp_socket()?;
+        let socket = bind_dhcp_socket(self.config.load().interface.as_str())?;
         let udp = UdpSocket::from_std(socket)?;
         let mut stop_rx = self.stop_tx.subscribe();
         let mut buf = vec![0u8; 1500];
@@ -73,7 +168,12 @@ impl DhcpServer {
                 result = udp.recv_from(&mut buf) => {
                     match result {
                         Ok((len, _src)) => {
-                            if let Some(response) = self.handle_packet(&buf[..len]) {
+                            // Der Konflikt-Ping blockiert: nicht auf dem
+                            // Arbeitsstrang der gemeinsamen Laufzeit.
+                            let reply = tokio::task::block_in_place(
+                                || self.handle_packet(&buf[..len])
+                            );
+                            if let Some(response) = reply {
                                 let dst = SocketAddr::V4(SocketAddrV4::new(
                                     Ipv4Addr::BROADCAST, 68
                                 ));
@@ -121,6 +221,10 @@ impl DhcpServer {
         if !cfg.enabled {
             return None;
         }
+        // Nur der Hauptnode antwortet.
+        if !self.serving.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
 
         // Option 82 (Relay Agent Info) -> giaddr bestimmen
         let giaddr = extract_giaddr(&msg);
@@ -150,7 +254,7 @@ impl DhcpServer {
         vendor_class: Option<&str>,
     ) -> Option<Vec<u8>> {
         let requested = requested_ip(msg);
-        let (ip, pool_id) = pool::allocate_ip(cfg, &self.leases, mac, requested, giaddr, vendor_class)?;
+        let (ip, pool_id) = self.free_ip(cfg, mac, requested, giaddr, vendor_class)?;
         let pool = cfg.pools.iter().find(|p| p.id == pool_id)?;
 
         self.leases.log_event(DhcpEventType::Discover, mac, ip, None, &pool_id, None);
@@ -169,7 +273,7 @@ impl DhcpServer {
         vendor_class: Option<&str>,
     ) -> Option<Vec<u8>> {
         let requested = requested_ip(msg).or(Some(msg.yiaddr()));
-        let (ip, pool_id) = pool::allocate_ip(cfg, &self.leases, mac, requested, giaddr, vendor_class)?;
+        let (ip, pool_id) = self.free_ip(cfg, mac, requested, giaddr, vendor_class)?;
         let pool = cfg.pools.iter().find(|p| p.id == pool_id)?;
 
         let hostname = msg
@@ -241,11 +345,11 @@ impl DhcpServer {
         offered_ip: Ipv4Addr,
         pool: &DhcpPool,
     ) -> Vec<u8> {
+        let server_ip = self.server_ip_for(pool);
         let mut reply = Message::default();
         reply.set_opcode(Opcode::BootReply);
         reply.set_xid(request.xid());
         reply.set_yiaddr(offered_ip);
-        reply.set_siaddr(self.server_ip);
         reply.set_flags(request.flags());
         reply.set_giaddr(request.giaddr());
         reply.set_chaddr(request.chaddr());
@@ -260,16 +364,23 @@ impl DhcpServer {
 
         let opts = reply.opts_mut();
         opts.insert(DhcpOption::MessageType(msg_type));
-        opts.insert(DhcpOption::ServerIdentifier(self.server_ip));
+        opts.insert(DhcpOption::ServerIdentifier(server_ip));
         opts.insert(DhcpOption::AddressLeaseTime(pool.lease_duration_secs));
         opts.insert(DhcpOption::SubnetMask(pool.subnet_mask));
 
-        if let Some(gw) = pool.gateway {
+        // Ohne Gateway haetten Clients keine Route nach draussen. Der
+        // Rueckfall taugt nur, wenn das Gateway im Netz des Pools liegt:
+        // eines ausserhalb macht Clients funktionsunfaehig.
+        let gateway = pool.gateway.or_else(|| {
+            default_gateway()
+                .filter(|gw| pool::subnet_contains(pool.range_start, pool.subnet_mask, *gw))
+        });
+        if let Some(gw) = gateway {
             opts.insert(DhcpOption::Router(vec![gw]));
         }
 
         let dns = if pool.dns_servers.is_empty() {
-            vec![self.server_ip]
+            vec![server_ip]
         } else {
             pool.dns_servers.clone()
         };
@@ -335,12 +446,41 @@ fn extract_vendor_class(msg: &Message) -> Option<String> {
         })
 }
 
-fn bind_dhcp_socket() -> Result<std::net::UdpSocket, std::io::Error> {
+fn bind_dhcp_socket(interface: &str) -> Result<std::net::UdpSocket, std::io::Error> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;
     socket.set_broadcast(true)?;
     socket.set_nonblocking(true)?;
+    bind_to_interface(&socket, interface)?;
     let addr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 67);
     socket.bind(&addr.into())?;
     Ok(socket.into())
+}
+
+/// Ohne Bindung antwortet der Server auf jeder Netzwerkkarte, auch Richtung WAN.
+#[cfg(target_os = "linux")]
+fn bind_to_interface(socket: &Socket, interface: &str) -> Result<(), std::io::Error> {
+    if interface.is_empty() {
+        info!("DHCP ohne feste Netzwerkkarte: antwortet auf allen");
+        return Ok(());
+    }
+    if !netmode::interface_exists(interface) {
+        warn!(interface, "Netzwerkkarte gibt es nicht, DHCP antwortet auf allen");
+        return Ok(());
+    }
+    // Fehlende Rechte duerfen den Dienst nicht lahmlegen.
+    if let Err(e) = socket.bind_device(Some(interface.as_bytes())) {
+        warn!(interface, ?e, "Bindung an Netzwerkkarte nicht moeglich, DHCP antwortet auf allen");
+        return Ok(());
+    }
+    info!(interface, "DHCP an Netzwerkkarte gebunden");
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bind_to_interface(_socket: &Socket, interface: &str) -> Result<(), std::io::Error> {
+    if !interface.is_empty() {
+        warn!(interface, "Bindung an eine Netzwerkkarte nur unter Linux");
+    }
+    Ok(())
 }
