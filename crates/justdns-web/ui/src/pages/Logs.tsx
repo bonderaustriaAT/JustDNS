@@ -89,6 +89,8 @@ const ICON_PATHS = {
   home: "M4 11l8-6 8 6v8H4z",
   download: "M12 4v11M7 10.5l5 5 5-5M5 20h14",
   trash: "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13M11 10v7M13 10v7",
+  "panel-right": "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15 3v18",
+  "panel-right-close": "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15 3v18M10 9l-3 3 3 3",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
@@ -317,6 +319,7 @@ export function Logs() {
   const [query, setQuery] = useState(paramQ);
   const [live, setLive] = useState(true);
   const [selected, setSelected] = useState<{ key: string; row: LogRow } | null>(null);
+  const [detailCollapsed, setDetailCollapsed] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -602,6 +605,7 @@ export function Logs() {
   const select = useCallback((entry: { key: string; row: LogRow } | null, from?: HTMLElement) => {
     if (from) lastRowRef.current = from;
     setSelected((prev) => (entry && prev?.key === entry.key ? null : entry));
+    if (entry) setDetailCollapsed(false);
   }, []);
 
   const closeDetail = useCallback(() => {
@@ -762,6 +766,16 @@ export function Logs() {
             {t("logs.filterReset")}
           </button>
         )}
+
+        <button
+          type="button"
+          className={styles.filterButton}
+          onClick={() => setDetailCollapsed((v) => !v)}
+          aria-label={detailCollapsed ? t("logs.hz.showDetail") : t("logs.hz.hideDetail")}
+          title={detailCollapsed ? t("logs.hz.showDetail") : t("logs.hz.hideDetail")}
+        >
+          <Icon name={detailCollapsed ? "panel-right" : "panel-right-close"} />
+        </button>
 
         <label className={styles.liveSwitch} title={liveLocked ? t("logs.hz.liveRangeHint") : undefined}>
           <span className={styles.liveLabel} data-on={liveOn || undefined}>
@@ -1063,7 +1077,7 @@ export function Logs() {
         </section>
       )}
 
-      <div className={styles.logwrap} data-open={selected ? true : undefined}>
+      <div className={styles.logwrap} data-open={selected ? true : undefined} data-collapsed={detailCollapsed || undefined}>
         <section className={styles.results} aria-label={t("logs.hz.tableLabel")}>
           {results}
         </section>
