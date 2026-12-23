@@ -12,7 +12,7 @@ Format Jahr-Monat-Tag.
 - Messung deutlich genauer: Download ueber 6 parallele Verbindungen, Upload ueber 4, Anlaufphase zaehlt nicht mit. Auf einer 500/500-Leitung werden jetzt rund 500 Mbit/s statt 145 Mbit/s gemessen.
 - Serverwahl prueft die Latenz aller Server der LibreSpeed-Liste parallel, nicht mehr nur die ersten zehn.
 - Standortabfrage bei ip-api.com entfaellt, die oeffentliche IP geht nicht mehr an diesen Dienst.
-- Hinweis: ein Test ueberträgt jetzt mehr Daten, bei 500 Mbit/s rund 750 MB je Richtung.
+- Hinweis: ein Test uebertraegt jetzt mehr Daten, bei 500 Mbit/s rund 750 MB je Richtung.
 
 ## [1.2.0-rc3] - 2026-12-23 (Beta)
 
