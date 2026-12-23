@@ -336,6 +336,14 @@ export interface ModulesSettings {
   justAcme?: JustAcmeModuleSettings;
   justDhcp?: JustDhcpModuleSettings;
   justSpeed?: JustSpeedModuleSettings;
+  justGeo?: JustGeoModuleSettings;
+}
+
+export interface JustGeoModuleSettings {
+  enabled: boolean;
+  blockedCountries: string[];
+  allowCountries: string[];
+  allowAsns: number[];
 }
 
 export interface JustDhcpModuleSettings {
