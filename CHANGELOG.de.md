@@ -6,6 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc9] - 2026-12-23 (Beta)
+
+### JustGeo
+- JustGeo nur noch unter Module erreichbar, nicht mehr direkt in der Navigation
+- Geblockte Laender auf der Karte rot statt gruen
+
+### System
+- Changelog auf der Update-Seite in der eingestellten UI-Sprache (DE oder EN)
+
 ## [1.2.0-rc8] - 2026-12-23 (Beta)
 
 ### JustGeo

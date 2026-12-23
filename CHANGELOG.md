@@ -5,6 +5,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc9] - 2026-12-23 (Beta)
+
+### JustGeo
+- JustGeo only reachable via Modules page, no longer in the main navigation
+- Blocked countries shown in red on the map
+
+### System
+- Changelog on the update page displayed in the selected UI language (DE or EN)
+
 ## [1.2.0-rc8] - 2026-12-23 (Beta)
 
 ### JustGeo
