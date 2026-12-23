@@ -57,6 +57,12 @@ Above the list is a **filter bar**. The common filters are in the open:
   **hits only**, **warned only** or **blocked only**. This is how you hunt down a
   suspicious name such as a freshly registered lookalike domain — across the whole
   history, too.
+- **Blocklist**: shows only hits from one list. On offer are your subscribed lists, the
+  presets and your **own blocklist**. The field only appears when there is at least one
+  blocklist.
+- **Hide domains**: enter domains as tags, one per Enter. Every hit on the domain and its
+  subdomains drops out of the list (suffix match, so `google.com` also hides
+  `www.google.com`). Handy for taking a noisy name out of the picture.
 
 Behind **More filters** are the rarer ones:
 
@@ -111,17 +117,18 @@ say the last 5 minutes) and the **format**:
   leading `'` so Excel never runs them as a formula.
 - **JSON Lines** (`.jsonl`): one JSON object per line, for scripts, `jq` or a SIEM. Decision,
   reason and type are fixed keys here (`blocked`, `upstream`, `blocklist`), plus the numeric
-  values of type and response code.
+  values of type and response code. Next to the list name this format also carries the list's
+  internal ID.
 
 Every line holds the time (ISO 8601 in the server's time zone), device (name and IP), domain,
-type, transport, decision, reason and list (when there is one), response code, answer IPs, upstream,
-node and duration. The order matches the table: newest first. In a
+type, transport, decision, reason and the list's **name** (when there is one, not its internal
+ID), response code, answer IPs, upstream, node and duration. The order matches the table: newest first. In a
 [cluster](high-availability.md) the file holds the rows of every node this node's log knows,
 with the node column.
 
 By default you get the full, unfiltered log of the period. If you searched or filtered, you
 can turn on **Apply active filters**; then search, decision, transport, device or group, type,
-response code, upstream and phishing apply to the file too. The period from the dialog still applies,
+response code, upstream, phishing, blocklist and hidden domains apply to the file too. The period from the dialog still applies,
 the from/to of the filter panel does not.
 
 **Compress (gzip)** gives a `.gz` file, much smaller and worth it from 2 hours. Each file

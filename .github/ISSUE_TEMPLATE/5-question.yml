@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Viele Antworten stehen schon in der Doku: [README](https://github.com/bonderaustriaAT/JustDNS#readme) und [Anleitungen / Guides](https://github.com/bonderaustriaAT/JustDNS/tree/main/docs/guides).
-        Many answers are already in the docs: [README](https://github.com/bonderaustriaAT/JustDNS#readme) and [guides](https://github.com/bonderaustriaAT/JustDNS/tree/main/docs/guides).
+        Viele Antworten stehen schon in der Doku: [README](https://github.com/bonderaustriaAT/JustDNS#readme) und [Anleitungen](https://docs.justdns.justfuture.at/).
+        Many answers are already in the docs: [README](https://github.com/bonderaustriaAT/JustDNS#readme) and [guides](https://docs.justdns.justfuture.at/en/).
 
   - type: textarea
     id: goal

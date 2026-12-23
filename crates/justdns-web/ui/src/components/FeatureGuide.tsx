@@ -180,7 +180,7 @@ export function FeatureGuide({ open, onClose }: { open: boolean; onClose: () => 
                     </span>
                     {entry.guide && (
                       <a
-                        href={`https://github.com/bonderaustriaAT/JustDNS/blob/main/docs/guides/${entry.guide}.${lang === "de" ? "de.md" : "md"}`}
+                        href={`https://docs.justdns.justfuture.at${lang === "de" ? "" : "/en"}/guides/${entry.guide}/`}
                         target="_blank"
                         rel="noreferrer noopener"
                         className={styles.guideLink}

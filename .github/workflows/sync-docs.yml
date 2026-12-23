@@ -23,16 +23,23 @@ jobs:
           rm -f *.md *.en.md
 
           # German guides: *.de.md -> *.md
+          # Links umschreiben: Verweise auf englische Fassungen zuerst (die tragen
+          # kein .de), danach .de.md auf .md, damit MkDocs sie aufloest.
           for f in ../../../docs/guides/*.de.md; do
             base=$(basename "$f" .de.md)
-            cp "$f" "${base}.md"
+            sed -E -e 's@\]\(([a-z0-9-]+)\.md([)#])@](/en/guides/\1/\2@g' \
+                   -e 's@\]\(([a-z0-9-]+)\.de\.md@](\1.md@g' \
+                   -e 's@\]\(\.\./([a-zA-Z0-9._#-]+)@](https://github.com/bonderaustriaAT/JustDNS/blob/main/docs/\1@g' \
+                   "$f" > "${base}.md"
           done
 
           # English guides: *.md (not *.de.md) -> *.en.md
+          # Verweise auf deutsche Fassungen auf deren Adresse umschreiben.
           for f in ../../../docs/guides/*.md; do
             case "$f" in *.de.md) continue;; esac
             base=$(basename "$f" .md)
-            cp "$f" "${base}.en.md"
+            sed -E -e 's@\]\(([a-z0-9-]+)\.de\.md([)#])@](/guides/\1/\2@g' \
+                   "$f" > "${base}.en.md"
           done
 
       - name: Push if changed

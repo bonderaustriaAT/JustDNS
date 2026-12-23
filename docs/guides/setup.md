@@ -15,7 +15,7 @@ file (`.jdbak`) and its password handy — the wizard can restore from it.
 Open the wizard directly from your local network. First-run setup is only accepted
 from a local or private address, and it is refused through a reverse proxy (a
 request with forwarding headers) unless the container runs with
-`JUSTDNS_TRUST_PROXY_SETUP=true`. See [Running JustDNS in Docker](../docker.md#security).
+`JUSTDNS_TRUST_PROXY_SETUP=true`. See [Running JustDNS in Docker](docker.md#security).
 
 A language switcher sits at the top of the wizard, so you can run it in English or
 German.
@@ -26,16 +26,23 @@ German.
   everything else.
 - **Restore a backup**: bring back the settings, lists, rewrites, address objects,
   devices, groups, schedules, user accounts and JustConnect from a backup file.
+- **Import from Pi-hole or AdGuard** *(beta)*: pull lists, rules and devices out of an
+  existing install, live over its API or from an export file. You get a preview before
+  anything is written and can deselect areas. See
+  [Moving over from Pi-hole and AdGuard](uebernahme.md).
 
-Either way you create a login first. A backup then brings its own accounts along.
+Whichever of the three you pick, you create a login first. A backup then brings its own
+accounts along. An import brings none: it only reads lists, rules and devices, and only
+adds to what is there.
 
 ## Step 2 — Create your admin account
 
 Pick a **Username** and **Password** (at least 8 characters, entered again under
 **Repeat password**). This is the login you'll use for the dashboard from now on. On a
 fresh setup you can also fill in **Name of this instance** here (default: JustDNS),
-shown in the top bar and handy if you run more than one. There is no password
-recovery, so store it somewhere safe.
+shown in the top bar and handy if you run more than one. Store the password somewhere
+safe. If it is lost, reset it from the command line or through an environment variable,
+see [Resetting password and MFA](password-reset.md).
 
 The account is created the moment you move on from this step, and its credentials
 can't be changed later in the wizard.

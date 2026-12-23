@@ -96,7 +96,8 @@ Then, on **every** node:
 
 1. **Open *High availability*** in the sidebar (admin only).
 2. **Turn high availability on** (step 1 of the wizard).
-3. **Set the shared key** (step 2): a long, random secret (at least 16 characters).
+3. **Set the shared key** (step 2): a long, random secret (at least 32 characters from
+   at least two character classes: uppercase, lowercase, digits, special characters).
    It must be **exactly the same on every node**; it is how they prove themselves to
    each other. You can also pin it with an environment variable (below). Whichever
    way you set it, a node keeps it **encrypted at rest** together with its other
@@ -220,8 +221,9 @@ it holds the key by sending a payload that opens under it. This holds even over 
 whoever holds it can derive the same key, read and change the snapshot (and so defeat
 MFA). So:
 
-- **Use a long, random key** (at least 16 characters; the wizard requires it). A short
-  or guessable key hands over the credential database.
+- **Use a long, random key** (at least 32 characters from at least two character
+  classes: uppercase, lowercase, digits, special characters; the wizard requires it).
+  A short or guessable key hands over the credential database.
 - **TLS is now optional hardening, not a requirement.** The payload is encrypted either
   way; an HTTPS address for the partner only lays a second layer over it.
 - **Revealing the key needs your password.** **Show key** asks for the current

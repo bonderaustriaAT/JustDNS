@@ -15,7 +15,7 @@ const REFRESH_MS = 10_000;
 const RAM_WARN = 0.85;
 const DISK_WARN = 0.85;
 const DISK_BAD = 0.95;
-const DOC_BASE = "https://github.com/bonderaustriaAT/JustDNS/blob/main/docs/guides/";
+const DOC_BASE = "https://docs.justdns.justfuture.at";
 
 type Tone = "ok" | "warn" | "bad" | "off";
 type T = ReturnType<typeof useI18n>["t"];
@@ -118,7 +118,8 @@ function useBytes() {
 }
 
 function docUrl(lang: string, slug: string, anchor: string): string {
-  return `${DOC_BASE}${slug}.${lang === "de" ? "de.md" : "md"}#${anchor}`;
+  const prefix = lang === "de" ? "" : "/en";
+  return `${DOC_BASE}${prefix}/guides/${slug}/#${anchor}`;
 }
 
 function Dot({ tone }: { tone: Tone }) {

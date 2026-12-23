@@ -11,10 +11,13 @@ die Domains bündelt, auf die der Dienst angewiesen ist.
 ## Der globale Katalog
 
 Öffne die Seite **Dienste blocken** (unter *Regeln*, nur Admin). Du bekommst je Dienst
-eine Karte, gruppiert in Kategorien — soziale Netzwerke, Video, Messenger, Gaming, Musik.
-Filtere nach Kategorie oder suche nach dem Namen. Der Katalog umfasst derzeit Facebook,
-Instagram, TikTok, X (Twitter), Snapchat, Reddit, Pinterest, YouTube, Netflix, Twitch,
-Disney+, WhatsApp, Telegram, Discord, Steam, Epic Games und Spotify.
+eine Karte, gruppiert in Kategorien. Filtere nach Kategorie oder suche nach dem Namen.
+
+Der Katalog umfasst **174 Dienste in 17 Kategorien**: soziale Netzwerke, Video, Messenger,
+Gaming, Musik, Streaming, Shopping, Nachrichten, Glücksspiel, Dating, VPN, E-Mail,
+Produktivität, Bildung, Krypto, Erwachsene und **KI-Dienste**. Darunter sind Facebook,
+Instagram, TikTok, YouTube, Netflix, Discord, Steam und Spotify, in der Kategorie
+KI-Dienste etwa ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity und Midjourney.
 
 Legst du einen Schalter um, ist dieser Dienst standardmäßig für das **ganze Netzwerk**
 geblockt, sofort. Zurückgelegt ist er wieder freigegeben. Der Zähler oben sagt dir, wie

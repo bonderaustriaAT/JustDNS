@@ -59,7 +59,7 @@ leaves your box: no accounts, no cloud.
 - **Phishing protection.** Real-time detection flags phishing domains and blocks
   them before the page loads. A page-analysis engine inspects landing pages on demand
   and shows a risk breakdown.
-- **Runs as a cluster, not a single point of failure.** Mesh **up to four equal
+- **Runs as a cluster, not a single point of failure.** Mesh **up to eight equal
   nodes** that stay in sync — change anything on any node and it flows to the rest.
   Take one down to reboot or update and the network never notices, and a **rolling
   cluster update** moves every node to a new version one at a time, with no DNS
@@ -154,7 +154,7 @@ leaves your box: no accounts, no cloud.
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/ha.jpg" alt="The high-availability settings"><br>
-      <sub><b>High availability</b>: mesh up to four equal nodes — change anything on any node and it flows to the rest.</sub>
+      <sub><b>High availability</b>: mesh up to eight equal nodes — change anything on any node and it flows to the rest.</sub>
     </td>
     <td width="33%" valign="top">
       <img src="docs/assets/dashboard-dark.jpg" alt="The overview in the dark theme"><br>
