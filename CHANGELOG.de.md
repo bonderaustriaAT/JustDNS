@@ -6,6 +6,17 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc6] - 2026-12-23 (Beta)
+
+### JustGeo (neu)
+- Neues Modul: DNS-Antworten nach Land blocken (Geo-Blocking auf Antwort-Ebene)
+- Weltkarte mit Klick-to-Block, Laendersuche, Laender-Tags
+- Drei Presets: Haeufige Threats, Eingeschraenkte Regionen, Nur DACH + EU
+- CDN-Schutz: Cloudflare, Google, Akamai, CloudFront, Azure automatisch erlaubt
+- GeoIP-Datenbank Live-Reload ohne Neustart, taeglicher Auto-Check, Status im UI
+- Protokoll-Badge mit Laenderflagge und "JustGeo" als Quelle
+- IPv4 und IPv6
+
 ## [1.2.0-rc5] - 2026-12-23 (Beta)
 
 ### JustHome

@@ -5,6 +5,17 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc6] - 2026-12-23 (Beta)
+
+### JustGeo (new)
+- New module: block DNS responses by country (geo-blocking on response level)
+- World map with click-to-block, country search, country tags
+- Three presets: Common Threats, Restricted Regions, DACH + EU only
+- CDN protection: Cloudflare, Google, Akamai, CloudFront, Azure automatically allowed
+- GeoIP database live reload without restart, daily auto-check, status in UI
+- Query log badge with country flag and "JustGeo" as source
+- IPv4 and IPv6
+
 ## [1.2.0-rc5] - 2026-12-23 (Beta)
 
 ### JustHome
