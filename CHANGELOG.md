@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc3] - 2026-12-23 (Beta)
+
 ### JustSpeed
 - Live values while a test runs: phase, progress bar and continuously updated download, upload and latency.
 
@@ -13,6 +15,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - The record is removed again when the device releases the address, the lease expires, or the lease is deleted on the JustDHCP page.
 - A device that reports no hostname gets no record. Only the first part of the name is used, in lower case: Laptop.fritz.box becomes laptop.
 - When a device changes its hostname, the old record is dropped.
+
+### JustHome
+- Portal designer: upload your own image as a tile icon, even when an icon is already set.
 
 ## [1.2.0-rc2] - 2026-12-23 (Beta)
 
