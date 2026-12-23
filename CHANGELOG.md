@@ -5,6 +5,8 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc5] - 2026-12-23 (Beta)
+
 ### JustHome
 - Portal designer: a background photo you already uploaded can be replaced or removed. Before, the first photo stayed forever.
 
