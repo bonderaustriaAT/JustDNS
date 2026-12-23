@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc2] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Serverauswahl repariert: LibreSpeed-API ohne Koordinaten fuehrt nicht mehr zu "Kein erreichbarer Server".
+- Consent-Button zeigt Loading-Zustand und reagiert sofort nach Zustimmung.
+
 ## [1.2.0-rc1] - 2026-12-23 (Beta)
 
 ### JustSpeed (neu)
