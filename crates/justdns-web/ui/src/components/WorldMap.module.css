@@ -12,7 +12,7 @@
 .map {
   --map-sea: color-mix(in srgb, var(--signal) 6%, var(--surface));
   --map-land: color-mix(in srgb, var(--text) 12%, var(--surface));
-  --map-hot: var(--signal-strong);
+  --map-hot: var(--map-hot-override, var(--signal-strong));
   --map-line: var(--map-sea);
   inline-size: 100%;
   padding: 10px;

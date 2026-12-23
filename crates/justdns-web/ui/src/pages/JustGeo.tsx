@@ -269,7 +269,7 @@ export function JustGeo() {
                 <h2 className={styles.cardTitle}>{t("justgeo.mapTitle")}</h2>
                 <p className={styles.cardHint}>{t("justgeo.mapHint")}</p>
               </div>
-              <div className={styles.mapWrap} style={{ "--map-hot": "var(--danger)" } as React.CSSProperties}>
+              <div className={styles.mapWrap} style={{ "--map-hot-override": "var(--danger)" } as React.CSSProperties}>
                 <WorldMap
                   countries={mapCountries}
                   max={1}
