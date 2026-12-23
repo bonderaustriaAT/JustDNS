@@ -1,5 +1,7 @@
 # Installation
 
+*Eine englische Fassung dieser Anleitung liegt in [installation.md](installation.md).*
+
 JustDNS läuft auf einem Linux-Server, in einer VM, in einem LXC-Container oder auf
 einem Raspberry Pi. In den meisten Fällen über Docker; das Image ist fertig gebaut
 und multi-arch (`linux/amd64`, `linux/arm64`). In einem Debian-LXC geht es auch
@@ -9,8 +11,8 @@ ganz ohne Docker, als systemd-Dienst.
 
 | Methode | Geeignet für | Anleitung |
 |---------|-------------|-----------|
-| **Docker Compose** | Linux-Server, VM, LXC | [Docker-Anleitung](docker.md) |
-| **Raspberry Pi** | Pi 3B+ / 4 / 5 (64-bit) | [Raspberry-Pi-Anleitung](raspberry-pi.md) |
+| **Docker Compose** | Linux-Server, VM, LXC | [Docker-Anleitung](docker.de.md) |
+| **Raspberry Pi** | Pi 3B+ / 4 / 5 (64-bit) | [Raspberry-Pi-Anleitung](raspberry-pi.de.md) |
 | **Unraid** | Unraid-Server (Community Apps) | [Unraid](#unraid) |
 | **Proxmox LXC** | Proxmox VE, mit Docker im Container | [Proxmox LXC](#proxmox-lxc) |
 | **LXC ohne Docker** | Debian-LXC, ohne Docker-Dienst | [LXC-Anleitung](lxc.de.md) |
@@ -29,10 +31,20 @@ docker compose up -d
 ```
 
 Danach im Browser `https://<IP>:9443` öffnen. Der Einrichtungs-Assistent führt
-durch die ersten Schritte — siehe [Ersteinrichtung](setup.md).
+durch die ersten Schritte, siehe [Ersteinrichtung](setup.de.md).
+
+Die mitgelieferte Compose-Datei nutzt `network_mode: host`: der Container teilt sich
+den Netzwerk-Stack des Hosts, Port-Mappings entfallen, und im Protokoll steht die
+echte Adresse jedes Geräts, bei IPv4 wie bei IPv6. Brauchst du stattdessen den
+Bridge-Modus, nimm `network_mode` heraus und aktiviere die auskommentierten `ports`.
+Dann sieht JustDNS als Absender die Adresse des Docker-Gateways statt der des Geräts.
+
+Reine IPv6-Geräte erreichen JustDNS, sobald du unter Einstellungen **IPv6 empfangen**
+einschaltest; dann binden alle Listener auf `[::]`. Siehe
+[Einstellungen](settings.de.md).
 
 Alle Details zu Volumes, Ports und Optionen stehen in der
-[Docker-Anleitung](docker.md).
+[Docker-Anleitung](docker.de.md).
 
 ## Raspberry Pi
 
@@ -41,7 +53,7 @@ Die Installation ist identisch mit Docker Compose — Docker holt automatisch da
 arm64-Image.
 
 Empfohlene Modelle, Speicher-Tipps und Besonderheiten (kein NFS-Backup) stehen in
-der [Raspberry-Pi-Anleitung](raspberry-pi.md).
+der [Raspberry-Pi-Anleitung](raspberry-pi.de.md).
 
 ## Unraid
 
@@ -84,6 +96,10 @@ Auf einer NAS mit Docker-Unterstützung (Synology DSM 7.2+, QNAP Container Stati
 3. Zwei Volumes mounten: `/data` und `/keys`
 4. Container starten und `https://<NAS-IP>:9443` öffnen
 
+Die NAS-Oberflächen legen den Container im Bridge-Netz an. Im Protokoll steht dann
+die Adresse des Docker-Gateways statt der des Geräts. Bietet deine NAS ein
+Host-Netzwerk an, wähle es, dann stimmen die Client-IPs.
+
 ## Voraussetzungen
 
 - **Betriebssystem**: Linux (amd64 oder arm64), 64-bit
@@ -118,9 +134,9 @@ Listen-Abgleich die Auflösung nicht ausbremst.
 
 ## Nächste Schritte
 
-Nach der Installation führt der [Einrichtungs-Assistent](setup.md) durch die
+Nach der Installation führt der [Einrichtungs-Assistent](setup.de.md) durch die
 Grundkonfiguration. Danach empfehlen wir:
 
-- [Geräte benennen](devices.md) — damit du im Protokoll siehst, welches Gerät was anfrägt
-- [Listen verwalten](lists.md) — Blocklisten hinzufügen oder entfernen
-- [Verschlüsseltes DNS](encrypted-dns.md) — DoT/DoH für Clients einrichten
+- [Geräte benennen](devices.de.md) — damit du im Protokoll siehst, welches Gerät was anfrägt
+- [Listen verwalten](lists.de.md) — Blocklisten hinzufügen oder entfernen
+- [Verschlüsseltes DNS](encrypted-dns.de.md) — DoT/DoH für Clients einrichten

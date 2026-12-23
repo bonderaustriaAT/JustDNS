@@ -63,6 +63,12 @@ im Live-Feed, und dort trifft sie auch den sprechenden Gerätenamen.
   [Phishing-Erkennung](phishing.de.md) angeschlagen hat: **Nur Treffer**, **Nur
   gewarnt** oder **Nur geblockt**. So findest du gezielt verdächtige Namen wie eine
   frisch registrierte Nachahmer-Domain — auch quer durch die ganze Historie.
+- **Blockliste**: zeigt nur Treffer einer bestimmten Liste. Zur Auswahl stehen deine
+  abonnierten Listen, die Presets und die **Eigene Blockliste**. Das Feld erscheint nur,
+  wenn es mindestens eine Blockliste gibt.
+- **Domains ausblenden**: Domains als Tags eintragen, mit Enter je Eintrag. Jeder Treffer
+  auf die Domain und ihre Subdomains verschwindet aus der Liste (Suffix-Treffer, `google.com`
+  erfasst also auch `www.google.com`). Praktisch, um Dauerläufer aus dem Bild zu nehmen.
 
 Hinter **Mehr Filter** liegen die selteneren:
 
@@ -120,18 +126,19 @@ Anzahl Minuten ab jetzt, etwa die letzten 5 Minuten) und das **Format**:
   oder `@` beginnen, bekommen ein `'` davor, damit Excel sie nicht als Formel ausführt.
 - **JSON Lines** (`.jsonl`): ein JSON-Objekt je Zeile, für Skripte, `jq` oder ein SIEM.
   Entscheidung, Grund und Typ stehen hier als feste Kürzel (`blocked`, `upstream`,
-  `blocklist`), dazu die Zahlenwerte von Typ und Antwortcode.
+  `blocklist`), dazu die Zahlenwerte von Typ und Antwortcode. Neben dem Listennamen steht
+  hier zusätzlich die interne ID der Liste.
 
 Jede Zeile enthält Zeit (ISO 8601 mit Zeitzone des Servers), Gerät (Name und IP), Domain,
-Typ, Transport, Entscheidung, Grund und Liste (wenn vorhanden), Antwortcode, Antwort-IPs, Upstream,
-Node und Dauer. Die Reihenfolge ist wie in der Tabelle: neueste zuerst. Im
+Typ, Transport, Entscheidung, Grund und den **Namen** der Liste (wenn vorhanden, nicht ihre
+interne ID), Antwortcode, Antwort-IPs, Upstream, Node und Dauer. Die Reihenfolge ist wie in der Tabelle: neueste zuerst. Im
 [Cluster](high-availability.de.md) enthält die Datei die Zeilen aller Nodes, die das Protokoll
 dieser Node kennt, mit der Node-Spalte.
 
 Standard ist das ungefilterte, komplette Protokoll des Zeitraums. Hast du gesucht oder
 gefiltert, kannst du **Aktive Filter übernehmen** einschalten; dann gelten Suche,
-Entscheidung, Transport, Gerät oder Gruppe, Typ, Antwortcode, Upstream und Phishing auch für die
-Datei. Der Zeitraum aus dem Dialog gilt trotzdem, das Von/Bis aus dem Filterfeld nicht.
+Entscheidung, Transport, Gerät oder Gruppe, Typ, Antwortcode, Upstream, Phishing, Blockliste und
+ausgeblendete Domains auch für die Datei. Der Zeitraum aus dem Dialog gilt trotzdem, das Von/Bis aus dem Filterfeld nicht.
 
 **Komprimieren (gzip)** liefert eine `.gz`-Datei, deutlich kleiner und sinnvoll ab 2 Stunden.
 Je Datei gelten höchstens 24 Stunden und 1.000.000 Zeilen; wird die Grenze erreicht, fehlen

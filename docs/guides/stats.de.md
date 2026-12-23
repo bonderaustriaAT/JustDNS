@@ -50,12 +50,20 @@ Hinweis für Cluster: ältere Knoten liefern die neuen Werte noch nicht. Für di
 fällt die Oberfläche auf 0 zurück, es erscheinen also flache Nulllinien im Verlauf und
 Kennzahlen mit 0, bis der Knoten aktualisiert ist.
 
-## Abfragetypen
+## Die drei Donut-Karten
 
-Die Verteilung der DNS-Abfragen nach Record-Typ (A, AAAA, HTTPS, PTR usw.)
-als horizontale Balken, sortiert nach Häufigkeit.
+Nebeneinander stehen **Abfragetypen**, **Blockierungsgründe** und **Blocklisten**, jeweils
+als Donut mit Legende daneben. Die Legende nennt je Eintrag Farbe, Namen und Anteil in
+Prozent. Fährst du über ein Segment oder eine Legendenzeile, treten die übrigen zurück und
+die Mitte des Donuts zeigt Namen und Anteil. Eine Karte, zu der es keine Daten gibt, zeigt
+den Hinweis auf den leeren Zeitraum.
 
-## Blockierungsgründe
+### Abfragetypen
+
+Die Verteilung der DNS-Abfragen nach Record-Typ (A, AAAA, HTTPS, PTR usw.), die acht
+häufigsten.
+
+### Blockierungsgründe
 
 Aufschlüsselung der blockierten Anfragen nach Kategorie:
 
@@ -63,6 +71,13 @@ Aufschlüsselung der blockierten Anfragen nach Kategorie:
 - **Phishing**: durch den Phishing-Schutz erkannt.
 - **Threat-IP**: die aufgelöste Adresse stand auf einer IP-Blockliste.
 - **Warnung**: der Phishing-Schutz hat nur gewarnt, die Antwort wurde ausgeliefert.
+
+### Blocklisten
+
+Welche Liste wie viele Treffer im gewählten Zeitraum hatte, die acht größten. Abonnierte
+Listen und gesperrte Dienste stehen mit ihrem Namen, deine eigenen Sperren unter **Eigene
+Liste**. Hat eine Liste keinen Namen, steht dort ihre gekürzte ID; der vollständige Wert
+erscheint, wenn du auf der Zeile stehen bleibst.
 
 ## Top geblockte Domains / Top-Geräte
 

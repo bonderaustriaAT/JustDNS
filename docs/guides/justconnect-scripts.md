@@ -3,7 +3,7 @@
 *A German version of this guide is available at [justconnect-scripts.de.md](justconnect-scripts.de.md).*
 
 Scripts let you run shell commands on one or more servers at once and compare the results per host.
-Manage them in the **Scripts** tab on the JustConnect page.
+The **Scripts** button in the header of the JustConnect page opens the management view.
 
 | Feature | Details |
 |---|---|
@@ -41,8 +41,12 @@ For a single server there is a shortcut: right-click the server in the list on t
 menu with **Connect**, **Edit** and every script you have created. Clicking a script opens the same
 dialog with that server already selected.
 
-The result view shows a table on the left with host, status, and duration. Clicking a row
-opens the detail panel on the right with stdout and stderr.
+The result view follows along live. While a host is still working the **LIVE** tag sits at the top,
+next to it a line counts the hosts by **OK**, **Fehler** and **Laeuft**.
+
+On the left there is a table with host, status and duration. Clicking a row opens the detail panel on
+the right with the **stdout** and **stderr** tabs. Output appears line by line while the script runs
+and scrolls along, a cursor marks the host still working. The view can be closed at any time.
 
 | Status | Meaning |
 |---|---|

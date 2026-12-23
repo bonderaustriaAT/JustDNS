@@ -106,7 +106,8 @@ Dann auf **jedem** Knoten:
 1. **Öffne *Hochverfügbarkeit*** in der Seitenleiste (nur für Admins).
 2. **Schalte die Hochverfügbarkeit ein** (Schritt 1 des Assistenten).
 3. **Setze den gemeinsamen Schlüssel** (Schritt 2): ein langes, zufälliges Geheimnis
-   (mindestens 16 Zeichen). Er muss auf **jedem Knoten exakt gleich** sein; damit
+   (mindestens 32 Zeichen aus mindestens zwei Zeichenklassen: Groß, Klein, Ziffer,
+   Sonderzeichen). Er muss auf **jedem Knoten exakt gleich** sein; damit
    weisen sie sich gegenseitig aus. Alternativ pinnst du ihn über eine
    Umgebungsvariable (siehe unten). Wie auch immer du ihn setzt: Ein Knoten bewahrt ihn
    **im Ruhezustand verschlüsselt** auf, zusammen mit seinen übrigen Geheimnissen
@@ -242,8 +243,9 @@ auch über eine offene `http`-Leitung im selben Netz. Der gemeinsame Schlüssel 
 damit das Kronjuwel: Wer ihn hat, kann denselben Schlüssel ableiten, den Snapshot lesen
 und verändern (und damit auch die Zwei-Faktor-Anmeldung aushebeln). Darum:
 
-- **Nutze einen langen, zufälligen Schlüssel** (mindestens 16 Zeichen; der Assistent
-  verlangt das). Ein kurzer oder erratbarer Schlüssel gibt die Credential-Datenbank preis.
+- **Nutze einen langen, zufälligen Schlüssel** (mindestens 32 Zeichen aus mindestens
+  zwei Zeichenklassen: Groß, Klein, Ziffer, Sonderzeichen; der Assistent verlangt das).
+  Ein kurzer oder erratbarer Schlüssel gibt die Credential-Datenbank preis.
 - **TLS ist jetzt optionale Härtung, keine Pflicht.** Die Nutzlast ist ohnehin
   verschlüsselt; eine HTTPS-Adresse des Partners legt nur eine zweite Schicht darüber.
 - **Den Schlüssel anzuzeigen verlangt dein Passwort.** **Schlüssel anzeigen** fragt nach

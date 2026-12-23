@@ -94,6 +94,7 @@ You can also find the MCP Connector via **Ctrl+K** (or Cmd+K) in the search bar.
 | `get_clients` | All DNS clients with policies |
 | `get_lists` | Block/allow lists and subscriptions |
 | `get_lists_hits` | Hit stats per blocklist |
+| `get_services` | Blocked services per category with their on/off state |
 
 ### Privacy
 
@@ -110,7 +111,6 @@ You can also find the MCP Connector via **Ctrl+K** (or Cmd+K) in the search bar.
 | `get_dnssec` | DNSSEC validation stats |
 | `get_phishing` | Phishing detection: brand impersonation |
 | `get_forwarding` | Conditional forwarding rules |
-| `get_rewrites` | DNS rewrites and address objects |
 | `get_settings` | Current configuration |
 
 ### Cluster

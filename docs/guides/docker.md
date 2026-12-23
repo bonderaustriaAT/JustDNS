@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Running JustDNS in Docker
 
+*A German version of this guide is in [docker.de.md](docker.de.md).*
+
 JustDNS ships as a published container image: a small Debian image with the
 `justdns` binary, the embedded web UI and the bundled offline GeoIP databases. It
 listens on UDP and TCP port 53 and forwards to the EU resolvers over DoT unless
@@ -18,7 +20,7 @@ Images:
 
 The app and updater images are multi-arch (`linux/amd64`, `linux/arm64`); Docker
 pulls the right variant by itself. For a Raspberry Pi see
-[JustDNS on the Raspberry Pi](guides/raspberry-pi.md).
+[JustDNS on the Raspberry Pi](raspberry-pi.md).
 
 **Prerequisite:** Docker Engine with the Compose plugin. If it is not installed yet,
 follow the official guide for your system:
@@ -30,9 +32,9 @@ Afterwards see [post-installation steps](https://docs.docker.com/engine/install/
 
 ## Recommended: Compose bundle
 
-The [`deploy/`](../deploy) folder holds the official install: the resolver plus the
+The [`deploy/`](https://github.com/bonderaustriaAT/JustDNS/tree/main/deploy) folder holds the official install: the resolver plus the
 updater sidecar, which is the only container with the Docker socket. See the
-[quick start in the README](../README.md#quick-start-docker).
+[quick start in the README](https://github.com/bonderaustriaAT/JustDNS#quick-start-docker).
 
 ```sh
 cd deploy
@@ -174,11 +176,11 @@ Switches count as on for any value except empty, `0` and `false`.
 | `JUSTDNS_GEOIP_COUNTRY_DB` | `/usr/share/justdns/geoip/dbip-country-lite.mmdb` | Country database (MMDB). Empty switches it off. |
 | `JUSTDNS_GEOIP_ASN_DB` | `/usr/share/justdns/geoip/dbip-asn-lite.mmdb` | Network (ASN) database (MMDB). Empty switches it off. |
 
-See [GeoIP](guides/geoip.md) for your own MaxMind files.
+See [GeoIP](geoip.md) for your own MaxMind files.
 
 ### High availability
 
-Normally set up in the dashboard; see [High availability](guides/high-availability.md).
+Normally set up in the dashboard; see [High availability](high-availability.md).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -202,7 +204,7 @@ The updater sidecar reads these (set in `deploy/docker-compose.yml`):
 | `JUSTDNS_COMPOSE_FILE` | `/project/docker-compose.yml` | Compose file inside the sidecar. |
 | `JUSTDNS_ENV_FILE` | `/project/.env` | `.env` file in which `JUSTDNS_TAG` is pinned. |
 | `JUSTDNS_DATA_DIR` | `/data` | Shared data volume with the request and status files. |
-| `JUSTDNS_KEYS_VOLUME` | `justdns-keys` | Named volume the sidecar pins `/keys` to, and copies an anonymous key volume into. Give a second JustDNS on the same host a name of its own. See [encryption at rest](guides/secrets-at-rest.md). |
+| `JUSTDNS_KEYS_VOLUME` | `justdns-keys` | Named volume the sidecar pins `/keys` to, and copies an anonymous key volume into. Give a second JustDNS on the same host a name of its own. See [encryption at rest](secrets-at-rest.md). |
 | `JUSTDNS_UPDATE_POLL` | `10` | Seconds between checks for an update request. |
 | `JUSTDNS_UPDATE_HEALTH_TIMEOUT` | `180` | Seconds the new container has to report healthy; otherwise the sidecar rolls back to the previous version. |
 | `JUSTDNS_UPDATE_PULL_TIMEOUT` | `600` | Upper bound in seconds for one image pull. |
