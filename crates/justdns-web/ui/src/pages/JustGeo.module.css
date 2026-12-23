@@ -124,6 +124,10 @@
 }
 
 /* Map */
+.mapWrap :global(svg path[id]) {
+  cursor: pointer;
+}
+
 .mapWrap {
   padding: 0 22px 22px;
 }
@@ -271,8 +275,39 @@
   background: color-mix(in srgb, var(--signal) 5%, var(--bg));
 }
 
+.presetCard[data-active] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg));
+}
+
+.presetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .presetName {
   font: 600 0.933rem var(--font-display);
+}
+
+.presetToggle {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--text-muted) 15%, transparent);
+  color: var(--text-muted);
+}
+
+.presetToggle[data-on] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+
+.presetDesc {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
 }
 
 .presetFlags {
@@ -287,9 +322,94 @@
   align-self: center;
 }
 
-.presetCount {
+.countryActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.expandBtn {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.867rem;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease);
+}
+
+.expandBtn:hover {
+  border-color: var(--signal);
+}
+
+.countryList {
+  display: flex;
+  flex-direction: column;
+  max-height: 400px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.countryRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.933rem;
+  text-align: start;
+  transition: background 0.15s var(--ease);
+}
+
+.countryRow:last-child {
+  border-block-end: none;
+}
+
+.countryRow:hover {
+  background: color-mix(in srgb, var(--signal) 6%, transparent);
+}
+
+.countryRow[data-blocked] {
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+}
+
+.countryRow[data-blocked]:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.countryFlag {
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+.countryName {
+  flex: 1;
+}
+
+.countryCode {
   color: var(--text-muted);
   font-size: 0.8rem;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.countryStatus {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+  color: var(--signal);
+}
+
+.countryStatus[data-blocked] {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 
 /* CDN */
