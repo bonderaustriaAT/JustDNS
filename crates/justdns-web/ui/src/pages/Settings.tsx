@@ -3296,6 +3296,27 @@ function JustSpeedModuleTile({
   );
 }
 
+function JustGeoModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const current = modules.justGeo ?? { enabled: false, blockedCountries: [], allowCountries: [], allowAsns: [] };
+  return (
+    <ModuleRow
+      icon={ICONS.justgeo}
+      name={t("settings.module.justgeo.name")}
+      desc={t("settings.module.justgeo.desc")}
+      on={current.enabled}
+      to="/justgeo"
+      onToggle={(v) => onChange({ ...modules, justGeo: { ...current, enabled: v } })}
+    />
+  );
+}
+
 function ModulesList({
   modules,
   onChange,
@@ -3316,6 +3337,7 @@ function ModulesList({
           onToggle={(v) => onChange({ ...modules, privacy: { ...modules.privacy, enabled: v } })}
         />
         <ForwardingModuleTile modules={modules} onChange={onChange} />
+        <JustGeoModuleTile modules={modules} onChange={onChange} />
         <JustHomeModuleTile modules={modules} onChange={onChange} />
         <JustPortModuleTile modules={modules} onChange={onChange} />
         <JustZoneModuleTile modules={modules} onChange={onChange} />
