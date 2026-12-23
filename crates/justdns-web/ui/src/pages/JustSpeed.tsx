@@ -64,7 +64,7 @@ function periodKey(p: Period): MessageKey {
 
 export function JustSpeed() {
   const { t, locale } = useI18n();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const enabled = settings.modules?.justSpeed?.enabled ?? false;
   const consentGiven = settings.modules?.justSpeed?.consentGiven ?? false;
 
@@ -76,6 +76,7 @@ export function JustSpeed() {
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  const [consenting, setConsenting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addingTime, setAddingTime] = useState(false);
   const [newTime, setNewTime] = useState("06:00");
@@ -121,11 +122,16 @@ export function JustSpeed() {
   // ── Consent ───────────────────────────────────────────────────
 
   const handleConsent = async () => {
+    setConsenting(true);
+    setError("");
     try {
       await api.giveSpeedConsent();
-      load();
+      const mods = settings.modules ?? {} as any;
+      update("modules", { ...mods, justSpeed: { ...mods.justSpeed, consentGiven: true, consentTs: new Date().toISOString() } });
     } catch (e) {
       setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e));
+    } finally {
+      setConsenting(false);
     }
   };
 
@@ -216,7 +222,7 @@ export function JustSpeed() {
             <p className={s.consentBody}>{t("speed.consentBody")}</p>
             <div className={s.consentActions}>
               <NavLink to="/module" className={s.btnSecondary}>{t("speed.consentCancel")}</NavLink>
-              <button className={s.btnPrimary} onClick={handleConsent}>{t("speed.consentAccept")}</button>
+              <button className={s.btnPrimary} onClick={handleConsent} disabled={consenting}>{consenting ? "…" : t("speed.consentAccept")}</button>
             </div>
           </div>
         </div>
