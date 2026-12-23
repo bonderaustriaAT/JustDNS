@@ -488,6 +488,7 @@ export function UpdateCard() {
   const installTarget = info.nextStep?.trim() || info.latestVersion || "";
   const clusterTarget = info.clusterNextStep?.trim() || installTarget;
   const targetIsPrerelease = /-rc\d+$/.test(installTarget);
+  const changelog = locale === "de" ? (info.releaseNotesDe ?? info.releaseNotes) : info.releaseNotes;
   const manualCommand = installTarget
     ? `cd /opt/justdns && sed -i 's/^JUSTDNS_TAG=.*/JUSTDNS_TAG=${installTarget}/' .env && docker compose pull justdns && docker compose up -d justdns`
     : "";
@@ -611,10 +612,10 @@ export function UpdateCard() {
               {t("update.stepCluster", { step: clusterTarget })}
             </p>
           ) : null}
-          {info.releaseNotes ? (
+          {changelog ? (
             <div className={styles.changelog}>
               <span className={styles.changelogTitle}>{t("update.changelogTitle")}</span>
-              <pre className={styles.changelogBody}>{info.releaseNotes}</pre>
+              <pre className={styles.changelogBody}>{changelog}</pre>
             </div>
           ) : null}
           <div className={styles.actions}>
