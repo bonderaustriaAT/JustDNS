@@ -143,6 +143,8 @@ pub struct Stats {
     pub blocked_by_phishing: u64,
     /// Blocked by threat-IP response filtering.
     pub blocked_by_threat_ip: u64,
+    /// JustGeo: geblockt wegen Land/ASN.
+    pub blocked_by_geo: u64,
     /// NRD hits (newly registered domain warnings or blocks).
     pub nrd_hits: u64,
 }
@@ -526,6 +528,7 @@ impl Recorder {
                 ReasonCategory::Blocklist => state.stats.blocked_by_blocklist += 1,
                 ReasonCategory::Phishing => state.stats.blocked_by_phishing += 1,
                 ReasonCategory::ThreatIp => state.stats.blocked_by_threat_ip += 1,
+                ReasonCategory::GeoBlock => state.stats.blocked_by_geo += 1,
                 ReasonCategory::Warning => {}
             }
         }

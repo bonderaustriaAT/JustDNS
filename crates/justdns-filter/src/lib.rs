@@ -7,6 +7,7 @@
 //! wird alles aufgelöst.
 
 mod domain;
+pub mod geo;
 mod ip;
 mod phishing;
 pub mod rule;
@@ -16,6 +17,7 @@ mod trackers;
 pub use domain::{
     DomainSet, FEED_INDEX_MAX, FeedIndex, FeedIndexBuilder, parse_allow_rule, parse_rule,
 };
+pub use geo::{GeoBlockConfig, GeoBlockHit, GeoBlocker};
 pub use rule::{RuleSet, parse_line_extended};
 pub use ip::{BUILTIN_ANSWER_ALLOW, IpBlocker, IpSet};
 pub use phishing::{

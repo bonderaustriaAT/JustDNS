@@ -226,6 +226,8 @@ pub enum ReasonCategory {
     ThreatIp,
     /// A phishing warning: the answer was delivered, only flagged.
     Warning,
+    /// JustGeo: Antwort-IP in einem geblockten Land oder ASN.
+    GeoBlock,
 }
 
 impl ReasonCategory {
@@ -236,6 +238,7 @@ impl ReasonCategory {
             ReasonCategory::Phishing => "phishing",
             ReasonCategory::ThreatIp => "threat_ip",
             ReasonCategory::Warning => "warning",
+            ReasonCategory::GeoBlock => "justgeo",
         }
     }
 
@@ -246,6 +249,7 @@ impl ReasonCategory {
             "phishing" => Some(ReasonCategory::Phishing),
             "threat_ip" => Some(ReasonCategory::ThreatIp),
             "warning" => Some(ReasonCategory::Warning),
+            "justgeo" => Some(ReasonCategory::GeoBlock),
             _ => None,
         }
     }
@@ -269,6 +273,8 @@ pub enum TraceStage {
     CnameUncloak,
     /// The answer's IP addresses were checked against the response-IP block set.
     ResponseIp,
+    /// JustGeo: Antwort-IPs gegen geblockte Laender/ASNs geprueft.
+    GeoBlock,
     /// The DNSSEC validation verdict for an upstream answer.
     Dnssec,
     /// The response finally delivered to the client.

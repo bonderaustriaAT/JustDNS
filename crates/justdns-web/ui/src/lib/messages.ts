@@ -385,6 +385,7 @@ const de = {
   "reason.phishing": "Phishing",
   "reason.threat_ip": "Threat-IP",
   "reason.warning": "Warnung",
+  "reason.justgeo": "JustGeo",
 
   // Decision trace (the forensic drawer in the log detail).
   "trace.title": "Entscheidung",
@@ -400,6 +401,7 @@ const de = {
   "trace.stage.source": "Quelle",
   "trace.stage.cname_uncloak": "CNAME-Enttarnung",
   "trace.stage.response_ip": "Antwort-IP",
+  "trace.stage.geo_block": "JustGeo",
   "trace.stage.dnssec": "DNSSEC",
   "trace.stage.answer": "Antwort",
   "trace.outcome.pass": "bestanden",
@@ -4630,6 +4632,7 @@ const en: Catalog = {
   "reason.phishing": "Phishing",
   "reason.threat_ip": "Threat IP",
   "reason.warning": "Warning",
+  "reason.justgeo": "JustGeo",
 
   "trace.title": "Decision",
   "trace.loading": "Loading trace …",
@@ -4644,6 +4647,7 @@ const en: Catalog = {
   "trace.stage.source": "Source",
   "trace.stage.cname_uncloak": "CNAME uncloak",
   "trace.stage.response_ip": "Response IP",
+  "trace.stage.geo_block": "JustGeo",
   "trace.stage.dnssec": "DNSSEC",
   "trace.stage.answer": "Answer",
   "trace.outcome.pass": "passed",

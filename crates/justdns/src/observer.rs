@@ -168,6 +168,11 @@ fn build_trace(record: &QueryRecord) -> (Option<ReasonCategory>, QueryTrace) {
                 steps.push(step(TraceStage::ResponseIp, TraceOutcome::Hit, None));
                 Some(ReasonCategory::ThreatIp)
             }
+            Some(BlockStage::GeoBlock) => {
+                let detail = record.geo_block.as_ref().map(|h| h.label());
+                steps.push(step(TraceStage::GeoBlock, TraceOutcome::Hit, detail));
+                Some(ReasonCategory::GeoBlock)
+            }
             None => Some(ReasonCategory::Blocklist),
         };
         steps.push(step(
@@ -307,6 +312,7 @@ mod tests {
             paused: false,
             forward: None,
             zone: None,
+            geo_block: None,
         }
     }
 

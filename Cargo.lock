@@ -2336,6 +2336,7 @@ dependencies = [
  "justdns-clients",
  "justdns-config",
  "justdns-filter",
+ "justdns-geoip",
  "justdns-journal",
  "justdns-rewrite",
  "justdns-zone",
@@ -2362,6 +2363,8 @@ dependencies = [
  "hashbrown 0.17.2",
  "idna 1.1.0",
  "justdns-clients",
+ "justdns-geoip",
+ "serde",
 ]
 
 [[package]]

@@ -1710,7 +1710,7 @@ export type DnssecStatus = "secure" | "insecure" | "bogus" | "indeterminate";
  *  `threat_ip` (a response-IP block) or `warning` (a warn-only phishing hit that
  *  still resolved). Absent on an ordinary resolved query. Matches the Rust
  *  `ReasonCategory` (snake_case on the wire). */
-export type ReasonCategory = "blocklist" | "phishing" | "threat_ip" | "warning";
+export type ReasonCategory = "blocklist" | "phishing" | "threat_ip" | "warning" | "justgeo";
 
 /** A stage in the resolver's decision pipeline, in the order it runs. Matches
  *  the Rust `TraceStage`. */
@@ -1720,6 +1720,7 @@ export type TraceStage =
   | "source"
   | "cname_uncloak"
   | "response_ip"
+  | "geo_block"
   | "dnssec"
   | "answer";
 
