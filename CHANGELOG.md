@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+### JustDHCP
+- The DNS registration switch now has an effect. When a device gets an address, JustDHCP adds it under its hostname in the zone dhcp, for example laptop.dhcp. Before, turning the switch on did nothing.
+- The record is removed again when the device releases the address, the lease expires, or the lease is deleted on the JustDHCP page.
+- A device that reports no hostname gets no record. Only the first part of the name is used, in lower case: Laptop.fritz.box becomes laptop.
+- When a device changes its hostname, the old record is dropped.
+
 ## [1.1.1-rc3] - 2026-12-23 (Beta)
 
 ### Query log
