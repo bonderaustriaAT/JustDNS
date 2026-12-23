@@ -732,6 +732,19 @@ async fn run() -> ExitCode {
             ip_block: Some(ip_blocker.clone()),
             ip_allow: Some(ip_allower.clone()),
             private_clients_only: config_store.private_clients_only_flag(),
+            system_bypass: {
+                let cs = config_store.clone();
+                Some(Arc::new(move |name: &str| {
+                    let s = cs.get();
+                    if s.modules.just_speed.enabled && s.modules.just_speed.consent_given {
+                        justdns_web::justspeed::SPEED_BYPASS_DOMAINS
+                            .iter()
+                            .any(|d| name == *d || name.ends_with(&format!(".{d}")))
+                    } else {
+                        false
+                    }
+                }) as Arc<dyn Fn(&str) -> bool + Send + Sync>)
+            },
         },
     )
     .with_observer(observer)
@@ -857,6 +870,10 @@ async fn run() -> ExitCode {
             std::net::IpAddr::V4(ip) if !ip.is_unspecified() => ip,
             _ => std::net::Ipv4Addr::new(0, 0, 0, 0),
         },
+    );
+
+    let speed = justdns_web::justspeed::SpeedService::load(
+        &config.justspeed_path,
     );
 
     // DHCP → DNS: bei Lease-Vergabe A-Record in JustZone eintragen/entfernen.
@@ -1148,7 +1165,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone(), acme.clone(), dhcp.clone(), config.web_https_listen) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone(), acme.clone(), dhcp.clone(), speed.clone(), config.web_https_listen) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;

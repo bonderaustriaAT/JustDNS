@@ -140,6 +140,13 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
     </svg>
   ),
+  justspeed: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 12l4-8" />
+      <path d="M4.9 19.1A10 10 0 0 1 12 2a10 10 0 0 1 7.1 17.1" />
+      <circle cx="12" cy="12" r="2" />
+    </svg>
+  ),
   rewrites: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M4 7h11l-3-3M4 7l3 3" />

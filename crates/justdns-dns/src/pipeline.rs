@@ -53,7 +53,7 @@ type Flight = Shared<BoxFuture<'static, Result<Resolved, ProtoError>>>;
 /// Options the pipeline reads while handling a query. `ipv6_enabled` is a
 /// shared flag rather than a plain bool so the config store can flip it at
 /// runtime and the next query sees the change without a restart.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PipelineOptions {
     /// Whether to answer AAAA queries. Off by default, so IPv6 names resolve to
     /// nothing and clients fall back to IPv4.
@@ -109,6 +109,9 @@ pub struct PipelineOptions {
     /// Only answer queries from private/internal IPs (RFC 1918, RFC 4193,
     /// loopback, link-local). Public source IPs get REFUSED.
     pub private_clients_only: Arc<AtomicBool>,
+    /// System-level bypass: domains that internal modules need (e.g. speed test
+    /// endpoints). Checked before block lists, invisible in allow-list UI/logs.
+    pub system_bypass: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
 }
 
 impl PipelineOptions {
@@ -127,7 +130,18 @@ impl PipelineOptions {
             ip_block: None,
             ip_allow: None,
             private_clients_only: Arc::new(AtomicBool::new(false)),
+            system_bypass: None,
         }
+    }
+}
+
+impl std::fmt::Debug for PipelineOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PipelineOptions")
+            .field("ipv6_enabled", &self.ipv6_enabled)
+            .field("safe_search", &self.safe_search)
+            .field("system_bypass", &self.system_bypass.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -380,7 +394,12 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             .forwarder
             .as_ref()
             .and_then(|forwarder| forwarder.lookup(&name, client));
-        let unfiltered = rule.as_ref().is_some_and(|rule| !rule.filter);
+        let unfiltered = rule.as_ref().is_some_and(|rule| !rule.filter)
+            || self
+                .options
+                .system_bypass
+                .as_ref()
+                .is_some_and(|bypass| bypass(&name));
         // Eigene Freigabe im Geltungsbereich des Clients: schlaegt auch
         // Phishing/NRD, CNAME-Uncloaking und Antwort-IP. Nur nachsehen, wenn
         // eine dieser Schichten aktiv ist.
