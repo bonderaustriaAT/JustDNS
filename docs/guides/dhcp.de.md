@@ -144,9 +144,15 @@ Der Schalter gilt fuer den ganzen Server, nicht je Pool. In Netzen mit sehr viel
 
 ## DNS-Registrierung
 
-Der Schalter **DNS-Registrierung** steht in der Konfigurationsleiste und ist ab Werk aus.
+Der Schalter **DNS-Registrierung** steht in der Konfigurationsleiste und ist ab Werk aus. Ist er an, legt JustDHCP fuer jeden vergebenen Lease einen A-Record an. Damit ist ein Geraet sofort unter seinem Hostnamen erreichbar, ohne dass jemand den Eintrag von Hand pflegt.
 
-Geplant ist, dass JustDHCP fuer jeden Lease mit Hostnamen einen **A-Record** in der Zone `dhcp` anlegt und ihn beim Ablauf wieder entfernt. **Dieser Teil ist noch nicht fertig**: der Schalter laesst sich umlegen, es werden aber noch keine Eintraege geschrieben. Solange traegst du Namen fuer Geraete mit fester Adresse von Hand in [JustZone](justzone.de.md) ein.
+- Eingetragen wird ein **A-Record** in der Zone `dhcp`, also `hostname.dhcp`.
+- Die Zone ist fest, sie laesst sich nicht umstellen. Fehlt sie, legt JustDHCP sie beim ersten Eintrag an.
+- Die TTL betraegt **60 Sekunden**, damit ein Adresswechsel schnell im Netz ankommt.
+- Einen **PTR-Record** (Reverse-Lookup von IP auf Hostname) gibt es nicht.
+- Bei **Ablauf** und **Freigabe** eines Lease wird der Eintrag wieder entfernt, ebenso beim Loeschen eines Lease auf der Seite JustDHCP.
+
+Als Name dient der vom Client gemeldete Hostname, nur das erste Label und in Kleinbuchstaben: aus `Laptop.fritz.box` wird `laptop.dhcp`. Meldet ein Client keinen Hostnamen, oder enthaelt der Name Zeichen ausser `a-z`, `0-9` und Bindestrich, wird kein Eintrag angelegt.
 
 ## PXE/TFTP-Boot
 
@@ -252,7 +258,9 @@ Conflict Detection im Event-Log pruefen. Typische Ursachen:
 
 ### DNS-Eintraege fehlen
 
-Die DNS-Registrierung schreibt noch keine Eintraege, siehe [DNS-Registrierung](#dns-registrierung). Namen fuer Geraete mit fester Adresse legst du in JustZone an.
+1. **Schalter an?** Die DNS-Registrierung auf der Seite JustDHCP pruefen.
+2. **Hostname vorhanden?** Clients ohne gemeldeten Hostnamen bekommen keinen Eintrag.
+3. **Zone `dhcp` vorhanden?** Unter JustZone nachsehen, ob die Zone da und aktiv ist.
 
 ## Hinweise
 

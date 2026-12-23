@@ -677,6 +677,9 @@ pub(crate) async fn delete_lease(
         .parse()
         .map_err(|e: String| (StatusCode::BAD_REQUEST, e))?;
     if let Some(lease) = state.dhcp.leases().remove(&mac) {
+        if let Some(ref hostname) = lease.hostname {
+            state.dhcp.unregister_dns(hostname, lease.ip);
+        }
         info!(
             user = %identity.username,
             mac = %mac,
