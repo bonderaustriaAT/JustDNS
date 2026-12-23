@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::io::Read;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -21,7 +23,6 @@ use super::{AppState, Identity, cluster_role, record};
 /// Domains the speed module needs; bypassed if module is enabled.
 pub const SPEED_BYPASS_DOMAINS: &[&str] = &[
     "librespeed.org",
-    "ip-api.com",
     "speed.hetzner.de",
 ];
 
@@ -289,11 +290,14 @@ impl SpeedService {
 
 // ── Speedtest engine ────────────────────────────────────────────────
 
-#[derive(Deserialize)]
-struct GeoIpResponse {
-    lat: f64,
-    lon: f64,
-}
+const DOWN_STREAMS: usize = 6;
+const UP_STREAMS: usize = 4;
+/// Anlaufphase, zaehlt nicht zur Messung.
+const RAMP: Duration = Duration::from_secs(2);
+const WINDOW: Duration = Duration::from_secs(10);
+/// LibreSpeed garbage.php: Anzahl 1-MB-Bloecke je Anfrage.
+const DOWN_CHUNKS: u32 = 100;
+const UP_BLOB: u64 = 20 * 1_048_576;
 
 #[derive(Clone, Debug, Deserialize)]
 #[allow(non_snake_case)]
@@ -306,28 +310,50 @@ struct LibreSpeedServer {
     ulURL: String,
     #[serde(default)]
     pingURL: String,
-    #[serde(default)]
-    lat: String,
-    #[serde(default)]
-    lon: String,
 }
 
-fn haversine(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let r = 6371.0;
-    let dlat = (lat2 - lat1).to_radians();
-    let dlon = (lon2 - lon1).to_radians();
-    let a = (dlat / 2.0).sin().powi(2)
-        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
-    r * 2.0 * a.sqrt().asin()
+fn agent(total: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_per_read(Some(Duration::from_secs(5)))
+        .timeout_per_write(Some(Duration::from_secs(5)))
+        .timeout_global(Some(total))
+        .build()
+        .into()
 }
 
-/// Latenz per HTTP HEAD (10 Versuche, Median).
+fn join_url(base: &str, path: &str) -> String {
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
+}
+
+fn with_query(url: &str, param: &str) -> String {
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}{param}")
+}
+
+fn mbps(bytes: u64, secs: f64) -> f64 {
+    (bytes as f64 * 8.0) / (secs * 1_000_000.0)
+}
+
+/// Latenz per HTTP HEAD auf einer wiederverwendeten Verbindung (Median, Jitter).
 fn measure_latency(url: &str) -> (f64, f64) {
+    latency_samples(url, 10)
+}
+
+fn latency_samples(url: &str, samples: usize) -> (f64, f64) {
+    let agent = agent(Duration::from_secs(5));
+    // Verbindungsaufbau nicht mitmessen
+    if agent.head(url).call().is_err() {
+        return (0.0, 0.0);
+    }
     let mut times = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..samples {
         let start = Instant::now();
-        let ok = ureq::head(url).call().is_ok();
-        if ok {
+        if agent.head(url).call().is_ok() {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
         }
     }
@@ -342,84 +368,172 @@ fn measure_latency(url: &str) -> (f64, f64) {
     (median, variance.sqrt())
 }
 
-/// Download-Messung: Bytes pro Sekunde ueber 10 Sekunden.
+/// Wartet Anlaufphase ab, misst dann Bytes im Fenster. Bricht ab wenn kein Stream mehr laeuft.
 /// `report` bekommt laufend den bisherigen Mittelwert und den Phasenfortschritt.
-fn measure_download(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
+fn run_window(
+    counter: &AtomicU64,
+    alive: &AtomicUsize,
+    stop: &AtomicBool,
+    report: &dyn Fn(f64, f64),
+) -> f64 {
+    let tick = Duration::from_millis(50);
+    let total = (RAMP + WINDOW).as_secs_f64();
+    let begin = Instant::now();
+    let mut ticks = 0u32;
+    while begin.elapsed() < RAMP && alive.load(Ordering::Relaxed) > 0 {
+        std::thread::sleep(tick);
+        ticks += 1;
+        let secs = begin.elapsed().as_secs_f64();
+        if ticks % 5 == 0 && secs > 0.1 {
+            report(mbps(counter.load(Ordering::Relaxed), secs), secs / total * 100.0);
+        }
+    }
+    let base = counter.load(Ordering::Relaxed);
     let start = Instant::now();
-    let mut total_bytes: u64 = 0;
-    let limit = Duration::from_secs(10);
-    let mut last_report = Instant::now();
+    while start.elapsed() < WINDOW && alive.load(Ordering::Relaxed) > 0 {
+        std::thread::sleep(tick);
+        ticks += 1;
+        let secs = start.elapsed().as_secs_f64();
+        if ticks % 5 == 0 && secs > 0.1 {
+            let pct = (begin.elapsed().as_secs_f64() / total * 100.0).min(100.0);
+            report(mbps(counter.load(Ordering::Relaxed) - base, secs), pct);
+        }
+    }
+    let secs = start.elapsed().as_secs_f64();
+    let bytes = counter.load(Ordering::Relaxed) - base;
+    stop.store(true, Ordering::Relaxed);
+    if secs < 0.5 {
+        return 0.0;
+    }
+    mbps(bytes, secs)
+}
 
-    match ureq::get(url).call() {
-        Ok(response) => {
-            let mut buf = [0u8; 65536];
-            let mut reader = response.into_body().into_reader();
-            loop {
-                let elapsed = start.elapsed();
-                if elapsed > limit {
-                    break;
-                }
-                match std::io::Read::read(&mut reader, &mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => total_bytes += n as u64,
-                    Err(_) => break,
-                }
-                if last_report.elapsed() >= Duration::from_millis(250) {
-                    last_report = Instant::now();
-                    let secs = elapsed.as_secs_f64();
-                    if secs > 0.1 {
-                        let mbps = (total_bytes as f64 * 8.0) / (secs * 1_000_000.0);
-                        report(mbps, secs / limit.as_secs_f64() * 100.0);
-                    }
+fn download_worker(agent: &ureq::Agent, url: &str, counter: &AtomicU64, stop: &AtomicBool) {
+    let mut buf = vec![0u8; 65536];
+    let mut fails = 0;
+    while !stop.load(Ordering::Relaxed) && fails < 3 {
+        let Ok(response) = agent.get(url).call() else {
+            fails += 1;
+            continue;
+        };
+        let mut reader = response.into_body().into_reader();
+        let mut got = 0u64;
+        while !stop.load(Ordering::Relaxed) {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    got += n as u64;
+                    counter.fetch_add(n as u64, Ordering::Relaxed);
                 }
             }
         }
-        Err(_) => return 0.0,
+        if got == 0 {
+            fails += 1;
+        } else {
+            fails = 0;
+        }
     }
-
-    let elapsed = start.elapsed().as_secs_f64();
-    if elapsed < 0.1 {
-        return 0.0;
-    }
-    (total_bytes as f64 * 8.0) / (elapsed * 1_000_000.0) // Mbit/s
 }
 
-/// Upload-Messung: generierte Daten POST-en, Bytes/Sekunde.
-/// `report` bekommt laufend den bisherigen Mittelwert und den Phasenfortschritt.
-fn measure_upload(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
-    let chunk = vec![0u8; 1_048_576]; // 1 MB
-    let start = Instant::now();
-    let mut total_bytes: u64 = 0;
-    let limit = Duration::from_secs(10);
-
-    // Mehrere Runden bis Zeitlimit
-    while start.elapsed() < limit {
-        let size = chunk.len().min(
-            ((limit.as_secs_f64() - start.elapsed().as_secs_f64()) * 10_000_000.0) as usize,
-        );
-        if size == 0 {
-            break;
+/// Download: mehrere parallele Streams, Mbit/s im Messfenster.
+fn measure_download(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
+    let url = with_query(url, &format!("ckSize={DOWN_CHUNKS}"));
+    let agent = agent(RAMP + WINDOW + Duration::from_secs(10));
+    let counter = AtomicU64::new(0);
+    let alive = AtomicUsize::new(DOWN_STREAMS);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..DOWN_STREAMS {
+            s.spawn(|| {
+                download_worker(&agent, &url, &counter, &stop);
+                alive.fetch_sub(1, Ordering::Relaxed);
+            });
         }
-        let data = &chunk[..size];
-        match ureq::post(url)
+        run_window(&counter, &alive, &stop, report)
+    })
+}
+
+/// Liefert Blockdaten bis `left` leer ist und zaehlt gelesene Bytes.
+struct UploadBody<'a> {
+    block: &'a [u8],
+    left: u64,
+    counter: &'a AtomicU64,
+    stop: &'a AtomicBool,
+}
+
+impl Read for UploadBody<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("stop"));
+        }
+        let n = (buf.len().min(self.block.len()) as u64).min(self.left) as usize;
+        buf[..n].copy_from_slice(&self.block[..n]);
+        self.left -= n as u64;
+        self.counter.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+/// Nicht komprimierbarer Block (xorshift).
+fn noise_block(len: usize) -> Vec<u8> {
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut out = Vec::with_capacity(len);
+    while out.len() < len {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn upload_worker(
+    agent: &ureq::Agent,
+    url: &str,
+    block: &[u8],
+    counter: &AtomicU64,
+    stop: &AtomicBool,
+) {
+    let mut fails = 0;
+    while !stop.load(Ordering::Relaxed) && fails < 3 {
+        let mut body = UploadBody {
+            block,
+            left: UP_BLOB,
+            counter,
+            stop,
+        };
+        let sent = agent
+            .post(url)
             .header("Content-Type", "application/octet-stream")
-            .send(data)
-        {
-            Ok(_) => total_bytes += size as u64,
-            Err(_) => break,
-        }
-        let secs = start.elapsed().as_secs_f64();
-        if secs > 0.1 {
-            let mbps = (total_bytes as f64 * 8.0) / (secs * 1_000_000.0);
-            report(mbps, (secs / limit.as_secs_f64() * 100.0).min(100.0));
+            .header("Content-Length", UP_BLOB.to_string())
+            .send(ureq::SendBody::from_reader(&mut body));
+        match sent {
+            Ok(mut response) => {
+                let _ = response.body_mut().read_to_vec();
+                fails = 0;
+            }
+            Err(_) => fails += 1,
         }
     }
+}
 
-    let elapsed = start.elapsed().as_secs_f64();
-    if elapsed < 0.1 {
-        return 0.0;
-    }
-    (total_bytes as f64 * 8.0) / (elapsed * 1_000_000.0)
+/// Upload: mehrere parallele Streams, Mbit/s im Messfenster.
+fn measure_upload(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
+    let block = noise_block(1_048_576);
+    let agent = agent(RAMP + WINDOW + Duration::from_secs(10));
+    let counter = AtomicU64::new(0);
+    let alive = AtomicUsize::new(UP_STREAMS);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..UP_STREAMS {
+            s.spawn(|| {
+                upload_worker(&agent, url, &block, &counter, &stop);
+                alive.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+        run_window(&counter, &alive, &stop, report)
+    })
 }
 
 /// Wie `run_speed_test`, meldet aber jeden Zwischenstand an `report`.
@@ -441,7 +555,13 @@ pub fn run_speed_test_reporting(
                 .custom_server
                 .as_deref()
                 .ok_or("Kein eigener Server eingetragen")?;
-            (url.to_owned(), "Eigener Server".into(), format!("{url}/download"), format!("{url}/upload"), url.to_owned())
+            (
+                url.to_owned(),
+                "Eigener Server".into(),
+                join_url(url, "download"),
+                join_url(url, "upload"),
+                url.to_owned(),
+            )
         }
     };
 
@@ -502,38 +622,28 @@ pub fn run_speed_test_reporting(
     })
 }
 
-fn select_server() -> Result<(String, String, String, String, String), String> {
-    // GeoIP
-    let mut geo_body = Vec::new();
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(
-            ureq::get("http://ip-api.com/json")
-                .call()
-                .map_err(|e| format!("GeoIP-Abfrage fehlgeschlagen: {e}"))?
-                .into_body()
-                .into_reader(),
-            64_000,
-        ),
-        &mut geo_body,
+fn server_urls(server: &LibreSpeedServer) -> (String, String, String) {
+    let part = |path: &str, fallback: &str| {
+        join_url(&server.server, if path.is_empty() { fallback } else { path })
+    };
+    (
+        part(&server.dlURL, "download"),
+        part(&server.ulURL, "upload"),
+        part(&server.pingURL, "empty.php"),
     )
-    .map_err(|e| format!("GeoIP lesen: {e}"))?;
-    let geo: GeoIpResponse =
-        serde_json::from_slice(&geo_body).map_err(|e| format!("GeoIP ungueltig: {e}"))?;
+}
 
-    // Serverliste
+fn select_server() -> Result<(String, String, String, String, String), String> {
     let mut list_body = Vec::new();
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(
-            ureq::get("https://librespeed.org/backend-servers/servers.php")
-                .call()
-                .map_err(|e| format!("Serverliste nicht abrufbar: {e}"))?
-                .into_body()
-                .into_reader(),
-            2_000_000,
-        ),
-        &mut list_body,
-    )
-    .map_err(|e| format!("Serverliste lesen: {e}"))?;
+    agent(Duration::from_secs(10))
+        .get("https://librespeed.org/backend-servers/servers.php")
+        .call()
+        .map_err(|e| format!("Serverliste nicht abrufbar: {e}"))?
+        .into_body()
+        .into_reader()
+        .take(2_000_000)
+        .read_to_end(&mut list_body)
+        .map_err(|e| format!("Serverliste lesen: {e}"))?;
     let servers: Vec<LibreSpeedServer> =
         serde_json::from_slice(&list_body).map_err(|e| format!("Serverliste ungueltig: {e}"))?;
 
@@ -541,60 +651,28 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
         return Err("Keine LibreSpeed-Server gefunden".into());
     }
 
-    // Kandidaten: nach Distanz wenn Koordinaten vorhanden, sonst alle
-    let mut with_coords: Vec<(f64, &LibreSpeedServer)> = servers
+    // Latenz-Vortest gegen alle Server parallel
+    let latencies: Vec<f64> = std::thread::scope(|s| {
+        let handles: Vec<_> = servers
+            .iter()
+            .take(64)
+            .map(|server| s.spawn(move || latency_samples(&server_urls(server).2, 3).0))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(0.0))
+            .collect()
+    });
+
+    let server = servers
         .iter()
-        .filter_map(|s| {
-            let slat: f64 = s.lat.parse().ok()?;
-            let slon: f64 = s.lon.parse().ok()?;
-            Some((haversine(geo.lat, geo.lon, slat, slon), s))
-        })
-        .collect();
-    with_coords.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-
-    let candidates: Vec<&LibreSpeedServer> = if with_coords.is_empty() {
-        servers.iter().take(10).collect()
-    } else {
-        with_coords.iter().take(5).map(|(_, s)| *s).collect()
-    };
-
-    // Latenz-Vortest
-    let mut best: Option<(f64, &LibreSpeedServer)> = None;
-    for server in &candidates {
-        let ping_url = if server.pingURL.is_empty() {
-            format!("{}/empty.php", server.server)
-        } else {
-            format!("{}/{}", server.server, server.pingURL)
-        };
-        let (lat, _) = measure_latency(&ping_url);
-        if lat > 0.0 {
-            if best.is_none() || lat < best.unwrap().0 {
-                best = Some((lat, server));
-            }
-        }
-    }
-
-    let server = best
-        .map(|(_, s)| s)
-        .or_else(|| candidates.first().copied())
+        .zip(&latencies)
+        .filter(|(_, lat)| **lat > 0.0)
+        .min_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+        .map(|(s, _)| s)
         .ok_or("Kein erreichbarer Server gefunden")?;
 
-    let dl_url = if server.dlURL.is_empty() {
-        format!("{}/download", server.server)
-    } else {
-        format!("{}/{}", server.server, server.dlURL)
-    };
-    let ul_url = if server.ulURL.is_empty() {
-        format!("{}/upload", server.server)
-    } else {
-        format!("{}/{}", server.server, server.ulURL)
-    };
-    let ping_url = if server.pingURL.is_empty() {
-        format!("{}/empty.php", server.server)
-    } else {
-        format!("{}/{}", server.server, server.pingURL)
-    };
-
+    let (dl_url, ul_url, ping_url) = server_urls(server);
     Ok((
         server.name.clone(),
         server.server.clone(),
@@ -891,9 +969,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn haversine_wien_frankfurt() {
-        let d = haversine(48.2082, 16.3738, 50.1109, 8.6821);
-        assert!((d - 598.0).abs() < 20.0);
+    fn url_helpers() {
+        assert_eq!(join_url("https://a.example/", "backend/empty.php"), "https://a.example/backend/empty.php");
+        assert_eq!(join_url("https://a.example/backend", "/garbage.php"), "https://a.example/backend/garbage.php");
+        assert_eq!(with_query("https://a.example/g.php", "ckSize=100"), "https://a.example/g.php?ckSize=100");
+        assert_eq!(with_query("https://a.example/g.php?r=1", "ckSize=100"), "https://a.example/g.php?r=1&ckSize=100");
+    }
+
+    #[test]
+    fn upload_body_counts_and_stops() {
+        let block = noise_block(1000);
+        let counter = AtomicU64::new(0);
+        let stop = AtomicBool::new(false);
+        let mut body = UploadBody { block: &block, left: 2500, counter: &counter, stop: &stop };
+        let mut out = Vec::new();
+        body.read_to_end(&mut out).unwrap();
+        assert_eq!(out.len(), 2500);
+        assert_eq!(counter.load(Ordering::Relaxed), 2500);
+        stop.store(true, Ordering::Relaxed);
+        assert!(body.read(&mut [0u8; 8]).is_err());
+    }
+
+    #[test]
+    fn window_ends_without_streams() {
+        let counter = AtomicU64::new(0);
+        let start = Instant::now();
+        let rate = run_window(&counter, &AtomicUsize::new(0), &AtomicBool::new(false), &|_, _| {});
+        assert_eq!(rate, 0.0);
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

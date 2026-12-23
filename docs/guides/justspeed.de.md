@@ -12,7 +12,7 @@ Schalte das Modul unter **Module > Uebersicht** auf der Karte **JustSpeed** ein.
 
 Beim ersten Aufruf zeigt JustSpeed einen Hinweis, welche Daten an externe Dienste gesendet werden:
 
-- **Oeffentliche IP-Adresse** an ip-api.com (Standortbestimmung) und an den gewahlten LibreSpeed-Server (Testdurchfuehrung)
+- **Oeffentliche IP-Adresse** an die Server der oeffentlichen LibreSpeed-Liste (Latenz-Vortest) und an den gewaehlten LibreSpeed-Server (Testdurchfuehrung)
 - **Bandbreiten-Testdaten** (Download/Upload-Streams) an den LibreSpeed-Server
 
 Es werden keine DNS-Daten, Geraetenamen oder interne Netzwerkdaten uebertragen. Die Ergebnisse bleiben lokal auf dem JustDNS-System gespeichert.
@@ -21,7 +21,9 @@ Ohne Zustimmung startet kein Test.
 
 ## Manueller Test
 
-Klick auf **Jetzt testen** startet einen einzelnen Speedtest. JustSpeed waehlt automatisch den naechstgelegenen Server per GeoIP und Latenz-Vortest. Das Ergebnis zeigt Download, Upload, Latenz, Jitter und den Servernamen.
+Klick auf **Jetzt testen** startet einen einzelnen Speedtest. JustSpeed waehlt automatisch den Server mit der niedrigsten Latenz. Das Ergebnis zeigt Download, Upload, Latenz, Jitter und den Servernamen.
+
+Gemessen wird wie bei gaengigen Speedtests mit mehreren parallelen Verbindungen (6 im Download, 4 im Upload) ueber je 10 Sekunden. Die ersten 2 Sekunden Anlaufphase zaehlen nicht zum Ergebnis. Ein Test dauert damit rund 30 Sekunden.
 
 Waehrend der Test laeuft, zeigt die Seite den Zwischenstand: aktuelle Phase (Server suchen, Latenz, Download, Upload), Fortschrittsbalken und die bis dahin gemessenen Werte fuer Download, Upload und Latenz. Die Werte werden halbsekuendlich nachgeladen.
 
@@ -48,7 +50,7 @@ Ist **Benachrichtigen** aktiv, sendet JustSpeed bei Unterschreitung der Schwelle
 
 ## Server-Auswahl
 
-- **Automatisch**: Naechster LibreSpeed-Server per GeoIP + Latenz-Vortest (5 Kandidaten)
+- **Automatisch**: LibreSpeed-Server mit der niedrigsten Latenz, Vortest gegen alle Server der oeffentlichen Liste
 - **Eigener Server**: URL einer eigenen LibreSpeed-Instanz, z.B. im LAN. Dann gehen keine Daten nach aussen.
 
 ## Im Cluster
@@ -57,7 +59,7 @@ Den Speedtest fuehrt nur die Hauptnode durch. Faellt sie aus, uebernimmt genau e
 
 ## DNS-Bypass
 
-Die Domains, die JustSpeed fuer den Testbetrieb braucht (LibreSpeed, ip-api.com, Hetzner-Fallback), werden automatisch freigestellt, auch wenn sie auf einer Blockliste stehen. Diese System-Freigaben sind in der Freigaben-Uebersicht nicht sichtbar und erzeugen keine Protokolleintraege.
+Die Domains, die JustSpeed fuer den Testbetrieb braucht (LibreSpeed, Hetzner-Fallback), werden automatisch freigestellt, auch wenn sie auf einer Blockliste stehen. Diese System-Freigaben sind in der Freigaben-Uebersicht nicht sichtbar und erzeugen keine Protokolleintraege.
 
 ## Datenhaltung
 
