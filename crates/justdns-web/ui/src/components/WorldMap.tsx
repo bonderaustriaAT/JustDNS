@@ -54,6 +54,8 @@ export function WorldMap({
   locale,
   t,
   nf,
+  allClickable,
+  hideLegend,
 }: {
   countries: MapCountry[];
   max: number;
@@ -62,6 +64,8 @@ export function WorldMap({
   locale: string;
   t: ReturnType<typeof useI18n>["t"];
   nf: Intl.NumberFormat;
+  allClickable?: boolean;
+  hideLegend?: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
 
@@ -110,7 +114,8 @@ export function WorldMap({
     }
   }, [selected, countries]);
 
-  const hasData = (code: string) => countries.some((c) => c.code === code);
+  const hasData = (code: string) =>
+    allClickable || countries.some((c) => c.code === code);
 
   function handleClick(event: React.MouseEvent) {
     const target = (event.target as Element).closest<Element>("[id]");
@@ -118,7 +123,6 @@ export function WorldMap({
     if (code && /^[a-z]{2}$/.test(code) && hasData(code)) {
       onSelect(code === selected ? null : code);
     } else {
-      // A click on the ocean or a country with no contacts clears the filter.
       onSelect(null);
     }
   }
@@ -134,12 +138,14 @@ export function WorldMap({
         onClick={handleClick}
         dangerouslySetInnerHTML={{ __html: SVG_MARKUP }}
       />
-      <div className={styles.legend}>
-        <span className={styles.legendText}>{t("privacy.mapLegendLow")}</span>
-        <span className={styles.legendBar} aria-hidden="true" />
-        <span className={styles.legendText}>{t("privacy.mapLegendHigh")}</span>
-        <span className={styles.legendLabel}>{t("privacy.mapLegendLabel")}</span>
-      </div>
+      {!hideLegend && (
+        <div className={styles.legend}>
+          <span className={styles.legendText}>{t("privacy.mapLegendLow")}</span>
+          <span className={styles.legendBar} aria-hidden="true" />
+          <span className={styles.legendText}>{t("privacy.mapLegendHigh")}</span>
+          <span className={styles.legendLabel}>{t("privacy.mapLegendLabel")}</span>
+        </div>
+      )}
     </div>
   );
 }

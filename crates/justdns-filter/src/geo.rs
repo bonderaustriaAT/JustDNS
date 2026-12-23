@@ -130,6 +130,20 @@ impl GeoBlocker {
     /// Prueft eine einzelne IP gegen die Geo-Block-Regeln.
     /// Gibt `Some(GeoBlockHit)` bei Treffer, `None` wenn erlaubt.
     pub fn check_ip(&self, ip: IpAddr, geo: &GeoDb) -> Option<GeoBlockHit> {
+        // Private/Loopback nie blocken
+        match ip {
+            IpAddr::V4(v4) => {
+                if v4.is_loopback() || v4.is_private() || v4.is_link_local() {
+                    return None;
+                }
+            }
+            IpAddr::V6(v6) => {
+                if v6.is_loopback() {
+                    return None;
+                }
+            }
+        }
+
         let r = self.resolved.load();
         if !r.enabled {
             return None;

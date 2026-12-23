@@ -58,12 +58,17 @@ export function JustGeo() {
   const [search, setSearch] = useState("");
   const [dbStatus, setDbStatus] = useState<GeoDbStatus | null>(null);
   const [reloading, setReloading] = useState(false);
+  const [listExpanded, setListExpanded] = useState(false);
   const saveTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const ac = new AbortController();
     api.geoDbStatus(ac.signal).then(setDbStatus).catch(() => {});
     return () => ac.abort();
+  }, []);
+
+  useEffect(() => () => {
+    if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current);
   }, []);
 
   const geo: JustGeoModuleSettings = settings.modules?.justGeo ?? {
@@ -82,9 +87,10 @@ export function JustGeo() {
         api
           .patchSettings((current) => {
             const m = current.modules ?? DEFAULT_MODULES;
+            const currentGeo = m.justGeo ?? geo;
             return {
               ...current,
-              modules: { ...m, justGeo: { ...geo, ...next } } as typeof m,
+              modules: { ...m, justGeo: { ...currentGeo, ...next } } as typeof m,
             };
           })
           .catch(() => {});
@@ -121,20 +127,54 @@ export function JustGeo() {
     [blocked, geo.blockedCountries, patch],
   );
 
-  const applyPreset = useCallback(
+  const isPresetActive = useCallback(
     (preset: typeof THREAT_PRESETS[number]) => {
-      const isAllowPreset = preset.key === "dach-eu";
-      if (isAllowPreset) {
-        const allOther = ALL_COUNTRY_CODES.filter(
+      if (preset.key === "dach-eu") {
+        const shouldBlock = ALL_COUNTRY_CODES.filter(
           (c) => !preset.countries.includes(c),
         );
-        patch({ blockedCountries: normalize(allOther) });
+        return shouldBlock.every((c) => blocked.has(c));
+      }
+      return preset.countries.every((c) => blocked.has(c));
+    },
+    [blocked],
+  );
+
+  const togglePreset = useCallback(
+    (preset: typeof THREAT_PRESETS[number]) => {
+      const active = isPresetActive(preset);
+      if (active) {
+        if (preset.key === "dach-eu") {
+          const toRemove = new Set(
+            ALL_COUNTRY_CODES.filter((c) => !preset.countries.includes(c)),
+          );
+          patch({
+            blockedCountries: normalize(
+              geo.blockedCountries.filter((c) => !toRemove.has(c)),
+            ),
+          });
+        } else {
+          const toRemove = new Set(preset.countries);
+          patch({
+            blockedCountries: normalize(
+              geo.blockedCountries.filter((c) => !toRemove.has(c)),
+            ),
+          });
+        }
       } else {
-        const merged = normalize([...geo.blockedCountries, ...preset.countries]);
-        patch({ blockedCountries: merged });
+        if (preset.key === "dach-eu") {
+          const allOther = ALL_COUNTRY_CODES.filter(
+            (c) => !preset.countries.includes(c),
+          );
+          patch({ blockedCountries: normalize([...geo.blockedCountries, ...allOther]) });
+        } else {
+          patch({
+            blockedCountries: normalize([...geo.blockedCountries, ...preset.countries]),
+          });
+        }
       }
     },
-    [geo.blockedCountries, patch],
+    [geo.blockedCountries, blocked, patch, isPresetActive],
   );
 
   const removeCountry = useCallback(
@@ -161,15 +201,21 @@ export function JustGeo() {
     [geo.blockedCountries],
   );
 
-  const filteredSuggestions = useMemo(() => {
-    if (!search.trim()) return [];
-    const q = search.toLowerCase();
-    return ALL_COUNTRY_CODES.filter((code) => {
-      if (blocked.has(code)) return false;
+  const allCountriesSorted = useMemo(
+    () =>
+      ALL_COUNTRY_CODES.slice()
+        .sort((a, b) => countryName(a, locale).localeCompare(countryName(b, locale))),
+    [locale],
+  );
+
+  const filteredCountries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allCountriesSorted.filter((code) => {
+      if (!q) return true;
       const name = countryName(code, locale).toLowerCase();
       return name.includes(q) || code.toLowerCase().includes(q);
-    }).slice(0, 8);
-  }, [search, blocked, locale]);
+    });
+  }, [search, allCountriesSorted, locale]);
 
   const handleMapClick = useCallback(
     (code: string | null) => {
@@ -223,7 +269,7 @@ export function JustGeo() {
                 <h2 className={styles.cardTitle}>{t("justgeo.mapTitle")}</h2>
                 <p className={styles.cardHint}>{t("justgeo.mapHint")}</p>
               </div>
-              <div className={styles.mapWrap}>
+              <div className={styles.mapWrap} style={{ "--map-hot": "var(--danger)" } as React.CSSProperties}>
                 <WorldMap
                   countries={mapCountries}
                   max={1}
@@ -232,11 +278,61 @@ export function JustGeo() {
                   locale={locale}
                   t={t}
                   nf={nf}
+                  allClickable
+                  hideLegend
                 />
               </div>
             </section>
 
-            {/* Blocked countries tags */}
+            {/* Presets */}
+            <section className={styles.card}>
+              <div className={styles.cardHead}>
+                <h2 className={styles.cardTitle}>{t("justgeo.presetsTitle")}</h2>
+                <p className={styles.cardHint}>{t("justgeo.presetsHint")}</p>
+              </div>
+              <div className={styles.cardBody}>
+                <div className={styles.presetGrid}>
+                  {THREAT_PRESETS.map((preset) => {
+                    const active = isPresetActive(preset);
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        className={styles.presetCard}
+                        data-active={active || undefined}
+                        onClick={() => togglePreset(preset)}
+                      >
+                        <span className={styles.presetHeader}>
+                          <span className={styles.presetName}>
+                            {t(preset.labelKey as any)}
+                          </span>
+                          <span className={styles.presetToggle} data-on={active || undefined}>
+                            {active ? t("justgeo.presetActive") : t("justgeo.presetInactive")}
+                          </span>
+                        </span>
+                        <span className={styles.presetDesc}>
+                          {t(`justgeo.presetDesc.${preset.key}` as any)}
+                        </span>
+                        <span className={styles.presetFlags}>
+                          {preset.countries.slice(0, 8).map((c) => (
+                            <span key={c} title={countryName(c, locale)}>
+                              {flagEmoji(c)}
+                            </span>
+                          ))}
+                          {preset.countries.length > 8 ? (
+                            <span className={styles.presetMore}>
+                              +{preset.countries.length - 8}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* Country list */}
             <section className={styles.card}>
               <div className={styles.cardHead}>
                 <div className={styles.cardHeadRow}>
@@ -250,51 +346,31 @@ export function JustGeo() {
                       })}
                     </p>
                   </div>
-                  {geo.blockedCountries.length > 0 ? (
+                  <div className={styles.countryActions}>
+                    {geo.blockedCountries.length > 0 ? (
+                      <button
+                        type="button"
+                        className={styles.clearBtn}
+                        onClick={clearAll}
+                      >
+                        {t("justgeo.clearAll")}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      className={styles.clearBtn}
-                      onClick={clearAll}
+                      className={styles.expandBtn}
+                      onClick={() => setListExpanded(!listExpanded)}
+                      aria-expanded={listExpanded}
                     >
-                      {t("justgeo.clearAll")}
+                      {listExpanded ? t("justgeo.collapseList") : t("justgeo.expandList")}
                     </button>
-                  ) : null}
+                  </div>
                 </div>
               </div>
-              <div className={styles.cardBody}>
-                {/* Search */}
-                <div className={styles.searchWrap}>
-                  <input
-                    type="search"
-                    className={styles.searchInput}
-                    placeholder={t("justgeo.searchPlaceholder")}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {filteredSuggestions.length > 0 ? (
-                    <ul className={styles.suggestions}>
-                      {filteredSuggestions.map((code) => (
-                        <li key={code}>
-                          <button
-                            type="button"
-                            className={styles.suggestionItem}
-                            onClick={() => {
-                              toggleCountry(code);
-                              setSearch("");
-                            }}
-                          >
-                            <span>{flagEmoji(code)}</span>
-                            <span>{countryName(code, locale)}</span>
-                            <span className={styles.suggestionCode}>{code}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
 
-                {/* Tags */}
-                {geo.blockedCountries.length > 0 ? (
+              {/* Blocked tags (always visible) */}
+              {geo.blockedCountries.length > 0 ? (
+                <div className={styles.cardBody}>
                   <div className={styles.tags}>
                     {geo.blockedCountries.map((code) => (
                       <span key={code} className={styles.tag}>
@@ -311,51 +387,50 @@ export function JustGeo() {
                       </span>
                     ))}
                   </div>
-                ) : (
-                  <p className={styles.emptyHint}>{t("justgeo.noCountries")}</p>
-                )}
-              </div>
-            </section>
-
-            {/* Presets */}
-            <section className={styles.card}>
-              <div className={styles.cardHead}>
-                <h2 className={styles.cardTitle}>{t("justgeo.presetsTitle")}</h2>
-                <p className={styles.cardHint}>{t("justgeo.presetsHint")}</p>
-              </div>
-              <div className={styles.cardBody}>
-                <div className={styles.presetGrid}>
-                  {THREAT_PRESETS.map((preset) => (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      className={styles.presetCard}
-                      onClick={() => applyPreset(preset)}
-                    >
-                      <span className={styles.presetName}>
-                        {t(preset.labelKey as any)}
-                      </span>
-                      <span className={styles.presetFlags}>
-                        {preset.countries.slice(0, 6).map((c) => (
-                          <span key={c} title={countryName(c, locale)}>
-                            {flagEmoji(c)}
-                          </span>
-                        ))}
-                        {preset.countries.length > 6 ? (
-                          <span className={styles.presetMore}>
-                            +{preset.countries.length - 6}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className={styles.presetCount}>
-                        {t("justgeo.presetCountries", {
-                          n: String(preset.countries.length),
-                        })}
-                      </span>
-                    </button>
-                  ))}
                 </div>
-              </div>
+              ) : null}
+
+              {/* Expandable full list */}
+              {listExpanded ? (
+                <div className={styles.cardBody}>
+                  <div className={styles.searchWrap}>
+                    <input
+                      type="search"
+                      className={styles.searchInput}
+                      placeholder={t("justgeo.searchPlaceholder")}
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                  <div className={styles.countryList}>
+                    {filteredCountries.map((code) => {
+                      const isBlocked = blocked.has(code);
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          className={styles.countryRow}
+                          data-blocked={isBlocked || undefined}
+                          onClick={() => toggleCountry(code)}
+                        >
+                          <span className={styles.countryFlag}>{flagEmoji(code)}</span>
+                          <span className={styles.countryName}>{countryName(code, locale)}</span>
+                          <span className={styles.countryCode}>{code}</span>
+                          <span
+                            className={styles.countryStatus}
+                            data-blocked={isBlocked || undefined}
+                          >
+                            {isBlocked ? t("justgeo.blocked") : t("justgeo.allowed")}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {filteredCountries.length === 0 ? (
+                      <p className={styles.emptyHint}>{t("justgeo.noResults")}</p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </section>
 
             {/* CDN protection */}

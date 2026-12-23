@@ -47,6 +47,7 @@ function useAreas(): Area[] {
   const acmeOn = settings.modules?.justAcme?.enabled ?? false;
   const dhcpOn = settings.modules?.justDhcp?.enabled ?? false;
   const speedOn = settings.modules?.justSpeed?.enabled ?? false;
+  const geoOn = settings.modules?.justGeo?.enabled ?? false;
 
   const admin = <T,>(item: T): T[] => (isAdmin ? [item] : []);
 
@@ -134,6 +135,7 @@ function useAreas(): Area[] {
         ...(acmeOn ? admin<Page>({ to: "/justacme", icon: "justacme", labelKey: "nav.justacme" }) : []),
         ...(dhcpOn ? [{ to: "/justdhcp", icon: "justdhcp", labelKey: "nav.justdhcp" as MessageKey }] : []),
         ...(speedOn ? [{ to: "/justspeed", icon: "justspeed", labelKey: "nav.justspeed" as MessageKey }] : []),
+        ...(geoOn ? [{ to: "/justgeo", icon: "justgeo", labelKey: "nav.justgeo" as MessageKey }] : []),
       ],
     },
   ];
