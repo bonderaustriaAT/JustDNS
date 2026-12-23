@@ -23,6 +23,8 @@ No test runs without consent.
 
 Click **Run now** to start a single speed test. JustSpeed automatically selects the nearest server via GeoIP and a latency pre-test. The result shows download, upload, latency, jitter and the server name.
 
+While the test runs, the page shows live values: the current phase (looking for a server, latency, download, upload), a progress bar and the values measured so far for download, upload and latency. They refresh twice a second.
+
 ## Schedule
 
 Under **Schedule** you can plan automatic tests:

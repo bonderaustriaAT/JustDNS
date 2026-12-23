@@ -386,6 +386,21 @@ export interface SpeedResult {
   packetLossPct: number;
 }
 
+export type SpeedPhase = "idle" | "server" | "latency" | "download" | "upload" | "done";
+
+/** Live values while a speed test is running. */
+export interface SpeedProgress {
+  running: boolean;
+  phase: SpeedPhase;
+  serverName: string;
+  downloadMbps: number;
+  uploadMbps: number;
+  latencyMs: number;
+  jitterMs: number;
+  phasePct: number;
+  error: string | null;
+}
+
 export interface SpeedStats {
   count: number;
   avgDownload: number;
@@ -3860,6 +3875,7 @@ export const api = {
   speedConfig: (signal?: AbortSignal) => getJson<SpeedConfig>("/api/speed/config", signal),
   saveSpeedConfig: (body: SpeedConfig) => sendJson<SpeedConfig>("PUT", "/api/speed/config", body),
   runSpeedTest: () => sendJson<SpeedResult>("POST", "/api/speed/run", {}),
+  speedProgress: (signal?: AbortSignal) => getJson<SpeedProgress>("/api/speed/progress", signal),
   speedResults: (limit = 50, offset = 0, signal?: AbortSignal) =>
     getJson<SpeedResult[]>(`/api/speed/results?limit=${limit}&offset=${offset}`, signal),
   speedLatest: (signal?: AbortSignal) => getJson<SpeedResult | null>("/api/speed/results/latest", signal),

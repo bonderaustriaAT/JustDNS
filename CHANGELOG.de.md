@@ -6,6 +6,9 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### JustSpeed
+- Live-Werte waehrend des Tests: Phase, Fortschrittsbalken und laufend aktualisierte Werte fuer Download, Upload und Latenz.
+
 ## [1.2.0-rc2] - 2026-12-23 (Beta)
 
 ### JustSpeed
