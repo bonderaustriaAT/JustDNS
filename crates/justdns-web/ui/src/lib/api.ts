@@ -2603,6 +2603,7 @@ export interface UpdateInfo {
   latestVersion?: string;
   updateAvailable: boolean;
   releaseNotes?: string;
+  releaseNotesDe?: string;
   releaseUrl?: string;
   checkedAtMs?: number;
   error?: string;

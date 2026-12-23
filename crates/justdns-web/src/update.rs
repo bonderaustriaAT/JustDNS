@@ -318,8 +318,10 @@ fn cluster_target_from<'a>(
 struct Cached {
     /// The highest release tag seen (e.g. `v0.10.0`), as GitHub spells it.
     latest: Option<String>,
-    /// The `CHANGELOG.md` section for `latest`, as Markdown.
+    /// The `CHANGELOG.md` section for `latest`, as Markdown (EN).
     notes: Option<String>,
+    /// The `CHANGELOG.de.md` section for `latest`, as Markdown (DE).
+    notes_de: Option<String>,
     /// A link a human can open to read about the release.
     release_url: Option<String>,
     /// When the last check completed, in milliseconds since the Unix epoch.
@@ -338,6 +340,7 @@ pub struct UpdateCheck {
     pub latest: Option<String>,
     pub update_available: bool,
     pub notes: Option<String>,
+    pub notes_de: Option<String>,
     pub release_url: Option<String>,
     pub checked_at_ms: Option<u64>,
     pub error: Option<String>,
@@ -748,6 +751,7 @@ impl UpdateChecker {
             latest: cached.latest,
             update_available,
             notes: cached.notes,
+            notes_de: cached.notes_de,
             release_url: cached.release_url,
             checked_at_ms: cached.checked_at_ms,
             error: cached.error,
@@ -774,7 +778,7 @@ impl UpdateChecker {
         // betrifft nur Workflow-Status und Changelog und wird in fetch_latest
         // per best-effort behandelt.
         match self.fetch_latest(channel) {
-            Ok((tag, notes)) => {
+            Ok((tag, notes, notes_de)) => {
                 justdns_journal::transition(
                     justdns_journal::Area::Updater,
                     "check",
@@ -786,6 +790,7 @@ impl UpdateChecker {
                 cache.release_url = Some(format!("https://github.com/{}/tree/{tag}", self.repo));
                 cache.latest = Some(tag);
                 cache.notes = notes;
+                cache.notes_de = notes_de;
                 cache.checked_at_ms = Some(now_ms());
                 cache.error = None;
                 cache.channel = Some(channel);
@@ -801,6 +806,7 @@ impl UpdateChecker {
                     // Ergebnis des anderen Kanals nie anbieten.
                     cache.latest = None;
                     cache.notes = None;
+                    cache.notes_de = None;
                     cache.release_url = None;
                     cache.channel = Some(channel);
                 }
@@ -830,7 +836,7 @@ impl UpdateChecker {
     /// API wird nur fuer den Workflow-Status und das Aenderungsprotokoll gefragt,
     /// und das auch nur, wenn ein neueres Release gefunden wurde. So fallen statt
     /// 4-6 GitHub-Aufrufe pro Check nur noch 0-1 an.
-    fn fetch_latest(&self, channel: UpdateChannel) -> Result<(String, Option<String>), GhError> {
+    fn fetch_latest(&self, channel: UpdateChannel) -> Result<(String, Option<String>, Option<String>), GhError> {
         let tags: Vec<String> = self.source_tags()?;
         let mut candidates: Vec<(Release, &String)> = tags
             .iter()
@@ -867,11 +873,15 @@ impl UpdateChecker {
             },
         };
 
-        let notes = self.fetch_changelog(&latest).unwrap_or_else(|error| {
-            debug!(%error, tag = %latest, "changelog unavailable");
+        let notes = self.fetch_changelog_file(&latest, "CHANGELOG.md").unwrap_or_else(|error| {
+            debug!(%error, tag = %latest, "changelog (en) unavailable");
             None
         });
-        Ok((latest, notes))
+        let notes_de = self.fetch_changelog_file(&latest, "CHANGELOG.de.md").unwrap_or_else(|error| {
+            debug!(%error, tag = %latest, "changelog (de) unavailable");
+            None
+        });
+        Ok((latest, notes, notes_de))
     }
 
     /// Recent release runs per tag: `true` = finished green. `None`: unknown.
@@ -1041,10 +1051,10 @@ impl UpdateChecker {
         }
     }
 
-    /// Fetch `CHANGELOG.md` at `tag` and return the section for that version.
-    fn fetch_changelog(&self, tag: &str) -> Result<Option<String>, String> {
+    /// Changelog-Abschnitt fuer `tag` aus der angegebenen Datei holen.
+    fn fetch_changelog_file(&self, tag: &str, file: &str) -> Result<Option<String>, String> {
         let url = format!(
-            "https://raw.githubusercontent.com/{}/{tag}/CHANGELOG.md",
+            "https://raw.githubusercontent.com/{}/{tag}/{file}",
             self.repo
         );
         let text = self.get(&url)?;

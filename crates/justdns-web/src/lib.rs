@@ -9897,6 +9897,8 @@ struct UpdateView {
     #[serde(skip_serializing_if = "Option::is_none")]
     release_notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    release_notes_de: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     release_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     checked_at_ms: Option<u64>,
@@ -9940,6 +9942,7 @@ pub(crate) fn update_view(checker: &UpdateChecker) -> UpdateView {
         latest_version: check.latest,
         update_available: check.update_available,
         release_notes: check.notes,
+        release_notes_de: check.notes_de,
         release_url: check.release_url,
         checked_at_ms: check.checked_at_ms,
         error: check.error,
