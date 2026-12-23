@@ -15,7 +15,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::{DhcpConfig, DhcpPool, MacAddr};
 use dhcproto::v4::relay::{RelayCode, RelayInfo};
-use crate::lease::{DhcpEventType, Lease, LeaseStore, now_secs};
+use crate::lease::{normalize_hostname, DhcpEventType, Lease, LeaseStore, now_secs};
 use crate::netmode::{self, default_gateway};
 use crate::pool;
 use crate::probe;
@@ -27,6 +27,9 @@ const MAX_PROBE_TRIES: usize = 5;
 /// Konfliktadresse so lange sperren.
 const CONFLICT_BLOCK_SECS: u64 = 3600;
 
+/// DNS-Registrierungs-Callback: (hostname, ip, eintragen_oder_entfernen)
+pub type DnsCallback = Arc<dyn Fn(&str, Ipv4Addr, bool) + Send + Sync>;
+
 pub struct DhcpServer {
     config: Arc<ArcSwap<DhcpConfig>>,
     leases: LeaseStore,
@@ -35,6 +38,7 @@ pub struct DhcpServer {
     server_ips: std::sync::RwLock<std::collections::HashMap<String, Ipv4Addr>>,
     serving: Arc<std::sync::atomic::AtomicBool>,
     stop_tx: watch::Sender<bool>,
+    dns_callback: std::sync::RwLock<Option<DnsCallback>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +67,40 @@ impl DhcpServer {
             server_ips: std::sync::RwLock::new(std::collections::HashMap::new()),
             serving,
             stop_tx,
+            dns_callback: std::sync::RwLock::new(None),
+        }
+    }
+
+    pub fn set_dns_callback(&self, cb: DnsCallback) {
+        *self.dns_callback.write().unwrap() = Some(cb);
+    }
+
+    /// A-Record fuer einen Lease eintragen. Ohne gemeldeten Hostnamen gibt es
+    /// keinen Namen, unter dem der Eintrag stehen koennte.
+    pub fn register_dns(&self, hostname: &str, ip: Ipv4Addr) {
+        self.dns_update(hostname, ip, true);
+    }
+
+    pub fn unregister_dns(&self, hostname: &str, ip: Ipv4Addr) {
+        self.dns_update(hostname, ip, false);
+    }
+
+    fn dns_update(&self, hostname: &str, ip: Ipv4Addr, add: bool) {
+        if !self.config.load().dns_registration {
+            return;
+        }
+        let Some(name) = normalize_hostname(hostname) else {
+            return;
+        };
+        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
+            cb(&name, ip, add);
+        }
+    }
+
+    /// Lease-Hostname, falls vorhanden, aus dem DNS nehmen.
+    fn unregister_lease_dns(&self, lease: &Lease) {
+        if let Some(ref h) = lease.hostname {
+            self.unregister_dns(h, lease.ip);
         }
     }
 
@@ -184,9 +222,12 @@ impl DhcpServer {
                     }
                 }
                 _ = cleanup_interval.tick() => {
-                    let n = leases_cleanup.cleanup_expired();
-                    if n > 0 {
-                        debug!("{n} abgelaufene Leases entfernt");
+                    let expired = leases_cleanup.cleanup_expired();
+                    if !expired.is_empty() {
+                        debug!("{} abgelaufene Leases entfernt", expired.len());
+                    }
+                    for lease in &expired {
+                        self.unregister_lease_dns(lease);
                     }
                     leases_cleanup.declined.cleanup();
                 }
@@ -284,6 +325,14 @@ impl DhcpServer {
                 _ => None,
             });
 
+        // Hat das Geraet vorher unter einem anderen Namen gestanden, muesste
+        // sonst der alte Eintrag fuer immer stehenbleiben.
+        if let Some(prev) = self.leases.get_by_mac(mac) {
+            if prev.hostname != hostname {
+                self.unregister_lease_dns(&prev);
+            }
+        }
+
         let lease = Lease {
             mac: mac.clone(),
             ip,
@@ -304,6 +353,10 @@ impl DhcpServer {
             None,
         );
 
+        if let Some(ref h) = hostname {
+            self.register_dns(h, ip);
+        }
+
         debug!("REQUEST von {mac} -> ACK {ip} (Pool: {})", pool.name);
         Some(self.build_reply(msg, MessageType::Ack, ip, pool))
     }
@@ -318,6 +371,7 @@ impl DhcpServer {
                 &lease.pool_id,
                 None,
             );
+            self.unregister_lease_dns(&lease);
             debug!("RELEASE von {mac}, IP {} freigegeben", lease.ip);
         }
     }
@@ -334,6 +388,7 @@ impl DhcpServer {
                 &lease.pool_id,
                 Some("IP 1h gesperrt".into()),
             );
+            self.unregister_lease_dns(&lease);
             debug!("DECLINE von {mac}, IP {} fuer 1h gesperrt", lease.ip);
         }
     }
@@ -483,4 +538,192 @@ fn bind_to_interface(_socket: &Socket, interface: &str) -> Result<(), std::io::E
         warn!(interface, "Bindung an eine Netzwerkkarte nur unter Linux");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::StaticLease;
+    use std::sync::Mutex;
+
+    type Calls = Arc<Mutex<Vec<(String, Ipv4Addr, bool)>>>;
+
+    fn test_pool() -> DhcpPool {
+        DhcpPool {
+            id: "p1".into(),
+            name: "Test".into(),
+            enabled: true,
+            range_start: Ipv4Addr::new(10, 0, 0, 10),
+            range_end: Ipv4Addr::new(10, 0, 0, 20),
+            exclude_ranges: Vec::new(),
+            subnet_mask: Ipv4Addr::new(255, 255, 255, 0),
+            gateway: None,
+            dns_servers: vec![Ipv4Addr::new(10, 0, 0, 1)],
+            domain: None,
+            lease_duration_secs: 3600,
+            next_server: None,
+            boot_filename: None,
+            ntp_servers: Vec::new(),
+            custom_options: Vec::new(),
+            vendor_class_match: None,
+        }
+    }
+
+    fn test_config(dns_registration: bool) -> DhcpConfig {
+        DhcpConfig {
+            enabled: true,
+            interface: String::new(),
+            pools: vec![test_pool()],
+            static_leases: Vec::<StaticLease>::new(),
+            conflict_detection: false,
+            dns_registration,
+            pool: None,
+            subnet_mask: None,
+            gateway: None,
+            dns_servers: None,
+            domain: None,
+            lease_duration_secs: None,
+        }
+    }
+
+    fn server_with(dns_registration: bool) -> (DhcpServer, Calls) {
+        let cfg = Arc::new(ArcSwap::from_pointee(test_config(dns_registration)));
+        let serving = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let server = DhcpServer::new(cfg, Ipv4Addr::new(10, 0, 0, 1), serving);
+        let calls: Calls = Arc::new(Mutex::new(Vec::new()));
+        let sink = calls.clone();
+        server.set_dns_callback(Arc::new(move |host: &str, ip: Ipv4Addr, add: bool| {
+            sink.lock().unwrap().push((host.to_owned(), ip, add));
+        }));
+        (server, calls)
+    }
+
+    fn request(mac: [u8; 6], hostname: Option<&str>) -> Message {
+        let mut msg = Message::default();
+        msg.set_opcode(Opcode::BootRequest);
+        msg.set_chaddr(&mac);
+        let opts = msg.opts_mut();
+        opts.insert(DhcpOption::MessageType(MessageType::Request));
+        if let Some(h) = hostname {
+            opts.insert(DhcpOption::Hostname(h.to_owned()));
+        }
+        msg
+    }
+
+    #[test]
+    fn ack_traegt_a_record_ein() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 1]);
+        let msg = request(mac.0, Some("Laptop.fritz.box"));
+        let cfg = server.config.load_full();
+        assert!(server
+            .handle_request(&msg, &mac, &cfg, None, None)
+            .is_some());
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "laptop");
+        assert!(calls[0].2);
+    }
+
+    #[test]
+    fn ack_ohne_hostname_traegt_nichts_ein() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 2]);
+        let msg = request(mac.0, None);
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn schalter_aus_traegt_nichts_ein() {
+        let (server, calls) = server_with(false);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 3]);
+        let msg = request(mac.0, Some("laptop"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn release_entfernt_a_record() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 4]);
+        let msg = request(mac.0, Some("nas-01"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        calls.lock().unwrap().clear();
+
+        server.handle_release(&mac);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "nas-01");
+        assert!(!calls[0].2);
+    }
+
+    #[test]
+    fn ablauf_entfernt_a_record() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 5]);
+        server.leases().upsert(Lease {
+            mac: mac.clone(),
+            ip: Ipv4Addr::new(10, 0, 0, 11),
+            hostname: Some("Drucker".into()),
+            granted_at: now_secs() - 7200,
+            duration_secs: 3600,
+            is_static: false,
+            pool_id: "p1".into(),
+        });
+        for lease in &server.leases().cleanup_expired() {
+            server.unregister_lease_dns(lease);
+        }
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "drucker");
+        assert_eq!(calls[0].1, Ipv4Addr::new(10, 0, 0, 11));
+        assert!(!calls[0].2);
+    }
+
+    #[test]
+    fn namenswechsel_entfernt_alten_a_record() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 7]);
+        let msg = request(mac.0, Some("alt"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        calls.lock().unwrap().clear();
+
+        let msg = request(mac.0, Some("neu"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "alt");
+        assert!(!calls[0].2);
+        assert_eq!(calls[1].0, "neu");
+        assert!(calls[1].2);
+    }
+
+    #[test]
+    fn verlaengerung_traegt_nicht_doppelt_aus() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 8]);
+        let msg = request(mac.0, Some("gleich"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        calls.lock().unwrap().clear();
+
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].2);
+    }
+
+    #[test]
+    fn decline_entfernt_a_record() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 6]);
+        let msg = request(mac.0, Some("tablet"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+        calls.lock().unwrap().clear();
+
+        server.handle_decline(&mac);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[0].2);
+    }
 }

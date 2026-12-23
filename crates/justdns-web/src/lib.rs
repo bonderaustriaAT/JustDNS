@@ -1047,6 +1047,7 @@ fn router(state: AppState) -> Router {
         .route("/api/dhcp/events", get(justdhcp::get_events))
         .route("/api/speed/config", get(justspeed::get_config).put(justspeed::put_config))
         .route("/api/speed/run", post(justspeed::run_test))
+        .route("/api/speed/progress", get(justspeed::get_progress))
         .route("/api/speed/results", get(justspeed::get_results))
         .route("/api/speed/results/latest", get(justspeed::get_latest))
         .route("/api/speed/stats", get(justspeed::get_stats))
@@ -13176,6 +13177,11 @@ mod tests {
             home,
             port,
             zones,
+            speed: justspeed::SpeedService::load(std::env::temp_dir().join(format!(
+                "justdns-web-justspeed-{}-{}.json",
+                std::process::id(),
+                PORT_COUNTER.fetch_add(1, Ordering::Relaxed),
+            ))),
             connect: test_connect(),
             acme: test_acme(config_for_acme),
             dhcp: justdns_dhcp::DhcpService::load(
@@ -13186,11 +13192,6 @@ mod tests {
                 )),
                 std::net::Ipv4Addr::LOCALHOST,
             ),
-            speed: justspeed::SpeedService::load(std::env::temp_dir().join(format!(
-                "justdns-web-speed-{}-{}.json",
-                std::process::id(),
-                PORT_COUNTER.fetch_add(1, Ordering::Relaxed),
-            ))),
             remember_key: Arc::new(
                 justdns_auth::remember::RememberKey::load_or_create(
                     std::env::temp_dir().join(format!(

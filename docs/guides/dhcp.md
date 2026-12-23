@@ -144,9 +144,15 @@ The switch applies to the whole server, not per pool. In networks with many clie
 
 ## DNS registration
 
-The **DNS Registration** switch sits in the configuration bar and is off by default.
+The **DNS registration** switch sits in the configuration bar and is off by default. With it on, JustDHCP creates an A record for every assigned lease. A device is then reachable by its hostname right away, with nobody maintaining the record by hand.
 
-The plan is for JustDHCP to create an **A record** in the zone `dhcp` for every lease that carries a hostname and to remove it when the lease expires. **That part is not finished yet**: the switch can be flipped, but no records are written. Until then, add names for devices with a fixed address by hand in [JustZone](justzone.md).
+- What is written is an **A record** in the zone `dhcp`, so `hostname.dhcp`.
+- The zone is fixed and cannot be changed. If it does not exist, JustDHCP creates it with the first record.
+- The TTL is **60 seconds**, so an address change reaches the network quickly.
+- There is no **PTR record** (reverse lookup from IP to hostname).
+- On lease **expiry** and **release** the record is removed again, and so it is when a lease is deleted on the JustDHCP page.
+
+The name is the hostname the client reports, first label only and in lower case: `Laptop.fritz.box` becomes `laptop.dhcp`. If a client reports no hostname, or the name holds characters other than `a-z`, `0-9` and hyphen, no record is created.
 
 ## PXE/TFTP boot
 
@@ -252,7 +258,9 @@ Check conflict detection in the event log. Typical causes:
 
 ### DNS records missing
 
-DNS registration does not write records yet, see [DNS registration](#dns-registration). Add names for devices with a fixed address in JustZone.
+1. **Switch on?** Check DNS registration on the JustDHCP page.
+2. **Hostname present?** Clients that report no hostname do not get a record.
+3. **Zone `dhcp` present?** Check under JustZone whether the zone exists and is enabled.
 
 ## Notes
 

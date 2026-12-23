@@ -6,6 +6,20 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc3] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Live-Werte waehrend des Tests: Phase, Fortschrittsbalken und laufend aktualisierte Werte fuer Download, Upload und Latenz.
+
+### JustDHCP
+- Der Schalter DNS-Registrierung wirkt jetzt. Bekommt ein Geraet eine Adresse, traegt JustDHCP es unter seinem Hostnamen in der Zone dhcp ein, also zum Beispiel laptop.dhcp. Vorher passierte beim Einschalten nichts.
+- Der Eintrag verschwindet wieder, wenn das Geraet die Adresse freigibt, der Lease ablaeuft oder der Lease auf der Seite JustDHCP geloescht wird.
+- Meldet ein Geraet keinen Hostnamen, entsteht kein Eintrag. Verwendet wird nur der erste Teil des Namens, klein geschrieben: aus Laptop.fritz.box wird laptop.
+- Wechselt ein Geraet seinen Hostnamen, faellt der alte Eintrag weg.
+
+### JustHome
+- Portal-Designer: eigenes Bild als Kachel-Symbol hochladen, auch wenn schon ein Symbol gesetzt ist.
+
 ## [1.2.0-rc2] - 2026-12-23 (Beta)
 
 ### JustSpeed

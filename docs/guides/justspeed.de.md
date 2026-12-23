@@ -25,6 +25,8 @@ Klick auf **Jetzt testen** startet einen einzelnen Speedtest. JustSpeed waehlt a
 
 Gemessen wird wie bei gaengigen Speedtests mit mehreren parallelen Verbindungen (6 im Download, 4 im Upload) ueber je 10 Sekunden. Die ersten 2 Sekunden Anlaufphase zaehlen nicht zum Ergebnis. Ein Test dauert damit rund 30 Sekunden.
 
+Waehrend der Test laeuft, zeigt die Seite den Zwischenstand: aktuelle Phase (Server suchen, Latenz, Download, Upload), Fortschrittsbalken und die bis dahin gemessenen Werte fuer Download, Upload und Latenz. Die Werte werden halbsekuendlich nachgeladen.
+
 ## Zeitplan
 
 Unter **Zeitplan** lassen sich automatische Tests planen:

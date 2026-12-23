@@ -45,6 +45,23 @@ impl Lease {
     }
 }
 
+/// Hostname fuer einen DNS-Eintrag: nur das erste Label, Kleinbuchstaben,
+/// nur a-z 0-9 und Bindestrich. Alles andere ergaebe eine Zone, die der
+/// Resolver nicht beantworten kann.
+pub fn normalize_hostname(raw: &str) -> Option<String> {
+    let label = raw.trim().trim_matches('.').split('.').next()?.to_ascii_lowercase();
+    if label.is_empty() || label.len() > 63 {
+        return None;
+    }
+    if label.starts_with('-') || label.ends_with('-') {
+        return None;
+    }
+    if !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return None;
+    }
+    Some(label)
+}
+
 pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -291,7 +308,9 @@ impl LeaseStore {
         }
     }
 
-    pub fn cleanup_expired(&self) -> usize {
+    /// Entfernt abgelaufene Leases und gibt sie zurueck: der Aufrufer muss
+    /// ihre DNS-Eintraege wieder abraeumen.
+    pub fn cleanup_expired(&self) -> Vec<Lease> {
         self.mark_dirty();
         let mut map = self.inner.write().unwrap();
         let expired: Vec<MacAddr> = map
@@ -300,13 +319,14 @@ impl LeaseStore {
             .filter(|(_, lease)| lease.is_expired())
             .map(|(mac, _)| mac.clone())
             .collect();
-        let count = expired.len();
+        let mut removed = Vec::with_capacity(expired.len());
         for mac in &expired {
             if let Some(lease) = map.by_mac.remove(mac) {
                 map.by_ip.remove(&lease.ip);
+                removed.push(lease);
             }
         }
-        count
+        removed
     }
 
     pub fn all_active(&self) -> Vec<Lease> {
@@ -461,6 +481,34 @@ mod tests {
     #[test]
     fn conflict_event_has_its_own_name() {
         assert_eq!(DhcpEventType::Conflict.to_string(), "conflict");
+    }
+
+    #[test]
+    fn expired_leases_are_returned() {
+        let store = LeaseStore::new();
+        let mut old = lease_for(9);
+        old.granted_at = now_secs() - 7200;
+        old.duration_secs = 3600;
+        store.upsert(old);
+        store.upsert(lease_for(10));
+        let removed = store.cleanup_expired();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].ip, Ipv4Addr::new(10, 0, 0, 9));
+        assert_eq!(store.all().len(), 1);
+    }
+
+    #[test]
+    fn hostname_normalisierung() {
+        assert_eq!(normalize_hostname(" Laptop.fritz.box. "), Some("laptop".into()));
+        assert_eq!(normalize_hostname("NAS-01"), Some("nas-01".into()));
+        assert_eq!(normalize_hostname(""), None);
+        assert_eq!(normalize_hostname("  "), None);
+        assert_eq!(normalize_hostname("-weg"), None);
+        assert_eq!(normalize_hostname("weg-"), None);
+        assert_eq!(normalize_hostname("mein_host"), None);
+        assert_eq!(normalize_hostname("ho st"), None);
+        assert_eq!(normalize_hostname(&"a".repeat(64)), None);
+        assert_eq!(normalize_hostname(&"a".repeat(63)), Some("a".repeat(63)));
     }
 
     #[test]

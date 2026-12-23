@@ -225,6 +225,7 @@ body:not(.editing) .ebar{visibility:hidden;transition:transform .5s var(--ease),
 .gm-icons button{width:34px;height:34px;flex:none;border-radius:9px;display:grid;place-items:center;color:var(--ink-2);font-size:18px}
 .gm-icons button:hover{background:var(--glass)}
 .gm-icons button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+.ic-upload{margin-left:4px;border-left:1px solid var(--line-2);padding-left:6px}
 .gm-colors{display:flex;gap:8px;padding:0 12px 12px}
 .gm-colors button{width:26px;height:26px;border-radius:50%;background:var(--tb);box-shadow:inset 0 0 0 1px var(--line-2)}
 .gm-colors button[aria-pressed=true]{box-shadow:0 0 0 2px var(--glass-hi),0 0 0 4px var(--accent-fill)}

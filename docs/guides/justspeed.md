@@ -25,6 +25,8 @@ Click **Run now** to start a single speed test. JustSpeed automatically selects 
 
 Like common speed tests, the measurement uses several parallel connections (6 for download, 4 for upload) over 10 seconds each. The first 2 seconds of ramp-up do not count towards the result. A test therefore takes about 30 seconds.
 
+While the test runs, the page shows live values: the current phase (looking for a server, latency, download, upload), a progress bar and the values measured so far for download, upload and latency. They refresh twice a second.
+
 ## Schedule
 
 Under **Schedule** you can plan automatic tests:
