@@ -13,6 +13,7 @@ who may open which device is decided per JustDNS user.
 | **Stored credentials** | SSH keys (generate or import) and passwords, encrypted, never shown again |
 | **Host key check** | the fingerprint is confirmed on first connect, a changed key blocks |
 | **Second factor** | optional TOTP once when opening JustConnect |
+| **Scripts** | commands on several devices at once, on a schedule if wanted (admins only) |
 
 For now JustConnect speaks SSH only.
 
@@ -113,6 +114,13 @@ The terminal supports these keyboard shortcuts:
 
 Right-clicking selected text copies it to the clipboard.
 Right-clicking a word selects it.
+
+## Scripts
+
+Admins can run shell commands on several devices at once. The **Scripts** button in the header opens
+the management view; the output follows along live per host. Right-clicking a device in the list
+offers the scripts you created for that device. Everything else is in
+[JustConnect Scripts](justconnect-scripts.md).
 
 ## Limits
 

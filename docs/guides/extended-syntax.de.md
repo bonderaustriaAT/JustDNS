@@ -1,13 +1,15 @@
 # Erweiterte Adblock-Syntax
 
-JustDNS unterstuetzt neben den drei Grundformaten (Domain, Hosts-Datei,
+*Eine englische Fassung dieser Anleitung liegt in [extended-syntax.md](extended-syntax.md).*
+
+JustDNS unterstützt neben den drei Grundformaten (Domain, Hosts-Datei,
 `||domain^`) auch erweiterte Adblock-Regeln mit Optionen.
 
-## Unterstuetzte Optionen
+## Unterstützte Optionen
 
 ### `$important`
 
-Erhoeht die Prioritaet einer Blockregel. Eine `$important`-Regel
+Erhöht die Priorität einer Blockregel. Eine `$important`-Regel
 blockiert auch dann, wenn eine Ausnahme (`@@`) existiert.
 
 ```
@@ -16,7 +18,7 @@ blockiert auch dann, wenn eine Ausnahme (`@@`) existiert.
 
 ### `@@` Ausnahmen
 
-Hebt eine Blockregel fuer eine Domain auf. Funktioniert in Blocklisten,
+Hebt eine Blockregel für eine Domain auf. Funktioniert in Blocklisten,
 nicht nur in der Freigabeliste.
 
 ```
@@ -35,12 +37,12 @@ Mit `~` werden Typen ausgeschlossen.
 ||example.com^$dnstype=~MX
 ```
 
-Unterstuetzte Typen: A, NS, CNAME, SOA, PTR, MX, TXT, AAAA, SRV,
+Unterstützte Typen: A, NS, CNAME, SOA, PTR, MX, TXT, AAAA, SRV,
 NAPTR, DNSKEY, HTTPS, SVCB, ANY.
 
 ### `$denyallow`
 
-Schliesst Domains von einer Blockregel aus. Nuetzlich fuer breite Regeln
+Schließt Domains von einer Blockregel aus. Nützlich für breite Regeln
 mit einzelnen Ausnahmen.
 
 ```
@@ -56,15 +58,15 @@ Optionen lassen sich kombinieren:
 @@||cdn.example^$dnstype=A
 ```
 
-## Prioritaet
+## Priorität
 
-1. `@@`-Regeln mit `$important` (hoechste)
+1. `@@`-Regeln mit `$important` (höchste)
 2. Blockregeln mit `$important`
 3. `@@`-Ausnahmen
 4. Normale Blockregeln + Domain-Listen
 5. Freigabeliste (niedrigste)
 
-## Nicht unterstuetzt (Browser-Level)
+## Nicht unterstützt (Browser-Level)
 
 Folgende Optionen ergeben auf DNS-Ebene keinen Sinn und werden ignoriert:
 

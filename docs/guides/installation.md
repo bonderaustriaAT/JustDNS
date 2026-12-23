@@ -29,7 +29,16 @@ docker compose up -d
 ```
 
 Then open `https://<IP>:9443` in a browser. The setup wizard walks you through the
-first steps — see [Setup](setup.md).
+first steps, see [Setup](setup.md).
+
+The bundled compose file uses `network_mode: host`: the container shares the host's
+network stack, port mappings are unnecessary, and the query log shows every device's
+real address, for IPv4 as well as IPv6. If you need bridge mode instead, remove
+`network_mode` and uncomment the `ports` block. JustDNS then sees the Docker gateway
+as the sender rather than the device.
+
+IPv6-only devices reach JustDNS once you turn on **Listen on IPv6** in the settings;
+all listeners then bind on `[::]`. See [Settings](settings.md).
 
 Full details on volumes, ports and options are in the [Docker guide](docker.md).
 
@@ -82,6 +91,10 @@ On a NAS with Docker support (Synology DSM 7.2+, QNAP Container Station):
 2. Create a container with ports 53/udp, 53/tcp and 9443/tcp
 3. Mount two volumes: `/data` and `/keys`
 4. Start the container and open `https://<NAS-IP>:9443`
+
+NAS interfaces put the container on a bridge network. The query log then shows the
+Docker gateway's address instead of the device's. If your NAS offers a host network,
+pick it and the client IPs are right.
 
 ## Requirements
 

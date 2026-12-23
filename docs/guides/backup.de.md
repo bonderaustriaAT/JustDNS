@@ -95,10 +95,11 @@ sichert sofort, und **Verbindung speichern** speichert die Einstellungen. Schalt
 Karte ein, damit der Zeitplan startet; sie ist standardmäßig aus. Die Karte zeigt das
 letzte Backup, das Intervall, die Aufbewahrung und den letzten Fehler.
 
-> **Raspberry Pi (arm64): nur Samba/SMB.** In der arm64-Version ist NFS nicht enthalten.
-> Auf einem Raspberry Pi bietet die Oberfläche deshalb nur **Samba** an, und ein
-> automatisches Backup per NFS ist dort nicht möglich. Details in der
-> [Pi-Anleitung](raspberry-pi.de.md).
+> **Nicht jede Version bringt NFS mit.** Fehlt NFS in deiner Version, bietet die
+> Oberfläche nur **Samba** an und weist darauf hin: *NFS gibt es in dieser Version
+> nicht. Sichere hier per Samba/SMB, das kann praktisch jede NAS.* Steht bei einem
+> Knoten noch NFS eingestellt, meldet die Karte das und du stellst auf Samba um, sonst
+> schlägt das automatische Backup fehl.
 
 Die Dateien haben dasselbe Format wie ein manueller Download
 (`justdns-backup-<Datum>-<Uhrzeit>.jdbak`) und lassen sich genauso zurückspielen. Ältere

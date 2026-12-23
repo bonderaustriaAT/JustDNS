@@ -6,13 +6,13 @@ JustDHCP ist der eingebaute DHCPv4-Server von JustDNS. Er vergibt IPv4-Adressen,
 
 ## Einschalten
 
-Schalte das Modul unter **Module > Uebersicht** auf der Karte **JustDHCP** ein. Danach erscheint die Seite **JustDHCP** in der Navigation mit den Reitern **Pools**, **Leases**, **Statisch** und **Ereignisse**.
+Schalte das Modul unter **Module > Uebersicht** auf der Karte **JustDHCP** ein. Danach erscheint die Seite **JustDHCP** in der Navigation. Ganz oben steht die Konfigurationsleiste mit **Netzwerk-Interface**, **Konflikt-Erkennung** und **DNS-Registrierung**, darunter folgen die Abschnitte **Adresspools**, **Statische Zuweisungen**, **Aktive Leases** und **Event-Log**.
 
 Wichtig: Im Netzwerk darf nur ein DHCP-Server aktiv sein. Den Router-DHCP deaktivieren bevor JustDHCP eingeschaltet wird.
 
 ## Interface
 
-Unter **Einstellungen** waehlt man das Netzwerk-Interface, auf dem JustDHCP lauscht (z.B. `eth0`). Bei einer einzelnen Netzwerkkarte erkennt JustDHCP das Interface automatisch.
+In der Konfigurationsleiste der Seite **JustDHCP** waehlt man unter **Netzwerk-Interface** die Karte, auf der JustDHCP lauscht (z.B. `eth0`). Bei einer einzelnen Netzwerkkarte erkennt JustDHCP das Interface automatisch.
 
 Das Auswahlfeld zeigt die Karten des Rechners. Die Auswahl wird beim Start uebernommen: JustDHCP antwortet dann nur auf dieser Karte. Ohne Auswahl antwortet es auf allen. Bei mehreren Netzen die Karte setzen, damit nicht ins Gastnetz oder Richtung Internet geantwortet wird. Die Aenderung wirkt nach einem Neustart des Moduls.
 
@@ -42,9 +42,9 @@ Ein Pool definiert einen Adressbereich und die Optionen, die Clients zusammen mi
 
 ### Pool anlegen
 
-Unter **Pools > Pool hinzufuegen** gibst du an:
+Im Abschnitt **Adresspools** legst du mit **Pool hinzufuegen** einen Pool an:
 
-- **Name**: ein sprechender Name wie `Buero` oder `Gaeste-WLAN`
+- **Pool-Name**: ein sprechender Name wie `Buero` oder `Gaeste-WLAN`
 - **Pool-Start / Pool-Ende**: der Adressbereich, z.B. `192.168.10.100` bis `192.168.10.200`
 - **Subnetz-Maske**: z.B. `255.255.255.0` (`/24`)
 
@@ -64,11 +64,15 @@ Jeder Pool hat eigene Optionen, die Clients bei der Adressvergabe erhalten:
 
 Kuerze Lease-Dauern (z.B. 3600 fuer eine Stunde) eignen sich fuer Gaeste-Pools, in denen Geraete kommen und gehen. Laengere Dauern (86400 oder mehr) fuer feste Arbeitsplaetze.
 
+### Aus einer aelteren Version
+
+Eine Konfiguration aus der Zeit vor den Pools wird beim Laden automatisch umgestellt: aus dem einzelnen Adressbereich wird ein Pool namens **Standard**, der Maske, Gateway, DNS-Server, Domain und Lease-Dauer von frueher uebernimmt. Zu tun ist dafuer nichts.
+
 ### Exclude-Ranges
 
 Innerhalb eines Pools lassen sich Bereiche ausschliessen. JustDHCP vergibt keine Adressen aus diesen Ranges, auch wenn sie im Pool-Bereich liegen. Typischer Einsatz: ein Switch oder Drucker hat eine feste IP mitten im Pool-Bereich.
 
-Unter **Pool bearbeiten > Ausschluesse** traegst du Start- und End-IP ein. Mehrere Ranges pro Pool sind moeglich:
+Klappe den Pool im Abschnitt **Adresspools** auf und trage unter **Ausgeschlossene Bereiche** Start- und End-IP ein. Mehrere Ranges pro Pool sind moeglich:
 
 ```
 Pool:     192.168.10.100 - 192.168.10.200
@@ -80,22 +84,17 @@ Exclude:  192.168.10.180 - 192.168.10.185   (Management-Geraete)
 
 Eine statische Zuweisung bindet eine MAC-Adresse an eine feste IP. Das Geraet bekommt bei jeder Anfrage dieselbe Adresse, unabhaengig vom Pool. Statische Leases eignen sich fuer Server, NAS, Drucker und andere Geraete, die immer unter derselben IP erreichbar sein sollen.
 
-Unter **Statisch > Zuweisung hinzufuegen**:
-
-- **MAC-Adresse**: z.B. `AA:BB:CC:11:22:33`
-- **IP-Adresse**: die gewuenschte feste IP
-- **Hostname**: optional, zur leichteren Zuordnung
-- **Pool**: optional, ordnet die Zuweisung einem bestimmten Pool zu. Die IP muss nicht im Bereich des Pools liegen.
+Der Abschnitt **Statische Zuweisungen** listet jede feste Bindung mit **MAC**, **IP**, **Hostname** und **Pool**. Angelegt wird eine Zuweisung aus einem laufenden Lease heraus (siehe unten), geloescht ueber das Papierkorb-Symbol in der Zeile.
 
 Statische Leases haben Vorrang vor dynamischen. Fragt ein Geraet mit einer bekannten MAC-Adresse an, bekommt es die zugewiesene IP, auch wenn der Pool eine andere vergeben wuerde.
 
 ### Lease in statisch umwandeln
 
-In der Lease-Tabelle kann jeder aktive dynamische Lease ueber das Kontextmenue in eine statische Zuweisung umgewandelt werden. MAC und IP werden uebernommen, der Hostname wenn vorhanden ebenfalls.
+Im Abschnitt **Aktive Leases** macht die Schaltflaeche **Statisch machen** in der Zeile aus einem dynamischen Lease eine statische Zuweisung. MAC, IP und Pool werden uebernommen, der Hostname wenn vorhanden ebenfalls.
 
 ## Lease-Verwaltung
 
-Der Reiter **Leases** zeigt alle aktiven Zuweisungen:
+Der Abschnitt **Aktive Leases** zeigt alle laufenden Zuweisungen:
 
 | Spalte | Inhalt |
 |---|---|
@@ -103,33 +102,37 @@ Der Reiter **Leases** zeigt alle aktiven Zuweisungen:
 | **MAC** | Die MAC-Adresse des Clients |
 | **Hostname** | Vom Client gemeldeter Name |
 | **Pool** | Welchem Pool der Lease zugeordnet ist |
-| **Ablauf** | Wann der Lease auslaeuft |
-| **Typ** | Dynamisch oder Statisch |
+| **Vergeben** | Wann der Lease vergeben wurde |
+| **Laeuft ab** | Verbleibende Zeit bis zum Ablauf |
 
-Die Liste laesst sich filtern (nach Pool, Typ, Suche nach IP/MAC/Hostname) und sortieren. Dynamische Leases koennen manuell geloescht werden, die Adresse ist danach sofort wieder frei.
+Gefiltert wird ueber die Suche nach MAC, IP oder Hostname und ueber die Pool-Auswahl. Statische Zuweisungen stehen im eigenen Abschnitt darueber, nicht in dieser Liste. Dynamische Leases koennen manuell geloescht werden, die Adresse ist danach sofort wieder frei.
 
-Leases werden alle 5 Minuten und beim Herunterfahren auf Festplatte gespeichert.
+Leases werden im Fuenf-Sekunden-Takt gespeichert, sobald sich etwas geaendert hat, das Event-Log alle fuenf Minuten. Beim Herunterfahren wird beides geschrieben.
 
 ## Event-Log
 
-Unter **Ereignisse** protokolliert JustDHCP alle DHCP-Vorgaenge:
+Der Abschnitt **Event-Log** protokolliert alle DHCP-Vorgaenge:
 
 | Ereignis | Bedeutung |
 |---|---|
-| **Discover** | Client sucht einen DHCP-Server |
-| **Offer** | JustDHCP bietet eine Adresse an |
-| **Request** | Client fordert die angebotene Adresse an |
-| **Ack** | JustDHCP bestaetigt die Vergabe |
-| **Release** | Client gibt die Adresse freiwillig zurueck |
-| **Decline** | Client lehnt die Adresse ab (z.B. Konflikt erkannt) |
-| **Expire** | Lease ist abgelaufen |
-| **Conflict** | Adresskonflikt erkannt (siehe unten) |
+| **Suche** (Discover) | Client sucht einen DHCP-Server |
+| **Angebot** (Offer) | JustDHCP bietet eine Adresse an |
+| **Anfrage** (Request) | Client fordert die angebotene Adresse an |
+| **Bestaetigt** (Ack) | JustDHCP bestaetigt die Vergabe |
+| **Abgelehnt** (Nak) | JustDHCP lehnt die gewuenschte Adresse ab |
+| **Freigegeben** (Release) | Client gibt die Adresse freiwillig zurueck |
+| **Zurueckgewiesen** (Decline) | Client lehnt die Adresse ab (z.B. Konflikt erkannt) |
+| **Abgelaufen** (Expire) | Lease ist abgelaufen |
+| **Fest vergeben** (Static) | Adresse kam aus einer statischen Zuweisung |
+| **Konflikt** (Conflict) | Adresskonflikt erkannt (siehe unten) |
 
-Jeder Eintrag zeigt Zeitstempel, beteiligte MAC/IP, Pool und Details. Die Liste laesst sich nach Ereignistyp, Zeitraum und Pool filtern.
+Jeder Eintrag zeigt Zeitstempel, beteiligte MAC/IP, Pool und Details. Gefiltert wird nach Pool und Ereignistyp, einen Filter auf einen Zeitraum gibt es nicht. Das Log haelt die letzten 10.000 Eintraege, aeltere fallen heraus.
 
 ## Conflict Detection
 
-Vor jeder Adressvergabe prueft JustDHCP per ICMP-Ping, ob die Adresse bereits belegt ist. Antwortet ein Geraet, wird die Adresse uebersprungen und eine Stunde gesperrt, der Konflikt landet im Event-Log. Der Client bekommt die naechste freie Adresse, hoechstens fuenf Adressen werden je Anfrage durchprobiert.
+Die Konflikt-Erkennung ist ab Werk aus und wird in der Konfigurationsleiste eingeschaltet.
+
+Ist sie an, prueft JustDHCP vor jeder Adressvergabe per ICMP-Ping, ob die Adresse bereits belegt ist. Antwortet ein Geraet, wird die Adresse uebersprungen und eine Stunde gesperrt, der Konflikt landet im Event-Log. Der Client bekommt die naechste freie Adresse. Nach fuenf Konflikten hintereinander vergibt JustDHCP die naechste Adresse ohne weitere Pruefung und schreibt das ins Protokoll.
 
 Nicht geprueft werden Adressen, die das Geraet schon hat: auf einen Ping dorthin antwortet es selbst. Verlaengerungen und feste Vergaben laufen also ohne Wartezeit.
 
@@ -139,18 +142,11 @@ Conflict Detection schuetzt vor doppelten IPs, wenn ein Geraet eine statische IP
 
 Der Schalter gilt fuer den ganzen Server, nicht je Pool. In Netzen mit sehr vielen Clients beschleunigt das Abschalten die Vergabe, weil der Ping-Timeout entfaellt.
 
-## DNS-Integration
+## DNS-Registrierung
 
-JustDHCP kann fuer jeden vergebenen Lease automatisch DNS-Eintraege in JustDNS anlegen:
+Der Schalter **DNS-Registrierung** steht in der Konfigurationsleiste und ist ab Werk aus.
 
-- **A-Record**: `hostname.domain` zeigt auf die Lease-IP
-- **PTR-Record**: Reverse-Lookup von IP auf Hostname
-
-Damit sind Geraete im Netz sofort unter ihrem Hostnamen erreichbar, ohne manuelle DNS-Eintraege.
-
-Die Integration wird unter **Einstellungen > DNS-Integration** aktiviert. Die Domain (z.B. `lan` oder `home.arpa`) kann global oder pro Pool gesetzt werden. Bei Lease-Ablauf oder -Freigabe werden die Eintraege automatisch entfernt.
-
-Meldet ein Client keinen Hostnamen, wird kein DNS-Eintrag angelegt.
+Geplant ist, dass JustDHCP fuer jeden Lease mit Hostnamen einen **A-Record** in der Zone `dhcp` anlegt und ihn beim Ablauf wieder entfernt. **Dieser Teil ist noch nicht fertig**: der Schalter laesst sich umlegen, es werden aber noch keine Eintraege geschrieben. Solange traegst du Namen fuer Geraete mit fester Adresse von Hand in [JustZone](justzone.de.md) ein.
 
 ## PXE/TFTP-Boot
 
@@ -170,11 +166,11 @@ Beispiele:
 | Vendor Class | Geraetetyp |
 |---|---|
 | `MSFT 5.0` | Windows-Client |
-| `android-dhcp-*` | Android-Geraet |
+| `android-dhcp` | Android-Geraet |
 | `udhcp` | Embedded Linux |
 | `PXEClient:Arch:00000` | PXE-Boot-Client (BIOS) |
 
-Unter **Pool bearbeiten > Vendor/Client Class** gibst du einen oder mehrere Strings an. Passt die Anfrage eines Clients, bekommt er eine Adresse aus diesem Pool statt aus dem Standard-Pool.
+Klappe den Pool im Abschnitt **Adresspools** auf und trage unter **Vendor Class** den Text ein. Je Pool ist genau ein Eintrag moeglich. Verglichen wird als Teilzeichenkette: steht dort `PXEClient`, passt jeder Client, dessen Vendor Class diesen Text enthaelt. Platzhalter wie `*` gibt es nicht. Passt die Anfrage eines Clients, bekommt er eine Adresse aus diesem Pool.
 
 Typischer Einsatz: PXE-Clients automatisch in einen Boot-Pool mit TFTP-Optionen leiten, waehrend alle anderen den normalen Pool bekommen.
 
@@ -188,6 +184,8 @@ So funktioniert es:
 2. JustDHCP erkennt an der giaddr, aus welchem Subnetz die Anfrage kommt, und waehlt den passenden Pool.
 3. Die Antwort geht ueber den Relay-Agent zurueck an den Client.
 
+Setzt ein Relay-Agent die giaddr nicht, wertet JustDHCP **Option 82** (Relay Agent Information) aus und nimmt die Adresse aus Suboption 5 (Link Selection).
+
 Damit das funktioniert, muss fuer jedes Subnetz ein Pool existieren, dessen Range im richtigen Subnetz liegt:
 
 ```
@@ -195,7 +193,7 @@ Pool "Buero":    192.168.10.100 - 192.168.10.200   (VLAN 10)
 Pool "Gaeste":   192.168.20.100 - 192.168.20.150   (VLAN 20)
 ```
 
-Lokale Clients (ohne Relay) werden dem Pool zugeordnet, der zum Interface-Subnetz passt.
+Welcher Pool genommen wird, entscheidet sich in dieser Reihenfolge: erst ein Pool, in dessen Subnetz die giaddr liegt, dann ein Pool mit passender Vendor Class, sonst der erste aktive Pool mit einer freien Adresse. Das Subnetz des Interface spielt dabei keine Rolle. Lokale Clients ohne Relay und ohne Vendor Class landen also im ersten aktiven Pool, der noch Adressen hat.
 
 ## HA/Cluster
 
@@ -225,21 +223,21 @@ services:
 
 `network_mode: host` ist Standard seit v0.59.1-rc2. Im Bridge-Mode funktioniert DHCP nicht, weil Broadcast-Pakete (255.255.255.255) den Container nicht erreichen.
 
-Bei `network_mode: host` sieht JustDHCP alle Interfaces des Hosts. Waehle unter **Einstellungen** das richtige Interface, falls der Host mehrere hat.
+Bei `network_mode: host` sieht JustDHCP alle Interfaces des Hosts. Waehle in der Konfigurationsleiste das richtige Interface, falls der Host mehrere hat.
 
 ## Troubleshooting
 
 ### Client bekommt keinen Lease
 
 1. **Anderer DHCP-Server aktiv?** Pruefe, ob der Router oder ein anderes Geraet DHCP vergibt. Zwei DHCP-Server im selben Netz fuehren zu Konflikten.
-2. **Richtiges Interface?** Unter **Einstellungen** pruefen, ob JustDHCP auf dem Interface lauscht, an dem die Clients haengen.
+2. **Richtiges Interface?** In der Konfigurationsleiste pruefen, ob JustDHCP auf dem Interface lauscht, an dem die Clients haengen.
 3. **Docker Bridge-Mode?** DHCP braucht `network_mode: host`.
 4. **Pool voll?** Wenn alle Adressen im Pool vergeben sind, bekommen neue Clients keinen Lease. Pool vergroessern oder Lease-Dauer verkuerzen.
 5. **Firewall?** Ports 67 (Server) und 68 (Client) muessen auf UDP offen sein.
 
 ### Client bekommt die falsche IP oder den falschen Pool
 
-1. **Statische Zuweisung?** Statische Leases haben Vorrang. Pruefe unter **Statisch**, ob fuer die MAC eine Zuweisung existiert.
+1. **Statische Zuweisung?** Statische Leases haben Vorrang. Pruefe im Abschnitt **Statische Zuweisungen**, ob fuer die MAC eine Zuweisung existiert.
 2. **Vendor Class?** Wenn ein Pool an eine Vendor Class gebunden ist, landen nur passende Clients dort.
 3. **DHCP-Relay?** Bei Relay pruefe die giaddr. Der Pool muss zum Subnetz der giaddr passen.
 4. **Exclude-Range?** Die gewuenschte IP koennte in einem Ausschlussbereich liegen.
@@ -254,9 +252,7 @@ Conflict Detection im Event-Log pruefen. Typische Ursachen:
 
 ### DNS-Eintraege fehlen
 
-1. **DNS-Integration aktiv?** Unter **Einstellungen > DNS-Integration** pruefen.
-2. **Hostname vorhanden?** Clients ohne Hostnamen bekommen keinen DNS-Eintrag.
-3. **Domain konfiguriert?** Ohne Domain-Einstellung weiss JustDHCP nicht, unter welchem Namen der Eintrag angelegt werden soll.
+Die DNS-Registrierung schreibt noch keine Eintraege, siehe [DNS-Registrierung](#dns-registrierung). Namen fuer Geraete mit fester Adresse legst du in JustZone an.
 
 ## Hinweise
 

@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: "Dokumentation / Documentation"
-    url: https://github.com/bonderaustriaAT/JustDNS/tree/main/docs/guides
+    url: https://docs.justdns.justfuture.at/
     about: "Anleitungen zu Einrichtung, Listen, Geräten, HA, Backup und mehr. / Guides for setup, lists, devices, HA, backup and more."
   - name: "Sicherheitslücke melden / Report a security vulnerability"
     url: https://github.com/bonderaustriaAT/JustDNS/security/advisories/new

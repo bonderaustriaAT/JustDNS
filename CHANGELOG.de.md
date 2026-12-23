@@ -6,6 +6,16 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc1] - 2026-12-23 (Beta)
+
+### JustSpeed (neu)
+- Neues Modul: periodische und manuelle Speedtests (Download, Upload, Latenz, Jitter, Paketverlust).
+- Server-Auswahl automatisch per GeoIP und Latenz-Vortest ueber LibreSpeed-Server, eigener Server optional.
+- Zeitplan: Wochentage und Uhrzeiten frei waehlbar, Tests laufen nur auf der Hauptnode.
+- Erwartete Geschwindigkeit und Schwelle einstellbar, Benachrichtigung bei Unterschreitung.
+- Zustimmungs-Dialog erklaert welche Daten an externe Dienste gehen.
+- Ergebnisse 365 Tage gespeichert, im Cluster auf alle Nodes verteilt.
+
 ## [1.1.1-rc3] - 2026-12-23 (Beta)
 
 ### Protokoll

@@ -212,25 +212,30 @@ next to the cache and only replaces it when it passes these checks:
   and the last good copy stays in use.
 - **Sharp shrink:** a feed that had more than 1,000 rules and now has fewer than a
   tenth of them is refused the same way.
-- **Size limit:** a feed larger than 64 MiB fails with an error instead of being
-  cut off; a single download may take at most 120 seconds.
+- **Time limit:** a single download may take at most 120 seconds. There is no size
+  limit, even very large lists are read in full.
 - **Unchanged feed:** an identical download leaves the cache untouched and causes
   no rebuild.
 
 A refused or failed download marks the feed's row with **Refresh failed** while the
-last good copy keeps working.
+last good copy keeps working. The reason sits right next to it in the row: for an error
+response the HTTP status with the URL, otherwise named separately as a timeout, a DNS
+error (host not found), a TLS error or a connection error. If the download yielded no rule
+at all, the message names the number of lines read.
 
 **Fetch guard (SSRF).** Feed URLs are fetched by the node itself, so JustDNS refuses
 targets in the link-local range (including the cloud metadata address
 `169.254.169.254` and IPv6 `fe80::/10`), known cloud metadata endpoints, the
 unspecified and the broadcast address. A host name is resolved and every address is
 checked, again on the addresses actually dialled. Loopback and private LAN addresses
-stay allowed, so a self-hosted mirror works. Redirects are not followed: a feed that
-redirects fails, and you enter its final URL instead.
+stay allowed, so a self-hosted mirror works. JustDNS follows up to five redirects, and every
+target goes through the same check. Each fetch carries a user agent of its own, so CDNs do
+not turn the request away with **403**.
 
 **Parsing.** Domain feeds accept bare domains, hosts lines (the address is dropped,
 every following name is kept, `localhost`, `localhost.localdomain` and
-`broadcasthost` are skipped) and `||domain^` rules. Lines with a path, port,
-option or partial wildcard are skipped, so a malformed line never becomes an
-over-broad rule. IP block lists accept single IPv4 addresses and IPv4 CIDR ranges
+`broadcasthost` are skipped) and `||domain^` rules. On top of that come the extended
+adblock rules, subscribed lists are parsed for them automatically, see
+[Extended adblock syntax](extended-syntax.md). Lines with a path, port or partial
+wildcard are skipped, so a malformed line never becomes an over-broad rule. IP block lists accept single IPv4 addresses and IPv4 CIDR ranges
 (`/0` to `/32`); lines starting with `#`, `;` or `!` are comments.
