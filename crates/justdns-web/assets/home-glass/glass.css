@@ -274,6 +274,10 @@ body:not(.editing) .ebar{visibility:hidden;transition:transform .5s var(--ease),
 .bgt .th svg{position:absolute;inset:0;width:100%;height:100%}
 .bgt[aria-checked=true]{color:var(--ink)}
 .bgt[aria-checked=true] .th{box-shadow:0 0 0 2.5px var(--accent-fill)}
+.bg-photo-acts{display:flex;gap:8px;margin-top:10px}
+.bg-photo-acts button{display:flex;align-items:center;gap:6px;padding:7px 11px;border-radius:10px;font-size:13px;font-weight:600;color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--line)}
+.bg-photo-acts button:hover{background:var(--glass);color:var(--ink)}
+.bg-photo-acts button svg{width:16px;height:16px}
 .bgt .th .fo{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-2);background:var(--glass-hi);background-size:cover;background-position:center;font-size:22px}
 .sliders{display:grid;grid-template-columns:1fr 1fr;gap:16px 28px;max-width:640px}
 .sl label{display:flex;justify-content:space-between;font-size:13.5px;font-weight:600;margin-bottom:8px}

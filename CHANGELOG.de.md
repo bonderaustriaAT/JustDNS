@@ -6,6 +6,9 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### JustHome
+- Portal-Designer: ein bereits hochgeladenes Hintergrundfoto laesst sich austauschen oder entfernen. Vorher blieb das erste Foto fuer immer stehen.
+
 ## [1.2.0-rc4] - 2026-12-23 (Beta)
 
 ### JustSpeed

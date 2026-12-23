@@ -44,6 +44,9 @@ The tiles wiggle while you design.
   field for your own address.
 - **Background and style**: mountains, lake, dunes, forest, calm or your own photo, glass
   blur and opacity, light or dark (like the device, by time of day or fixed).
+- Clicking **Photo** with no image of your own opens the file picker. Once a photo is set,
+  **Replace photo** and **Remove photo** appear below it. After removing, the background
+  falls back to mountains.
 - After removing something there is **Undo**. **Preview** shows the page without the edit
   bar, **Done** saves, **Cancel** discards after asking.
 

@@ -38,6 +38,7 @@ var T = {
     checksPageOff: 'Für die ganze Seite ausgeschaltet (Hintergrund und Stil).',
     bgs: { berge: 'Berge', see: 'See', duenen: 'Dünen', wald: 'Wald', ruhig: 'Ruhig' },
     uploadIcon: 'Eigenes Bild', iconBad: 'Bild konnte nicht gelesen werden.', iconTooBig: 'Bild ist zu groß.',
+    photoSwap: 'Foto austauschen', photoClear: 'Foto entfernen', photoGone: 'Foto entfernt',
     photoBad: 'Das Foto konnte nicht gelesen werden.', saveFail: 'Speichern fehlgeschlagen', saved: 'Gespeichert',
     needGroup: 'Lege zuerst eine Gruppe an.', badUrl: 'Adresse prüfen', logout: 'Abmelden', made: 'JustHome von JustDNS',
     gallery: 'Galerie', editBar: 'Bearbeiten', dockLabel: 'Lieblingsdienste',
@@ -77,6 +78,7 @@ var T = {
     checksPageOff: 'Turned off for the whole page (background and style).',
     bgs: { berge: 'Mountains', see: 'Lake', duenen: 'Dunes', wald: 'Forest', ruhig: 'Calm' },
     uploadIcon: 'Own image', iconBad: 'Image could not be read.', iconTooBig: 'Image is too large.',
+    photoSwap: 'Replace photo', photoClear: 'Remove photo', photoGone: 'Photo removed',
     photoBad: 'The photo could not be read.', saveFail: 'Saving failed', saved: 'Saved',
     needGroup: 'Add a group first.', badUrl: 'Check the address', logout: 'Sign out', made: 'JustHome by JustDNS',
     gallery: 'Gallery', editBar: 'Edit', dockLabel: 'Favourite services',
@@ -693,6 +695,7 @@ function refreshSheet() {
     sbody.innerHTML = '<h3>' + esc(L.bg) + ' <small>' + esc(L.bgInfo) + '</small></h3><div class="bgs" role="radiogroup" aria-label="' + esc(L.bg) + '">' +
       BGS.map(function (k) { return '<button type="button" class="bgt" role="radio" aria-checked="' + (cur === k) + '" data-bg="' + k + '"><span class="th pal-' + k + '">' + bgSVG(k) + '</span>' + esc(L.bgs[k]) + '</button>'; }).join('') +
       '<button type="button" class="bgt" role="radio" aria-checked="' + (cur === 'foto') + '" data-bg="foto"><span class="th"><span class="fo">' + (style.photo ? '' : ui('photo')) + '</span></span>' + esc(L.photo) + '</button></div>' +
+      (style.photo ? '<div class="bg-photo-acts"><button type="button" data-photo="swap">' + ui('upload') + esc(L.photoSwap) + '</button><button type="button" data-photo="clear">' + ui('trash') + esc(L.photoClear) + '</button></div>' : '') +
       '<div class="sec2"><h3>' + esc(L.glass) + '</h3><div class="sliders"><div class="sl"><label for="r-blur">' + esc(L.blur) + ' <span id="v-blur">' + style.blur + ' px</span></label><input type="range" id="r-blur" min="0" max="48" value="' + style.blur + '"></div><div class="sl"><label for="r-ga">' + esc(L.opacity) + ' <span id="v-ga">' + style.opacity + ' %</span></label><input type="range" id="r-ga" min="20" max="90" value="' + style.opacity + '"></div></div></div>' +
       '<div class="sec2"><h3>' + esc(L.theme) + '</h3><div class="seg" role="radiogroup">' + [['auto', L.tAuto], ['zeit', L.tTime], ['light', L.tLight], ['dark', L.tDark]].map(function (a) { return '<button type="button" role="radio" data-mode="' + a[0] + '" aria-checked="' + (style.theme === a[0]) + '">' + esc(a[1]) + '</button>'; }).join('') + '</div><p class="cap">' + esc(L.timeInfo) + '</p></div>' +
       '<div class="sec2"><h3>' + esc(L.checksAll) + '</h3><div class="gm-card"><div class="gm-row"><span><b>' + esc(L.checksPage) + '</b><small>' + esc(L.checksPageInfo) + '</small></span><button type="button" class="tog" role="switch" data-t="checks" aria-checked="' + !!style.checks + '" aria-label="' + esc(L.checksPage) + '"></button></div></div></div>';
@@ -703,6 +706,11 @@ function refreshSheet() {
 }
 sbody.addEventListener('click', function (e) {
   var a = e.target.closest('[data-add]'); if (a) { addTo(a.dataset.add); return; }
+  var p = e.target.closest('[data-photo]'); if (p) {
+    if (p.dataset.photo === 'swap') { $('file').click(); return; }
+    style.photo = ''; if (style.background === 'foto') style.background = 'berge';
+    applyBg(); markDirty(); refreshSheet(); toast(L.photoGone, null); return;
+  }
   var b = e.target.closest('[data-bg]'); if (b) { if (b.dataset.bg === 'foto' && !style.photo) { $('file').click(); return; } style.background = b.dataset.bg; applyBg(); markDirty(); refreshSheet(); return; }
   var c = e.target.closest('[data-t=checks]'); if (c) { style.checks = !style.checks; c.setAttribute('aria-checked', style.checks); markDirty(); refreshStatus(); renderDock(); return; }
   var m = e.target.closest('[data-mode]'); if (m) { style.theme = m.dataset.mode; applyTheme(); markDirty(); refreshSheet(); }
