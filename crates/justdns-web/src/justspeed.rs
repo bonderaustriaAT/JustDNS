@@ -431,8 +431,8 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
         return Err("Keine LibreSpeed-Server gefunden".into());
     }
 
-    // 5 naechste nach Distanz
-    let mut ranked: Vec<(f64, &LibreSpeedServer)> = servers
+    // Kandidaten: nach Distanz wenn Koordinaten vorhanden, sonst alle
+    let mut with_coords: Vec<(f64, &LibreSpeedServer)> = servers
         .iter()
         .filter_map(|s| {
             let slat: f64 = s.lat.parse().ok()?;
@@ -440,12 +440,17 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
             Some((haversine(geo.lat, geo.lon, slat, slon), s))
         })
         .collect();
-    ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    ranked.truncate(5);
+    with_coords.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+
+    let candidates: Vec<&LibreSpeedServer> = if with_coords.is_empty() {
+        servers.iter().take(10).collect()
+    } else {
+        with_coords.iter().take(5).map(|(_, s)| *s).collect()
+    };
 
     // Latenz-Vortest
     let mut best: Option<(f64, &LibreSpeedServer)> = None;
-    for (_, server) in &ranked {
+    for server in &candidates {
         let ping_url = if server.pingURL.is_empty() {
             format!("{}/empty.php", server.server)
         } else {
@@ -461,7 +466,7 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
 
     let server = best
         .map(|(_, s)| s)
-        .or_else(|| ranked.first().map(|(_, s)| *s))
+        .or_else(|| candidates.first().copied())
         .ok_or("Kein erreichbarer Server gefunden")?;
 
     let dl_url = if server.dlURL.is_empty() {
