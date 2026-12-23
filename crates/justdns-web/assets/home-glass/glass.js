@@ -37,6 +37,8 @@ var T = {
     checksAll: 'Erreichbarkeit', checksPage: 'Erreichbarkeit prüfen', checksPageInfo: 'Aus: JustDNS prüft keinen Dienst dieser Seite und zeigt keine Statuszeichen.',
     checksPageOff: 'Für die ganze Seite ausgeschaltet (Hintergrund und Stil).',
     bgs: { berge: 'Berge', see: 'See', duenen: 'Dünen', wald: 'Wald', ruhig: 'Ruhig' },
+    uploadIcon: 'Eigenes Bild', iconBad: 'Bild konnte nicht gelesen werden.', iconTooBig: 'Bild ist zu groß.',
+    photoSwap: 'Foto austauschen', photoClear: 'Foto entfernen', photoGone: 'Foto entfernt',
     photoBad: 'Das Foto konnte nicht gelesen werden.', saveFail: 'Speichern fehlgeschlagen', saved: 'Gespeichert',
     needGroup: 'Lege zuerst eine Gruppe an.', badUrl: 'Adresse prüfen', logout: 'Abmelden', made: 'JustHome von JustDNS',
     gallery: 'Galerie', editBar: 'Bearbeiten', dockLabel: 'Lieblingsdienste',
@@ -75,6 +77,8 @@ var T = {
     checksAll: 'Reachability', checksPage: 'Check reachability', checksPageInfo: 'Off: JustDNS checks no service on this page and shows no status signs.',
     checksPageOff: 'Turned off for the whole page (background and style).',
     bgs: { berge: 'Mountains', see: 'Lake', duenen: 'Dunes', wald: 'Forest', ruhig: 'Calm' },
+    uploadIcon: 'Own image', iconBad: 'Image could not be read.', iconTooBig: 'Image is too large.',
+    photoSwap: 'Replace photo', photoClear: 'Remove photo', photoGone: 'Photo removed',
     photoBad: 'The photo could not be read.', saveFail: 'Saving failed', saved: 'Saved',
     needGroup: 'Add a group first.', badUrl: 'Check the address', logout: 'Sign out', made: 'JustHome by JustDNS',
     gallery: 'Gallery', editBar: 'Edit', dockLabel: 'Favourite services',
@@ -95,6 +99,7 @@ var P = {
   eye: '<path d="M2.8 12S6 5.5 12 5.5 21.2 12 21.2 12 18 18.5 12 18.5 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.8"/>',
   trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7"/>',
   photo: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 15.5l5-4.5 4.5 4 3-2.5 4.5 3.5"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',
   back: '<path d="M14.5 6l-6 6 6 6"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.7 5.4 3.7 8.5s-1.2 5.9-3.7 8.5c-2.5-2.6-3.7-5.4-3.7-8.5S9.5 6.1 12 3.5z"/>'
@@ -367,7 +372,8 @@ function shell() {
       '<button type="button" role="tab" data-tab="dienste" aria-selected="true">' + esc(L.services) + '</button><button type="button" role="tab" data-tab="stil" aria-selected="false">' + esc(L.style) + '</button></div>' +
       '<button type="button" class="xbtn" id="s-close" aria-label="' + esc(L.close) + '">' + ui('x') + '</button></div><div class="sbody" id="sbody"></div></section>' +
       '<div class="toast glhi" id="toast" role="status"><span id="toast-t"></span><button type="button" id="toast-u">' + esc(L.undo) + '</button></div>' +
-      '<input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>';
+      '<input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>' +
+      '<input type="file" id="iconfile" accept="image/png,image/jpeg,image/webp" hidden>';
   }
   var root = $('app'); root.innerHTML = h;
   panelsEl = $('panels'); dockEl = $('dock'); qEl = $('q');
@@ -616,7 +622,8 @@ function openMenu(id) {
   var sizes = [['s', L.small], ['m', L.medium], ['l', L.large]];
   var symNames = Object.keys(SYM);
   var icons = (ic.kind !== 'symbol' ? '<button type="button" data-ic="" aria-pressed="true" aria-label="' + esc(L.own) + '">' + glyph(it).replace(/^<span class="glyph[^"]*">/, '').replace(/<\/span>$/, '') + '</button>' : '') +
-    symNames.map(function (n) { return '<button type="button" data-ic="' + esc(n) + '" aria-pressed="' + (ic.kind === 'symbol' && ic.name === n) + '" aria-label="' + esc(n) + '">' + svg(SYM[n]) + '</button>'; }).join('');
+    symNames.map(function (n) { return '<button type="button" data-ic="' + esc(n) + '" aria-pressed="' + (ic.kind === 'symbol' && ic.name === n) + '" aria-label="' + esc(n) + '">' + svg(SYM[n]) + '</button>'; }).join('') +
+    '<button type="button" data-a="upload-icon" class="ic-upload" aria-label="' + esc(L.uploadIcon) + '">' + ui('upload') + '</button>';
   var m = el('<div class="gmenu glhi" role="dialog" aria-label="' + esc(L.editItem(it.title)) + '">' +
     '<div class="gm-h"><span class="gh"></span><b></b><button type="button" class="xbtn" data-a="close" aria-label="' + esc(L.close) + '">' + ui('x') + '</button></div>' +
     '<div class="gm-sz" role="group" aria-label="' + esc(L.size) + '">' + sizes.map(function (z) { return '<button type="button" class="z-' + z[0] + '" data-sz="' + z[0] + '" aria-pressed="' + (it.size === z[0]) + '"><i></i>' + esc(z[1]) + '</button>'; }).join('') + '</div>' +
@@ -639,6 +646,7 @@ function openMenu(id) {
     var b = e.target.closest('button'); if (!b) return;
     if (b.dataset.a === 'close') closeMenu();
     else if (b.dataset.a === 'del') removeItem(id, snapshot());
+    else if (b.dataset.a === 'upload-icon') { $('iconfile').dataset.target = id; $('iconfile').click(); }
     else if (b.dataset.sz) { it.size = b.dataset.sz; m.querySelectorAll('[data-sz]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); refreshItem(id, true); }
     else if (b.dataset.ic !== undefined) { if (b.dataset.ic) it.icon = { kind: 'symbol', name: b.dataset.ic, value: '', color: tint(it) }; m.querySelectorAll('[data-ic]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); head(); refreshItem(id); renderDock(); }
     else if (b.dataset.c) { it.icon = Object.assign({}, it.icon, { color: b.dataset.c }); m.querySelectorAll('[data-c]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); head(); refreshItem(id); renderDock(); }
@@ -687,6 +695,7 @@ function refreshSheet() {
     sbody.innerHTML = '<h3>' + esc(L.bg) + ' <small>' + esc(L.bgInfo) + '</small></h3><div class="bgs" role="radiogroup" aria-label="' + esc(L.bg) + '">' +
       BGS.map(function (k) { return '<button type="button" class="bgt" role="radio" aria-checked="' + (cur === k) + '" data-bg="' + k + '"><span class="th pal-' + k + '">' + bgSVG(k) + '</span>' + esc(L.bgs[k]) + '</button>'; }).join('') +
       '<button type="button" class="bgt" role="radio" aria-checked="' + (cur === 'foto') + '" data-bg="foto"><span class="th"><span class="fo">' + (style.photo ? '' : ui('photo')) + '</span></span>' + esc(L.photo) + '</button></div>' +
+      (style.photo ? '<div class="bg-photo-acts"><button type="button" data-photo="swap">' + ui('upload') + esc(L.photoSwap) + '</button><button type="button" data-photo="clear">' + ui('trash') + esc(L.photoClear) + '</button></div>' : '') +
       '<div class="sec2"><h3>' + esc(L.glass) + '</h3><div class="sliders"><div class="sl"><label for="r-blur">' + esc(L.blur) + ' <span id="v-blur">' + style.blur + ' px</span></label><input type="range" id="r-blur" min="0" max="48" value="' + style.blur + '"></div><div class="sl"><label for="r-ga">' + esc(L.opacity) + ' <span id="v-ga">' + style.opacity + ' %</span></label><input type="range" id="r-ga" min="20" max="90" value="' + style.opacity + '"></div></div></div>' +
       '<div class="sec2"><h3>' + esc(L.theme) + '</h3><div class="seg" role="radiogroup">' + [['auto', L.tAuto], ['zeit', L.tTime], ['light', L.tLight], ['dark', L.tDark]].map(function (a) { return '<button type="button" role="radio" data-mode="' + a[0] + '" aria-checked="' + (style.theme === a[0]) + '">' + esc(a[1]) + '</button>'; }).join('') + '</div><p class="cap">' + esc(L.timeInfo) + '</p></div>' +
       '<div class="sec2"><h3>' + esc(L.checksAll) + '</h3><div class="gm-card"><div class="gm-row"><span><b>' + esc(L.checksPage) + '</b><small>' + esc(L.checksPageInfo) + '</small></span><button type="button" class="tog" role="switch" data-t="checks" aria-checked="' + !!style.checks + '" aria-label="' + esc(L.checksPage) + '"></button></div></div></div>';
@@ -697,6 +706,11 @@ function refreshSheet() {
 }
 sbody.addEventListener('click', function (e) {
   var a = e.target.closest('[data-add]'); if (a) { addTo(a.dataset.add); return; }
+  var p = e.target.closest('[data-photo]'); if (p) {
+    if (p.dataset.photo === 'swap') { $('file').click(); return; }
+    style.photo = ''; if (style.background === 'foto') style.background = 'berge';
+    applyBg(); markDirty(); refreshSheet(); toast(L.photoGone, null); return;
+  }
   var b = e.target.closest('[data-bg]'); if (b) { if (b.dataset.bg === 'foto' && !style.photo) { $('file').click(); return; } style.background = b.dataset.bg; applyBg(); markDirty(); refreshSheet(); return; }
   var c = e.target.closest('[data-t=checks]'); if (c) { style.checks = !style.checks; c.setAttribute('aria-checked', style.checks); markDirty(); refreshStatus(); renderDock(); return; }
   var m = e.target.closest('[data-mode]'); if (m) { style.theme = m.dataset.mode; applyTheme(); markDirty(); refreshSheet(); }
@@ -713,6 +727,25 @@ $('file').onchange = function (e) {
     style.photo = data; style.background = 'foto'; applyBg(); markDirty(); refreshSheet();
   };
   img.onerror = function () { URL.revokeObjectURL(url); toast(L.photoBad, null, true); };
+  img.src = url;
+};
+$('iconfile').onchange = function (e) {
+  var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  var tid = e.target.dataset.target, it = ITEMS[tid]; if (!it) return;
+  var img = new Image(), url = URL.createObjectURL(f);
+  img.onload = function () {
+    var size = 96, c = document.createElement('canvas'); c.width = size; c.height = size;
+    var ctx = c.getContext('2d'), w = img.naturalWidth || size, h = img.naturalHeight || size;
+    var sc = Math.min(size / w, size / h), dw = w * sc, dh = h * sc;
+    ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+    URL.revokeObjectURL(url);
+    var data = c.toDataURL('image/png');
+    if (data.length > 48 * 1024) { toast(L.iconTooBig, null, true); return; }
+    it.icon = { kind: 'image', name: '', value: data, color: tint(it) };
+    markDirty(); refreshItem(tid); renderDock();
+    if (menu) { menu.querySelector('.gh').outerHTML = glyph(it); menu.querySelector('.gm-h b').textContent = it.title; }
+  };
+  img.onerror = function () { URL.revokeObjectURL(url); toast(L.iconBad, null, true); };
   img.src = url;
 };
 function addTo(spec) {

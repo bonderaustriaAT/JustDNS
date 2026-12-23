@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { Toggle } from "../components/Toggle";
 import { ICONS } from "../lib/icons";
@@ -6,7 +6,7 @@ import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { useSettings } from "../state/settings";
 import { api } from "../lib/api";
-import type { SpeedConfig, SpeedResult, SpeedStats, SpeedSchedule } from "../lib/api";
+import type { SpeedConfig, SpeedProgress, SpeedResult, SpeedStats, SpeedSchedule, SpeedPhase } from "../lib/api";
 import s from "./JustSpeed.module.css";
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -53,6 +53,38 @@ const DEFAULT_CONFIG: SpeedConfig = {
   notify: true,
 };
 
+function phaseKey(phase: SpeedPhase): MessageKey {
+  switch (phase) {
+    case "server":
+      return "speed.livePhaseServer";
+    case "latency":
+      return "speed.livePhaseLatency";
+    case "download":
+      return "speed.livePhaseDownload";
+    case "upload":
+      return "speed.livePhaseUpload";
+    case "done":
+      return "speed.livePhaseDone";
+    default:
+      return "speed.liveWaiting";
+  }
+}
+
+/// Gesamtfortschritt aus Phase und Phasenanteil.
+const PHASE_WEIGHTS: Record<SpeedPhase, [number, number]> = {
+  idle: [0, 0],
+  server: [0, 10],
+  latency: [10, 15],
+  download: [25, 40],
+  upload: [65, 35],
+  done: [100, 0],
+};
+
+function overallPct(p: SpeedProgress): number {
+  const [base, span] = PHASE_WEIGHTS[p.phase] ?? [0, 0];
+  return Math.min(100, base + (span * Math.min(100, Math.max(0, p.phasePct))) / 100);
+}
+
 const PERIODS = ["24h", "7d", "30d", "90d"] as const;
 type Period = (typeof PERIODS)[number];
 
@@ -75,6 +107,8 @@ export function JustSpeed() {
   const [period, setPeriod] = useState<Period>("7d");
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<SpeedProgress | null>(null);
+  const pollRef = useRef<number | null>(null);
   const [error, setError] = useState("");
   const [consenting, setConsenting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -135,10 +169,39 @@ export function JustSpeed() {
     }
   };
 
+  // ── Live-Werte waehrend des Tests ─────────────────────────────
+
+  useEffect(() => {
+    if (!running) {
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+      return;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const p = await api.speedProgress();
+        if (!cancelled) setProgress(p);
+      } catch {}
+    };
+    tick();
+    pollRef.current = window.setInterval(tick, 500);
+    return () => {
+      cancelled = true;
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, [running]);
+
   // ── Run test ──────────────────────────────────────────────────
 
   const runTest = async () => {
     setRunning(true);
+    setProgress(null);
     setError("");
     try {
       const result = await api.runSpeedTest();
@@ -150,6 +213,7 @@ export function JustSpeed() {
       setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e));
     } finally {
       setRunning(false);
+      setProgress(null);
     }
   };
 
@@ -307,6 +371,40 @@ export function JustSpeed() {
           <div className={s.empty}>
             <span className={s.emptyTitle}>{t("speed.noResults")}</span>
             <span className={s.emptySub}>{t("speed.noResultsSub")}</span>
+          </div>
+        )}
+        {running && (
+          <div className={s.live}>
+            <div className={s.liveHead}>
+              <span className={s.livePhase}>{t(phaseKey(progress?.phase ?? "idle"))}</span>
+              {progress?.serverName && <span className={s.liveServer}>{progress.serverName}</span>}
+            </div>
+            <div className={s.liveBar}>
+              <div className={s.liveBarFill} style={{ width: `${overallPct(progress ?? { phase: "idle", phasePct: 0 } as SpeedProgress)}%` }} />
+            </div>
+            <div className={s.liveValues}>
+              <div className={s.liveValue}>
+                <span className={s.liveValueLabel}>{t("speed.download")}</span>
+                <span className={`${s.liveValueNum} ${progress?.phase === "download" ? s.liveActive : ""}`}>
+                  {(progress?.downloadMbps ?? 0).toFixed(1)}
+                </span>
+                <span className={s.liveValueUnit}>{t("speed.mbps")}</span>
+              </div>
+              <div className={s.liveValue}>
+                <span className={s.liveValueLabel}>{t("speed.upload")}</span>
+                <span className={`${s.liveValueNum} ${progress?.phase === "upload" ? s.liveActive : ""}`}>
+                  {(progress?.uploadMbps ?? 0).toFixed(1)}
+                </span>
+                <span className={s.liveValueUnit}>{t("speed.mbps")}</span>
+              </div>
+              <div className={s.liveValue}>
+                <span className={s.liveValueLabel}>{t("speed.latency")}</span>
+                <span className={`${s.liveValueNum} ${progress?.phase === "latency" ? s.liveActive : ""}`}>
+                  {(progress?.latencyMs ?? 0).toFixed(1)}
+                </span>
+                <span className={s.liveValueUnit}>{t("speed.ms")}</span>
+              </div>
+            </div>
           </div>
         )}
         <div className={s.heroActions}>

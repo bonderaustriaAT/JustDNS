@@ -13,6 +13,8 @@ use crate::config::DhcpConfig;
 use crate::lease::{DhcpEvent, EventLog, Lease, LeaseStore};
 use crate::server::DhcpServer;
 
+pub use crate::server::DnsCallback;
+
 /// Erst in eine Nebendatei, dann umbenennen: ein Stromausfall mitten im
 /// Schreiben hinterlaesst sonst eine abgeschnittene Datei, und beim Laden
 /// waeren alle Leases weg.
@@ -22,9 +24,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// DNS-Registrierungs-Callback: (hostname, ip, add_or_remove)
-pub type DnsCallback = Arc<dyn Fn(&str, Ipv4Addr, bool) + Send + Sync>;
-
 pub struct DhcpService {
     config: Arc<ArcSwap<DhcpConfig>>,
     server: DhcpServer,
@@ -33,7 +32,6 @@ pub struct DhcpService {
     events_path: PathBuf,
     running: AtomicBool,
     serving: Arc<AtomicBool>,
-    dns_callback: std::sync::RwLock<Option<DnsCallback>>,
 }
 
 impl DhcpService {
@@ -90,7 +88,6 @@ impl DhcpService {
             events_path,
             running: AtomicBool::new(false),
             serving,
-            dns_callback: std::sync::RwLock::new(None),
         })
     }
 
@@ -177,25 +174,15 @@ impl DhcpService {
     // --- DNS-Integration ---
 
     pub fn set_dns_callback(&self, cb: DnsCallback) {
-        *self.dns_callback.write().unwrap() = Some(cb);
+        self.server.set_dns_callback(cb);
     }
 
     pub fn register_dns(&self, hostname: &str, ip: Ipv4Addr) {
-        if !self.config.load().dns_registration {
-            return;
-        }
-        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
-            cb(hostname, ip, true);
-        }
+        self.server.register_dns(hostname, ip);
     }
 
     pub fn unregister_dns(&self, hostname: &str, ip: Ipv4Addr) {
-        if !self.config.load().dns_registration {
-            return;
-        }
-        if let Some(ref cb) = *self.dns_callback.read().unwrap() {
-            cb(hostname, ip, false);
-        }
+        self.server.unregister_dns(hostname, ip);
     }
 
     // --- Server Lifecycle ---

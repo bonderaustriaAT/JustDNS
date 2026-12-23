@@ -12,7 +12,7 @@ Enable the module under **Modules > Overview** on the **JustSpeed** card. The **
 
 On the first visit JustSpeed shows a notice explaining which data is sent to external services:
 
-- **Public IP address** to ip-api.com (geolocation) and to the selected LibreSpeed server (test execution)
+- **Public IP address** to the servers on the public LibreSpeed list (latency pre-test) and to the selected LibreSpeed server (test execution)
 - **Bandwidth test data** (download/upload streams) to the LibreSpeed server
 
 No DNS data, device names or internal network data is transmitted. Results are stored locally on the JustDNS system.
@@ -21,7 +21,11 @@ No test runs without consent.
 
 ## Manual test
 
-Click **Run now** to start a single speed test. JustSpeed automatically selects the nearest server via GeoIP and a latency pre-test. The result shows download, upload, latency, jitter and the server name.
+Click **Run now** to start a single speed test. JustSpeed automatically selects the server with the lowest latency. The result shows download, upload, latency, jitter and the server name.
+
+Like common speed tests, the measurement uses several parallel connections (6 for download, 4 for upload) over 10 seconds each. The first 2 seconds of ramp-up do not count towards the result. A test therefore takes about 30 seconds.
+
+While the test runs, the page shows live values: the current phase (looking for a server, latency, download, upload), a progress bar and the values measured so far for download, upload and latency. They refresh twice a second.
 
 ## Schedule
 
@@ -46,7 +50,7 @@ When **Notify** is active, JustSpeed sends a warning via your configured channel
 
 ## Server selection
 
-- **Auto**: Nearest LibreSpeed server via GeoIP + latency pre-test (5 candidates)
+- **Auto**: LibreSpeed server with the lowest latency, pre-test against all servers on the public list
 - **Custom server**: URL of your own LibreSpeed instance, e.g. on the LAN. No data leaves your network then.
 
 ## Cluster behaviour
@@ -55,7 +59,7 @@ Only the primary node runs speed tests. If it goes offline, exactly one follower
 
 ## DNS bypass
 
-The domains JustSpeed needs for operation (LibreSpeed, ip-api.com, Hetzner fallback) are automatically allowed even if they are on a block list. These system-level exceptions are not shown in the allowlist UI and do not appear in the query log.
+The domains JustSpeed needs for operation (LibreSpeed, Hetzner fallback) are automatically allowed even if they are on a block list. These system-level exceptions are not shown in the allowlist UI and do not appear in the query log.
 
 ## Data retention
 

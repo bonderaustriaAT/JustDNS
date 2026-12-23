@@ -6,6 +6,49 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc7] - 2026-12-23 (Beta)
+
+### JustGeo
+- Modul auf der Module-Seite sichtbar (Toggle + Link)
+
+## [1.2.0-rc6] - 2026-12-23 (Beta)
+
+### JustGeo (neu)
+- Neues Modul: DNS-Antworten nach Land blocken (Geo-Blocking auf Antwort-Ebene)
+- Weltkarte mit Klick-to-Block, Laendersuche, Laender-Tags
+- Drei Presets: Haeufige Threats, Eingeschraenkte Regionen, Nur DACH + EU
+- CDN-Schutz: Cloudflare, Google, Akamai, CloudFront, Azure automatisch erlaubt
+- GeoIP-Datenbank Live-Reload ohne Neustart, taeglicher Auto-Check, Status im UI
+- Protokoll-Badge mit Laenderflagge und "JustGeo" als Quelle
+- IPv4 und IPv6
+
+## [1.2.0-rc5] - 2026-12-23 (Beta)
+
+### JustHome
+- Portal-Designer: ein bereits hochgeladenes Hintergrundfoto laesst sich austauschen oder entfernen. Vorher blieb das erste Foto fuer immer stehen.
+
+## [1.2.0-rc4] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Messung deutlich genauer: Download ueber 6 parallele Verbindungen, Upload ueber 4, Anlaufphase zaehlt nicht mit. Auf einer 500/500-Leitung werden jetzt rund 500 Mbit/s statt 145 Mbit/s gemessen.
+- Serverwahl prueft die Latenz aller Server der LibreSpeed-Liste parallel, nicht mehr nur die ersten zehn.
+- Standortabfrage bei ip-api.com entfaellt, die oeffentliche IP geht nicht mehr an diesen Dienst.
+- Hinweis: ein Test uebertraegt jetzt mehr Daten, bei 500 Mbit/s rund 750 MB je Richtung.
+
+## [1.2.0-rc3] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Live-Werte waehrend des Tests: Phase, Fortschrittsbalken und laufend aktualisierte Werte fuer Download, Upload und Latenz.
+
+### JustDHCP
+- Der Schalter DNS-Registrierung wirkt jetzt. Bekommt ein Geraet eine Adresse, traegt JustDHCP es unter seinem Hostnamen in der Zone dhcp ein, also zum Beispiel laptop.dhcp. Vorher passierte beim Einschalten nichts.
+- Der Eintrag verschwindet wieder, wenn das Geraet die Adresse freigibt, der Lease ablaeuft oder der Lease auf der Seite JustDHCP geloescht wird.
+- Meldet ein Geraet keinen Hostnamen, entsteht kein Eintrag. Verwendet wird nur der erste Teil des Namens, klein geschrieben: aus Laptop.fritz.box wird laptop.
+- Wechselt ein Geraet seinen Hostnamen, faellt der alte Eintrag weg.
+
+### JustHome
+- Portal-Designer: eigenes Bild als Kachel-Symbol hochladen, auch wenn schon ein Symbol gesetzt ist.
+
 ## [1.2.0-rc2] - 2026-12-23 (Beta)
 
 ### JustSpeed

@@ -46,6 +46,9 @@ Bearbeitungsmodus. Die Kacheln wackeln, solange du gestaltest.
 - **Hintergrund und Stil**: Berge, See, Dünen, Wald, Ruhig oder ein eigenes Foto,
   Unschärfe und Deckkraft des Glases, hell oder dunkel (wie das Gerät, nach Uhrzeit oder
   fest).
+- Ein Klick auf **Foto** ohne eigenes Bild öffnet die Dateiauswahl. Ist schon ein Foto
+  gesetzt, stehen darunter **Foto austauschen** und **Foto entfernen**. Nach dem Entfernen
+  schaltet der Hintergrund auf Berge zurück.
 - Nach dem Entfernen gibt es **Rückgängig**. **Vorschau** zeigt die Seite ohne
   Bearbeitungsleiste, **Fertig** speichert, **Abbrechen** verwirft nach einer Rückfrage.
 

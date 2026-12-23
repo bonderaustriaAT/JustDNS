@@ -5,6 +5,49 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc7] - 2026-12-23 (Beta)
+
+### JustGeo
+- Module visible on the modules page (toggle + link)
+
+## [1.2.0-rc6] - 2026-12-23 (Beta)
+
+### JustGeo (new)
+- New module: block DNS responses by country (geo-blocking on response level)
+- World map with click-to-block, country search, country tags
+- Three presets: Common Threats, Restricted Regions, DACH + EU only
+- CDN protection: Cloudflare, Google, Akamai, CloudFront, Azure automatically allowed
+- GeoIP database live reload without restart, daily auto-check, status in UI
+- Query log badge with country flag and "JustGeo" as source
+- IPv4 and IPv6
+
+## [1.2.0-rc5] - 2026-12-23 (Beta)
+
+### JustHome
+- Portal designer: a background photo you already uploaded can be replaced or removed. Before, the first photo stayed forever.
+
+## [1.2.0-rc4] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Much more accurate measurement: download over 6 parallel connections, upload over 4, the ramp-up phase no longer counts. On a 500/500 line it now measures around 500 Mbit/s instead of 145 Mbit/s.
+- Server selection checks the latency of every server on the LibreSpeed list in parallel, not just the first ten.
+- The location lookup at ip-api.com is gone, your public IP no longer goes to that service.
+- Note: a test now transfers more data, around 750 MB per direction on 500 Mbit/s.
+
+## [1.2.0-rc3] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Live values while a test runs: phase, progress bar and continuously updated download, upload and latency.
+
+### JustDHCP
+- The DNS registration switch now has an effect. When a device gets an address, JustDHCP adds it under its hostname in the zone dhcp, for example laptop.dhcp. Before, turning the switch on did nothing.
+- The record is removed again when the device releases the address, the lease expires, or the lease is deleted on the JustDHCP page.
+- A device that reports no hostname gets no record. Only the first part of the name is used, in lower case: Laptop.fritz.box becomes laptop.
+- When a device changes its hostname, the old record is dropped.
+
+### JustHome
+- Portal designer: upload your own image as a tile icon, even when an icon is already set.
+
 ## [1.2.0-rc2] - 2026-12-23 (Beta)
 
 ### JustSpeed
