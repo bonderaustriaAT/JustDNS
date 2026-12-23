@@ -130,6 +130,37 @@ pub struct SpeedStats {
     pub max_latency: f64,
 }
 
+// ── Live-Fortschritt ────────────────────────────────────────────────
+
+/// Phase eines laufenden Tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeedPhase {
+    #[default]
+    Idle,
+    Server,
+    Latency,
+    Download,
+    Upload,
+    Done,
+}
+
+/// Zwischenstand waehrend eines Tests, nicht persistiert.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedProgress {
+    pub running: bool,
+    pub phase: SpeedPhase,
+    pub server_name: String,
+    pub download_mbps: f64,
+    pub upload_mbps: f64,
+    pub latency_ms: f64,
+    pub jitter_ms: f64,
+    /// Fortschritt der aktuellen Phase, 0 bis 100.
+    pub phase_pct: f64,
+    pub error: Option<String>,
+}
+
 // ── Persisted state ─────────────────────────────────────────────────
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -148,6 +179,8 @@ pub struct SpeedService {
     write: Mutex<()>,
     /// Prevents concurrent test runs.
     running: Mutex<bool>,
+    /// Live-Zwischenstand des laufenden Tests.
+    progress: RwLock<SpeedProgress>,
 }
 
 impl SpeedService {
@@ -162,6 +195,7 @@ impl SpeedService {
             state: RwLock::new(stored),
             write: Mutex::new(()),
             running: Mutex::new(false),
+            progress: RwLock::new(SpeedProgress::default()),
         })
     }
 
@@ -172,6 +206,14 @@ impl SpeedService {
         if let Err(e) = std::fs::write(&self.path, json.as_bytes()) {
             warn!(error = %e, "JustSpeed Konfiguration nicht geschrieben");
         }
+    }
+
+    pub fn progress(&self) -> SpeedProgress {
+        self.progress.read().unwrap().clone()
+    }
+
+    fn set_progress(&self, p: SpeedProgress) {
+        *self.progress.write().unwrap() = p;
     }
 
     pub fn config(&self) -> SpeedConfig {
@@ -301,23 +343,34 @@ fn measure_latency(url: &str) -> (f64, f64) {
 }
 
 /// Download-Messung: Bytes pro Sekunde ueber 10 Sekunden.
-fn measure_download(url: &str) -> f64 {
+/// `report` bekommt laufend den bisherigen Mittelwert und den Phasenfortschritt.
+fn measure_download(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
     let start = Instant::now();
     let mut total_bytes: u64 = 0;
     let limit = Duration::from_secs(10);
+    let mut last_report = Instant::now();
 
     match ureq::get(url).call() {
         Ok(response) => {
             let mut buf = [0u8; 65536];
             let mut reader = response.into_body().into_reader();
             loop {
-                if start.elapsed() > limit {
+                let elapsed = start.elapsed();
+                if elapsed > limit {
                     break;
                 }
                 match std::io::Read::read(&mut reader, &mut buf) {
                     Ok(0) => break,
                     Ok(n) => total_bytes += n as u64,
                     Err(_) => break,
+                }
+                if last_report.elapsed() >= Duration::from_millis(250) {
+                    last_report = Instant::now();
+                    let secs = elapsed.as_secs_f64();
+                    if secs > 0.1 {
+                        let mbps = (total_bytes as f64 * 8.0) / (secs * 1_000_000.0);
+                        report(mbps, secs / limit.as_secs_f64() * 100.0);
+                    }
                 }
             }
         }
@@ -332,7 +385,8 @@ fn measure_download(url: &str) -> f64 {
 }
 
 /// Upload-Messung: generierte Daten POST-en, Bytes/Sekunde.
-fn measure_upload(url: &str) -> f64 {
+/// `report` bekommt laufend den bisherigen Mittelwert und den Phasenfortschritt.
+fn measure_upload(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
     let chunk = vec![0u8; 1_048_576]; // 1 MB
     let start = Instant::now();
     let mut total_bytes: u64 = 0;
@@ -354,6 +408,11 @@ fn measure_upload(url: &str) -> f64 {
             Ok(_) => total_bytes += size as u64,
             Err(_) => break,
         }
+        let secs = start.elapsed().as_secs_f64();
+        if secs > 0.1 {
+            let mbps = (total_bytes as f64 * 8.0) / (secs * 1_000_000.0);
+            report(mbps, (secs / limit.as_secs_f64() * 100.0).min(100.0));
+        }
     }
 
     let elapsed = start.elapsed().as_secs_f64();
@@ -363,7 +422,18 @@ fn measure_upload(url: &str) -> f64 {
     (total_bytes as f64 * 8.0) / (elapsed * 1_000_000.0)
 }
 
-pub fn run_speed_test(config: &SpeedConfig) -> Result<SpeedResult, String> {
+/// Wie `run_speed_test`, meldet aber jeden Zwischenstand an `report`.
+pub fn run_speed_test_reporting(
+    config: &SpeedConfig,
+    report: &dyn Fn(SpeedProgress),
+) -> Result<SpeedResult, String> {
+    let mut live = SpeedProgress {
+        running: true,
+        phase: SpeedPhase::Server,
+        ..SpeedProgress::default()
+    };
+    report(live.clone());
+
     let (server_name, server_location, dl_url, ul_url, ping_url) = match config.server_mode {
         ServerMode::Auto => select_server()?,
         ServerMode::Custom => {
@@ -375,9 +445,49 @@ pub fn run_speed_test(config: &SpeedConfig) -> Result<SpeedResult, String> {
         }
     };
 
+    live.server_name = server_name.clone();
+    live.phase = SpeedPhase::Latency;
+    live.phase_pct = 0.0;
+    report(live.clone());
+
     let (latency, jitter) = measure_latency(&ping_url);
-    let download = measure_download(&dl_url);
-    let upload = measure_upload(&ul_url);
+
+    live.latency_ms = (latency * 100.0).round() / 100.0;
+    live.jitter_ms = (jitter * 100.0).round() / 100.0;
+    live.phase = SpeedPhase::Download;
+    live.phase_pct = 0.0;
+    report(live.clone());
+
+    let download = {
+        let base = live.clone();
+        measure_download(&dl_url, &|mbps, pct| {
+            let mut p = base.clone();
+            p.download_mbps = (mbps * 100.0).round() / 100.0;
+            p.phase_pct = pct;
+            report(p);
+        })
+    };
+
+    live.download_mbps = (download * 100.0).round() / 100.0;
+    live.phase = SpeedPhase::Upload;
+    live.phase_pct = 0.0;
+    report(live.clone());
+
+    let upload = {
+        let base = live.clone();
+        measure_upload(&ul_url, &|mbps, pct| {
+            let mut p = base.clone();
+            p.upload_mbps = (mbps * 100.0).round() / 100.0;
+            p.phase_pct = pct;
+            report(p);
+        })
+    };
+
+    live.upload_mbps = (upload * 100.0).round() / 100.0;
+    live.phase = SpeedPhase::Done;
+    live.phase_pct = 100.0;
+    live.running = false;
+    report(live);
 
     Ok(SpeedResult {
         id: 0,
@@ -431,8 +541,8 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
         return Err("Keine LibreSpeed-Server gefunden".into());
     }
 
-    // 5 naechste nach Distanz
-    let mut ranked: Vec<(f64, &LibreSpeedServer)> = servers
+    // Kandidaten: nach Distanz wenn Koordinaten vorhanden, sonst alle
+    let mut with_coords: Vec<(f64, &LibreSpeedServer)> = servers
         .iter()
         .filter_map(|s| {
             let slat: f64 = s.lat.parse().ok()?;
@@ -440,12 +550,17 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
             Some((haversine(geo.lat, geo.lon, slat, slon), s))
         })
         .collect();
-    ranked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    ranked.truncate(5);
+    with_coords.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+
+    let candidates: Vec<&LibreSpeedServer> = if with_coords.is_empty() {
+        servers.iter().take(10).collect()
+    } else {
+        with_coords.iter().take(5).map(|(_, s)| *s).collect()
+    };
 
     // Latenz-Vortest
     let mut best: Option<(f64, &LibreSpeedServer)> = None;
-    for (_, server) in &ranked {
+    for server in &candidates {
         let ping_url = if server.pingURL.is_empty() {
             format!("{}/empty.php", server.server)
         } else {
@@ -461,7 +576,7 @@ fn select_server() -> Result<(String, String, String, String, String), String> {
 
     let server = best
         .map(|(_, s)| s)
-        .or_else(|| ranked.first().map(|(_, s)| *s))
+        .or_else(|| candidates.first().copied())
         .ok_or("Kein erreichbarer Server gefunden")?;
 
     let dl_url = if server.dlURL.is_empty() {
@@ -557,7 +672,10 @@ fn run_and_store(state: &AppState) {
     }
 
     let config = speed.config();
-    let result = run_speed_test(&config);
+    let result = {
+        let svc = speed.clone();
+        run_speed_test_reporting(&config, &move |p| svc.set_progress(p))
+    };
     *speed.running.lock().unwrap() = false;
 
     match result {
@@ -677,7 +795,16 @@ pub(crate) async fn run_test(
     // Test blockierend im Threadpool ausfuehren
     let result = tokio::task::spawn_blocking(move || {
         *speed.running.lock().unwrap() = true;
-        let r = run_speed_test(&config);
+        let svc = speed.clone();
+        let r = run_speed_test_reporting(&config, &move |p| svc.set_progress(p));
+        if let Err(e) = &r {
+            speed.set_progress(SpeedProgress {
+                running: false,
+                phase: SpeedPhase::Done,
+                error: Some(e.clone()),
+                ..SpeedProgress::default()
+            });
+        }
         *speed.running.lock().unwrap() = false;
         r
     })
@@ -689,6 +816,11 @@ pub(crate) async fn run_test(
     info!(user = %identity.username, download = result.download_mbps, "Manueller Speedtest");
     record(&state, AuditEntry::success(&identity.username, "speed.run"));
     Ok(Json(result))
+}
+
+/// GET /api/speed/progress
+pub(crate) async fn get_progress(State(state): State<AppState>) -> Json<SpeedProgress> {
+    Json(state.speed.progress())
 }
 
 #[derive(Deserialize)]
@@ -761,7 +893,7 @@ mod tests {
     #[test]
     fn haversine_wien_frankfurt() {
         let d = haversine(48.2082, 16.3738, 50.1109, 8.6821);
-        assert!((d - 503.0).abs() < 20.0);
+        assert!((d - 598.0).abs() < 20.0);
     }
 
     #[test]

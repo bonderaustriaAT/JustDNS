@@ -6,11 +6,20 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### JustSpeed
+- Live-Werte waehrend des Tests: Phase, Fortschrittsbalken und laufend aktualisierte Werte fuer Download, Upload und Latenz.
+
 ### JustDHCP
 - Der Schalter DNS-Registrierung wirkt jetzt. Bekommt ein Geraet eine Adresse, traegt JustDHCP es unter seinem Hostnamen in der Zone dhcp ein, also zum Beispiel laptop.dhcp. Vorher passierte beim Einschalten nichts.
 - Der Eintrag verschwindet wieder, wenn das Geraet die Adresse freigibt, der Lease ablaeuft oder der Lease auf der Seite JustDHCP geloescht wird.
 - Meldet ein Geraet keinen Hostnamen, entsteht kein Eintrag. Verwendet wird nur der erste Teil des Namens, klein geschrieben: aus Laptop.fritz.box wird laptop.
 - Wechselt ein Geraet seinen Hostnamen, faellt der alte Eintrag weg.
+
+## [1.2.0-rc2] - 2026-12-23 (Beta)
+
+### JustSpeed
+- Serverauswahl repariert: LibreSpeed-API ohne Koordinaten fuehrt nicht mehr zu "Kein erreichbarer Server".
+- Consent-Button zeigt Loading-Zustand und reagiert sofort nach Zustimmung.
 
 ## [1.2.0-rc1] - 2026-12-23 (Beta)
 
