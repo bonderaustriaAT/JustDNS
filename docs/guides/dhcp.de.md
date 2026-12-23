@@ -141,16 +141,15 @@ Der Schalter gilt fuer den ganzen Server, nicht je Pool. In Netzen mit sehr viel
 
 ## DNS-Integration
 
-JustDHCP kann fuer jeden vergebenen Lease automatisch DNS-Eintraege in JustDNS anlegen:
+Mit dem Schalter **DNS-Registrierung** legt JustDHCP fuer jeden vergebenen Lease einen A-Record an. Damit ist ein Geraet sofort unter seinem Hostnamen erreichbar, ohne dass jemand den Eintrag von Hand pflegt.
 
-- **A-Record**: `hostname.domain` zeigt auf die Lease-IP
-- **PTR-Record**: Reverse-Lookup von IP auf Hostname
+- Eingetragen wird ein **A-Record** in der Zone `dhcp`, also `hostname.dhcp`.
+- Die Zone ist fest, sie laesst sich nicht umstellen. Fehlt sie, legt JustDHCP sie beim ersten Eintrag an.
+- Die TTL betraegt **60 Sekunden**, damit ein Adresswechsel schnell im Netz ankommt.
+- Einen **PTR-Record** (Reverse-Lookup von IP auf Hostname) gibt es nicht.
+- Bei **Ablauf** und **Freigabe** eines Lease wird der Eintrag wieder entfernt, ebenso beim Loeschen eines Lease auf der Seite JustDHCP.
 
-Damit sind Geraete im Netz sofort unter ihrem Hostnamen erreichbar, ohne manuelle DNS-Eintraege.
-
-Die Integration wird unter **Einstellungen > DNS-Integration** aktiviert. Die Domain (z.B. `lan` oder `home.arpa`) kann global oder pro Pool gesetzt werden. Bei Lease-Ablauf oder -Freigabe werden die Eintraege automatisch entfernt.
-
-Meldet ein Client keinen Hostnamen, wird kein DNS-Eintrag angelegt.
+Als Name dient der vom Client gemeldete Hostname, nur das erste Label und in Kleinbuchstaben: aus `Laptop.fritz.box` wird `laptop.dhcp`. Meldet ein Client keinen Hostnamen, oder enthaelt der Name Zeichen ausser `a-z`, `0-9` und Bindestrich, wird kein Eintrag angelegt.
 
 ## PXE/TFTP-Boot
 
@@ -254,9 +253,9 @@ Conflict Detection im Event-Log pruefen. Typische Ursachen:
 
 ### DNS-Eintraege fehlen
 
-1. **DNS-Integration aktiv?** Unter **Einstellungen > DNS-Integration** pruefen.
-2. **Hostname vorhanden?** Clients ohne Hostnamen bekommen keinen DNS-Eintrag.
-3. **Domain konfiguriert?** Ohne Domain-Einstellung weiss JustDHCP nicht, unter welchem Namen der Eintrag angelegt werden soll.
+1. **Schalter an?** Die DNS-Registrierung auf der Seite JustDHCP pruefen.
+2. **Hostname vorhanden?** Clients ohne gemeldeten Hostnamen bekommen keinen Eintrag.
+3. **Zone `dhcp` vorhanden?** Unter JustZone nachsehen, ob die Zone da und aktiv ist.
 
 ## Hinweise
 

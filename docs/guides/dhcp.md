@@ -141,16 +141,15 @@ The switch applies to the whole server, not per pool. In networks with many clie
 
 ## DNS integration
 
-JustDHCP can automatically create DNS records in JustDNS for every assigned lease:
+With the **DNS registration** switch JustDHCP creates an A record for every assigned lease. A device is then reachable by its hostname right away, with nobody maintaining the record by hand.
 
-- **A record**: `hostname.domain` points to the lease IP
-- **PTR record**: reverse lookup from IP to hostname
+- What is written is an **A record** in the zone `dhcp`, so `hostname.dhcp`.
+- The zone is fixed and cannot be changed. If it does not exist, JustDHCP creates it with the first record.
+- The TTL is **60 seconds**, so an address change reaches the network quickly.
+- There is no **PTR record** (reverse lookup from IP to hostname).
+- On lease **expiry** and **release** the record is removed again, and so it is when a lease is deleted on the JustDHCP page.
 
-This makes devices on the network immediately reachable by their hostname without manual DNS entries.
-
-The integration is enabled under **Settings > DNS Integration**. The domain (e.g. `lan` or `home.arpa`) can be set globally or per pool. When a lease expires or is released the records are automatically removed.
-
-If a client does not report a hostname no DNS record is created.
+The name is the hostname the client reports, first label only and in lower case: `Laptop.fritz.box` becomes `laptop.dhcp`. If a client reports no hostname, or the name holds characters other than `a-z`, `0-9` and hyphen, no record is created.
 
 ## PXE/TFTP boot
 
@@ -254,9 +253,9 @@ Check conflict detection in the event log. Typical causes:
 
 ### DNS records missing
 
-1. **DNS integration active?** Check under **Settings > DNS Integration**.
-2. **Hostname present?** Clients without a hostname do not get a DNS record.
-3. **Domain configured?** Without a domain setting JustDHCP does not know under which name to create the record.
+1. **Switch on?** Check DNS registration on the JustDHCP page.
+2. **Hostname present?** Clients that report no hostname do not get a record.
+3. **Zone `dhcp` present?** Check under JustZone whether the zone exists and is enabled.
 
 ## Notes
 
