@@ -6,6 +6,16 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc8] - 2026-12-23 (Beta)
+
+### JustGeo
+- Karte: alle Laender klickbar, geblockte Laender rot statt gruen
+- Aufklappbare Laenderliste mit Suche und Blocked/Allowed-Status
+- Presets als Toggle (aktiv/aus, abwaehlbar) mit Beschreibung
+- Eigenes Map-Pin-Icon (unterscheidbar von JustZone)
+- JustGeo in Modul-Tab-Leiste sichtbar wenn aktiviert
+- Private/Loopback-IPs werden nicht mehr gegen GeoIP geprueft
+
 ## [1.2.0-rc7] - 2026-12-23 (Beta)
 
 ### JustGeo

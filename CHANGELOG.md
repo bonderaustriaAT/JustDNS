@@ -5,6 +5,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc8] - 2026-12-23 (Beta)
+
+### JustGeo
+- Map: all countries clickable, blocked countries shown in red instead of green
+- Expandable country list with search and blocked/allowed status
+- Presets as toggle (on/off, deselectable) with description
+- Distinct map pin icon (distinguishable from JustZone)
+- JustGeo visible in module tab bar when enabled
+- Private/loopback IPs no longer checked against GeoIP
+
 ## [1.2.0-rc7] - 2026-12-23 (Beta)
 
 ### JustGeo
