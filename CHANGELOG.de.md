@@ -6,6 +6,13 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.1.1-rc3] - 2026-12-23 (Beta)
+
+### Protokoll
+- Detail-Panel einklappbar: neuer Toggle-Button in der Toolbar, Tabelle nutzt dann die volle Breite.
+- Panel oeffnet sich automatisch bei Klick auf eine Zeile.
+- Domain-Spalte breiter, Domains werden seltener abgeschnitten.
+
 ## [1.1.1-rc2] - 2026-12-22 (Beta)
 
 ### JustConnect

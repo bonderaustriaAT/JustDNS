@@ -5,6 +5,13 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.1.1-rc3] - 2026-12-23 (Beta)
+
+### Query log
+- Detail panel is now collapsible: new toggle button in the toolbar, table takes the full width when collapsed.
+- Panel reopens automatically when clicking a row.
+- Domain column wider, domains are cut off less often.
+
 ## [1.1.1-rc2] - 2026-12-22 (Beta)
 
 ### JustConnect
