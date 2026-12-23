@@ -13186,6 +13186,11 @@ mod tests {
                 )),
                 std::net::Ipv4Addr::LOCALHOST,
             ),
+            speed: justspeed::SpeedService::load(std::env::temp_dir().join(format!(
+                "justdns-web-justspeed-{}-{}.json",
+                std::process::id(),
+                PORT_COUNTER.fetch_add(1, Ordering::Relaxed),
+            ))),
             remember_key: Arc::new(
                 justdns_auth::remember::RememberKey::load_or_create(
                     std::env::temp_dir().join(format!(
