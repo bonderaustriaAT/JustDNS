@@ -100,6 +100,7 @@ function useAreas(): Area[] {
         { to: "/privatsphaere", icon: "privacy", labelKey: "nav.privacy" },
         { to: "/dnssec", icon: "dnssec", labelKey: "nav.dnssec" },
         { to: "/phishing", icon: "phishing", labelKey: "nav.phishing" },
+        { to: "/justgeo", icon: "justgeo", labelKey: "nav.justgeo" },
         ...admin<Page>({ to: "/dienste", icon: "services", labelKey: "nav.services" }),
       ],
     },

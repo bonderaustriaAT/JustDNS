@@ -839,6 +839,8 @@ pub struct Modules {
     pub just_dhcp: JustDhcpModule,
     /// JustSpeed: periodic speed tests with scheduler and history.
     pub just_speed: JustSpeedModule,
+    /// JustGeo: Antwort-IPs gegen Laender blocken (Country/ASN).
+    pub just_geo: JustGeoModule,
 }
 
 /// JustDHCP module switch. Off by default.
@@ -859,6 +861,21 @@ pub struct JustSpeedModule {
     /// ISO-8601 timestamp of the consent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consent_ts: Option<String>,
+}
+
+/// JustGeo: Laender-basiertes Antwort-Blocking. Aus per Default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustGeoModule {
+    pub enabled: bool,
+    /// ISO 3166-1 alpha-2, upper-case (z.B. "RU", "CN").
+    pub blocked_countries: Vec<String>,
+    /// Laender die trotz Blocking durchgelassen werden.
+    pub allow_countries: Vec<String>,
+    /// CDN-Schutz: ASNs die nie geblockt werden.
+    /// Vorbelegt mit Cloudflare (13335), Google (15169), Akamai (20940),
+    /// Amazon CloudFront (16509), Microsoft Azure (8075).
+    pub allow_asns: Vec<u32>,
 }
 
 /// The JustACME module switch. Off by default; while off nothing is ordered or

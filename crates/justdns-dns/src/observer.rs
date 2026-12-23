@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use justdns_filter::PhishingHit;
+use justdns_filter::{GeoBlockHit, PhishingHit};
 
 /// The DNSSEC validation verdict for a query's answer, as the four states of
 /// RFC 4035 §4.3. Recorded only when validation was on and the answer came from
@@ -41,6 +41,8 @@ pub enum BlockStage {
     CnameUncloak,
     /// The resolved answer carried an IP on a response-IP block list.
     ResponseIp,
+    /// JustGeo: Antwort-IP gehoert zu einem geblockten Land oder ASN.
+    GeoBlock,
 }
 
 /// Where a query's answer came from.
@@ -122,6 +124,8 @@ pub struct QueryRecord {
     pub forward: Option<ForwardTrace>,
     /// JustZone entry that answered (`JustZone: *.home.example`).
     pub zone: Option<String>,
+    /// JustGeo-Treffer: Land/ASN das den Block ausgeloest hat.
+    pub geo_block: Option<GeoBlockHit>,
 }
 
 /// Which forwarding rule answered, for the decision trace.

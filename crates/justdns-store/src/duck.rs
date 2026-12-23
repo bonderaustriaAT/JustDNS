@@ -501,6 +501,7 @@ impl DuckStore {
                 COUNT(*) FILTER (WHERE reason = 'blocklist'),
                 COUNT(*) FILTER (WHERE reason = 'phishing'),
                 COUNT(*) FILTER (WHERE reason = 'threat_ip'),
+                COUNT(*) FILTER (WHERE reason = 'justgeo'),
                 COUNT(*) FILTER (WHERE phishing LIKE '%nrd%')
              FROM queries WHERE origin = ''",
             [],
@@ -525,7 +526,8 @@ impl DuckStore {
                     blocked_by_blocklist: count(row, 16)?,
                     blocked_by_phishing: count(row, 17)?,
                     blocked_by_threat_ip: count(row, 18)?,
-                    nrd_hits: count(row, 19)?,
+                    blocked_by_geo: count(row, 19)?,
+                    nrd_hits: count(row, 20)?,
                 })
             },
         )?;

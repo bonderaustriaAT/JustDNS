@@ -7,6 +7,7 @@ export const REASON_KEY: Record<ReasonCategory, MessageKey> = {
   phishing: "reason.phishing",
   threat_ip: "reason.threat_ip",
   warning: "reason.warning",
+  justgeo: "reason.justgeo",
 };
 
 /** The message key for a trace stage's name. */
@@ -16,6 +17,7 @@ export const STAGE_KEY: Record<TraceStage, MessageKey> = {
   source: "trace.stage.source",
   cname_uncloak: "trace.stage.cname_uncloak",
   response_ip: "trace.stage.response_ip",
+  geo_block: "trace.stage.geo_block",
   dnssec: "trace.stage.dnssec",
   answer: "trace.stage.answer",
 };

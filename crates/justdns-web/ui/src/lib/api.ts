@@ -336,6 +336,24 @@ export interface ModulesSettings {
   justAcme?: JustAcmeModuleSettings;
   justDhcp?: JustDhcpModuleSettings;
   justSpeed?: JustSpeedModuleSettings;
+  justGeo?: JustGeoModuleSettings;
+}
+
+export interface JustGeoModuleSettings {
+  enabled: boolean;
+  blockedCountries: string[];
+  allowCountries: string[];
+  allowAsns: number[];
+}
+
+export interface GeoDbStatus {
+  available: boolean;
+  countryPath?: string;
+  asnPath?: string;
+  lastCheckedMs?: number;
+  lastError?: string;
+  fileAgeDays?: number;
+  stale: boolean;
 }
 
 export interface JustDhcpModuleSettings {
@@ -1725,7 +1743,7 @@ export type DnssecStatus = "secure" | "insecure" | "bogus" | "indeterminate";
  *  `threat_ip` (a response-IP block) or `warning` (a warn-only phishing hit that
  *  still resolved). Absent on an ordinary resolved query. Matches the Rust
  *  `ReasonCategory` (snake_case on the wire). */
-export type ReasonCategory = "blocklist" | "phishing" | "threat_ip" | "warning";
+export type ReasonCategory = "blocklist" | "phishing" | "threat_ip" | "warning" | "justgeo";
 
 /** A stage in the resolver's decision pipeline, in the order it runs. Matches
  *  the Rust `TraceStage`. */
@@ -1735,6 +1753,7 @@ export type TraceStage =
   | "source"
   | "cname_uncloak"
   | "response_ip"
+  | "geo_block"
   | "dnssec"
   | "answer";
 
@@ -3882,6 +3901,9 @@ export const api = {
   speedStats: (period = "7d", signal?: AbortSignal) =>
     getJson<SpeedStats>(`/api/speed/stats?period=${encodeURIComponent(period)}`, signal),
   giveSpeedConsent: () => sendJson<void>("POST", "/api/speed/consent", {}),
+
+  geoDbStatus: (signal?: AbortSignal) => getJson<GeoDbStatus>("/api/justgeo/status", signal),
+  geoDbReload: () => sendJson<void>("POST", "/api/justgeo/reload", {}),
 };
 
 // -- DHCP types --

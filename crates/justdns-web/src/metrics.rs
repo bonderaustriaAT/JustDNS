@@ -225,6 +225,7 @@ pub fn render(snapshot: &Snapshot) -> String {
     let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"blocklist\"}} {}", s.blocked_by_blocklist);
     let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"phishing\"}} {}", s.blocked_by_phishing);
     let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"threat_ip\"}} {}", s.blocked_by_threat_ip);
+    let _ = writeln!(out, "justdns_blocked_by_reason_total{{reason=\"justgeo\"}} {}", s.blocked_by_geo);
 
     if !snapshot.blocked_by_list.is_empty() {
         header(
@@ -430,6 +431,7 @@ mod tests {
             blocked_by_blocklist: 3,
             blocked_by_phishing: 1,
             blocked_by_threat_ip: 1,
+            blocked_by_geo: 0,
             nrd_hits: 2,
         }
     }

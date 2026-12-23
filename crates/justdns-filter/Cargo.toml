@@ -10,3 +10,5 @@ arc-swap = "1.7.1"
 hashbrown = { version = "0.17.2", default-features = false }
 idna = "1.1.0"
 justdns-clients = { path = "../justdns-clients" }
+justdns-geoip = { path = "../justdns-geoip" }
+serde = { version = "1", features = ["derive"] }

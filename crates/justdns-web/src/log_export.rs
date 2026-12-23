@@ -221,6 +221,7 @@ fn reason_label(reason: ReasonCategory, lang: Lang) -> &'static str {
         (ReasonCategory::ThreatIp, Lang::En) => "Threat IP",
         (ReasonCategory::Warning, Lang::De) => "Warnung",
         (ReasonCategory::Warning, Lang::En) => "Warning",
+        (ReasonCategory::GeoBlock, _) => "JustGeo",
     }
 }
 

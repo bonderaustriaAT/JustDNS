@@ -378,6 +378,7 @@ fn stage_label(stage: BlockStage) -> &'static str {
         BlockStage::Phishing => "phishing",
         BlockStage::CnameUncloak => "cname",
         BlockStage::ResponseIp => "responseIp",
+        BlockStage::GeoBlock => "geoBlock",
     }
 }
 
@@ -611,6 +612,7 @@ mod tests {
             paused: false,
             forward: None,
             zone: None,
+            geo_block: None,
         }
     }
 

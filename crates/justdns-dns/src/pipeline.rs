@@ -20,7 +20,9 @@ use hickory_proto::op::DnsResponse;
 use hickory_proto::op::{Edns, Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::rdata::{A, AAAA, CNAME, SOA, SRV};
 use hickory_proto::rr::{Name, RData, Record, RecordType};
-use justdns_filter::{IpBlocker, PhishingDetector, PhishingHit, PhishingMode, PolicyEngine};
+use justdns_filter::{
+    GeoBlockHit, GeoBlocker, IpBlocker, PhishingDetector, PhishingHit, PhishingMode, PolicyEngine,
+};
 use justdns_rewrite::{Rewriter, SrvRecord};
 use justdns_zone::{Answer as ZoneAnswer, Lookup as ZoneLookup, MAX_CHAIN, Zones};
 
@@ -112,6 +114,11 @@ pub struct PipelineOptions {
     /// System-level bypass: domains that internal modules need (e.g. speed test
     /// endpoints). Checked before block lists, invisible in allow-list UI/logs.
     pub system_bypass: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+    /// JustGeo: Geo-/ASN-Blocking auf Antwort-Ebene. `None` = aus.
+    pub geo_block: Option<Arc<GeoBlocker>>,
+    /// GeoIP-Datenbank fuer JustGeo-Lookups. Ohne DB kein Geo-Blocking.
+    /// Wrapped in GeoDbHolder for live-reload after DB updates.
+    pub geo_db: Option<Arc<justdns_geoip::GeoDbHolder>>,
 }
 
 impl PipelineOptions {
@@ -131,6 +138,8 @@ impl PipelineOptions {
             ip_allow: None,
             private_clients_only: Arc::new(AtomicBool::new(false)),
             system_bypass: None,
+            geo_block: None,
+            geo_db: None,
         }
     }
 }
@@ -513,6 +522,36 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             }
         }
 
+        // JustGeo: Antwort-IPs gegen geblockte Laender/ASNs pruefen.
+        // Nur wenn Response-IP-Filter nicht schon geblockt hat.
+        let mut geo_hit: Option<GeoBlockHit> = None;
+        if block_reason.is_none()
+            && !unfiltered
+            && !allowed
+            && matches!(
+                answered.source,
+                AnswerSource::Upstream | AnswerSource::Cache
+            )
+            && !self.blocking_paused()
+            && !response.answers.is_empty()
+        {
+            if let (Some(geo_blocker), Some(geo_holder)) =
+                (&self.options.geo_block, &self.options.geo_db)
+            {
+                if let Some(geo_db) = geo_holder.get() {
+                let addrs = answer_addresses(&response);
+                if let Some(hit) = geo_blocker.check_addresses(&addrs, &geo_db) {
+                    response.answers.clear();
+                    response.metadata.response_code = ResponseCode::NoError;
+                    self.write_block_answer(&query, &mut response);
+                    block_reason = Some("justgeo");
+                    answered = Answered::blocked(BlockStage::GeoBlock);
+                    geo_hit = Some(hit);
+                }
+                }
+            }
+        }
+
         if let Some(observer) = &self.observer {
             observer.observe(QueryRecord {
                 client,
@@ -533,6 +572,7 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                 paused: self.blocking_paused(),
                 forward: answered.forward.clone(),
                 zone: answered.zone.clone(),
+                geo_block: geo_hit.clone(),
             });
         }
         // Background PTR naming for the log; never waits.
