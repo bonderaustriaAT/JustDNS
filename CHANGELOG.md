@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.0-rc7] - 2026-12-23 (Beta)
+
+### JustGeo
+- Module visible on the modules page (toggle + link)
+
 ## [1.2.0-rc6] - 2026-12-23 (Beta)
 
 ### JustGeo (new)

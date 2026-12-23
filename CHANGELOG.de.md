@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.0-rc7] - 2026-12-23 (Beta)
+
+### JustGeo
+- Modul auf der Module-Seite sichtbar (Toggle + Link)
+
 ## [1.2.0-rc6] - 2026-12-23 (Beta)
 
 ### JustGeo (neu)
