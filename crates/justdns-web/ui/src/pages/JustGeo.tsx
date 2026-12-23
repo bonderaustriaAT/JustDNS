@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 
 import { Toggle } from "../components/Toggle";
@@ -7,6 +7,7 @@ import { WriteGuard } from "../components/WriteGuard";
 import {
   api,
   DEFAULT_MODULES,
+  type GeoDbStatus,
   type JustGeoModuleSettings,
   type ModulesSettings,
 } from "../lib/api";
@@ -55,7 +56,15 @@ export function JustGeo() {
   const { t, locale } = useI18n();
   const { settings, loaded, update } = useSettings();
   const [search, setSearch] = useState("");
+  const [dbStatus, setDbStatus] = useState<GeoDbStatus | null>(null);
+  const [reloading, setReloading] = useState(false);
   const saveTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    api.geoDbStatus(ac.signal).then(setDbStatus).catch(() => {});
+    return () => ac.abort();
+  }, []);
 
   const geo: JustGeoModuleSettings = settings.modules?.justGeo ?? {
     enabled: false,
@@ -370,6 +379,63 @@ export function JustGeo() {
                 </div>
               </div>
             </section>
+
+            {/* GeoIP Database Status */}
+            {dbStatus ? (
+              <section className={styles.card}>
+                <div className={styles.cardHead}>
+                  <h2 className={styles.cardTitle}>{t("justgeo.dbTitle")}</h2>
+                  <p className={styles.cardHint}>{t("justgeo.dbHint")}</p>
+                </div>
+                <div className={styles.cardBody}>
+                  <div className={styles.dbRow}>
+                    <span className={styles.dbLabel}>{t("justgeo.dbStatus")}</span>
+                    <span
+                      className={styles.dbBadge}
+                      data-ok={dbStatus.available && !dbStatus.stale ? "" : undefined}
+                      data-warn={dbStatus.stale ? "" : undefined}
+                      data-off={!dbStatus.available ? "" : undefined}
+                    >
+                      {dbStatus.available
+                        ? dbStatus.stale
+                          ? t("justgeo.dbStale")
+                          : t("justgeo.dbOk")
+                        : t("justgeo.dbUnavailable")}
+                    </span>
+                  </div>
+                  {dbStatus.fileAgeDays != null ? (
+                    <div className={styles.dbRow}>
+                      <span className={styles.dbLabel}>{t("justgeo.dbAge")}</span>
+                      <span>
+                        {t("justgeo.dbAgeDays", { n: String(dbStatus.fileAgeDays) })}
+                      </span>
+                    </div>
+                  ) : null}
+                  {dbStatus.lastError ? (
+                    <div className={styles.dbRow}>
+                      <span className={styles.dbLabel}>{t("justgeo.dbError")}</span>
+                      <span className={styles.dbError}>{dbStatus.lastError}</span>
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={styles.reloadBtn}
+                    disabled={reloading}
+                    onClick={() => {
+                      setReloading(true);
+                      api
+                        .geoDbReload()
+                        .then(() => api.geoDbStatus())
+                        .then(setDbStatus)
+                        .catch(() => {})
+                        .finally(() => setReloading(false));
+                    }}
+                  >
+                    {reloading ? t("justgeo.dbReloading") : t("justgeo.dbReload")}
+                  </button>
+                </div>
+              </section>
+            ) : null}
           </>
         ) : null}
       </div>

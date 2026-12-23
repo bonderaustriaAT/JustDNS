@@ -15,9 +15,10 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use arc_swap::ArcSwapOption;
 use maxminddb::{Mmap, Reader, geoip2};
 use serde::Serialize;
 
@@ -272,4 +273,101 @@ mod tests {
             .is_none()
         );
     }
+}
+
+/// Status der GeoIP-Datenbank fuer API/UI.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct GeoDbStatus {
+    pub available: bool,
+    pub country_path: Option<String>,
+    pub asn_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_checked_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_age_days: Option<u32>,
+    pub stale: bool,
+}
+
+/// Swappable container for the GeoDb — allows live reload after a database
+/// file update without restarting the service.
+pub struct GeoDbHolder {
+    inner: ArcSwapOption<GeoDb>,
+    country_path: PathBuf,
+    asn_path: PathBuf,
+    last_checked_ms: Mutex<Option<u64>>,
+    last_error: Mutex<Option<String>>,
+}
+
+const STALE_DAYS: u32 = 45;
+
+impl GeoDbHolder {
+    pub fn new(country_path: PathBuf, asn_path: PathBuf) -> Self {
+        let db = GeoDb::open(Some(&country_path), Some(&asn_path));
+        Self {
+            inner: ArcSwapOption::new(db.map(Arc::new)),
+            country_path,
+            asn_path,
+            last_checked_ms: Mutex::new(None),
+            last_error: Mutex::new(None),
+        }
+    }
+
+    pub fn get(&self) -> Option<Arc<GeoDb>> {
+        self.inner.load_full()
+    }
+
+    /// Re-open the database files from disk. The old GeoDb stays alive until
+    /// all Arc references are dropped (ongoing lookups finish safely).
+    pub fn reload(&self) -> Result<(), String> {
+        match GeoDb::open(Some(&self.country_path), Some(&self.asn_path)) {
+            Some(db) => {
+                self.inner.store(Some(Arc::new(db)));
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                if let Ok(mut ts) = self.last_checked_ms.lock() {
+                    *ts = Some(now);
+                }
+                if let Ok(mut e) = self.last_error.lock() {
+                    *e = None;
+                }
+                tracing::info!("geoip databases reloaded");
+                Ok(())
+            }
+            None => {
+                let msg = "failed to open geoip databases".to_owned();
+                if let Ok(mut e) = self.last_error.lock() {
+                    *e = Some(msg.clone());
+                }
+                Err(msg)
+            }
+        }
+    }
+
+    pub fn status(&self) -> GeoDbStatus {
+        let available = self.inner.load().is_some();
+        let age = file_age_days(&self.country_path);
+        GeoDbStatus {
+            available,
+            country_path: Some(self.country_path.display().to_string()),
+            asn_path: Some(self.asn_path.display().to_string()),
+            last_checked_ms: self.last_checked_ms.lock().ok().and_then(|v| *v),
+            last_error: self.last_error.lock().ok().and_then(|v| v.clone()),
+            file_age_days: age,
+            stale: age.map_or(true, |d| d > STALE_DAYS),
+        }
+    }
+
+    pub fn country_path(&self) -> &Path { &self.country_path }
+    pub fn asn_path(&self) -> &Path { &self.asn_path }
+}
+
+fn file_age_days(path: &Path) -> Option<u32> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let age = std::time::SystemTime::now().duration_since(modified).ok()?;
+    Some((age.as_secs() / 86400) as u32)
 }

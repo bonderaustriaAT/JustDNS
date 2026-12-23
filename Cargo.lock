@@ -2371,6 +2371,7 @@ dependencies = [
 name = "justdns-geoip"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "maxminddb",
  "serde",
  "tracing",

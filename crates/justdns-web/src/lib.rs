@@ -420,6 +420,8 @@ struct AppState {
     /// the database paths come from the binary's environment, never the synced
     /// settings, so a bring-your-own path on one node never leaks to the cluster.
     geo: Option<Arc<GeoDb>>,
+    /// Swappable GeoDb holder for live-reload and status API.
+    geo_holder: Option<Arc<justdns_geoip::GeoDbHolder>>,
     /// Runtime outputs of the opt-in Privacy module (the chaff log and its
     /// counters). Inert until an admin enables the module in settings; the
     /// background generator reads the live switch from the config, so this holds
@@ -567,6 +569,12 @@ impl FromRef<AppState> for Option<Arc<GeoDb>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<justdns_geoip::GeoDbHolder>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.geo_holder.clone()
+    }
+}
+
 /// Bind `addr` and serve the API and embedded UI until the listener fails.
 ///
 /// This is the web layer's composition root: it takes each shared store the
@@ -595,6 +603,7 @@ pub async fn serve(
     log_level: Arc<LogLevelControl>,
     metrics_token: Option<Arc<str>>,
     geo: Option<Arc<GeoDb>>,
+    geo_holder: Option<Arc<justdns_geoip::GeoDbHolder>>,
     resolver: justdns_dns::router::SharedRouter,
     forwarder: Arc<justdns_dns::forward::Forwarder>,
     // Seals the secret-bearing state files the web layer owns itself: ha.json,
@@ -687,6 +696,7 @@ pub async fn serve(
         export_starts: Arc::default(),
         peer_seen: Arc::default(),
         geo,
+        geo_holder,
         privacy: privacy_module::PrivacyRuntime::new(),
         forwarder,
         forward_tests: forwarding::TestLimiter::default(),
@@ -1005,6 +1015,8 @@ fn router(state: AppState) -> Router {
         .route("/api/nodes", get(nodes))
         .route("/api/dnssec", get(dnssec))
         .route("/api/phishing/brands", get(phishing_brands))
+        .route("/api/justgeo/status", get(justgeo_status))
+        .route("/api/justgeo/reload", post(justgeo_reload))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/forwarding", get(forwarding::get_forwarding))
         .route("/api/forwarding/rules", post(forwarding::create_rule))
@@ -12775,6 +12787,29 @@ fn last_segment_has_extension(path: &str) -> bool {
     path.rsplit('/')
         .next()
         .is_some_and(|segment| segment.contains('.'))
+}
+
+// -- JustGeo API --------------------------------------------------------
+
+async fn justgeo_status(
+    State(holder): State<Option<Arc<justdns_geoip::GeoDbHolder>>>,
+) -> axum::response::Response {
+    match holder {
+        Some(h) => axum::Json(h.status()).into_response(),
+        None => (StatusCode::OK, axum::Json(justdns_geoip::GeoDbStatus::default())).into_response(),
+    }
+}
+
+async fn justgeo_reload(
+    State(holder): State<Option<Arc<justdns_geoip::GeoDbHolder>>>,
+) -> axum::response::Response {
+    match holder {
+        Some(h) => match h.reload() {
+            Ok(()) => (StatusCode::OK, "reloaded").into_response(),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        },
+        None => (StatusCode::NOT_FOUND, "no geoip database configured").into_response(),
+    }
 }
 
 #[cfg(test)]

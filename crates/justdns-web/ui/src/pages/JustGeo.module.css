@@ -326,6 +326,63 @@
   font-size: 0.8rem;
 }
 
+.dbRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.dbLabel {
+  color: var(--text-muted);
+  min-width: 100px;
+  font-size: 0.867rem;
+}
+
+.dbBadge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.dbBadge[data-ok] {
+  background: color-mix(in srgb, var(--signal) 15%, transparent);
+  color: var(--signal);
+}
+.dbBadge[data-warn] {
+  background: color-mix(in srgb, var(--caution) 15%, transparent);
+  color: var(--caution);
+}
+.dbBadge[data-off] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+
+.dbError {
+  color: var(--danger);
+  font-size: 0.867rem;
+}
+
+.reloadBtn {
+  margin-top: 12px;
+  padding: 8px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.867rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.reloadBtn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.reloadBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 @media (max-width: 640px) {
   .head {
     flex-direction: column;

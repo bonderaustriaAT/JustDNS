@@ -117,7 +117,8 @@ pub struct PipelineOptions {
     /// JustGeo: Geo-/ASN-Blocking auf Antwort-Ebene. `None` = aus.
     pub geo_block: Option<Arc<GeoBlocker>>,
     /// GeoIP-Datenbank fuer JustGeo-Lookups. Ohne DB kein Geo-Blocking.
-    pub geo_db: Option<Arc<justdns_geoip::GeoDb>>,
+    /// Wrapped in GeoDbHolder for live-reload after DB updates.
+    pub geo_db: Option<Arc<justdns_geoip::GeoDbHolder>>,
 }
 
 impl PipelineOptions {
@@ -534,17 +535,19 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
             && !self.blocking_paused()
             && !response.answers.is_empty()
         {
-            if let (Some(geo_blocker), Some(geo_db)) =
+            if let (Some(geo_blocker), Some(geo_holder)) =
                 (&self.options.geo_block, &self.options.geo_db)
             {
+                if let Some(geo_db) = geo_holder.get() {
                 let addrs = answer_addresses(&response);
-                if let Some(hit) = geo_blocker.check_addresses(&addrs, geo_db) {
+                if let Some(hit) = geo_blocker.check_addresses(&addrs, &geo_db) {
                     response.answers.clear();
                     response.metadata.response_code = ResponseCode::NoError;
                     self.write_block_answer(&query, &mut response);
                     block_reason = Some("justgeo");
                     answered = Answered::blocked(BlockStage::GeoBlock);
                     geo_hit = Some(hit);
+                }
                 }
             }
         }

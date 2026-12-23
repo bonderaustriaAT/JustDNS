@@ -719,18 +719,23 @@ async fn run() -> ExitCode {
     };
     let cache = DnsCache::with_tuning(cache_capacity, cache_tuning.clone());
 
-    // JustGeo: Antwort-IPs gegen Laender blocken. Die GeoDb wird aus den
-    // gebundelten mmdb-Dateien geladen, der GeoBlocker aus der Config.
-    let geo_db_for_pipeline: Option<Arc<justdns_geoip::GeoDb>> = {
-        let country = env::var("JUSTDNS_GEOIP_COUNTRY_DB")
-            .unwrap_or_else(|_| "/usr/share/justdns/geoip/dbip-country-lite.mmdb".to_owned());
-        let asn = env::var("JUSTDNS_GEOIP_ASN_DB")
-            .unwrap_or_else(|_| "/usr/share/justdns/geoip/dbip-asn-lite.mmdb".to_owned());
-        let country = (!country.trim().is_empty()).then(|| std::path::PathBuf::from(country));
-        let asn = (!asn.trim().is_empty()).then(|| std::path::PathBuf::from(asn));
-        justdns_geoip::GeoDb::open(country.as_deref(), asn.as_deref()).map(Arc::new)
+    // JustGeo: Antwort-IPs gegen Laender blocken. Die GeoDb wird ueber den
+    // GeoDbHolder geladen, der Live-Reload nach DB-Updates ermoeglicht.
+    let geo_country_path = env::var("JUSTDNS_GEOIP_COUNTRY_DB")
+        .unwrap_or_else(|_| "/usr/share/justdns/geoip/dbip-country-lite.mmdb".to_owned());
+    let geo_asn_path = env::var("JUSTDNS_GEOIP_ASN_DB")
+        .unwrap_or_else(|_| "/usr/share/justdns/geoip/dbip-asn-lite.mmdb".to_owned());
+    let geo_holder: Option<Arc<justdns_geoip::GeoDbHolder>> = {
+        let country = std::path::PathBuf::from(&geo_country_path);
+        let asn = std::path::PathBuf::from(&geo_asn_path);
+        let holder = justdns_geoip::GeoDbHolder::new(country, asn);
+        if holder.get().is_some() {
+            Some(Arc::new(holder))
+        } else {
+            None
+        }
     };
-    let geo_blocker: Option<Arc<GeoBlocker>> = geo_db_for_pipeline.as_ref().map(|_| {
+    let geo_blocker: Option<Arc<GeoBlocker>> = geo_holder.as_ref().map(|_| {
         let m = &settings.modules.just_geo;
         let blocker = GeoBlocker::new();
         blocker.publish(&GeoBlockConfig {
@@ -776,7 +781,7 @@ async fn run() -> ExitCode {
                 }) as Arc<dyn Fn(&str) -> bool + Send + Sync>)
             },
             geo_block: geo_blocker.clone(),
-            geo_db: geo_db_for_pipeline.clone(),
+            geo_db: geo_holder.clone(),
         },
     )
     .with_observer(observer)
@@ -786,6 +791,11 @@ async fn run() -> ExitCode {
     .with_zones(zone_table.clone())
     .with_forwarder(forwarder.clone());
     let server = Server::new(pipeline);
+
+    // GeoIP-Datenbank Auto-Refresh (prueft taeglich, Dateialter > 45 Tage = stale).
+    if let Some(holder) = geo_holder.clone() {
+        spawn_geoip_refresh(holder);
+    }
 
     // Encrypted client-DNS (DoT/DoH). The TLS material lives on the data volume
     // and is minted self-signed on first start; if it cannot be prepared we log
@@ -1131,8 +1141,8 @@ async fn run() -> ExitCode {
         .filter(|token| !token.trim().is_empty())
         .map(Arc::from);
 
-    // GeoDb schon oben geladen (fuer Pipeline + Web).
-    let geo = geo_db_for_pipeline.clone();
+    // GeoDb ueber den Holder (fuer Pipeline + Web + Auto-Update).
+    let geo: Option<Arc<justdns_geoip::GeoDb>> = geo_holder.as_ref().and_then(|h| h.get());
     if geo.is_some() {
         tracing::info!("geoip enrichment enabled");
     }
@@ -1202,7 +1212,7 @@ async fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone(), acme.clone(), dhcp.clone(), speed.clone(), config.web_https_listen) => {
+        result = justdns_web::serve(config.web_listen, store.clone(), config_store.clone(), blocker.clone(), lists.clone(), rewrites.clone(), clients.clone(), schedules.clone(), cache.clone(), users.clone(), sessions.clone(), audit.clone(), config.reports_path.clone(), certs.clone(), cert_reload.clone(), config.dot_listen.port(), config.doh_listen.port(), log_buffer.clone(), status.clone(), log_level.clone(), metrics_token.clone(), geo.clone(), geo_holder.clone(), shared_router.clone(), forwarder.clone(), sealer.clone(), home.clone(), port.clone(), zones.clone(), connect.clone(), acme.clone(), dhcp.clone(), speed.clone(), config.web_https_listen) => {
             if let Err(error) = result {
                 error!(%error, "web server stopped");
                 return ExitCode::FAILURE;
@@ -1698,6 +1708,31 @@ fn spawn_feed_refresh(lists: ListStore, status: Arc<RuntimeStatus>) {
                 backoff.min(until_full)
             };
             tokio::time::sleep(wait).await;
+        }
+    });
+}
+
+/// Background task: check daily whether the GeoIP databases are stale
+/// (file age > 45 days) and reload after an external update replaced the files.
+fn spawn_geoip_refresh(holder: Arc<justdns_geoip::GeoDbHolder>) {
+    use std::time::Duration;
+    const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 3600);
+    const INITIAL_DELAY: Duration = Duration::from_secs(60);
+    tokio::spawn(async move {
+        tokio::time::sleep(INITIAL_DELAY).await;
+        loop {
+            let status = holder.status();
+            if status.stale {
+                info!(
+                    age_days = status.file_age_days,
+                    "geoip database is stale (>{} days)", 45
+                );
+            }
+            // Reload picks up replaced files (new inode from atomic rename).
+            if let Err(e) = holder.reload() {
+                warn!(error = %e, "geoip reload failed");
+            }
+            tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
 }

@@ -4286,6 +4286,17 @@ const de = {
   "justgeo.cdnTitle": "CDN-Schutz",
   "justgeo.cdnHint": "Grosse CDN-Anbieter werden automatisch erlaubt, damit Webseiten weiter funktionieren.",
   "justgeo.cdnProtected": "Diese Netzwerke sind automatisch von Geo-Blocking ausgenommen.",
+  "justgeo.dbTitle": "GeoIP-Datenbank",
+  "justgeo.dbHint": "Status der Laender- und Netzwerk-Datenbank.",
+  "justgeo.dbStatus": "Status",
+  "justgeo.dbOk": "Aktuell",
+  "justgeo.dbStale": "Veraltet",
+  "justgeo.dbUnavailable": "Nicht verfuegbar",
+  "justgeo.dbAge": "Dateialter",
+  "justgeo.dbAgeDays": "{n} Tage",
+  "justgeo.dbError": "Fehler",
+  "justgeo.dbReload": "Datenbank neu laden",
+  "justgeo.dbReloading": "Wird geladen\u2026",
 } as const;
 
 type Catalog = Record<keyof typeof de, string>;
@@ -8543,6 +8554,17 @@ const en: Catalog = {
   "justgeo.cdnTitle": "CDN protection",
   "justgeo.cdnHint": "Major CDN providers are automatically allowed so websites keep working.",
   "justgeo.cdnProtected": "These networks are automatically exempt from geo-blocking.",
+  "justgeo.dbTitle": "GeoIP database",
+  "justgeo.dbHint": "Status of the country and network database.",
+  "justgeo.dbStatus": "Status",
+  "justgeo.dbOk": "Up to date",
+  "justgeo.dbStale": "Outdated",
+  "justgeo.dbUnavailable": "Unavailable",
+  "justgeo.dbAge": "File age",
+  "justgeo.dbAgeDays": "{n} days",
+  "justgeo.dbError": "Error",
+  "justgeo.dbReload": "Reload database",
+  "justgeo.dbReloading": "Reloading\u2026",
 };
 
 export type MessageKey = keyof typeof de;

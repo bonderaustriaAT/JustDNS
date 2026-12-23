@@ -346,6 +346,16 @@ export interface JustGeoModuleSettings {
   allowAsns: number[];
 }
 
+export interface GeoDbStatus {
+  available: boolean;
+  countryPath?: string;
+  asnPath?: string;
+  lastCheckedMs?: number;
+  lastError?: string;
+  fileAgeDays?: number;
+  stale: boolean;
+}
+
 export interface JustDhcpModuleSettings {
   enabled: boolean;
 }
@@ -3875,6 +3885,9 @@ export const api = {
   speedStats: (period = "7d", signal?: AbortSignal) =>
     getJson<SpeedStats>(`/api/speed/stats?period=${encodeURIComponent(period)}`, signal),
   giveSpeedConsent: () => sendJson<void>("POST", "/api/speed/consent", {}),
+
+  geoDbStatus: (signal?: AbortSignal) => getJson<GeoDbStatus>("/api/justgeo/status", signal),
+  geoDbReload: () => sendJson<void>("POST", "/api/justgeo/reload", {}),
 };
 
 // -- DHCP types --
