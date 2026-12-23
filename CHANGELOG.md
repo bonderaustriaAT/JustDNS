@@ -11,6 +11,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - A device that reports no hostname gets no record. Only the first part of the name is used, in lower case: Laptop.fritz.box becomes laptop.
 - When a device changes its hostname, the old record is dropped.
 
+## [1.2.0-rc1] - 2026-12-23 (Beta)
+
+### JustSpeed (new)
+- New module: periodic and manual speed tests (download, upload, latency, jitter, packet loss).
+- Automatic server selection via GeoIP and latency pre-test using LibreSpeed servers, custom server optional.
+- Schedule: freely configurable weekdays and times, tests run only on the primary node.
+- Expected speed and threshold configurable, notification when speed drops below.
+- Consent dialog explains which data is sent to external services.
+- Results stored for 365 days, distributed across all cluster nodes.
+
 ## [1.1.1-rc3] - 2026-12-23 (Beta)
 
 ### Query log

@@ -53,8 +53,16 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [JustDNS auf dem Raspberry Pi](guides/raspberry-pi.de.md) | Installation auf einem Pi mit 64-bit-System, welche Modelle passen |
 | [JustDNS im LXC ohne Docker](guides/lxc.de.md) | Installation als systemd-Dienst im Debian-LXC, Pfade, Updates, DHCP und Port 53 |
 | [JustDNS aktualisieren](guides/updates.de.md) | Auf GitHub prüfen und mit einem Klick updaten, mit automatischer Sicherung |
-| [Hochverfügbarkeit](guides/high-availability.de.md) | Bis zu vier Knoten betreiben, die synchron bleiben, sodass jeder von ihnen antworten kann |
+| [Hochverfügbarkeit](guides/high-availability.de.md) | Bis zu acht Knoten betreiben, die synchron bleiben, sodass jeder von ihnen antworten kann |
 | [Verschlüsselung im Ruhezustand](guides/secrets-at-rest.de.md) | Konten und geheime Einstellungen liegen automatisch verschlüsselt auf der Platte — ein geklautes Volume oder Backup ist ohne den Schlüssel wertlos |
+| [Installation](guides/installation.de.md) | Docker, Raspberry Pi, Unraid, Proxmox oder NAS: der passende Weg für deine Umgebung |
+| [JustDNS in Docker](guides/docker.de.md) | Images, Volumes, Ports, Compose-Optionen und Sicherheitseinstellungen |
+| [Statistik](guides/stats.de.md) | Anfragen, Cache-Quote, Blockierungen, Upstream-Anfragen und Latenz im Zeitverlauf |
+| [Erweiterte Adblock-Syntax](guides/extended-syntax.de.md) | Ausnahmen mit `@@` sowie `$important`, `$dnstype` und `$denyallow` in Blocklisten |
+| [JustDHCP](guides/dhcp.de.md) | Der eingebaute DHCPv4-Server: mehrere Pools, feste Zuweisungen, Leases und Ereignisse |
+| [JustConnect Scripts](guides/justconnect-scripts.de.md) | Befehle auf mehreren Servern gleichzeitig ausführen und die Ergebnisse vergleichen |
+| [MCP Connector](guides/mcp.de.md) | Lesenden Zugriff für externe Werkzeuge einrichten |
+| [Passwort und MFA zurücksetzen](guides/password-reset.de.md) | Zugang per Kommandozeile oder Umgebungsvariable zurückholen |
 
 ## Wie die Filterung zusammenspielt
 

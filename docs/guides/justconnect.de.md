@@ -13,6 +13,7 @@ Logins: Wer welches Gerät öffnen darf, legst du pro JustDNS-Benutzer fest.
 | **Gespeicherte Zugänge** | SSH-Schlüssel (erzeugen oder importieren) und Passwörter, verschlüsselt, nie wieder angezeigt |
 | **Host-Key-Prüfung** | der Fingerabdruck wird beim ersten Verbinden bestätigt, ein geänderter Key blockt |
 | **Zwei-Faktor-Anmeldung** | optional einmal TOTP beim Öffnen von JustConnect |
+| **Scripts** | Befehle auf mehreren Geräten gleichzeitig, auf Wunsch nach Zeitplan (nur Admins) |
 
 JustConnect spricht vorerst nur SSH.
 
@@ -121,6 +122,13 @@ Im Terminal stehen diese Tastenkuerzel zur Verfuegung:
 
 Rechtsklick auf markierten Text kopiert ihn in die Zwischenablage.
 Rechtsklick auf ein Wort markiert es.
+
+## Scripts
+
+Admins können Shell-Befehle auf mehreren Geräten gleichzeitig ausführen. Die Schaltfläche **Scripts**
+in der Kopfzeile öffnet die Verwaltung; die Ausgabe läuft je Host live mit. Ein Rechtsklick auf ein
+Gerät in der Liste bietet die angelegten Scripts für genau dieses Gerät an. Alles Weitere steht in
+[JustConnect Scripts](justconnect-scripts.de.md).
 
 ## Grenzen
 

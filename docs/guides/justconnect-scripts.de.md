@@ -3,7 +3,7 @@
 *Eine englische Fassung dieser Anleitung liegt in [justconnect-scripts.md](justconnect-scripts.md).*
 
 Mit Scripts kannst du Shell-Befehle auf einem oder mehreren Servern gleichzeitig ausfuehren und die
-Ergebnisse pro Host vergleichen. Die Verwaltung liegt im Tab **Scripts** auf der JustConnect-Seite.
+Ergebnisse pro Host vergleichen. Die Verwaltung oeffnet die Schaltflaeche **Scripts** in der Kopfzeile der JustConnect-Seite.
 
 | Was | Wie |
 |---|---|
@@ -41,8 +41,13 @@ Fuer einen einzelnen Server geht es schneller: Rechtsklick auf den Server in der
 ein Menue mit **Verbinden**, **Bearbeiten** und allen angelegten Scripts. Ein Klick auf ein Script
 oeffnet denselben Dialog, mit diesem Server bereits ausgewaehlt.
 
-Die Ergebnis-Ansicht zeigt links eine Tabelle mit Host, Status und Dauer. Ein Klick auf eine Zeile
-oeffnet rechts den Detail-Bereich mit stdout und stderr.
+Die Ergebnis-Ansicht laeuft live mit. Solange noch ein Host arbeitet, steht oben die Marke **LIVE**,
+daneben zaehlt eine Zeile die Hosts nach **OK**, **Fehler** und **Laeuft**.
+
+Links steht eine Tabelle mit Host, Status und Dauer. Ein Klick auf eine Zeile oeffnet rechts den
+Detail-Bereich mit den Reitern **stdout** und **stderr**. Die Ausgabe erscheint waehrend der
+Ausfuehrung Zeile fuer Zeile und scrollt mit, ein Cursor zeigt den laufenden Host an. Das Fenster
+laesst sich jederzeit schliessen.
 
 | Status | Bedeutung |
 |---|---|

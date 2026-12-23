@@ -16,8 +16,8 @@ daraus wiederherstellen.
 Öffne den Assistenten direkt aus deinem lokalen Netz. Die Ersteinrichtung wird nur von
 einer lokalen oder privaten Adresse angenommen und über einen Reverse Proxy (eine
 Anfrage mit Weiterleitungs-Headern) abgelehnt, außer der Container läuft mit
-`JUSTDNS_TRUST_PROXY_SETUP=true`. Siehe [JustDNS in Docker betreiben](../docker.md#security)
-(Englisch).
+`JUSTDNS_TRUST_PROXY_SETUP=true`. Siehe
+[JustDNS in Docker betreiben](docker.de.md#sicherheit).
 
 Oben im Assistenten liegt ein Sprachumschalter, du kannst ihn also auf Deutsch oder
 Englisch durchlaufen.
@@ -29,9 +29,14 @@ Englisch durchlaufen.
 - **Backup einspielen**: Einstellungen, Listen, Rewrites, Adressobjekte, Geräte,
   Gruppen, Zeitpläne, Benutzerkonten und JustConnect aus einer Backup-Datei
   zurückholen.
+- **Aus Pi-hole oder AdGuard übernehmen** *(Beta)*: Listen, Regeln und Geräte aus einer
+  vorhandenen Installation holen, live über deren API oder aus einer Exportdatei. Vor
+  dem Schreiben siehst du eine Vorschau und kannst Bereiche abwählen. Siehe
+  [Übernahme aus Pi-hole und AdGuard](uebernahme.de.md).
 
-Das Login legst du in beiden Fällen zuerst an. Ein Backup bringt danach seine eigenen
-Konten mit.
+Das Login legst du in allen drei Fällen zuerst an. Ein Backup bringt danach seine eigenen
+Konten mit. Eine Übernahme bringt keine: sie liest nur Listen, Regeln und Geräte und
+ergänzt sie.
 
 ## Schritt 2 — Admin-Konto anlegen
 
@@ -39,8 +44,9 @@ Wähle **Benutzername** und **Passwort** (mindestens 8 Zeichen, unter **Passwort
 wiederholen** noch einmal eingegeben). Mit diesem Login meldest du dich künftig am
 Dashboard an. Bei einer frischen Einrichtung kannst du hier auch **Name dieser
 Node** ausfüllen (Standard: JustDNS); er erscheint oben in der Leiste und ist
-praktisch, wenn du mehrere betreibst. Es gibt keine Passwort-Wiederherstellung,
-verwahre es also sicher.
+praktisch, wenn du mehrere betreibst. Verwahre das Passwort sicher. Geht es verloren,
+setzt du es auf der Kommandozeile oder über eine Umgebungsvariable zurück, siehe
+[Passwort und MFA zurücksetzen](password-reset.de.md).
 
 Das Konto wird in dem Moment angelegt, in dem du diesen Schritt verlässt; seine
 Zugangsdaten lassen sich im Assistenten danach nicht mehr ändern.

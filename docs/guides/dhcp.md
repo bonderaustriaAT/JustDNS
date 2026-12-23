@@ -6,13 +6,13 @@ JustDHCP is the built-in DHCPv4 server of JustDNS. It automatically assigns IPv4
 
 ## Enabling
 
-Enable the module under **Modules > Overview** on the **JustDHCP** card. The **JustDHCP** page then appears in the navigation with the tabs **Pools**, **Leases**, **Static** and **Events**.
+Enable the module under **Modules > Overview** on the **JustDHCP** card. The **JustDHCP** page then appears in the navigation. At the top sits the configuration bar with **Network Interface**, **Conflict Detection** and **DNS Registration**, below it the sections **Address Pools**, **Static Assignments**, **Active Leases** and **Event Log**.
 
 Important: only one DHCP server should be active on the network. Disable any existing router DHCP before enabling JustDHCP.
 
 ## Interface
 
-Under **Settings** select the network interface JustDHCP listens on (e.g. `eth0`). With a single NIC JustDHCP detects the interface automatically.
+In the configuration bar of the **JustDHCP** page, **Network Interface** selects the interface JustDHCP listens on (e.g. `eth0`). With a single NIC JustDHCP detects the interface automatically.
 
 The field lists the machine's interfaces. The selection takes effect when the module starts: JustDHCP then answers on that interface only. Without a selection it answers on all of them. With several networks, set the interface so that nothing is answered on the guest network or towards the internet. The change takes effect after the module restarts.
 
@@ -42,9 +42,9 @@ A pool defines an address range and the options clients receive along with their
 
 ### Creating a pool
 
-Under **Pools > Add pool** you specify:
+In the **Address Pools** section, **Add Pool** creates a pool:
 
-- **Name**: a descriptive name like `Office` or `Guest-WiFi`
+- **Pool Name**: a descriptive name like `Office` or `Guest-WiFi`
 - **Pool Start / Pool End**: the address range, e.g. `192.168.10.100` to `192.168.10.200`
 - **Subnet Mask**: e.g. `255.255.255.0` (`/24`)
 
@@ -64,11 +64,15 @@ Each pool has its own options that clients receive during address assignment:
 
 Shorter lease durations (e.g. 3600 for one hour) are good for guest pools where devices come and go. Longer durations (86400 or more) for fixed workstations.
 
+### Coming from an older version
+
+A configuration from the time before pools is converted when it is loaded: the single address range becomes a pool named **Standard** that takes over the former mask, gateway, DNS servers, domain and lease duration. Nothing has to be done for this.
+
 ### Exclude ranges
 
 Within a pool you can exclude ranges. JustDHCP will not assign addresses from these ranges even if they fall within the pool range. Typical use: a switch or printer has a static IP in the middle of the pool range.
 
-Under **Edit pool > Excludes** enter start and end IP. Multiple ranges per pool are supported:
+Expand the pool in the **Address Pools** section and enter start and end IP under **Excluded Ranges**. Multiple ranges per pool are supported:
 
 ```
 Pool:     192.168.10.100 - 192.168.10.200
@@ -80,22 +84,17 @@ Exclude:  192.168.10.180 - 192.168.10.185   (management devices)
 
 A static assignment binds a MAC address to a fixed IP. The device receives the same address on every request regardless of the pool. Static leases are ideal for servers, NAS devices, printers and other devices that should always be reachable at the same IP.
 
-Under **Static > Add assignment**:
-
-- **MAC Address**: e.g. `AA:BB:CC:11:22:33`
-- **IP Address**: the desired fixed IP
-- **Hostname**: optional, for easier identification
-- **Pool**: optional, associates the assignment with a specific pool. The IP does not need to be within the pool range.
+The **Static Assignments** section lists every fixed binding with **MAC**, **IP**, **Hostname** and **Pool**. An assignment is created from a running lease (see below) and removed with the bin icon in its row.
 
 Static leases take priority over dynamic ones. When a device with a known MAC address sends a request it receives the assigned IP even if the pool would assign a different one.
 
 ### Converting a lease to static
 
-In the lease table any active dynamic lease can be converted to a static assignment via the context menu. MAC and IP are carried over, the hostname as well if present.
+In the **Active Leases** section the **Make Static** button in a row turns a dynamic lease into a static assignment. MAC, IP and pool are carried over, the hostname as well if present.
 
 ## Lease management
 
-The **Leases** tab shows all active assignments:
+The **Active Leases** section shows all running assignments:
 
 | Column | Content |
 |---|---|
@@ -103,16 +102,16 @@ The **Leases** tab shows all active assignments:
 | **MAC** | The client's MAC address |
 | **Hostname** | Name reported by the client |
 | **Pool** | Which pool the lease belongs to |
-| **Expiry** | When the lease expires |
-| **Type** | Dynamic or Static |
+| **Granted** | When the lease was handed out |
+| **Expires** | Time remaining until the lease expires |
 
-The list can be filtered (by pool, type, search by IP/MAC/hostname) and sorted. Dynamic leases can be deleted manually, the address is then immediately available again.
+Filtering works through the search for MAC, IP or hostname and through the pool selector. Static assignments live in their own section above and are not part of this list. Dynamic leases can be deleted manually, the address is then immediately available again.
 
-Leases are persisted to disk every 5 minutes and on shutdown.
+Leases are written every five seconds whenever something changed, the event log every five minutes. On shutdown both are written.
 
 ## Event log
 
-Under **Events** JustDHCP logs all DHCP activity:
+The **Event Log** section logs all DHCP activity:
 
 | Event | Meaning |
 |---|---|
@@ -120,18 +119,22 @@ Under **Events** JustDHCP logs all DHCP activity:
 | **Offer** | JustDHCP offers an address |
 | **Request** | Client requests the offered address |
 | **Ack** | JustDHCP confirms the assignment |
+| **Nak** | JustDHCP refuses the requested address |
 | **Release** | Client voluntarily releases the address |
 | **Decline** | Client declines the address (e.g. conflict detected) |
 | **Expire** | Lease has expired |
+| **Static** | The address came from a static assignment |
 | **Conflict** | Address conflict detected (see below) |
 
-Each entry shows timestamp, involved MAC/IP, pool and details. The list can be filtered by event type, time range and pool.
+Each entry shows timestamp, involved MAC/IP, pool and details. Filtering works by pool and event type, there is no filter for a time range. The log keeps the last 10,000 entries, older ones drop out.
 
 ## Conflict detection
 
-Before every address assignment JustDHCP sends an ICMP ping to check whether the address is already in use. If a device responds the address is skipped and the conflict is logged in the event log. The client receives the next free address.
+Conflict detection is off by default and is switched on in the configuration bar.
 
-Conflict detection protects against duplicate IPs when a device has a static IP within the pool range or when another DHCP server was accidentally left active. A conflicting address is blocked for an hour, and at most five addresses are tried per request.
+When it is on, JustDHCP sends an ICMP ping before every address assignment to check whether the address is already in use. If a device responds the address is skipped, blocked for an hour and the conflict is logged in the event log. The client receives the next free address. After five conflicts in a row JustDHCP hands out the next address without any further check and writes that to the log.
+
+Conflict detection protects against duplicate IPs when a device has a static IP within the pool range or when another DHCP server was accidentally left active.
 
 Addresses a device already holds are not checked: it would answer its own ping. Renewals and static assignments therefore run without any wait.
 
@@ -139,9 +142,9 @@ If the container may not send ICMP, the check is not possible. JustDHCP then han
 
 The switch applies to the whole server, not per pool. In networks with many clients, switching it off speeds up assignment because the ping timeout goes away.
 
-## DNS integration
+## DNS registration
 
-With the **DNS registration** switch JustDHCP creates an A record for every assigned lease. A device is then reachable by its hostname right away, with nobody maintaining the record by hand.
+The **DNS registration** switch sits in the configuration bar and is off by default. With it on, JustDHCP creates an A record for every assigned lease. A device is then reachable by its hostname right away, with nobody maintaining the record by hand.
 
 - What is written is an **A record** in the zone `dhcp`, so `hostname.dhcp`.
 - The zone is fixed and cannot be changed. If it does not exist, JustDHCP creates it with the first record.
@@ -169,11 +172,11 @@ Examples:
 | Vendor Class | Device Type |
 |---|---|
 | `MSFT 5.0` | Windows client |
-| `android-dhcp-*` | Android device |
+| `android-dhcp` | Android device |
 | `udhcp` | Embedded Linux |
 | `PXEClient:Arch:00000` | PXE boot client (BIOS) |
 
-Under **Edit pool > Vendor/Client Class** you enter one or more strings. If a client's request matches it receives an address from this pool instead of the default pool.
+Expand the pool in the **Address Pools** section and enter the text under **Vendor Class**. Exactly one entry per pool is possible. The comparison is a substring match: with `PXEClient` in the field every client whose vendor class contains that text matches. There are no wildcards such as `*`. If a client's request matches it receives an address from this pool.
 
 Typical use: automatically route PXE clients to a boot pool with TFTP options while all others get the regular pool.
 
@@ -187,6 +190,8 @@ How it works:
 2. JustDHCP identifies the source subnet from the giaddr and selects the matching pool.
 3. The response goes back through the relay agent to the client.
 
+If a relay agent does not set the giaddr, JustDHCP reads **option 82** (relay agent information) and takes the address from suboption 5 (link selection).
+
 For this to work a pool must exist for each subnet with a range in the correct subnet:
 
 ```
@@ -194,7 +199,7 @@ Pool "Office":   192.168.10.100 - 192.168.10.200   (VLAN 10)
 Pool "Guests":   192.168.20.100 - 192.168.20.150   (VLAN 20)
 ```
 
-Local clients (without relay) are assigned to the pool matching the interface subnet.
+Which pool is used is decided in this order: first a pool whose subnet contains the giaddr, then a pool with a matching vendor class, otherwise the first active pool that still has a free address. The interface subnet plays no part in this. Local clients without relay and without a vendor class therefore land in the first active pool that still has addresses.
 
 ## HA/cluster
 
@@ -224,21 +229,21 @@ services:
 
 `network_mode: host` is the default since v0.59.1-rc2. In bridge mode DHCP does not work because broadcast packets (255.255.255.255) do not reach the container.
 
-With `network_mode: host` JustDHCP sees all host interfaces. Select the correct interface under **Settings** if the host has multiple.
+With `network_mode: host` JustDHCP sees all host interfaces. Select the correct interface in the configuration bar if the host has multiple.
 
 ## Troubleshooting
 
 ### Client does not get a lease
 
 1. **Another DHCP server active?** Check whether the router or another device is serving DHCP. Two DHCP servers on the same network cause conflicts.
-2. **Correct interface?** Under **Settings** verify that JustDHCP is listening on the interface the clients are connected to.
+2. **Correct interface?** In the configuration bar verify that JustDHCP is listening on the interface the clients are connected to.
 3. **Docker bridge mode?** DHCP requires `network_mode: host`.
 4. **Pool full?** When all addresses in the pool are assigned new clients cannot get a lease. Expand the pool or shorten the lease duration.
 5. **Firewall?** Ports 67 (server) and 68 (client) must be open on UDP.
 
 ### Client gets the wrong IP or pool
 
-1. **Static assignment?** Static leases take priority. Check under **Static** whether an assignment exists for the MAC.
+1. **Static assignment?** Static leases take priority. Check in the **Static Assignments** section whether an assignment exists for the MAC.
 2. **Vendor class?** If a pool is bound to a vendor class only matching clients land there.
 3. **DHCP relay?** With relay check the giaddr. The pool must match the giaddr's subnet.
 4. **Exclude range?** The desired IP might be in an excluded range.

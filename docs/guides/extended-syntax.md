@@ -1,5 +1,7 @@
 # Extended Adblock Syntax
 
+*A German version of this guide is in [extended-syntax.de.md](extended-syntax.de.md).*
+
 In addition to the three basic formats (bare domain, hosts file,
 `||domain^`), JustDNS supports extended adblock rules with options.
 

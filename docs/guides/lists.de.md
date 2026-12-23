@@ -229,27 +229,33 @@ nur, wenn er diese Prüfungen besteht:
   abgelehnt, die letzte gute Kopie bleibt in Gebrauch.
 - **Starker Schwund:** ein Feed, der mehr als 1.000 Regeln hatte und jetzt weniger als
   ein Zehntel davon liefert, wird ebenso abgelehnt.
-- **Größenlimit:** ein Feed über 64 MiB scheitert mit einem Fehler, statt abgeschnitten
-  zu werden; ein einzelner Download darf höchstens 120 Sekunden dauern.
+- **Zeitlimit:** ein einzelner Download darf höchstens 120 Sekunden dauern. Eine
+  Größengrenze gibt es nicht, auch sehr große Listen werden vollständig gelesen.
 - **Unveränderter Feed:** ein identischer Download lässt den Cache unberührt und löst
   keinen Rebuild aus.
 
 Ein abgelehnter oder fehlgeschlagener Download markiert die Zeile des Feeds mit
-**Aktualisierung fehlgeschlagen**, während die letzte gute Kopie weiterarbeitet.
+**Aktualisierung fehlgeschlagen**, während die letzte gute Kopie weiterarbeitet. Der Grund
+steht direkt daneben in der Zeile: bei einer Fehlerantwort der HTTP-Status mit der URL,
+sonst getrennt benannt als Zeitüberschreitung, DNS-Fehler (Host nicht gefunden),
+TLS-Fehler oder Verbindungsfehler. Hat der Download keine einzige Regel ergeben, nennt
+die Meldung die Anzahl der gelesenen Zeilen.
 
 **Abruf-Schutz (SSRF).** Feed-URLs ruft die Node selbst ab, daher verweigert JustDNS
 Ziele im Link-Local-Bereich (inklusive der Cloud-Metadaten-Adresse `169.254.169.254`
 und IPv6 `fe80::/10`), bekannte Cloud-Metadaten-Endpunkte, die unspezifizierte und
 die Broadcast-Adresse. Ein Hostname wird aufgelöst und jede Adresse geprüft, erneut
 bei den tatsächlich angewählten Adressen. Loopback und private LAN-Adressen bleiben
-erlaubt, damit ein selbst gehosteter Mirror funktioniert. Weiterleitungen werden nicht
-verfolgt: ein Feed, der umleitet, scheitert, und du trägst stattdessen seine
-endgültige URL ein.
+erlaubt, damit ein selbst gehosteter Mirror funktioniert. Weiterleitungen folgt JustDNS bis
+zu fünf Mal, und jedes Ziel durchläuft dieselbe Prüfung. Beim Abruf schickt JustDNS einen
+eigenen User-Agent mit, damit CDNs die Anfrage nicht mit **403** abweisen.
 
 **Parsing.** Domain-Feeds akzeptieren bloße Domains, hosts-Zeilen (die Adresse fällt
 weg, jeder folgende Name bleibt, `localhost`, `localhost.localdomain` und
-`broadcasthost` werden übersprungen) und `||domain^`-Regeln. Zeilen mit Pfad, Port,
-Option oder Teil-Wildcard werden übersprungen, damit eine kaputte Zeile nie zu einer
-zu breiten Regel wird. IP-Blocklisten akzeptieren einzelne IPv4-Adressen und
+`broadcasthost` werden übersprungen) und `||domain^`-Regeln. Dazu kommen die erweiterten
+Adblock-Regeln, abonnierte Listen werden automatisch darauf geparst, siehe
+[Erweiterte Adblock-Syntax](extended-syntax.de.md). Zeilen mit Pfad, Port oder
+Teil-Wildcard werden übersprungen, damit eine kaputte Zeile nie zu einer zu breiten
+Regel wird. IP-Blocklisten akzeptieren einzelne IPv4-Adressen und
 IPv4-CIDR-Bereiche (`/0` bis `/32`); Zeilen, die mit `#`, `;` oder `!` beginnen, sind
 Kommentare.

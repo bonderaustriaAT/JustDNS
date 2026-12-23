@@ -76,6 +76,7 @@ pub mod justacme;
 pub mod justdhcp;
 pub mod justport;
 pub mod justport_proxy;
+pub mod justspeed;
 pub mod justzone;
 pub mod liveness;
 mod web_https;
@@ -440,6 +441,8 @@ struct AppState {
     acme: Arc<justacme::AcmeService>,
     /// JustDHCP server, leases, config.
     dhcp: Arc<justdns_dhcp::DhcpService>,
+    /// JustSpeed periodic speed tests.
+    speed: Arc<justspeed::SpeedService>,
     /// Signed remember-me tokens (30d device cookie).
     remember_key: Arc<justdns_auth::remember::RememberKey>,
     /// Dashboard HTTPS listener state.
@@ -604,6 +607,7 @@ pub async fn serve(
     connect: Arc<connect::ConnectService>,
     acme: Arc<justacme::AcmeService>,
     dhcp: Arc<justdns_dhcp::DhcpService>,
+    speed: Arc<justspeed::SpeedService>,
     web_https_addr: SocketAddr,
 ) -> std::io::Result<()> {
     // The update checker reads GitHub (public tags) and mediates the on-disk
@@ -692,6 +696,7 @@ pub async fn serve(
         connect,
         acme,
         dhcp,
+        speed,
         remember_key,
         web_https: web_https::WebHttps::new(web_https_addr.port()),
         web_port: addr.port(),
@@ -704,6 +709,7 @@ pub async fn serve(
     app_state.home.spawn_checks();
     justacme::spawn_renewer(app_state.clone());
     justdhcp::spawn_role_watch(app_state.clone());
+    justspeed::spawn_scheduler(app_state.clone());
     justport::spawn_local_ca(app_state.clone());
 
     // Privacy module: the chaff generator runs for the life of the process but
@@ -1039,6 +1045,12 @@ fn router(state: AppState) -> Router {
         .route("/api/dhcp/leases/{mac}", delete(justdhcp::delete_lease))
         .route("/api/dhcp/leases/{mac}/static", post(justdhcp::convert_to_static))
         .route("/api/dhcp/events", get(justdhcp::get_events))
+        .route("/api/speed/config", get(justspeed::get_config).put(justspeed::put_config))
+        .route("/api/speed/run", post(justspeed::run_test))
+        .route("/api/speed/results", get(justspeed::get_results))
+        .route("/api/speed/results/latest", get(justspeed::get_latest))
+        .route("/api/speed/stats", get(justspeed::get_stats))
+        .route("/api/speed/consent", post(justspeed::post_consent))
         // Die Datei-Wege nehmen ein Archiv in base64, darum ein eigener
         // Koerper-Rahmen statt der 2 MB des Vorgabewerts.
         .route(

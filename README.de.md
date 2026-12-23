@@ -59,7 +59,7 @@ Maschine: keine Konten, keine Cloud.
   sodass ein Name mit bösartiger Adresse auch dann gestoppt wird, wenn er selbst auf
   keiner Liste steht. Mit der **JustDNS Threat-IPs**-Liste aus unserem eigenen
   Honeypot-Netz, und eigene IP-Listen lassen sich per URL einbinden.
-- **Läuft als Cluster statt als Single Point of Failure.** Vernetze **bis zu vier
+- **Läuft als Cluster statt als Single Point of Failure.** Vernetze **bis zu acht
   gleichberechtigte Knoten** im Mesh, die synchron bleiben — was du auf einem
   Knoten änderst, fließt zu allen anderen. Nimm einen zum Neustarten oder Aktualisieren
   vom Netz, ohne dass es jemand merkt, und ein **rollendes Cluster-Update** hebt

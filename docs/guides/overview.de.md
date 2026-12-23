@@ -23,7 +23,8 @@ nichts ein; sie ist der Puls des Systems.
   Viertelstunde ein Strahl.
 - **Aktivste Geräte** und **Am häufigsten geblockt**: für die letzten 24 Stunden oder
   für den Zeitraum, den du in der Uhr gewählt hast, mit Namen, wenn du die Geräte
-  [benannt hast](devices.de.md).
+  [benannt hast](devices.de.md). Ohne eigenen Namen steht dort der PTR-Name, den
+  [Conditional Forwarding](conditional-forwarding.de.md) beim Router erfragt hat.
 - **Zuletzt aufgelöst**: die neuesten Anfragen mit Gerät und Art der Antwort, mit
   Link ins ganze Protokoll.
 - **Zahlenzeile**: Anfragen insgesamt, davon geblockt, Anteil aus dem Cache und wie

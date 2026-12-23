@@ -61,6 +61,7 @@ const JustPort = page(() => import("./pages/JustPort"), "JustPort");
 const JustZone = page(() => import("./pages/JustZone"), "JustZone");
 const JustAcme = page(() => import("./pages/JustAcme"), "JustAcme");
 const JustDhcp = page(() => import("./pages/JustDhcp"), "JustDhcp");
+const JustSpeed = page(() => import("./pages/JustSpeed"), "JustSpeed");
 const Lists = page(() => import("./pages/Lists"), "Lists");
 const Logs = page(() => import("./pages/Logs"), "Logs");
 const Phishing = page(() => import("./pages/Phishing"), "Phishing");
@@ -125,6 +126,7 @@ export function App() {
           <Route path="/justzone" element={<JustZone />} />
           <Route path="/justacme" element={<JustAcme />} />
           <Route path="/justdhcp" element={<JustDhcp />} />
+          <Route path="/justspeed" element={<JustSpeed />} />
           <Route path="/justconnect" element={<JustConnect />} />
           <Route path="/einstellungen" element={<Settings />} />
           <Route path="/module" element={isAdmin ? <ModulesPage /> : <NoAccess />} />

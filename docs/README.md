@@ -53,8 +53,16 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [JustDNS on the Raspberry Pi](guides/raspberry-pi.md) | Installing on a Pi with a 64-bit OS, which models fit |
 | [JustDNS in an LXC without Docker](guides/lxc.md) | Installing as a systemd service in a Debian LXC, paths, updates, DHCP and port 53 |
 | [Updating JustDNS](guides/updates.md) | Check GitHub and update in one click, with an automatic backup |
-| [High availability](guides/high-availability.md) | Run up to four nodes that stay in sync, so any one of them can answer |
+| [High availability](guides/high-availability.md) | Run up to eight nodes that stay in sync, so any one of them can answer |
 | [Encryption at rest](guides/secrets-at-rest.md) | Your accounts and secret settings are encrypted on disk, automatically — a stolen volume or backup is useless without the key |
+| [Installation](guides/installation.md) | Docker, Raspberry Pi, Unraid, Proxmox or NAS: the right path for your setup |
+| [JustDNS in Docker](guides/docker.md) | Images, volumes, ports, Compose options and security settings |
+| [Statistics](guides/stats.md) | Queries, cache ratio, blocks, upstream queries and latency over time |
+| [Extended adblock syntax](guides/extended-syntax.md) | Exceptions with `@@` plus `$important`, `$dnstype` and `$denyallow` in blocklists |
+| [JustDHCP](guides/dhcp.md) | The built-in DHCPv4 server: several pools, fixed assignments, leases and events |
+| [JustConnect scripts](guides/justconnect-scripts.md) | Run commands on several servers at once and compare the results |
+| [MCP connector](guides/mcp.md) | Give external tools read-only access |
+| [Reset password and MFA](guides/password-reset.md) | Get back in from the command line or an environment variable |
 
 ## How filtering fits together
 

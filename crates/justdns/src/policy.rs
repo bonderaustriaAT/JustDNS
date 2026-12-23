@@ -61,8 +61,21 @@ impl Catalog {
                 set: Arc::new(service.domain_set()),
             })
             .collect();
+        // System-Bypass: JustSpeed-Domains in Basis-Allow, nicht in own_allow
+        let allow = if settings.modules.just_speed.enabled
+            && settings.modules.just_speed.consent_given
+        {
+            let mut set = (*resolved.allow).clone();
+            for domain in justdns_web::justspeed::SPEED_BYPASS_DOMAINS {
+                set.add_allow_rule(domain);
+            }
+            Arc::new(set)
+        } else {
+            resolved.allow
+        };
+
         Self {
-            allow: resolved.allow,
+            allow,
             own_allow: resolved.own_allow,
             own_block: Arc::new(resolved.own_block),
             feeds: resolved.block_feeds,
