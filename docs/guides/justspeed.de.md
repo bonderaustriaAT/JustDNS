@@ -23,6 +23,8 @@ Ohne Zustimmung startet kein Test.
 
 Klick auf **Jetzt testen** startet einen einzelnen Speedtest. JustSpeed waehlt automatisch den naechstgelegenen Server per GeoIP und Latenz-Vortest. Das Ergebnis zeigt Download, Upload, Latenz, Jitter und den Servernamen.
 
+Waehrend der Test laeuft, zeigt die Seite den Zwischenstand: aktuelle Phase (Server suchen, Latenz, Download, Upload), Fortschrittsbalken und die bis dahin gemessenen Werte fuer Download, Upload und Latenz. Die Werte werden halbsekuendlich nachgeladen.
+
 ## Zeitplan
 
 Unter **Zeitplan** lassen sich automatische Tests planen:

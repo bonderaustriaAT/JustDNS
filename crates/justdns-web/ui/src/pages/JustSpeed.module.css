@@ -722,3 +722,82 @@
   color: var(--text-faint);
   max-width: 28em;
 }
+
+/* Live-Werte waehrend eines Tests */
+.live {
+  margin: 20px auto 4px;
+  max-width: 560px;
+  width: 100%;
+}
+
+.liveHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.livePhase {
+  font-size: var(--step-0);
+  font-weight: 600;
+  color: var(--signal);
+}
+
+.liveServer {
+  font-size: var(--step-0);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.liveBar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.liveBarFill {
+  height: 100%;
+  background: var(--signal);
+  border-radius: var(--radius-pill);
+  transition: width 0.4s ease;
+}
+
+.liveValues {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.liveValue {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.liveValueLabel {
+  font-size: var(--step-0);
+  color: var(--text-muted);
+}
+
+.liveValueNum {
+  font-size: var(--step-3);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  transition: color 0.2s ease;
+}
+
+.liveActive {
+  color: var(--signal);
+}
+
+.liveValueUnit {
+  font-size: var(--step-0);
+  color: var(--text-muted);
+}

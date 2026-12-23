@@ -5,6 +5,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+### JustSpeed
+- Live values while a test runs: phase, progress bar and continuously updated download, upload and latency.
+
 ## [1.2.0-rc2] - 2026-12-23 (Beta)
 
 ### JustSpeed
