@@ -335,10 +335,68 @@ export interface ModulesSettings {
   /** JustACME certificates. Absent on an older server: treat as off. */
   justAcme?: JustAcmeModuleSettings;
   justDhcp?: JustDhcpModuleSettings;
+  justSpeed?: JustSpeedModuleSettings;
 }
 
 export interface JustDhcpModuleSettings {
   enabled: boolean;
+}
+
+export interface JustSpeedModuleSettings {
+  enabled: boolean;
+  consentGiven: boolean;
+  consentTs?: string | null;
+}
+
+export interface SpeedSchedule {
+  mon: boolean;
+  tue: boolean;
+  wed: boolean;
+  thu: boolean;
+  fri: boolean;
+  sat: boolean;
+  sun: boolean;
+  times: string[];
+}
+
+export interface SpeedExpected {
+  downloadMbps: number;
+  uploadMbps: number;
+}
+
+export interface SpeedConfig {
+  serverMode: "auto" | "custom";
+  customServer: string | null;
+  fallbackUrl: string;
+  schedule: SpeedSchedule;
+  expected: SpeedExpected;
+  thresholdPct: number;
+  notify: boolean;
+}
+
+export interface SpeedResult {
+  id: number;
+  timestamp: string;
+  serverName: string;
+  serverLocation: string;
+  downloadMbps: number;
+  uploadMbps: number;
+  latencyMs: number;
+  jitterMs: number;
+  packetLossPct: number;
+}
+
+export interface SpeedStats {
+  count: number;
+  avgDownload: number;
+  avgUpload: number;
+  avgLatency: number;
+  minDownload: number;
+  maxDownload: number;
+  minUpload: number;
+  maxUpload: number;
+  minLatency: number;
+  maxLatency: number;
 }
 
 /** The JustACME module switch. */
@@ -3798,6 +3856,16 @@ export const api = {
     sendJson<DhcpView>("PUT", "/api/dhcp/config", body),
   deleteDhcpLease: (mac: string) =>
     sendJson<void>("DELETE", `/api/dhcp/leases/${encodeURIComponent(mac)}`),
+
+  speedConfig: (signal?: AbortSignal) => getJson<SpeedConfig>("/api/speed/config", signal),
+  saveSpeedConfig: (body: SpeedConfig) => sendJson<SpeedConfig>("PUT", "/api/speed/config", body),
+  runSpeedTest: () => sendJson<SpeedResult>("POST", "/api/speed/run", {}),
+  speedResults: (limit = 50, offset = 0, signal?: AbortSignal) =>
+    getJson<SpeedResult[]>(`/api/speed/results?limit=${limit}&offset=${offset}`, signal),
+  speedLatest: (signal?: AbortSignal) => getJson<SpeedResult | null>("/api/speed/results/latest", signal),
+  speedStats: (period = "7d", signal?: AbortSignal) =>
+    getJson<SpeedStats>(`/api/speed/stats?period=${encodeURIComponent(period)}`, signal),
+  giveSpeedConsent: () => sendJson<void>("POST", "/api/speed/consent", {}),
 };
 
 // -- DHCP types --

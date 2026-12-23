@@ -837,6 +837,8 @@ pub struct Modules {
     pub just_acme: JustAcmeModule,
     /// JustDHCP: built-in DHCPv4 server.
     pub just_dhcp: JustDhcpModule,
+    /// JustSpeed: periodic speed tests with scheduler and history.
+    pub just_speed: JustSpeedModule,
 }
 
 /// JustDHCP module switch. Off by default.
@@ -844,6 +846,19 @@ pub struct Modules {
 #[serde(rename_all = "camelCase", default)]
 pub struct JustDhcpModule {
     pub enabled: bool,
+}
+
+/// JustSpeed module switch. Off by default; while off no speed test runs and
+/// no external API is contacted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JustSpeedModule {
+    pub enabled: bool,
+    /// External-data consent given by the admin.
+    pub consent_given: bool,
+    /// ISO-8601 timestamp of the consent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent_ts: Option<String>,
 }
 
 /// The JustACME module switch. Off by default; while off nothing is ordered or

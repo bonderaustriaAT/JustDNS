@@ -345,6 +345,21 @@ export const FEATURES: FeatureEntry[] = [
     icon: "justconnect",
   },
   {
+    id: "justspeed",
+    category: "nav.sectionRules",
+    titleKey: "feat.justspeed.title",
+    descKey: "feat.justspeed.desc",
+    route: "/justspeed",
+    roles: ["admin"],
+    guide: "justspeed",
+    since: "1.2.0",
+    keywords: {
+      de: ["justspeed", "speedtest", "geschwindigkeit", "bandbreite", "latenz", "jitter", "modul"],
+      en: ["justspeed", "speed test", "bandwidth", "latency", "jitter", "module"],
+    },
+    icon: "justspeed",
+  },
+  {
     id: "settings",
     category: "nav.sectionSystem",
     titleKey: "feat.settings.title",

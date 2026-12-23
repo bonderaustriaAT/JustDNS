@@ -3275,6 +3275,27 @@ function JustDhcpModuleTile({
   );
 }
 
+function JustSpeedModuleTile({
+  modules,
+  onChange,
+}: {
+  modules: ModulesSettings;
+  onChange: (next: ModulesSettings) => void;
+}) {
+  const { t } = useI18n();
+  const current = modules.justSpeed ?? { enabled: false, consentGiven: false };
+  return (
+    <ModuleRow
+      icon={ICONS.justspeed}
+      name={t("settings.module.speed.name")}
+      desc={t("settings.module.speed.desc")}
+      on={current.enabled}
+      to="/justspeed"
+      onToggle={(v) => onChange({ ...modules, justSpeed: { ...current, enabled: v } })}
+    />
+  );
+}
+
 function ModulesList({
   modules,
   onChange,
@@ -3301,6 +3322,7 @@ function ModulesList({
         <JustConnectModuleTile modules={modules} onChange={onChange} />
         <JustAcmeModuleTile modules={modules} onChange={onChange} />
         <JustDhcpModuleTile modules={modules} onChange={onChange} />
+        <JustSpeedModuleTile modules={modules} onChange={onChange} />
       </Card>
     </Group>
   );

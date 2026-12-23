@@ -33,6 +33,7 @@ const DEFAULT_JUSTCONNECT_PATH: &str = "justconnect.json";
 const DEFAULT_JUSTCONNECT_SECRETS_PATH: &str = "justconnect-secrets.json";
 const DEFAULT_JUSTACME_PATH: &str = "justacme.json";
 const DEFAULT_JUSTDHCP_PATH: &str = "justdhcp.json";
+const DEFAULT_JUSTSPEED_PATH: &str = "justspeed.json";
 const DEFAULT_CLIENTS_PATH: &str = "clients.json";
 const DEFAULT_SCHEDULES_PATH: &str = "schedules.json";
 const DEFAULT_AUDIT_PATH: &str = "audit.log";
@@ -88,6 +89,8 @@ pub struct Config {
     pub justacme_path: PathBuf,
     /// JustDHCP config and leases.
     pub justdhcp_path: PathBuf,
+    /// JustSpeed config and results.
+    pub justspeed_path: PathBuf,
     /// Where the named clients (devices) are stored.
     pub clients_path: PathBuf,
     /// Where the schedules (recurring time windows) are stored.
@@ -252,6 +255,12 @@ impl Config {
             data_dir.as_deref(),
         );
 
+        let justspeed_path = data_path(
+            read_var("JUSTDNS_JUSTSPEED_PATH")?,
+            DEFAULT_JUSTSPEED_PATH,
+            data_dir.as_deref(),
+        );
+
         let zones_path = data_path(
             read_var("JUSTDNS_ZONES_PATH")?,
             DEFAULT_ZONES_PATH,
@@ -373,6 +382,7 @@ impl Config {
             justconnect_secrets_path,
             justacme_path,
             justdhcp_path,
+            justspeed_path,
             clients_path,
             schedules_path,
             audit_path,
