@@ -45,7 +45,7 @@ Das Archiv und die Prüfsummen liegen am
 ein, die du installieren willst, und bei einem ARM-Gerät `arm64` statt `amd64`:
 
 ```sh
-VER=v1.1.0
+VER=v1.2.0
 apt-get update && apt-get install -y curl
 curl -fLO "https://github.com/bonderaustriaAT/JustDNS/releases/download/$VER/justdns-$VER-linux-amd64.tar.gz"
 curl -fLO "https://github.com/bonderaustriaAT/JustDNS/releases/download/$VER/SHA256SUMS"

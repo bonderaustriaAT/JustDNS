@@ -38,6 +38,30 @@ saves automatically a moment after you stop typing), then send: the test uses th
 configuration, not the unsaved form. If the webhook rejects the message you get the error
 back inline, so you can fix the URL or format before relying on it.
 
+### Email
+
+JustDNS connects directly via SMTP to your mail provider's outgoing server.
+When you create an email method, pick a **provider** from the list. Server,
+port and encryption are filled in automatically; with **Custom server** you
+enter them yourself.
+
+| Provider | Server | Port | Encryption | Note |
+|---|---|---|---|---|
+| Gmail | smtp.gmail.com | 587 | STARTTLS | Account password is not accepted. Enable two-factor authentication, create an App Password and enter its 16 characters. |
+| GMX | mail.gmx.com | 587 | STARTTLS | Enable POP3 and IMAP access in your GMX account. Username = full address. |
+| web.de | smtp.web.de | 587 | STARTTLS | Enable POP3 and IMAP access in the settings. Username = full address. |
+| Outlook / Hotmail | smtp-mail.outlook.com | 587 | STARTTLS | Personal accounts accept only OAuth2; a password is rejected. Works with a Microsoft 365 mailbox that has SMTP AUTH enabled. |
+| Proton Mail | smtp.protonmail.ch | 587 | STARTTLS | Needs a paid plan with a custom domain. Under Settings > IMAP/SMTP create an SMTP token and enter it as the password; it is shown only once. |
+| mailbox.org | smtp.mailbox.org | 465 | TLS | With two-factor authentication, create a mail app password that allows SMTP. Without two-factor the account password works. |
+| Posteo | posteo.de | 465 | TLS | Account password, no special setting needed. |
+| Custom server | any | any | any | For any SMTP server not in the list. Without encryption use only on your own network. |
+
+**Recipients**: one or more addresses, each receives the same message. Addresses
+are sent in plain text as separate messages (no BCC).
+
+**Sender**: empty means the same address as the username. The sender name
+defaults to "JustDNS", the subject prefix to "[JustDNS]", both changeable.
+
 ## What JustDNS tells you about
 
 Six events, each switched on or off on its own:

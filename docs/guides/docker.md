@@ -42,6 +42,10 @@ cp .env.example .env
 docker compose up -d
 ```
 
+The bundled Compose file uses `network_mode: host`: the container shares the
+host's network stack, port mappings are unnecessary, and the query log shows
+the real address of every device, for both IPv4 and IPv6.
+
 ## Single container
 
 ```sh
@@ -84,7 +88,7 @@ On a Proxmox LXC the container host often already runs a resolver on port 53
 testing:
 
 ```sh
-docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 \
+docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 -p 9443:9443 \
   -v justdns-data:/data -v justdns-keys:/keys \
   ghcr.io/bonderaustriaat/justdns:latest
 ```
@@ -146,6 +150,10 @@ in the working directory.
 | `JUSTDNS_TLS_DIR` | `/data/tls` | TLS material of older releases, migrated once into the certificate store. |
 | `JUSTDNS_CERTS_DIR` | `/data/certs` | Certificate store. |
 | `JUSTDNS_LOCAL_CA_DIR` | `/data/local-ca` | JustDNS CA (one per cluster) and the certificates for `.justdns` names (JustPort); the certificate store's generated certificates are issued from it. |
+| `JUSTDNS_JUSTCONNECT_PATH` | `/data/justconnect.json` | JustConnect connections and accounts. |
+| `JUSTDNS_JUSTCONNECT_SECRETS_PATH` | `/data/justconnect-secrets.json` | JustConnect credentials (encrypted). |
+| `JUSTDNS_JUSTDHCP_PATH` | `/data/justdhcp.json` | DHCP configuration for JustDHCP (beta module). |
+| `JUSTDNS_JUSTSPEED_PATH` | `/data/justspeed.json` | JustSpeed configuration. |
 | `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatic)* | Memory budget for the query log database. Unset: a quarter of the container memory limit, or of the host RAM without a limit (128 to 1024 MB, 256 MB if the RAM cannot be read), 2 threads. Larger queries spill to `/data/duck-tmp`. When no query runs, the database cache is emptied every 5 minutes once it holds 32 MB or more; the next report reads from disk again. |
 | `MALLOC_ARENA_MAX` | `2` | glibc malloc arenas. JustDNS sets 2 itself, which keeps freed memory from piling up per thread, and returns free memory to the system every 5 minutes. Set the variable only to override the arena count. |
 

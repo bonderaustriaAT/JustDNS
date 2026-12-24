@@ -1,6 +1,6 @@
 # Statistics
 
-*Die deutsche Fassung dieses Leitfadens steht in [stats.de.md](stats.de.md).*
+*The German version of this guide is at [stats.de.md](/guides/stats/).*
 
 The **Statistics** page shows DNS analytics and trends for the selected period at a
 glance: query volume, cache ratio, blocks, upstream queries, latency, the busiest
