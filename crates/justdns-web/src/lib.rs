@@ -13209,6 +13209,7 @@ mod tests {
             export_starts: Arc::default(),
             peer_seen: Arc::default(),
             geo: None,
+            geo_holder: None,
             privacy: privacy_module::PrivacyRuntime::new(),
             forwarder: Arc::new(justdns_dns::forward::Forwarder::new()),
             forward_tests: forwarding::TestLimiter::default(),

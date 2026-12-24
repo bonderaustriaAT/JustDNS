@@ -23,7 +23,9 @@ Ohne Zustimmung startet kein Test.
 
 Klick auf **Jetzt testen** startet einen einzelnen Speedtest. JustSpeed waehlt automatisch den Server mit der niedrigsten Latenz. Das Ergebnis zeigt Download, Upload, Latenz, Jitter und den Servernamen.
 
-Gemessen wird wie bei gaengigen Speedtests mit mehreren parallelen Verbindungen (6 im Download, 4 im Upload) ueber je 10 Sekunden. Die ersten 2 Sekunden Anlaufphase zaehlen nicht zum Ergebnis. Ein Test dauert damit rund 30 Sekunden.
+Gemessen wird nach der Methodik des RTR-Netztests: drei parallele Verbindungen, 2 Sekunden Vortest und 7 Sekunden Messfenster je Richtung. Der Vortest waermt die Verbindungen und bestimmt beim Upload die Blockgroesse, er zaehlt nicht zum Ergebnis. Ein Test dauert damit rund 25 Sekunden.
+
+Beim Upload zaehlen nur Bloecke, die der Server bestaetigt hat. Wuerde stattdessen beim Absenden gezaehlt, zaehlten auch Daten mit, die noch im Sendepuffer des Geraets oder des Routers stehen und die Leitung noch gar nicht verlassen haben. Auf Anschluessen mit schwachem Upload fiel der Wert dadurch deutlich zu hoch aus.
 
 Waehrend der Test laeuft, zeigt die Seite den Zwischenstand: aktuelle Phase (Server suchen, Latenz, Download, Upload), Fortschrittsbalken und die bis dahin gemessenen Werte fuer Download, Upload und Latenz. Die Werte werden halbsekuendlich nachgeladen.
 
