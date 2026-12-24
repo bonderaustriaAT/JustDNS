@@ -29,6 +29,11 @@ ever downloaded or installed without your click. For an air-gapped install the
 background check can be switched off with the `updateChecks` setting (set it to
 `false` through the settings API); the dashboard has no switch for it.
 
+### Changelog language
+
+The changelog on the update page is displayed in the language selected in the UI
+(German or English).
+
 ### GitHub request limit
 
 The version check itself runs against the Docker registry (ghcr.io) and is not subject

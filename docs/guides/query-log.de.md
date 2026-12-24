@@ -100,6 +100,12 @@ Suchbegriff bleibt im Suchfeld, bis du ihn löschst) und kehrst zum Live-Verlauf
 Das Suchfeld wirkt zusammen mit den Filtern — so zeigst du etwa jede **geblockte**
 Anfrage nach *„doubleclick“* über einen bestimmten Nachmittag.
 
+## Detail-Panel ein- und ausklappen
+
+Rechts neben der Liste liegt das **Detail-Panel**. Der **Toggle-Button** in der Toolbar
+klappt es ein: die Tabelle nutzt dann die volle Breite. Ein Klick auf eine Zeile
+oeffnet das Panel automatisch wieder.
+
 ## Eine Zeile öffnen
 
 Klicke eine Zeile an, um sie aufzuklappen. Das Detail zeigt den Datensatz (Domain,
