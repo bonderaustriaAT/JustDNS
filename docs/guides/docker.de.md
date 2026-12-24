@@ -96,7 +96,7 @@ Port 53 (`systemd-resolved`). Entweder du hältst ihn an, oder du legst JustDNS
 zum Testen auf einen freien Port:
 
 ```sh
-docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 \
+docker run --rm -p 5353:53/udp -p 5353:53/tcp -p 8080:8080 -p 9443:9443 \
   -v justdns-data:/data -v justdns-keys:/keys \
   ghcr.io/bonderaustriaat/justdns:latest
 ```
@@ -158,6 +158,10 @@ Datenpfade ohne `JUSTDNS_DATA_DIR` im Arbeitsverzeichnis auf.
 | `JUSTDNS_TLS_DIR` | `/data/tls` | TLS-Material älterer Versionen, einmalig in den Zertifikatsspeicher übernommen. |
 | `JUSTDNS_CERTS_DIR` | `/data/certs` | Zertifikatsspeicher. |
 | `JUSTDNS_LOCAL_CA_DIR` | `/data/local-ca` | JustDNS-CA (eine je Cluster) und die Zertifikate für `.justdns`-Namen (JustPort); die erzeugten Zertifikate des Speichers stammen von ihr. |
+| `JUSTDNS_JUSTCONNECT_PATH` | `/data/justconnect.json` | Verbindungen und Konten von JustConnect. |
+| `JUSTDNS_JUSTCONNECT_SECRETS_PATH` | `/data/justconnect-secrets.json` | Zugangsdaten von JustConnect (verschlüsselt). |
+| `JUSTDNS_JUSTDHCP_PATH` | `/data/justdhcp.json` | DHCP-Konfiguration von JustDHCP (Beta-Modul). |
+| `JUSTDNS_JUSTSPEED_PATH` | `/data/justspeed.json` | Konfiguration von JustSpeed. |
 | `JUSTDNS_DUCKDB_MEMORY_MB` | *(automatisch)* | Speicherbudget der Protokoll-Datenbank. Nicht gesetzt: ein Viertel der Speichergrenze des Containers, ohne Grenze ein Viertel des Host-RAM (128 bis 1024 MB, 256 MB falls der RAM nicht lesbar ist), 2 Threads. Größere Abfragen lagern nach `/data/duck-tmp` aus. Läuft keine Abfrage, wird der Datenbank-Cache alle 5 Minuten geleert, sobald er 32 MB oder mehr hält; der nächste Bericht liest wieder von der Platte. |
 | `MALLOC_ARENA_MAX` | `2` | Arenen des glibc-malloc. JustDNS setzt selbst 2, damit freigegebener Speicher sich nicht je Thread anhäuft, und gibt freien Speicher alle 5 Minuten ans System zurück. Setze die Variable nur, um die Zahl der Arenen zu übersteuern. |
 

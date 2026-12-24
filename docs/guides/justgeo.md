@@ -1,6 +1,6 @@
 # JustGeo
 
-*Eine deutsche Fassung dieser Anleitung liegt in [justgeo.de.md](justgeo.de.md).*
+*The German version of this guide is at [justgeo.de.md](/guides/justgeo/).*
 
 DNS responses contain IP addresses. **JustGeo** checks every resolved address
 against the GeoIP database and blocks the entire response when the country is

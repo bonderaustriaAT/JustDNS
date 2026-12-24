@@ -117,7 +117,7 @@ These areas are never read, and therefore never reported:
 |---|---|---|
 | Users, passwords, tokens | never taken over and never read | [Users & roles](users-roles-mfa.md) |
 | DoH/DoT, Safe Search, block mode, cache | settings of this instance | [Settings](settings.md) |
-| DHCP server | JustDNS hands out no addresses | in your router |
+| DHCP server | optionally via [JustDHCP](dhcp.md) (beta module), otherwise in your router | [JustDHCP](dhcp.md) or router |
 | Statistics and query log | belong to the old instance | nothing |
 
 These individual items are in the report line by line, each with its reason:

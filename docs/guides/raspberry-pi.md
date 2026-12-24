@@ -184,8 +184,8 @@ few days.
 
 So that the next updates come from the beta channel too: on the *System &
 diagnostics* page, set the **update channel** in the update card to **Beta**. Once
-v0.54.0 is out you can set it back to **Stable** there, see
-[Updating JustDNS](updates.md#update-channel).
+the features you need are available on the stable channel, you can set it back to
+**Stable** there, see [Updating JustDNS](updates.md#update-channel).
 
 ## 9. Point your devices at JustDNS
 

@@ -187,9 +187,9 @@ Einrichtungs-Assistent führt dich durch Admin-Konto, Upstream-Server und Aufbew
 Protokoll-Aufbewahrung auf wenige Tage.
 
 Damit auch die nächsten Updates aus dem Beta-Kanal kommen: Auf der Seite *System &
-Diagnose* in der Update-Karte den **Update-Kanal** auf **Beta** stellen. Ist v0.54.0
-erschienen, kannst du ihn dort wieder auf **Stable** stellen, siehe
-[JustDNS aktualisieren](updates.de.md#update-kanal).
+Diagnose* in der Update-Karte den **Update-Kanal** auf **Beta** stellen. Sobald die
+gewünschten Funktionen im Stable-Kanal verfügbar sind, kannst du ihn dort wieder auf
+**Stable** stellen, siehe [JustDNS aktualisieren](updates.de.md#update-kanal).
 
 ## 9. Geräte auf JustDNS umstellen
 

@@ -17,7 +17,7 @@ Dessen README listet alle Entitäten, Dienste und Optionen.
 
 | | Mindestens |
 |---|---|
-| JustDNS | v0.56.0-rc18 oder neuer (Beta-Kanal) oder v0.56.0 oder neuer (Stable-Kanal) |
+| JustDNS | v1.0.0 oder neuer |
 | Home Assistant | 2025.3 |
 | HACS | 2.0 (in neueren Versionen **Marketplace**) |
 
@@ -71,7 +71,7 @@ der Hauptnode** eintragen.
 - **Updates:** **Installieren** an der Update-Entität aktualisiert JustDNS mit dem
   üblichen Backup. Im Cluster startet es das Cluster-Update auf der Hauptnode, alle
   Nodes werden nacheinander aktualisiert, die Hauptnode zuletzt. Braucht einen
-  Administrator-Token und JustDNS v0.56.0-rc20 oder neuer.
+  Administrator-Token und JustDNS v1.0.0 oder neuer.
 - **Wer was drücken darf:** Die Dienste dürfen nur Home-Assistant-Administratoren
   aufrufen. Schalter und Buttons kann jeder Home-Assistant-Benutzer drücken, der sie auf
   einem Dashboard sieht; halte sie von Dashboards fern, die Kinder oder Gäste nutzen.
