@@ -5,31 +5,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [1.2.0-rc9] - 2026-12-23 (Beta)
-
-### JustGeo
-- JustGeo only reachable via Modules page, no longer in the main navigation
-- Blocked countries shown in red on the map
-
-### System
-- Changelog on the update page displayed in the selected UI language (DE or EN)
-
-## [1.2.0-rc8] - 2026-12-23 (Beta)
-
-### JustGeo
-- Map: all countries clickable, blocked countries shown in red instead of green
-- Expandable country list with search and blocked/allowed status
-- Presets as toggle (on/off, deselectable) with description
-- Distinct map pin icon (distinguishable from JustZone)
-- JustGeo visible in module tab bar when enabled
-- Private/loopback IPs no longer checked against GeoIP
-
-## [1.2.0-rc7] - 2026-12-23 (Beta)
-
-### JustGeo
-- Module visible on the modules page (toggle + link)
-
-## [1.2.0-rc6] - 2026-12-23 (Beta)
+## [1.2.0] - 2026-12-24
 
 ### JustGeo (new)
 - New module: block DNS responses by country (geo-blocking on response level)
@@ -38,80 +14,58 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - CDN protection: Cloudflare, Google, Akamai, CloudFront, Azure automatically allowed
 - GeoIP database live reload without restart, daily auto-check, status in UI
 - Query log badge with country flag and "JustGeo" as source
+- Expandable country list with search and blocked/allowed status
+- Presets as toggle (on/off, deselectable) with description
+- Private/loopback IPs no longer checked against GeoIP
+- JustGeo only reachable via Modules page
 - IPv4 and IPv6
-
-## [1.2.0-rc5] - 2026-12-23 (Beta)
-
-### JustHome
-- Portal designer: a background photo you already uploaded can be replaced or removed. Before, the first photo stayed forever.
-
-## [1.2.0-rc4] - 2026-12-23 (Beta)
-
-### JustSpeed
-- Much more accurate measurement: download over 6 parallel connections, upload over 4, the ramp-up phase no longer counts. On a 500/500 line it now measures around 500 Mbit/s instead of 145 Mbit/s.
-- Server selection checks the latency of every server on the LibreSpeed list in parallel, not just the first ten.
-- The location lookup at ip-api.com is gone, your public IP no longer goes to that service.
-- Note: a test now transfers more data, around 750 MB per direction on 500 Mbit/s.
-
-## [1.2.0-rc3] - 2026-12-23 (Beta)
-
-### JustSpeed
-- Live values while a test runs: phase, progress bar and continuously updated download, upload and latency.
-
-### JustDHCP
-- The DNS registration switch now has an effect. When a device gets an address, JustDHCP adds it under its hostname in the zone dhcp, for example laptop.dhcp. Before, turning the switch on did nothing.
-- The record is removed again when the device releases the address, the lease expires, or the lease is deleted on the JustDHCP page.
-- A device that reports no hostname gets no record. Only the first part of the name is used, in lower case: Laptop.fritz.box becomes laptop.
-- When a device changes its hostname, the old record is dropped.
-
-### JustHome
-- Portal designer: upload your own image as a tile icon, even when an icon is already set.
-
-## [1.2.0-rc2] - 2026-12-23 (Beta)
-
-### JustSpeed
-- Fixed server selection: LibreSpeed API without coordinates no longer causes "No reachable server found".
-- Consent button now shows loading state and responds immediately after approval.
-
-## [1.2.0-rc1] - 2026-12-23 (Beta)
 
 ### JustSpeed (new)
 - New module: periodic and manual speed tests (download, upload, latency, jitter, packet loss).
 - Automatic server selection via GeoIP and latency pre-test using LibreSpeed servers, custom server optional.
 - Schedule: freely configurable weekdays and times, tests run only on the primary node.
 - Expected speed and threshold configurable, notification when speed drops below.
+- Live values while a test runs: phase, progress bar and continuously updated values.
+- Measurement over 6 parallel download and 4 upload connections, ramp-up phase excluded.
+- Server selection checks the latency of every server on the LibreSpeed list in parallel.
+- The location lookup at ip-api.com is gone, your public IP no longer goes to that service.
 - Consent dialog explains which data is sent to external services.
 - Results stored for 365 days, distributed across all cluster nodes.
 
-## [1.1.1-rc3] - 2026-12-23 (Beta)
-
-### Query log
-- Detail panel is now collapsible: new toggle button in the toolbar, table takes the full width when collapsed.
-- Panel reopens automatically when clicking a row.
-- Domain column wider, domains are cut off less often.
-
-## [1.1.1-rc2] - 2026-12-22 (Beta)
+### JustDHCP (Beta Module)
+- DNS registration: when a device gets an address, JustDHCP adds it under its hostname in the zone dhcp (e.g. laptop.dhcp). Record removed on release, expiry, deletion or hostname change.
+- Devices can renew their address, server puts its own address into the reply.
+- Configured interface is actually used, with several networks only the chosen one is answered on.
+- Conflict detection really checks addresses. Addresses in use are skipped and blocked for an hour.
+- In a cluster only the primary node hands out addresses.
+- Bridge mode: DHCP can no longer be switched on, reason shown on the page and on the Health page.
+- Gateway only sent when it fits the pool's network.
+- Leases saved within seconds instead of every five minutes, power-cut safe.
+- Events named in German and English, new Conflict entry.
 
 ### JustConnect
-- Copy and paste in the terminal: Ctrl+Shift+C and Ctrl+Shift+V, on a Mac Cmd+C and Cmd+V.
+- Copy and paste in the terminal: Ctrl+Shift+C/V, on a Mac Cmd+C/V.
 - Right-clicking selected text copies it, right-clicking a word selects it.
 
-### JustDHCP
-- Devices can renew their address now: the server puts its own address into the reply. Without pool DNS servers, devices get that address as their resolver.
-- The configured interface is actually used. With several networks only the chosen interface is answered on, no longer all of them. The field lists the available interfaces.
-- Conflict detection really checks addresses now. An address in use is skipped, blocked for an hour and noted in the event log. Addresses a device already holds are not checked.
-- In a cluster only the primary node hands out addresses. Several nodes could answer at the same time before.
-- DHCP needs the machine's network. In bridge mode it can no longer be switched on, and the reason is shown on the page and on the Health page. Native installs, host networking, macvlan and ipvlan work as before.
-- A gateway is only sent when it fits the pool's network.
-- Assigned addresses are saved within seconds instead of every five minutes, and written so a power cut cannot destroy the file.
-- Events are named in German and English instead of capitals, and there is a Conflict entry.
+### JustHome
+- Portal designer: upload your own image as a tile icon, even when an icon is already set.
+- Portal designer: replace or remove a background photo.
 
-## [1.1.1-rc1] - 2026-12-21 (Beta)
+### Query log
+- Detail panel is now collapsible: toggle button in the toolbar, table takes the full width when collapsed.
+- Panel reopens automatically when clicking a row.
+- Domain column wider, domains are cut off less often.
 
 ### Administration
 - MFA reset via CLI: `justdns clear-mfa <user>` removes TOTP and recovery codes without changing the password.
 - `justdns reset-password --clear-mfa` resets password and MFA at the same time.
 - MFA reset via environment variable: `JUSTDNS_CLEAR_MFA=user` removes MFA on container start (Docker).
+
+### Installation (Beta)
+- No changes, notice kept.
+
+### System
+- Changelog on the update page displayed in the selected UI language (DE or EN).
 
 ## [1.1.0] - 2026-12-21
 
