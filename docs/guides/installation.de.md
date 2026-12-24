@@ -18,6 +18,12 @@ ganz ohne Docker, als systemd-Dienst.
 | **LXC ohne Docker** | Debian-LXC, ohne Docker-Dienst | [LXC-Anleitung](lxc.de.md) |
 | **Synology / QNAP** | NAS mit Docker-Unterstützung | [NAS](#synology--qnap) |
 
+## Voraussetzungen
+
+- **Betriebssystem**: Linux (amd64 oder arm64), 64-bit
+- **Docker**: Engine 20.10+ mit Compose-Plugin (entfällt bei [LXC ohne Docker](lxc.de.md))
+- **Netzwerk**: Port 53 (DNS) muss frei sein
+
 ## Docker Compose (empfohlen)
 
 Der schnellste Weg auf jedem Linux-System mit Docker:
@@ -99,12 +105,6 @@ Auf einer NAS mit Docker-Unterstützung (Synology DSM 7.2+, QNAP Container Stati
 Die NAS-Oberflächen legen den Container im Bridge-Netz an. Im Protokoll steht dann
 die Adresse des Docker-Gateways statt der des Geräts. Bietet deine NAS ein
 Host-Netzwerk an, wähle es, dann stimmen die Client-IPs.
-
-## Voraussetzungen
-
-- **Betriebssystem**: Linux (amd64 oder arm64), 64-bit
-- **Docker**: Engine 20.10+ mit Compose-Plugin (entfällt bei [LXC ohne Docker](lxc.de.md))
-- **Netzwerk**: Port 53 (DNS) muss frei sein
 
 ### Hardware
 

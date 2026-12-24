@@ -181,7 +181,7 @@ nach etwa einer halben Minute zusätzlich `healthy`. Bei Problemen hilft
 
 ## 8. Einrichten
 
-Öffne im Browser **http://192.168.1.10:8080** (deine Pi-Adresse). Der
+Öffne im Browser **https://192.168.1.10:9443** (deine Pi-Adresse, HTTPS). Der
 Einrichtungs-Assistent führt dich durch Admin-Konto, Upstream-Server und Aufbewahrung, siehe
 [Ersteinrichtung](setup.de.md). Auf einem Pi mit 1 GB RAM stell die
 Protokoll-Aufbewahrung auf wenige Tage.
