@@ -290,14 +290,20 @@ impl SpeedService {
 
 // ── Speedtest engine ────────────────────────────────────────────────
 
-const DOWN_STREAMS: usize = 6;
-const UP_STREAMS: usize = 4;
-/// Anlaufphase, zaehlt nicht zur Messung.
-const RAMP: Duration = Duration::from_secs(2);
-const WINDOW: Duration = Duration::from_secs(10);
+// Messmethodik nach RMBT (RTR-Netztest): 3 Verbindungen, 2 s Vortest, 7 s Fenster.
+const DOWN_STREAMS: usize = 3;
+const UP_STREAMS: usize = 3;
+/// Vortest: waermt Verbindungen, bestimmt die Upload-Blockgroesse. Zaehlt nicht zur Messung.
+const PRETEST: Duration = Duration::from_secs(2);
+const WINDOW: Duration = Duration::from_secs(7);
 /// LibreSpeed garbage.php: Anzahl 1-MB-Bloecke je Anfrage.
 const DOWN_CHUNKS: u32 = 100;
-const UP_BLOB: u64 = 20 * 1_048_576;
+/// Zielzeit je Upload-Block, bestimmt im Vortest die Blockgroesse.
+const UP_BLOCK_SECS: f64 = 0.5;
+const UP_BLOCK_MIN: u64 = 128 * 1024;
+const UP_BLOCK_MAX: u64 = 32 * 1_048_576;
+/// Obergrenze im Vortest: haelt den Vortest nahe an PRETEST.
+const UP_PRETEST_MAX: u64 = 8 * 1_048_576;
 
 #[derive(Clone, Debug, Deserialize)]
 #[allow(non_snake_case)]
@@ -377,10 +383,10 @@ fn run_window(
     report: &dyn Fn(f64, f64),
 ) -> f64 {
     let tick = Duration::from_millis(50);
-    let total = (RAMP + WINDOW).as_secs_f64();
+    let total = (PRETEST + WINDOW).as_secs_f64();
     let begin = Instant::now();
     let mut ticks = 0u32;
-    while begin.elapsed() < RAMP && alive.load(Ordering::Relaxed) > 0 {
+    while begin.elapsed() < PRETEST && alive.load(Ordering::Relaxed) > 0 {
         std::thread::sleep(tick);
         ticks += 1;
         let secs = begin.elapsed().as_secs_f64();
@@ -438,7 +444,7 @@ fn download_worker(agent: &ureq::Agent, url: &str, counter: &AtomicU64, stop: &A
 /// Download: mehrere parallele Streams, Mbit/s im Messfenster.
 fn measure_download(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
     let url = with_query(url, &format!("ckSize={DOWN_CHUNKS}"));
-    let agent = agent(RAMP + WINDOW + Duration::from_secs(10));
+    let agent = agent(PRETEST + WINDOW + Duration::from_secs(10));
     let counter = AtomicU64::new(0);
     let alive = AtomicUsize::new(DOWN_STREAMS);
     let stop = AtomicBool::new(false);
@@ -453,11 +459,11 @@ fn measure_download(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
     })
 }
 
-/// Liefert Blockdaten bis `left` leer ist und zaehlt gelesene Bytes.
+/// Liefert Blockdaten bis `left` leer ist.
+/// Zaehlt bewusst nicht mit: gezaehlt wird erst nach der Serverantwort.
 struct UploadBody<'a> {
     block: &'a [u8],
     left: u64,
-    counter: &'a AtomicU64,
     stop: &'a AtomicBool,
 }
 
@@ -469,7 +475,6 @@ impl Read for UploadBody<'_> {
         let n = (buf.len().min(self.block.len()) as u64).min(self.left) as usize;
         buf[..n].copy_from_slice(&self.block[..n]);
         self.left -= n as u64;
-        self.counter.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
     }
 }
@@ -488,51 +493,141 @@ fn noise_block(len: usize) -> Vec<u8> {
     out
 }
 
-fn upload_worker(
+/// Sendet einen Block und wartet die Serverantwort ab.
+fn post_block(agent: &ureq::Agent, url: &str, block: &[u8], blob: u64, stop: &AtomicBool) -> bool {
+    let mut body = UploadBody { block, left: blob, stop };
+    match agent
+        .post(url)
+        .header("Content-Type", "application/octet-stream")
+        .header("Content-Length", blob.to_string())
+        .send(ureq::SendBody::from_reader(&mut body))
+    {
+        Ok(mut response) => {
+            let _ = response.body_mut().read_to_vec();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Blockgroesse aus der im Vortest gemessenen Rate: eine Anfrage soll rund
+/// `UP_BLOCK_SECS` dauern, damit im Messfenster genug Bloecke bestaetigt werden.
+fn up_block_size(bytes_per_sec: f64) -> u64 {
+    let per_stream = (bytes_per_sec / UP_STREAMS as f64).max(1.0);
+    ((per_stream * UP_BLOCK_SECS) as u64).clamp(UP_BLOCK_MIN, UP_BLOCK_MAX)
+}
+
+/// Vortest auf einer Verbindung: waermt die Strecke und schaetzt die Rate.
+/// Liefert Blockgroesse und geschaetzte Mbit/s.
+fn upload_pretest(
     agent: &ureq::Agent,
     url: &str,
     block: &[u8],
-    counter: &AtomicU64,
-    stop: &AtomicBool,
-) {
+    report: &dyn Fn(f64, f64),
+) -> (u64, f64) {
+    let stop = AtomicBool::new(false);
+    let total = (PRETEST + WINDOW).as_secs_f64();
+    let begin = Instant::now();
+    let mut blob = UP_BLOCK_MIN;
+    let mut bytes = 0u64;
+    let mut secs = 0.0;
+    while begin.elapsed() < PRETEST {
+        if !post_block(agent, url, block, blob, &stop) {
+            break;
+        }
+        bytes += blob;
+        secs = begin.elapsed().as_secs_f64();
+        report(mbps(bytes, secs), (secs / total * 100.0).min(100.0));
+        blob = (blob * 2).min(UP_PRETEST_MAX);
+    }
+    if bytes == 0 || secs <= 0.0 {
+        return (UP_BLOCK_MIN, 0.0);
+    }
+    (up_block_size(bytes as f64 / secs), mbps(bytes, secs))
+}
+
+/// Zaehlwerk der Messphase: bestaetigte Bytes und Zeitpunkt der letzten
+/// Bestaetigung in Mikrosekunden seit `origin`.
+struct UpTally {
+    bytes: AtomicU64,
+    done_us: AtomicU64,
+    origin: Instant,
+    stop: AtomicBool,
+}
+
+impl UpTally {
+    fn new() -> Self {
+        Self {
+            bytes: AtomicU64::new(0),
+            done_us: AtomicU64::new(0),
+            origin: Instant::now(),
+            stop: AtomicBool::new(false),
+        }
+    }
+
+    fn confirm(&self, blob: u64) {
+        self.bytes.fetch_add(blob, Ordering::Relaxed);
+        self.done_us
+            .fetch_max(self.origin.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// Mbit/s aus bestaetigten Bytes bis zur letzten Bestaetigung.
+    fn rate(&self) -> Option<f64> {
+        let secs = self.done_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+        let bytes = self.bytes.load(Ordering::Relaxed);
+        (bytes > 0 && secs > 0.0).then(|| mbps(bytes, secs))
+    }
+}
+
+/// Sendet Bloecke und zaehlt erst nach der Serverantwort.
+fn upload_worker(agent: &ureq::Agent, url: &str, block: &[u8], blob: u64, tally: &UpTally) {
     let mut fails = 0;
-    while !stop.load(Ordering::Relaxed) && fails < 3 {
-        let mut body = UploadBody {
-            block,
-            left: UP_BLOB,
-            counter,
-            stop,
-        };
-        let sent = agent
-            .post(url)
-            .header("Content-Type", "application/octet-stream")
-            .header("Content-Length", UP_BLOB.to_string())
-            .send(ureq::SendBody::from_reader(&mut body));
-        match sent {
-            Ok(mut response) => {
-                let _ = response.body_mut().read_to_vec();
-                fails = 0;
+    while !tally.stop.load(Ordering::Relaxed) && fails < 3 {
+        if post_block(agent, url, block, blob, &tally.stop) {
+            // Nach Fensterende bestaetigte Bloecke zaehlen nicht mehr mit.
+            if tally.stop.load(Ordering::Relaxed) {
+                return;
             }
-            Err(_) => fails += 1,
+            tally.confirm(blob);
+            fails = 0;
+        } else {
+            fails += 1;
         }
     }
 }
 
-/// Upload: mehrere parallele Streams, Mbit/s im Messfenster.
+/// Upload: Vortest, dann parallele Streams im Messfenster.
+/// Gezaehlt werden nur vom Server bestaetigte Bloecke, sonst zaehlen Bytes mit,
+/// die noch im Sendepuffer stehen, und die Rate faellt zu hoch aus.
 fn measure_upload(url: &str, report: &dyn Fn(f64, f64)) -> f64 {
     let block = noise_block(1_048_576);
-    let agent = agent(RAMP + WINDOW + Duration::from_secs(10));
-    let counter = AtomicU64::new(0);
+    let agent = agent(PRETEST + WINDOW + Duration::from_secs(30));
+    let total = (PRETEST + WINDOW).as_secs_f64();
+    let (blob, pre_mbps) = upload_pretest(&agent, url, &block, report);
+
+    let tally = UpTally::new();
     let alive = AtomicUsize::new(UP_STREAMS);
-    let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
         for _ in 0..UP_STREAMS {
             s.spawn(|| {
-                upload_worker(&agent, url, &block, &counter, &stop);
+                upload_worker(&agent, url, &block, blob, &tally);
                 alive.fetch_sub(1, Ordering::Relaxed);
             });
         }
-        run_window(&counter, &alive, &stop, report)
+        let tick = Duration::from_millis(50);
+        let mut ticks = 0u32;
+        while tally.origin.elapsed() < WINDOW && alive.load(Ordering::Relaxed) > 0 {
+            std::thread::sleep(tick);
+            ticks += 1;
+            if ticks % 5 == 0 {
+                let pct = ((PRETEST.as_secs_f64() + tally.origin.elapsed().as_secs_f64()) / total
+                    * 100.0)
+                    .min(100.0);
+                report(tally.rate().unwrap_or(pre_mbps), pct);
+            }
+        }
+        tally.stop.store(true, Ordering::Relaxed);
+        tally.rate().unwrap_or(pre_mbps)
     })
 }
 
@@ -977,17 +1072,36 @@ mod tests {
     }
 
     #[test]
-    fn upload_body_counts_and_stops() {
+    fn upload_body_fills_and_stops() {
         let block = noise_block(1000);
-        let counter = AtomicU64::new(0);
         let stop = AtomicBool::new(false);
-        let mut body = UploadBody { block: &block, left: 2500, counter: &counter, stop: &stop };
+        let mut body = UploadBody { block: &block, left: 2500, stop: &stop };
         let mut out = Vec::new();
         body.read_to_end(&mut out).unwrap();
         assert_eq!(out.len(), 2500);
-        assert_eq!(counter.load(Ordering::Relaxed), 2500);
         stop.store(true, Ordering::Relaxed);
         assert!(body.read(&mut [0u8; 8]).is_err());
+    }
+
+    #[test]
+    fn tally_rate_needs_confirmed_block() {
+        let tally = UpTally::new();
+        assert!(tally.rate().is_none());
+        std::thread::sleep(Duration::from_millis(20));
+        tally.confirm(1_000_000);
+        let rate = tally.rate().expect("Rate nach bestaetigtem Block");
+        assert!(rate > 0.0, "rate = {rate}");
+    }
+
+    #[test]
+    fn block_size_follows_rate() {
+        // 30 MByte/s auf 3 Streams, 0,5 s je Block
+        assert_eq!(up_block_size(30.0 * 1_048_576.0), 5 * 1_048_576);
+        // langsame Leitung: Untergrenze
+        assert_eq!(up_block_size(1000.0), UP_BLOCK_MIN);
+        // sehr schnelle Leitung: Obergrenze
+        assert_eq!(up_block_size(10e9), UP_BLOCK_MAX);
+        assert_eq!(up_block_size(0.0), UP_BLOCK_MIN);
     }
 
     #[test]

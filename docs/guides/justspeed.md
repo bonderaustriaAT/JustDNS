@@ -23,7 +23,9 @@ No test runs without consent.
 
 Click **Run now** to start a single speed test. JustSpeed automatically selects the server with the lowest latency. The result shows download, upload, latency, jitter and the server name.
 
-Like common speed tests, the measurement uses several parallel connections (6 for download, 4 for upload) over 10 seconds each. The first 2 seconds of ramp-up do not count towards the result. A test therefore takes about 30 seconds.
+The measurement follows the methodology of the RTR-Netztest: three parallel connections, a 2 second pretest and a 7 second measurement window per direction. The pretest warms up the connections and determines the upload block size; it does not count towards the result. A test therefore takes about 25 seconds.
+
+For the upload, only blocks confirmed by the server are counted. Counting bytes as they are handed over instead would include data still sitting in the send buffer of the device or the router that has not yet left the line. On connections with a weak upload this made the value come out far too high.
 
 While the test runs, the page shows live values: the current phase (looking for a server, latency, download, upload), a progress bar and the values measured so far for download, upload and latency. They refresh twice a second.
 
