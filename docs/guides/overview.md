@@ -96,3 +96,10 @@ resolver that gave it as it is recorded, and only queries with source *upstream*
 carry one — so the per-resolver percentiles are computed over just the forwarded
 lookups, not the cache hits that dominate the headline numbers. They survive a
 restart the same way the other figures do, rebuilt from the log on startup.
+
+## Next steps
+
+- [Name your devices](devices.md) — so you can see which device queries what
+- [Manage lists](lists.md) — add or remove block lists
+- [Policies](policies.md) — custom rules for individual devices or groups
+- [Statistics](stats.md) — queries, cache and blocks over time

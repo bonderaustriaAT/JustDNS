@@ -105,3 +105,10 @@ Quelle *Upstream* tragen einen — die Perzentile je Upstream-Server werden also
 weitergeleiteten Anfragen berechnet, nicht über die Cache-Treffer, die die
 Schlagzahlen dominieren. Sie überstehen einen Neustart genauso wie die übrigen Werte,
 beim Start aus dem Protokoll wiederaufgebaut.
+
+## Nächste Schritte
+
+- [Geräte benennen](devices.de.md) — damit du im Protokoll siehst, welches Gerät was anfrägt
+- [Listen verwalten](lists.de.md) — Blocklisten hinzufügen oder entfernen
+- [Richtlinien](policies.de.md) — eigene Regeln für einzelne Geräte oder Gruppen
+- [Statistik](stats.de.md) — Anfragen, Cache und Blockierungen im Zeitverlauf

@@ -177,7 +177,7 @@ also `healthy` after about half a minute. If something is wrong,
 
 ## 8. Set up
 
-Open **http://192.168.1.10:8080** (your Pi's address) in a browser. The setup
+Open **https://192.168.1.10:9443** (your Pi's address, HTTPS) in a browser. The setup
 wizard walks you through the admin account, resolvers and retention, see
 [First-run setup](setup.md). On a Pi with 1 GB of RAM, set the log retention to a
 few days.

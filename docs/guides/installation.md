@@ -1,5 +1,7 @@
 # Installation
 
+*Eine deutsche Fassung dieser Anleitung liegt in [installation.de.md](installation.de.md).*
+
 JustDNS runs on a Linux server, in a VM, in an LXC container or on a Raspberry Pi.
 In most cases through Docker; the image is pre-built and multi-arch
 (`linux/amd64`, `linux/arm64`). In a Debian LXC it also runs without Docker at all,
@@ -15,6 +17,12 @@ as a systemd service.
 | **Proxmox LXC** | Proxmox VE, with Docker in the container | [Proxmox LXC](#proxmox-lxc) |
 | **LXC without Docker** | Debian LXC, no Docker daemon | [LXC guide](lxc.md) |
 | **Synology / QNAP** | NAS with Docker support | [NAS](#synology--qnap) |
+
+## Requirements
+
+- **Operating system**: Linux (amd64 or arm64), 64-bit
+- **Docker**: Engine 20.10+ with Compose plugin (not needed for [LXC without Docker](lxc.md))
+- **Network**: port 53 (DNS) must be free
 
 ## Docker Compose (recommended)
 
@@ -95,12 +103,6 @@ On a NAS with Docker support (Synology DSM 7.2+, QNAP Container Station):
 NAS interfaces put the container on a bridge network. The query log then shows the
 Docker gateway's address instead of the device's. If your NAS offers a host network,
 pick it and the client IPs are right.
-
-## Requirements
-
-- **Operating system**: Linux (amd64 or arm64), 64-bit
-- **Docker**: Engine 20.10+ with Compose plugin (not needed for [LXC without Docker](lxc.md))
-- **Network**: port 53 (DNS) must be free
 
 ### Hardware
 

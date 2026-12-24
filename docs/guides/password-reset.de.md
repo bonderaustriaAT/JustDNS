@@ -1,8 +1,14 @@
-# Passwort und MFA zuruecksetzen
+# Passwort und MFA zurücksetzen
 
-Wenn der Zugang zur JustDNS-Weboberflaeche verloren geht, laesst sich das
+*Eine englische Fassung dieser Anleitung liegt in [password-reset.md](password-reset.md).*
+
+Wenn der Zugang zur JustDNS-Weboberfläche verloren geht, lässt sich das
 Passwort und/oder die Zwei-Faktor-Authentifizierung (TOTP) per Kommandozeile
-oder Umgebungsvariable zuruecksetzen.
+oder Umgebungsvariable zurücksetzen.
+
+> **Eskalationspfad bei vollständigem Aussperren:** Handy verloren und
+> Wiederherstellungscodes weg → ein anderer Admin setzt dein MFA zurück. Kein
+> weiterer Admin vorhanden → CLI oder Umgebungsvariable wie unten beschrieben.
 
 ## Variante 1: CLI (Native / LXC)
 
@@ -14,7 +20,7 @@ justdns list-users
 
 Zeigt alle Konten mit Rolle an.
 
-### Passwort zuruecksetzen
+### Passwort zurücksetzen
 
 Interaktiv (fragt zweimal):
 
@@ -30,7 +36,7 @@ justdns reset-password <benutzername> --password "neuespasswort"
 
 Das Passwort muss 8–1024 Zeichen lang sein.
 
-### MFA zuruecksetzen
+### MFA zurücksetzen
 
 Nur MFA entfernen (Passwort bleibt):
 
@@ -38,14 +44,14 @@ Nur MFA entfernen (Passwort bleibt):
 justdns clear-mfa <benutzername>
 ```
 
-Passwort und MFA gleichzeitig zuruecksetzen:
+Passwort und MFA gleichzeitig zurücksetzen:
 
 ```bash
 justdns reset-password <benutzername> --clear-mfa
 ```
 
-> `--clear-mfa` ist nur noetig, wenn das TOTP-Geraet (Authenticator-App) nicht
-> mehr verfuegbar ist. Wer nur sein Passwort vergessen hat, aber noch Zugriff auf
+> `--clear-mfa` ist nur nötig, wenn das TOTP-Gerät (Authenticator-App) nicht
+> mehr verfügbar ist. Wer nur sein Passwort vergessen hat, aber noch Zugriff auf
 > die Authenticator-App hat, braucht nur `reset-password` ohne `--clear-mfa`.
 
 ## Variante 2: Umgebungsvariable (Docker)
@@ -67,8 +73,10 @@ Format: `benutzername:passwort` (der erste Doppelpunkt trennt; das Passwort darf
 Doppelpunkte enthalten). JustDNS setzt das Passwort beim Start, loggt eine
 Warnung, entfernt die Variable aus dem Prozess und startet dann normal weiter.
 
-**Variable nach dem naechsten Start entfernen**, damit das Passwort nicht bei
-jedem Neustart zurueckgesetzt wird.
+> **Sicherheitshinweis:** Die Variable steht im Klartext in der Compose-Datei.
+> Nach dem nächsten Start die Zeile **sofort entfernen** und sicherstellen, dass
+> die Datei nicht in einer Versionskontrolle liegt. Andernfalls wird das Passwort
+> bei jedem Neustart zurückgesetzt.
 
 ### MFA per Umgebungsvariable entfernen
 
@@ -86,4 +94,4 @@ environment:
 ```
 
 Kann mit `JUSTDNS_RESET_PASSWORD` kombiniert werden, um Passwort und MFA
-gleichzeitig zurueckzusetzen. Beide Variablen nach dem naechsten Start entfernen.
+gleichzeitig zurückzusetzen. Beide Variablen nach dem nächsten Start entfernen.
