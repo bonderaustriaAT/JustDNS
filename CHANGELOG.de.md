@@ -6,6 +6,19 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.1-rc1] - 2026-12-24 (Beta)
+
+### JustSpeed
+- Upload wurde deutlich zu hoch gemeldet, vor allem auf Anschluessen mit schwachem Upload
+- Messung folgt jetzt der Methodik des RTR-Netztests: drei Verbindungen, 2 Sekunden Vortest, 7 Sekunden Messfenster
+- Beim Upload zaehlen nur noch Daten, die der Gegenstelle bestaetigt wurden
+- Ein Testlauf dauert dadurch rund 25 statt 30 Sekunden
+- Hinweis: Alte Eintraege im Verlauf stammen aus der frueheren Messung, neue Werte fallen niedriger aus
+
+### Anleitungen
+- Neu: Schnellstart, DNS-Einrichtung, Glossar und FAQ, jeweils deutsch und englisch
+- Veraltete Versionsangaben, fehlende Abschnitte und Sprachfehler korrigiert
+
 ## [1.2.0] - 2026-12-24
 
 ### JustGeo (neu)

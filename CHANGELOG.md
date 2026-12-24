@@ -5,6 +5,19 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.1-rc1] - 2026-12-24 (Beta)
+
+### JustSpeed
+- Upload was reported far too high, especially on lines with a weak upload
+- The measurement now follows the methodology of the RTR-Netztest: three connections, a 2 second pretest, a 7 second measurement window
+- For the upload, only data confirmed by the far end is counted
+- A test run therefore takes about 25 instead of 30 seconds
+- Note: older history entries come from the previous measurement, new values come out lower
+
+### Guides
+- New: quickstart, DNS setup, glossary and FAQ, in German and English
+- Corrected outdated version numbers, missing sections and language errors
+
 ## [1.2.0] - 2026-12-24
 
 ### JustGeo (new)
