@@ -33,6 +33,9 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [JustZone](guides/justzone.md) | Your own zones with wildcards, TTL per entry and CNAME, unknown names passed on or NXDOMAIN |
 | [JustACME](guides/justacme.md) | Real certificates from Let's Encrypt or ZeroSSL via DNS-01 (Cloudflare, deSEC, Hetzner, RFC 2136), wildcards included, auto renew per certificate |
 | [JustConnect](guides/justconnect.md) | SSH to your devices in the browser, rights per JustDNS user, stored keys, host key check |
+| [JustDHCP](guides/dhcp.md) | The built-in DHCPv4 server: multiple pools, fixed assignments, leases, DNS registration and events |
+| [JustGeo](guides/justgeo.md) | Block DNS responses by country: world map, presets, CDN protection, GeoIP database with auto-update |
+| [JustSpeed](guides/justspeed.md) | Periodic and manual speed tests with download, upload, latency, schedule and notification |
 | [Devices](guides/devices.md) | Give your network's clients friendly names |
 | [Per-device & per-group policies](guides/policies.md) | Give a device or a group its own filtering rules |
 | [Schedules](guides/schedules.md) | Pause or tighten filtering on a recurring weekly timetable |

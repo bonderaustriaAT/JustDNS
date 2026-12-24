@@ -93,6 +93,12 @@ to the live view.
 The search box works alongside the filters, so you can, for example, show every
 **blocked** lookup for *"doubleclick"* over a chosen afternoon.
 
+## Collapsing and expanding the detail panel
+
+The **detail panel** sits next to the table. The **toggle button** in the toolbar
+collapses it so the table takes the full width. Clicking a row reopens the panel
+automatically.
+
 ## Opening a row
 
 Click a row to expand it. The detail lists the record (domain, client, type, response

@@ -30,6 +30,11 @@ lässt sich die Prüfung im Hintergrund über die Einstellung `updateChecks` abs
 (über die Einstellungs-API auf `false` setzen); im Dashboard gibt es dafür keinen
 Schalter.
 
+### Sprache des Änderungsprotokolls
+
+Das Änderungsprotokoll auf der Update-Seite erscheint in der im UI eingestellten
+Sprache (Deutsch oder Englisch).
+
 ### GitHub-Limit für Anfragen
 
 Die Versionsprüfung selbst läuft über die Docker-Registry (ghcr.io) und unterliegt
