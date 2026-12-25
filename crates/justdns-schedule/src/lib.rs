@@ -100,9 +100,10 @@ pub struct ScheduleEffect {
     pub delta: PolicyDelta,
 }
 
-/// One schedule. `start`/`end` are `"HH:MM"` local times; `end <= start` means the
+/// One schedule. `start`/`end` are `"HH:MM"` local times; `end < start` means the
 /// window runs past midnight (the weekday set is read on the day the window
-/// *starts*). Serialised camelCase to match the dashboard's JSON directly.
+/// *starts*); `start == end` means the whole day on every listed weekday.
+/// Serialised camelCase to match the dashboard's JSON directly.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {

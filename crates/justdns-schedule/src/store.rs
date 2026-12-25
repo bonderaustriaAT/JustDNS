@@ -25,6 +25,9 @@ use crate::{Day, Schedule, ScheduleEffect, ScheduleTarget, TargetScope, valid_hh
 /// live per-client policies when schedules change.
 type OnChange = Arc<dyn Fn() + Send + Sync>;
 
+/// Upper bound on the number of schedules a single instance can hold.
+const MAX_SCHEDULES: usize = 256;
+
 /// Errors from loading, saving or editing schedules.
 #[derive(Debug, thiserror::Error)]
 pub enum ScheduleError {
@@ -50,6 +53,10 @@ pub enum ScheduleError {
     InvalidTarget,
     #[error("no schedule with id '{0}'")]
     Unknown(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("schedule limit reached ({MAX_SCHEDULES})")]
+    TooMany,
 }
 
 /// Everything needed to create or replace a schedule, without its id (which the
@@ -165,6 +172,9 @@ impl ScheduleStore {
     /// Create a schedule from a draft, assigning a generated, unique id.
     pub fn add(&self, draft: ScheduleDraft) -> Result<Schedule, ScheduleError> {
         self.mutate(|state| {
+            if state.schedules.len() >= MAX_SCHEDULES {
+                return Err(ScheduleError::TooMany);
+            }
             let id = make_schedule_id(&draft.name, &state.schedules);
             let schedule = clean_schedule(id, draft)?;
             state.schedules.push(schedule.clone());

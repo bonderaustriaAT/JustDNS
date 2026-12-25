@@ -2345,6 +2345,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-pki-types",
+ "scopeguard",
  "serde",
  "serde_json",
  "sha2",
@@ -2404,6 +2405,7 @@ dependencies = [
  "serde_yaml_ng",
  "tar",
  "thiserror 2.0.21",
+ "tracing",
  "ureq",
 ]
 

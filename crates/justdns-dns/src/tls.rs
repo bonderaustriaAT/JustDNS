@@ -26,8 +26,7 @@ pub struct TlsManager {
     /// The certificate ids DoT and DoH currently serve (`None` = the store's
     /// default), kept so [`reload`](Self::reload) can rebuild after a store
     /// change without being told the ids again.
-    dot_id: Mutex<Option<String>>,
-    doh_id: Mutex<Option<String>>,
+    ids: Mutex<(Option<String>, Option<String>)>,
 }
 
 impl TlsManager {
@@ -44,8 +43,7 @@ impl TlsManager {
             store,
             dot_config: ArcSwap::from_pointee(dot),
             doh_config: ArcSwap::from_pointee(doh),
-            dot_id: Mutex::new(dot_id),
-            doh_id: Mutex::new(doh_id),
+            ids: Mutex::new((dot_id, doh_id)),
         }))
     }
 
@@ -67,16 +65,14 @@ impl TlsManager {
     /// Points DoT and DoH at (possibly new) certificate ids and rebuilds both
     /// configs for new connections.
     pub fn set_certs(&self, dot_id: Option<String>, doh_id: Option<String>) -> io::Result<()> {
-        *self.dot_id.lock().unwrap() = dot_id;
-        *self.doh_id.lock().unwrap() = doh_id;
+        *self.ids.lock().unwrap() = (dot_id, doh_id);
         self.reload()
     }
 
     /// Rebuilds both configs from the current ids. Call after a store mutation
     /// (a renewal or a regenerate) so a changed certificate is served live.
     pub fn reload(&self) -> io::Result<()> {
-        let dot_id = self.dot_id.lock().unwrap().clone();
-        let doh_id = self.doh_id.lock().unwrap().clone();
+        let (dot_id, doh_id) = self.ids.lock().unwrap().clone();
         self.dot_config.store(Arc::new(
             self.store.build_config(dot_id.as_deref(), ALPN_DOT)?,
         ));

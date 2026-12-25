@@ -210,7 +210,11 @@ pub fn is_global(ip: IpAddr) -> bool {
                 || v4.is_unspecified()
                 || a == 0
                 // Carrier-grade NAT, 100.64.0.0/10.
-                || (a == 100 && (64..=127).contains(&b)))
+                || (a == 100 && (64..=127).contains(&b))
+                // Multicast, 224.0.0.0/4.
+                || v4.is_multicast()
+                // Reserved for future use, 240.0.0.0/4 (excl. broadcast).
+                || (a >= 240 && a != 255))
         }
         IpAddr::V6(v6) => {
             let first = v6.segments()[0];
@@ -219,7 +223,9 @@ pub fn is_global(ip: IpAddr) -> bool {
                 // Unique local addresses, fc00::/7.
                 || (first & 0xfe00) == 0xfc00
                 // Link-local unicast, fe80::/10.
-                || (first & 0xffc0) == 0xfe80)
+                || (first & 0xffc0) == 0xfe80
+                // Multicast, ff00::/8.
+                || v6.is_multicast())
         }
     }
 }
@@ -245,6 +251,10 @@ mod tests {
         assert!(!is_global(Ipv6Addr::LOCALHOST.into()));
         assert!(!is_global(v6("fd00::1")));
         assert!(!is_global(v6("fe80::1")));
+        // Multicast
+        assert!(!is_global(Ipv4Addr::new(224, 0, 0, 1).into()));
+        assert!(!is_global(Ipv4Addr::new(239, 255, 255, 255).into()));
+        assert!(!is_global(v6("ff02::1")));
     }
 
     #[test]
