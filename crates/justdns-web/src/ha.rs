@@ -2185,8 +2185,22 @@ fn is_safe_peer_url(url: &str) -> bool {
     }
     if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
         let seg = ip.segments();
+        // Link-local
         if seg[0] == 0xfe80 {
             return false;
+        }
+        // Loopback ::1
+        if ip == std::net::Ipv6Addr::LOCALHOST {
+            return false;
+        }
+        // IPv4-mapped ::ffff:x.x.x.x — pruefe die eingebettete v4-Adresse
+        if seg[0..5] == [0, 0, 0, 0, 0] && seg[5] == 0xffff {
+            let v4 = std::net::Ipv4Addr::new(
+                (seg[6] >> 8) as u8, seg[6] as u8,
+                (seg[7] >> 8) as u8, seg[7] as u8,
+            );
+            return !v4.is_loopback() && !v4.is_link_local()
+                && !(v4.octets()[0] == 169 && v4.octets()[1] == 254);
         }
         return true;
     }
@@ -2225,6 +2239,10 @@ fn now_ms() -> u64 {
 fn peer_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
+        tracing::warn!(
+            "HA-Peer-Agent: TLS-Zertifikatspruefung deaktiviert \
+             (selbstsignierte Peer-Certs). Cluster-CA geplant."
+        );
         ureq::config::Config::builder()
             .tls_config(
                 ureq::tls::TlsConfig::builder()
