@@ -322,11 +322,17 @@ async fn run_on_host(
     }
 }
 
-struct AcceptAll;
+struct WarnAndAccept;
 
-impl client::Handler for AcceptAll {
+impl client::Handler for WarnAndAccept {
     type Error = russh::Error;
-    async fn check_server_key(&mut self, _key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let fp = session::fingerprint(&key.public_key());
+        tracing::warn!(
+            fingerprint = %fp,
+            "SSH-Verbindung ohne gespeicherten Host-Key (TOFU). \
+             Key sollte nach erstem Connect gespeichert werden."
+        );
         Ok(true)
     }
 }
@@ -375,7 +381,7 @@ async fn exec_command_streaming(
             Ok(r)
         }
         None => {
-            let mut handle = client::connect_stream(config, stream, AcceptAll)
+            let mut handle = client::connect_stream(config, stream, WarnAndAccept)
                 .await
                 .map_err(|e| e.to_string())?;
             authenticate(&mut handle, &target.target.username, target.auth).await?;
@@ -418,7 +424,7 @@ async fn exec_command(
             Ok(r)
         }
         None => {
-            let mut handle = client::connect_stream(config, stream, AcceptAll)
+            let mut handle = client::connect_stream(config, stream, WarnAndAccept)
                 .await
                 .map_err(|e| e.to_string())?;
             authenticate(&mut handle, &target.target.username, target.auth).await?;

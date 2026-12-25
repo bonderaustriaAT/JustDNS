@@ -30,6 +30,11 @@ const CONFLICT_BLOCK_SECS: u64 = 3600;
 /// DNS-Registrierungs-Callback: (hostname, ip, eintragen_oder_entfernen)
 pub type DnsCallback = Arc<dyn Fn(&str, Ipv4Addr, bool) + Send + Sync>;
 
+/// Pro-MAC Rate-Limit: max Pakete je Zeitfenster.
+const RATE_LIMIT_WINDOW_SECS: u64 = 1;
+const RATE_LIMIT_MAX_PER_WINDOW: u32 = 10;
+const RATE_LIMIT_MAP_CAP: usize = 4096;
+
 pub struct DhcpServer {
     config: Arc<ArcSwap<DhcpConfig>>,
     leases: LeaseStore,
@@ -39,6 +44,7 @@ pub struct DhcpServer {
     serving: Arc<std::sync::atomic::AtomicBool>,
     stop_tx: watch::Sender<bool>,
     dns_callback: std::sync::RwLock<Option<DnsCallback>>,
+    rate_limits: std::sync::Mutex<std::collections::HashMap<MacAddr, (u32, u64)>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +74,7 @@ impl DhcpServer {
             serving,
             stop_tx,
             dns_callback: std::sync::RwLock::new(None),
+            rate_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -252,6 +259,26 @@ impl DhcpServer {
         }
 
         let mac = MacAddr::from_bytes(msg.chaddr())?;
+
+        {
+            let now = now_secs();
+            let mut rl = self.rate_limits.lock().unwrap_or_else(|e| e.into_inner());
+            if rl.len() > RATE_LIMIT_MAP_CAP {
+                rl.retain(|_, (_, ts)| now.saturating_sub(*ts) < RATE_LIMIT_WINDOW_SECS * 10);
+            }
+            let entry = rl.entry(mac.clone()).or_insert((0, now));
+            if now.saturating_sub(entry.1) >= RATE_LIMIT_WINDOW_SECS {
+                entry.0 = 1;
+                entry.1 = now;
+            } else {
+                entry.0 += 1;
+                if entry.0 > RATE_LIMIT_MAX_PER_WINDOW {
+                    debug!("DHCP Rate-Limit: {mac} gedrosselt");
+                    return None;
+                }
+            }
+        }
+
         let msg_type = msg.opts().get(OptionCode::MessageType)?;
         let msg_type = match msg_type {
             DhcpOption::MessageType(t) => *t,

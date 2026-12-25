@@ -1974,7 +1974,9 @@ fn stream_lines(
     reader: impl Read,
     mut on_line: impl FnMut(&str) -> io::Result<()>,
 ) -> Result<(), String> {
-    let mut reader = io::BufReader::new(reader);
+    const MAX_LINE: usize = 1_048_576; // 1 MB
+    const MAX_TOTAL: u64 = 256 * 1024 * 1024; // 256 MB
+    let mut reader = io::BufReader::new(reader.take(MAX_TOTAL));
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -1983,6 +1985,9 @@ fn stream_lines(
             .map_err(|error| error.to_string())?;
         if n == 0 {
             return Ok(());
+        }
+        if buf.len() > MAX_LINE {
+            buf.truncate(MAX_LINE);
         }
         on_line(&String::from_utf8_lossy(&buf)).map_err(|error| error.to_string())?;
     }
