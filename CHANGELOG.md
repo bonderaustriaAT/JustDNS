@@ -5,6 +5,36 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.1-rc2] - 2026-12-25 (Beta)
+
+### Security
+- Feed downloads capped at 256 MB total and 1 MB per line
+- DHCP: random IDs via OS CSPRNG instead of timestamp
+- DHCP: rate limit 10 packets/s per MAC, table capped at 4096
+- HA: warning logged when a peer connects without TLS
+- HA: IPv6-mapped-IPv4 and loopback rejected in peer URLs
+- SSH: unknown host keys logged with fingerprint
+- DNS TCP: oversized responses (>64 KB) cleanly rejected instead of truncated
+- DNS: IPv4-mapped-IPv6 addresses checked by response IP filter
+- DNS: rate limit table capped at 16384 entries (memory protection)
+- DNS proxy: internal target addresses detected and warned
+- Schedules: maximum 256 entries (memory protection)
+- Import: YAML depth guard counts correctly across all lines
+- Import: SQLite import streams rows instead of loading all into memory
+- ACME: TXT records no longer double-quoted for Cloudflare
+- Connection error messages no longer expose internal details
+
+### Improved
+- DNS: pipeline reliably cleans up in-flight queries on panic
+- DNS: TLS certificate swap is now atomic (no brief race window)
+- DNS: DoH POST body processed without extra copy
+- DNS: fingerprint calculation uses a single buffer instead of many small strings
+- GeoIP: multicast and reserved addresses (240.0.0.0/4, ff00::/8) no longer classified as global
+- Lists: lock released earlier when merging allow lists
+- DHCP: configuration written atomically (temp file + rename)
+- SSH: stderr output capped at 512 KB (memory protection)
+- Config: hour values clamped to 0-23, cache size to 8-4096 MB
+
 ## [1.2.1-rc1] - 2026-12-24 (Beta)
 
 ### JustSpeed

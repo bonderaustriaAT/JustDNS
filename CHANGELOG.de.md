@@ -6,6 +6,36 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.1-rc2] - 2026-12-25 (Beta)
+
+### Sicherheit
+- Feed-Download begrenzt auf 256 MB gesamt und 1 MB pro Zeile
+- DHCP: Zufalls-IDs per Betriebssystem-Zufallsgenerator statt Zeitstempel
+- DHCP: Ratenlimit 10 Pakete/s pro MAC-Adresse, Tabelle auf 4096 begrenzt
+- HA: Warnung im Log wenn ein Peer ohne TLS verbunden ist
+- HA: IPv6-mapped-IPv4 und Loopback in Peer-URLs erkannt und abgelehnt
+- SSH: unbekannte Host-Keys werden mit Fingerprint protokolliert
+- DNS TCP: uebergrosse Antworten (>64 KB) werden sauber abgelehnt statt abgeschnitten
+- DNS: IPv4-mapped-IPv6-Adressen werden von der Antwort-IP-Pruefung erfasst
+- DNS: Ratenlimit-Tabelle auf 16384 Eintraege begrenzt (Speicherschutz)
+- DNS Proxy: interne Zieladressen werden erkannt und gewarnt
+- Zeitplaene: maximal 256 Eintraege (Speicherschutz)
+- Import: YAML-Tiefenpruefung zaehlt korrekt ueber alle Zeilen
+- Import: SQLite-Import streamt Zeilen statt alles in den Speicher zu laden
+- ACME: TXT-Records werden bei Cloudflare nicht mehr doppelt gequotet
+- Fehlermeldungen bei Verbindungsproblemen zeigen keine internen Details mehr
+
+### Verbessert
+- DNS: Pipeline raeumt bei Absturz offene Anfragen zuverlaessig auf
+- DNS: TLS-Zertifikatwechsel erfolgt jetzt atomar (kein kurzes Zeitfenster mehr)
+- DNS: DoH POST-Body wird ohne zusaetzliche Kopie verarbeitet
+- DNS: Fingerprint-Berechnung nutzt einen Buffer statt vieler kleiner Strings
+- GeoIP: Multicast- und reservierte Adressen (240.0.0.0/4, ff00::/8) gelten nicht mehr als global
+- Listen: Lock beim Zusammenfuehren wird frueher freigegeben
+- DHCP: Konfiguration wird atomar geschrieben (Temp-Datei + Umbenennen)
+- SSH: stderr-Ausgabe auf 512 KB begrenzt (Speicherschutz)
+- Konfiguration: Stundenangaben auf 0-23, Cache-Groesse auf 8-4096 MB begrenzt
+
 ## [1.2.1-rc1] - 2026-12-24 (Beta)
 
 ### JustSpeed
