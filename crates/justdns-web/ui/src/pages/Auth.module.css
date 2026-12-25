@@ -425,3 +425,60 @@
     padding: 20px;
   }
 }
+
+/* OIDC login buttons */
+
+.oidcSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-block-start: 4px;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--c-muted);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  block-size: 1px;
+  background: var(--c-border);
+}
+
+.oidcButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m, 8px);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms;
+}
+
+.oidcButton:hover {
+  background: var(--c-surface-hover, var(--c-bg-hover));
+  border-color: var(--c-border-hover, var(--c-accent));
+}
+
+.oidcIcon {
+  inline-size: 18px;
+  block-size: 18px;
+  fill: currentColor;
+  opacity: 0.7;
+}
