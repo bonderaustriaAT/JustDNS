@@ -266,7 +266,10 @@ fn store_error(e: ConnectError) -> Response {
         ConnectError::Invalid(m) => error(StatusCode::UNPROCESSABLE_ENTITY, m),
         ConnectError::NotFound => error(StatusCode::NOT_FOUND, "not found"),
         ConnectError::Conflict(m) => error(StatusCode::CONFLICT, m),
-        ConnectError::Secrets(m) => error(StatusCode::INTERNAL_SERVER_ERROR, m),
+        ConnectError::Secrets(m) => {
+            tracing::warn!("connect secrets error: {m}");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "secrets unavailable")
+        }
         ConnectError::Io { .. } => error(StatusCode::INTERNAL_SERVER_ERROR, "could not save"),
     }
 }

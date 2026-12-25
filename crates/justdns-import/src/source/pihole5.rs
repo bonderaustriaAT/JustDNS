@@ -69,13 +69,13 @@ pub fn read_gravity_db(bytes: Vec<u8>, origin: Option<String>) -> Result<Import,
         version: gravity_version(&db),
         ..Raw::default()
     };
-    for row in db.rows("domainlist")? {
+    db.for_each_row("domainlist", |row| {
         let pick = |name: &str| column(&db, "domainlist", name).and_then(|at| row.get(at));
         let (Some(kind), Some(domain)) = (
             pick("type").and_then(crate::sqlite::Value::int),
             pick("domain").and_then(crate::sqlite::Value::text),
         ) else {
-            continue;
+            return;
         };
         raw.domains.push(DomainRow {
             kind,
@@ -84,11 +84,11 @@ pub fn read_gravity_db(bytes: Vec<u8>, origin: Option<String>) -> Result<Import,
                 .and_then(crate::sqlite::Value::int)
                 .is_none_or(|value| value != 0),
         });
-    }
-    for row in db.rows("adlist")? {
+    })?;
+    db.for_each_row("adlist", |row| {
         let pick = |name: &str| column(&db, "adlist", name).and_then(|at| row.get(at));
         let Some(address) = pick("address").and_then(crate::sqlite::Value::text) else {
-            continue;
+            return;
         };
         raw.lists.push(ListRow {
             address: address.to_owned(),
@@ -99,11 +99,11 @@ pub fn read_gravity_db(bytes: Vec<u8>, origin: Option<String>) -> Result<Import,
                 .and_then(crate::sqlite::Value::int)
                 .is_none_or(|value| value != 0),
         });
-    }
-    for row in db.rows("client")? {
+    })?;
+    db.for_each_row("client", |row| {
         let pick = |name: &str| column(&db, "client", name).and_then(|at| row.get(at));
         let Some(target) = pick("ip").and_then(crate::sqlite::Value::text) else {
-            continue;
+            return;
         };
         raw.clients.push(ClientRow {
             target: target.to_owned(),
@@ -111,17 +111,15 @@ pub fn read_gravity_db(bytes: Vec<u8>, origin: Option<String>) -> Result<Import,
                 .and_then(crate::sqlite::Value::text)
                 .map(str::to_owned),
         });
-    }
-    if let Ok(rows) = db.rows("group") {
-        for row in rows {
-            if let Some(name) = column(&db, "group", "name")
-                .and_then(|at| row.get(at))
-                .and_then(crate::sqlite::Value::text)
-            {
-                raw.groups.push(name.to_owned());
-            }
+    })?;
+    let _ = db.for_each_row("group", |row| {
+        if let Some(name) = column(&db, "group", "name")
+            .and_then(|at| row.get(at))
+            .and_then(crate::sqlite::Value::text)
+        {
+            raw.groups.push(name.to_owned());
         }
-    }
+    });
     Ok(build(raw, origin))
 }
 
@@ -323,14 +321,17 @@ impl<R: Read> Read for Capped<R> {
 
 /// Schemaversion aus der Tabelle `info`, nur als Hinweis.
 fn gravity_version(db: &Database) -> Option<String> {
-    let rows = db.rows("info").ok()?;
     let key = column(db, "info", "property")?;
     let value = column(db, "info", "value")?;
-    rows.iter()
-        .find(|row| row.get(key).and_then(crate::sqlite::Value::text) == Some("version"))
-        .and_then(|row| row.get(value))
-        .and_then(crate::sqlite::Value::text)
-        .map(|version| format!("gravity.db Schema {version}"))
+    let mut result = None;
+    let _ = db.for_each_row("info", |row| {
+        if row.get(key).and_then(crate::sqlite::Value::text) == Some("version") {
+            if let Some(version) = row.get(value).and_then(crate::sqlite::Value::text) {
+                result = Some(format!("gravity.db Schema {version}"));
+            }
+        }
+    });
+    result
 }
 
 fn column(db: &Database, table: &str, name: &str) -> Option<usize> {

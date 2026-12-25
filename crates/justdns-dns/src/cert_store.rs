@@ -916,12 +916,16 @@ fn clone_chain(certs: &[CertificateDer<'static>]) -> Vec<CertificateDer<'static>
 
 /// Computes the SHA-256 fingerprint of a DER certificate as colon-separated hex.
 pub(crate) fn fingerprint_of(cert: &CertificateDer<'_>) -> String {
+    use std::fmt::Write;
     let digest = Sha256::digest(cert.as_ref());
-    digest
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(":")
+    let mut out = String::with_capacity(32 * 3 - 1);
+    for (i, b) in digest.iter().enumerate() {
+        if i > 0 {
+            out.push(':');
+        }
+        let _ = write!(out, "{b:02X}");
+    }
+    out
 }
 
 /// Writes a secret file, restricting it to the owner (`0600`) on Unix.

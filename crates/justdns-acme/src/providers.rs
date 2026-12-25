@@ -127,7 +127,7 @@ pub fn present(
             let body = json!({
                 "type": "TXT",
                 "name": fqdn,
-                "content": format!("\"{value}\""),
+                "content": value,
                 "ttl": TXT_TTL,
             });
             let reply = cf(

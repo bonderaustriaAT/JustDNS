@@ -906,6 +906,14 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
         let map = self.inflight.clone();
         let task_key = key.clone();
         let task = tokio::spawn(async move {
+            let remove_key = task_key.clone();
+            let remove_map = map.clone();
+            let _guard = scopeguard::guard((), move |()| {
+                remove_map
+                    .lock()
+                    .expect("in-flight map is not poisoned")
+                    .remove(&remove_key);
+            });
             let result = match rule {
                 Some(rule) => rule.resolve(name, record_type).await,
                 None => router.resolve(name, record_type).await,
@@ -917,9 +925,6 @@ impl<R: Resolve + Send + Sync + 'static> Pipeline<R> {
                         .await;
                 }
             }
-            map.lock()
-                .expect("in-flight map is not poisoned")
-                .remove(&task_key);
             result
         });
         let flight = async move {

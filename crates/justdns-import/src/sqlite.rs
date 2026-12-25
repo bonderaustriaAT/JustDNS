@@ -57,6 +57,12 @@ impl Database {
         if bytes.len() < 100 || !bytes.starts_with(b"SQLite format 3\0") {
             return Err(ImportError::BadFile("keine SQLite-Datei".into()));
         }
+        // bytes[18]/[19]: read/write version. 2 = WAL mode, needs -wal file.
+        if bytes[18] == 2 || bytes[19] == 2 {
+            return Err(ImportError::BadFile(
+                "SQLite WAL mode: without the -wal file, data may be incomplete".into(),
+            ));
+        }
         let raw = u16::from_be_bytes([bytes[16], bytes[17]]);
         let page_size = if raw == 1 { 65_536 } else { usize::from(raw) };
         if page_size < 512 || !page_size.is_power_of_two() || bytes.len() < page_size {
@@ -81,21 +87,24 @@ impl Database {
         self.tables.get(table).map(|(_, columns)| &columns[..])
     }
 
-    /// Zeilen einer Tabelle als Wertelisten in Spaltenreihenfolge. Fehlende
-    /// Spalten am Zeilenende werden mit `Null` aufgefuellt.
-    pub(crate) fn rows(&self, table: &str) -> Result<Vec<Vec<Value>>, ImportError> {
+    /// Zeilen einer Tabelle einzeln besuchen, ohne sie alle im Speicher zu
+    /// halten. Fehlende Spalten am Zeilenende werden mit `Null` aufgefuellt.
+    pub(crate) fn for_each_row(
+        &self,
+        table: &str,
+        mut visit: impl FnMut(&[Value]),
+    ) -> Result<(), ImportError> {
         let Some((root, columns)) = self.tables.get(table) else {
             return Err(ImportError::BadFile(format!("Tabelle {table} fehlt")));
         };
-        let mut rows = Vec::new();
+        let col_count = columns.len();
         let mut visited = HashSet::new();
         self.walk(*root, 0, &mut visited, &mut |payload| {
             let mut values = decode_record(payload)?;
-            values.resize(columns.len(), Value::Null);
-            rows.push(values);
+            values.resize(col_count, Value::Null);
+            visit(&values);
             Ok(())
-        })?;
-        Ok(rows)
+        })
     }
 
     /// `sqlite_master` durchlaufen und jede Tabelle merken.

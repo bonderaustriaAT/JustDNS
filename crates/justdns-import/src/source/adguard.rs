@@ -268,8 +268,8 @@ fn yaml_guard(text: &str) -> Result<(), ImportError> {
         if indent > limits::MAX_YAML_DEPTH {
             return Err(bad());
         }
-        // Fluss-Form zaehlt eigene Ebenen, in einer Zeile.
-        let mut depth = 0usize;
+        // Fluss-Form zaehlt eigene Ebenen zusaetzlich zur Einrueckung.
+        let mut depth = indent;
         let bytes = body.as_bytes();
         for (at, byte) in bytes.iter().enumerate() {
             match byte {

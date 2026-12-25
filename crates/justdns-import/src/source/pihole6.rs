@@ -75,7 +75,7 @@ pub fn probe(base_url: &str, password: &str) -> Result<SourceInfo, ImportError> 
 }
 
 fn login(agent: &ureq::Agent, base: &str, password: &str) -> Result<String, ImportError> {
-    // Rumpf von Hand, damit das Passwort nur in dieser Zeichenkette steht.
+    // http:// sends the password in cleartext; UI should recommend https.
     let body = serde_json::json!({ "password": password }).to_string();
     let response = agent
         .post(format!("{base}/api/auth"))

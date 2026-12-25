@@ -807,11 +807,15 @@ impl ListStore {
     /// input changed.
     fn merged_allow(&self, lists: &UserLists) -> Arc<DomainSet> {
         let feeds = self.kind_stamps(lists, ListKind::Allow);
-        let upstream = self.inner.upstream_hosts.lock().expect("upstream_hosts poisoned");
+        let upstream = {
+            let guard = self.inner.upstream_hosts.lock().expect("upstream_hosts poisoned");
+            let key = merge_allow_key(&lists.allow, &feeds, &guard);
+            if let Some(set) = take_cached(&self.inner.merged_allow, key) {
+                return set;
+            }
+            guard.clone()
+        };
         let key = merge_allow_key(&lists.allow, &feeds, &upstream);
-        if let Some(set) = take_cached(&self.inner.merged_allow, key) {
-            return set;
-        }
         let mut set = DomainSet::new();
         for entry in active(&lists.allow) {
             set.add_allow_rule(&entry.domain);

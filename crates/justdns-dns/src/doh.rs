@@ -143,18 +143,18 @@ where
 }
 
 /// Decode the `dns` query parameter (base64url, no padding) from a GET request.
-fn dns_param(query: Option<&str>) -> Option<Vec<u8>> {
+fn dns_param(query: Option<&str>) -> Option<Bytes> {
     let encoded = query?
         .split('&')
         .find_map(|pair| pair.strip_prefix("dns="))?;
-    URL_SAFE_NO_PAD.decode(encoded).ok()
+    URL_SAFE_NO_PAD.decode(encoded).ok().map(Bytes::from)
 }
 
 /// Read a POST body up to [`MAX_BODY`] bytes, rejecting anything larger
 /// without buffering it.
-async fn collect_body(body: Incoming) -> Option<Vec<u8>> {
+async fn collect_body(body: Incoming) -> Option<Bytes> {
     let collected = Limited::new(body, MAX_BODY).collect().await.ok()?;
-    Some(collected.to_bytes().to_vec())
+    Some(collected.to_bytes())
 }
 /// The smallest record TTL in the response, used as the HTTP `max-age`. An
 /// answer with no records (NXDOMAIN, errors) caches for zero seconds.
@@ -186,7 +186,7 @@ mod tests {
         // "example" encoded base64url without padding.
         let encoded = URL_SAFE_NO_PAD.encode(b"example");
         let query = format!("ct=application/dns-message&dns={encoded}");
-        assert_eq!(dns_param(Some(&query)), Some(b"example".to_vec()));
+        assert_eq!(dns_param(Some(&query)), Some(Bytes::from_static(b"example")));
     }
 
     #[test]
