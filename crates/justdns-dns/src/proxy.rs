@@ -544,9 +544,25 @@ fn rewrite_location(headers: &mut HeaderMap, target: &ProxyTarget, host: &str) {
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
+fn is_internal_target(target: &ProxyTarget) -> bool {
+    if let Ok(ip) = target.host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => v6.is_loopback(),
+        };
+    }
+    target.addrs.iter().any(|ip| match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => v6.is_loopback(),
+    })
+}
+
 async fn connect(
     target: &ProxyTarget,
 ) -> std::io::Result<hyper::client::conn::http1::SendRequest<Tracked>> {
+    if is_internal_target(target) {
+        tracing::warn!(host = %target.host, port = target.port, "Reverse-Proxy: Ziel ist eine interne Adresse");
+    }
     let timed_out = |what: &str| std::io::Error::new(std::io::ErrorKind::TimedOut, what.to_owned());
     let slot = tokio::time::timeout(CONNECT_TIMEOUT, UPSTREAM.acquire())
         .await
@@ -570,6 +586,9 @@ async fn connect(
     let io: Box<dyn Io> = if target.https {
         let name = ServerName::try_from(target.host.clone())
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        if !target.options.verify_tls {
+            tracing::warn!(host = %target.host, "Reverse-Proxy: TLS-Zertifikat wird nicht geprueft");
+        }
         let tls = tokio::time::timeout(
             CONNECT_TIMEOUT,
             TlsConnector::from(client_config(target.options.verify_tls)).connect(name, tcp),

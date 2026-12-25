@@ -164,6 +164,12 @@ impl IpBuckets {
 
     fn try_acquire(&self, ip: IpAddr) -> bool {
         let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 16_384 && !map.contains_key(&ip) {
+            map.retain(|_, count| *count > 0);
+            if map.len() >= 16_384 {
+                return false;
+            }
+        }
         let count = map.entry(ip).or_insert(0);
         if *count >= MAX_UDP_PER_IP {
             return false;
@@ -420,7 +426,13 @@ where
         let Ok(encoded) = response.to_vec() else {
             return Ok(());
         };
-        let length = u16::try_from(encoded.len()).unwrap_or(u16::MAX);
+        let length = match u16::try_from(encoded.len()) {
+            Ok(n) => n,
+            Err(_) => {
+                tracing::error!(len = encoded.len(), "TCP-Antwort ueberschreitet 64 KiB, Verbindung wird geschlossen");
+                return Ok(());
+            }
+        };
         stream.write_all(&length.to_be_bytes()).await?;
         stream.write_all(&encoded).await?;
         stream.flush().await?;

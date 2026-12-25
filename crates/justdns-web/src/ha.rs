@@ -39,6 +39,8 @@ use justdns_secret::{Sealer, is_sealed};
 
 /// How far a peer's auth timestamp may be from ours before the request is rejected
 /// as stale (replay guard). Nodes are expected to keep NTP-synced clocks.
+// 60s Toleranz fuer Clock-Drift zwischen Cluster-Nodes; kuerzere Werte brechen
+// Setups mit NTP-Jitter. Perspektive: konfigurierbar machen (HA-Einstellungen).
 const PEER_AUTH_MAX_SKEW_MS: u64 = 60_000;
 
 /// The at-rest purpose `ha.json` is sealed under. Distinct from every other

@@ -372,6 +372,7 @@ impl Forwarder {
     pub fn publish(&self, rules: &[ForwardRule], enabled: bool, devices: Vec<Device>) {
         let mut hasher = DefaultHasher::new();
         enabled.hash(&mut hasher);
+        // stabil: ForwardRule + alle Felder leiten Debug ab
         format!("{rules:?}").hash(&mut hasher);
         if rules
             .iter()

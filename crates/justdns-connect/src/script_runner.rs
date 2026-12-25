@@ -441,6 +441,7 @@ async fn run_channel_streaming<H: client::Handler>(
     let mut exit_code = None;
     let (mut read, _write) = channel.split();
     let mut total_bytes: usize = 0;
+    let mut stderr_bytes: usize = 0;
     const MAX_OUTPUT: usize = 512 * 1024;
 
     while let Some(msg) = read.wait().await {
@@ -457,12 +458,15 @@ async fn run_channel_streaming<H: client::Handler>(
                 }
             }
             ChannelMsg::ExtendedData { data, ext: 1 } => {
-                let text = String::from_utf8_lossy(&data).into_owned();
-                let _ = tx.send(StreamEvent::Output {
-                    host_id: host_id.to_owned(),
-                    stream: StreamKind::Stderr,
-                    data: text,
-                }).await;
+                stderr_bytes += data.len();
+                if stderr_bytes <= MAX_OUTPUT {
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let _ = tx.send(StreamEvent::Output {
+                        host_id: host_id.to_owned(),
+                        stream: StreamKind::Stderr,
+                        data: text,
+                    }).await;
+                }
             }
             ChannelMsg::ExtendedData { data, .. } => {
                 total_bytes += data.len();
