@@ -1592,6 +1592,10 @@ impl ConfigStore {
         // place the method list and the legacy webhook fields are squared up.
         let mut settings = settings;
         settings.notifications.normalize();
+        settings.reports.daily_hour = settings.reports.daily_hour.min(23);
+        settings.reports.weekly_hour = settings.reports.weekly_hour.min(23);
+        settings.reports.weekly_weekday = settings.reports.weekly_weekday.clamp(1, 7);
+        settings.cache_size_mb = settings.cache_size_mb.clamp(8, 4096);
         self.inner.ipv6.store(settings.ipv6, Ordering::Relaxed);
         self.inner
             .safe_search

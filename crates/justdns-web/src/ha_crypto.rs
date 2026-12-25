@@ -54,6 +54,8 @@ pub fn seal(key: &LessSafeKey, plaintext: &[u8]) -> Vec<u8> {
         .expect("system RNG is available");
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     let mut in_out = plaintext.to_vec();
+    // AAD leer: Protokoll v1 bindet Kontext (Endpoint, Timestamp) im Plaintext.
+    // v2: AAD mit node-id + Richtung fuellen, um Cross-Purpose-Replay zu verhindern.
     key.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
         .expect("in-place seal cannot fail");
     let mut out = Vec::with_capacity(NONCE_LEN + in_out.len());

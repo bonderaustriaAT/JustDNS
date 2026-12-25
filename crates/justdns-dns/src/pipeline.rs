@@ -1311,18 +1311,20 @@ fn answer_hits_ip_block(
     ip_block: &IpBlocker,
     ip_allow: Option<&IpBlocker>,
 ) -> bool {
-    response.answers.iter().any(|record| match &record.data {
-        RData::A(a) => {
-            let ip = a.0;
-            // An allow-listed answer IP overrides the block: it is never a hit, so
-            // a big CDN sharing space with a flagged host still resolves. A mixed
-            // answer still blocks on its other, non-allowed IPs.
-            if ip_allow.is_some_and(|allow| allow.contains(ip)) {
-                return false;
-            }
-            ip_block.contains(ip)
+    response.answers.iter().any(|record| {
+        let v4 = match &record.data {
+            RData::A(a) => Some(a.0),
+            RData::AAAA(aaaa) => aaaa.0.to_ipv4_mapped(),
+            _ => None,
+        };
+        let Some(ip) = v4 else { return false };
+        // An allow-listed answer IP overrides the block: it is never a hit, so
+        // a big CDN sharing space with a flagged host still resolves. A mixed
+        // answer still blocks on its other, non-allowed IPs.
+        if ip_allow.is_some_and(|allow| allow.contains(ip)) {
+            return false;
         }
-        _ => false,
+        ip_block.contains(ip)
     })
 }
 

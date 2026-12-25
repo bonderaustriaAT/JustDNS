@@ -98,8 +98,12 @@ impl DhcpService {
     pub fn save_config(&self, cfg: &DhcpConfig) {
         self.config.store(Arc::new(cfg.clone()));
         if let Ok(json) = serde_json::to_string_pretty(cfg) {
-            if let Err(e) = std::fs::write(&self.path, json.as_bytes()) {
+            let tmp = self.path.with_extension("json.tmp");
+            if let Err(e) = std::fs::write(&tmp, json.as_bytes())
+                .and_then(|()| std::fs::rename(&tmp, &self.path))
+            {
                 warn!(?e, "DHCP-Config konnte nicht gespeichert werden");
+                let _ = std::fs::remove_file(&tmp);
             }
         }
     }
