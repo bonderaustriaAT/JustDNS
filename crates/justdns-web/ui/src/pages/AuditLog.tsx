@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { api, type AuditEntry } from "../lib/api";
+import { api, type AuditEntry, type AuditQuery } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import styles from "./Account.module.css";
 
-/** The actions we have a translated label for; any other is shown verbatim. */
 const KNOWN_ACTIONS = new Set([
   "login.success",
   "login.failure",
@@ -31,6 +30,7 @@ const KNOWN_ACTIONS = new Set([
   "settings.update",
   "settings.sync",
   "backup.restore",
+  "backup.export",
   "ha.enable",
   "ha.disable",
   "ha.connect",
@@ -47,15 +47,14 @@ const KNOWN_ACTIONS = new Set([
   "ha.drain.start",
   "ha.drain.stop",
   "ha.diagnostics",
-  "support.bundle",
   "ha.node.config",
   "ha.node.update",
   "ha.cluster.update",
+  "support.bundle",
   "diag.page_capture.start",
   "diag.page_capture.stop",
   "support.reproduce",
   "support.reproduce.stop",
-  "backup.export",
   "certs.create",
   "certs.generate",
   "certs.upload",
@@ -64,6 +63,10 @@ const KNOWN_ACTIONS = new Set([
   "update.start",
   "home.login.throttled",
   "port.login",
+  "cache.clear",
+  "justgeo.reload",
+  "blocking.pause",
+  "blocking.resume",
   "lists.allow.add",
   "lists.allow.remove",
   "lists.allow.note",
@@ -113,23 +116,37 @@ const KNOWN_ACTIONS = new Set([
   "connect.session.close",
 ]);
 
-/** The security audit trail (administrators only): recent sign-ins and account
- *  and settings changes, newest first. */
+const PAGE_SIZE = 50;
+
 export function AuditLog() {
   const { t, lang } = useI18n();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [offset, setOffset] = useState(0);
+  const [filterActor, setFilterActor] = useState("");
+  const [filterAction, setFilterAction] = useState("");
+  const [filterOutcome, setFilterOutcome] = useState("");
+  const [expanded, setExpanded] = useState<number | null>(null);
+
+  const query = useMemo<AuditQuery>(
+    () => ({
+      limit: PAGE_SIZE,
+      offset,
+      actor: filterActor || undefined,
+      action: filterAction || undefined,
+      outcome: filterOutcome || undefined,
+    }),
+    [offset, filterActor, filterAction, filterOutcome],
+  );
 
   const refresh = useCallback(() => {
     setLoading(true);
     api
-      .audit(300)
+      .audit(query)
       .then(setEntries)
-      .catch(() => {
-        /* keep the last-known entries */
-      })
+      .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [query]);
 
   useEffect(() => {
     refresh();
@@ -144,6 +161,15 @@ export function AuditLog() {
     return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(lang);
   }
 
+  function resetFilters() {
+    setFilterActor("");
+    setFilterAction("");
+    setFilterOutcome("");
+    setOffset(0);
+  }
+
+  const hasFilters = filterActor || filterAction || filterOutcome;
+
   return (
     <div className={styles.page}>
       <header className={styles.head}>
@@ -152,6 +178,14 @@ export function AuditLog() {
           <p className={styles.lead}>{t("audit.lede")}</p>
         </div>
         <div className={styles.headActions}>
+          <a
+            href={api.auditCsv()}
+            download="audit-log.csv"
+            className={styles.button}
+            style={{ textDecoration: "none" }}
+          >
+            {t("audit.exportCsv")}
+          </a>
           <button
             type="button"
             className={styles.button}
@@ -164,14 +198,46 @@ export function AuditLog() {
         </div>
       </header>
 
+      {/* Filter bar */}
+      <section className={styles.card} style={{ padding: "0.75rem 1rem", display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+        <input
+          type="text"
+          placeholder={t("audit.filterActor")}
+          value={filterActor}
+          onChange={(e) => { setFilterActor(e.target.value); setOffset(0); }}
+          className={styles.input}
+          style={{ maxWidth: "12rem" }}
+        />
+        <input
+          type="text"
+          placeholder={t("audit.filterAction")}
+          value={filterAction}
+          onChange={(e) => { setFilterAction(e.target.value); setOffset(0); }}
+          className={styles.input}
+          style={{ maxWidth: "12rem" }}
+        />
+        <select
+          value={filterOutcome}
+          onChange={(e) => { setFilterOutcome(e.target.value); setOffset(0); }}
+          className={styles.input}
+          style={{ maxWidth: "10rem" }}
+        >
+          <option value="">{t("audit.allOutcomes")}</option>
+          <option value="success">{t("audit.success")}</option>
+          <option value="failure">{t("audit.failure")}</option>
+        </select>
+        {hasFilters && (
+          <button type="button" className={styles.link} onClick={resetFilters}>
+            {t("audit.clearFilters")}
+          </button>
+        )}
+      </section>
+
       <section className={`${styles.card} ${styles.auditTable}`} aria-busy={loading}>
         {entries.length === 0 ? (
           loading ? (
             <div className={styles.skeleton} aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
+              <i /><i /><i /><i />
             </div>
           ) : (
             <div className={styles.empty}>
@@ -196,15 +262,22 @@ export function AuditLog() {
             <ul className={styles.auditList}>
               {entries.map((e, i) => {
                 const ok = e.outcome === "success";
+                const isExpanded = expanded === i;
                 return (
-                  <li key={`${e.time}-${i}`} className={styles.auditRow} data-outcome={ok ? "ok" : "fail"}>
+                  <li
+                    key={`${e.time}-${i}`}
+                    className={styles.auditRow}
+                    data-outcome={ok ? "ok" : "fail"}
+                    onClick={() => setExpanded(isExpanded ? null : i)}
+                    style={{ cursor: "pointer" }}
+                  >
                     <span className={styles.auditTime}>{formatTime(e.time)}</span>
                     <span className={styles.auditActor}>{e.actor}</span>
                     <span className={styles.auditAction}>
                       {actionLabel(e.action)}
                       {e.detail && <span className={styles.auditDetail}>{e.detail}</span>}
                     </span>
-                    <span className={styles.auditTarget}>{e.target ?? "…"}</span>
+                    <span className={styles.auditTarget}>{e.target ?? "\u2026"}</span>
                     <span className={styles.auditOutcome}>
                       <span className={styles.mk} data-ok={ok || undefined}>
                         <i aria-hidden="true">
@@ -215,6 +288,14 @@ export function AuditLog() {
                         {ok ? t("audit.success") : t("audit.failure")}
                       </span>
                     </span>
+                    {isExpanded && (e.ip || e.userAgent || e.nodeId || e.detail) && (
+                      <div className={styles.auditExpand} onClick={(ev) => ev.stopPropagation()}>
+                        {e.ip && <div><strong>IP:</strong> {e.ip}</div>}
+                        {e.userAgent && <div><strong>User-Agent:</strong> {e.userAgent}</div>}
+                        {e.nodeId && <div><strong>Node:</strong> {e.nodeId}</div>}
+                        {e.detail && <div><strong>{t("audit.detail")}:</strong> {e.detail}</div>}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -222,6 +303,28 @@ export function AuditLog() {
           </>
         )}
       </section>
+
+      {/* Pagination */}
+      {(entries.length === PAGE_SIZE || offset > 0) && (
+        <div style={{ display: "flex", gap: "0.5rem", justifyContent: "center", padding: "0.5rem 0" }}>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+          >
+            {t("audit.prev")}
+          </button>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={entries.length < PAGE_SIZE}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
+          >
+            {t("audit.next")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

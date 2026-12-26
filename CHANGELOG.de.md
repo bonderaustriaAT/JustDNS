@@ -6,6 +6,19 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.1-rc4] - 2026-12-26 (Beta)
+
+### Audit-Log
+- IP-Adresse und User-Agent bei Anmeldungen aufgezeichnet
+- Node-ID bei jedem Eintrag (fuer HA-Cluster)
+- Filter nach Benutzer, Aktion und Ergebnis
+- Paginierung (50 Eintraege pro Seite)
+- Detail-Aufklapper mit IP, User-Agent und Node
+- CSV-Export
+- HA: Follower-Audit-Eintraege werden zum Hauptnode synchronisiert
+- Neue Aktionen: DNS-Cache leeren, GeoIP-Datenbank laden
+- Schutz-Pause mit Dauer im Detail
+
 ## [1.2.1-rc3] - 2026-12-25 (Beta)
 
 ### Neu

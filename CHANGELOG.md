@@ -5,6 +5,19 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.1-rc4] - 2026-12-26 (Beta)
+
+### Audit log
+- IP address and user agent recorded on sign-in events
+- Node ID on every entry (for HA clusters)
+- Filter by user, action and outcome
+- Pagination (50 entries per page)
+- Expandable detail row with IP, user agent and node
+- CSV export
+- HA: follower audit entries synced to primary node
+- New actions: DNS cache clear, GeoIP database reload
+- Protection pause now shows duration in detail
+
 ## [1.2.1-rc3] - 2026-12-25 (Beta)
 
 ### Added

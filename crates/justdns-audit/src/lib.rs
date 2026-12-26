@@ -90,6 +90,15 @@ pub struct AuditEntry {
     /// A short, non-secret note for context (e.g. `role=editor`), when useful.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// IP address of the caller (from X-Forwarded-For or socket).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    /// User-Agent header of the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+    /// HA node id that recorded this event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
 }
 
 impl AuditEntry {
@@ -102,6 +111,9 @@ impl AuditEntry {
             target: None,
             outcome,
             detail: None,
+            ip: None,
+            user_agent: None,
+            node_id: None,
         }
     }
 
@@ -121,6 +133,31 @@ impl AuditEntry {
     /// Add a short, non-secret context note.
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(clip(detail.into()));
+        self
+    }
+
+    pub fn ip(mut self, ip: impl Into<String>) -> Self {
+        self.ip = Some(clip(ip.into()));
+        self
+    }
+
+    pub fn user_agent(mut self, ua: impl Into<String>) -> Self {
+        self.user_agent = Some(clip(ua.into()));
+        self
+    }
+
+    pub fn node_id(mut self, id: impl Into<String>) -> Self {
+        self.node_id = Some(clip(id.into()));
+        self
+    }
+
+    pub fn request_context(mut self, ip: Option<String>, ua: Option<String>) -> Self {
+        if let Some(v) = ip {
+            self.ip = Some(clip(v));
+        }
+        if let Some(v) = ua {
+            self.user_agent = Some(clip(v));
+        }
         self
     }
 }
@@ -205,6 +242,56 @@ impl AuditStore {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Filtered + paginated query. `offset` is 0-based, counted after filtering.
+    pub fn query(
+        &self,
+        actor: Option<&str>,
+        action_prefix: Option<&str>,
+        outcome: Option<Outcome>,
+        offset: usize,
+        limit: usize,
+    ) -> (Vec<AuditEntry>, usize) {
+        let entries = self.inner.entries.lock().expect("audit lock poisoned");
+        let filtered: Vec<&AuditEntry> = entries
+            .iter()
+            .rev()
+            .filter(|e| actor.is_none_or(|a| e.actor == a))
+            .filter(|e| action_prefix.is_none_or(|p| e.action.starts_with(p)))
+            .filter(|e| outcome.is_none_or(|o| e.outcome == o))
+            .collect();
+        let total = filtered.len();
+        let page = filtered.into_iter().skip(offset).take(limit).cloned().collect();
+        (page, total)
+    }
+
+    /// Merge entries from a follower node (HA). Deduplicates by time+actor+action.
+    pub fn merge_remote(&self, remote: Vec<AuditEntry>) -> Result<(), AuditError> {
+        let mut entries = self.inner.entries.lock().expect("audit lock poisoned");
+        for entry in remote {
+            let dup = entries.iter().any(|e| {
+                e.time == entry.time && e.actor == entry.actor && e.action == entry.action
+                    && e.target == entry.target && e.node_id == entry.node_id
+            });
+            if !dup {
+                entries.push_back(entry);
+            }
+        }
+        while entries.len() > MAX_ENTRIES {
+            evict_one(&mut entries);
+        }
+        // re-sort by time
+        let mut v: Vec<AuditEntry> = entries.drain(..).collect();
+        v.sort_by(|a, b| a.time.cmp(&b.time));
+        entries.extend(v);
+        persist(&self.inner.path, &entries)
+    }
+
+    /// All entries (for HA forwarding to primary).
+    pub fn snapshot(&self) -> Vec<AuditEntry> {
+        let entries = self.inner.entries.lock().expect("audit lock poisoned");
+        entries.iter().cloned().collect()
     }
 }
 
