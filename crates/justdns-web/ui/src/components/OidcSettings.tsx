@@ -16,6 +16,23 @@ const EMPTY_PROVIDER: OidcProviderAdmin = {
   enabled: true,
 };
 
+function ShieldIcon() {
+  return (
+    <svg viewBox="0 0 24 24">
+      <path d="M12 2l7 4v5c0 5.25-3.5 9.74-7 11-3.5-1.26-7-5.75-7-11V6l7-4z" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 24 24">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  );
+}
+
 export function OidcSettings() {
   const { t } = useI18n();
   const [providers, setProviders] = useState<OidcProviderAdmin[]>([]);
@@ -72,6 +89,8 @@ export function OidcSettings() {
     setBusy(false);
   }
 
+  const isNewProvider = editing ? !providers.some((p) => p.id === editing.id) : false;
+
   return (
     <section className={styles.section}>
       <div className={styles.header}>
@@ -84,8 +103,11 @@ export function OidcSettings() {
           {providers.map((p) => (
             <div key={p.id} className={styles.row}>
               <div className={styles.rowInfo}>
-                <span className={styles.name}>{p.displayName || p.id}</span>
-                <span className={styles.url}>{p.issuerUrl}</span>
+                <span className={styles.providerIcon}><ShieldIcon /></span>
+                <div className={styles.nameBlock}>
+                  <span className={styles.name}>{p.displayName || p.id}</span>
+                  <span className={styles.url}>{p.issuerUrl}</span>
+                </div>
                 <span className={styles.badge} data-on={p.enabled || undefined}>
                   {p.enabled ? t("oidc.active") : t("oidc.inactive")}
                 </span>
@@ -105,85 +127,109 @@ export function OidcSettings() {
 
       {editing ? (
         <div className={styles.form}>
+          <div className={styles.formHeader}>
+            {isNewProvider ? t("oidc.addProvider") : t("oidc.editProvider")}
+          </div>
+
           {error && <p className={styles.error}>{error}</p>}
-          <label className={styles.field}>
-            <span>{t("oidc.providerId")}</span>
-            <input
-              value={editing.id}
-              onChange={(e) => setEditing({ ...editing, id: e.target.value })}
-              placeholder="keycloak-1"
-              disabled={providers.some((p) => p.id === editing.id)}
-            />
-          </label>
-          <label className={styles.field}>
-            <span>{t("oidc.displayName")}</span>
-            <input
-              value={editing.displayName}
-              onChange={(e) => setEditing({ ...editing, displayName: e.target.value })}
-              placeholder="Keycloak"
-            />
-          </label>
-          <label className={styles.field}>
-            <span>{t("oidc.issuerUrl")}</span>
-            <input
-              value={editing.issuerUrl}
-              onChange={(e) => setEditing({ ...editing, issuerUrl: e.target.value })}
-              placeholder="https://keycloak.example.com/realms/myrealm"
-            />
-          </label>
-          <label className={styles.field}>
-            <span>{t("oidc.clientId")}</span>
-            <input
-              value={editing.clientId}
-              onChange={(e) => setEditing({ ...editing, clientId: e.target.value })}
-            />
-          </label>
-          <label className={styles.field}>
-            <span>{t("oidc.clientSecret")}</span>
-            <input
-              type="password"
-              value={editing.clientSecret ?? ""}
-              onChange={(e) => setEditing({ ...editing, clientSecret: e.target.value })}
-              placeholder={editing.hasSecret ? t("oidc.secretUnchanged") : ""}
-            />
-          </label>
-          <label className={styles.field}>
-            <span>{t("oidc.scopes")}</span>
-            <input
-              value={editing.scopes.join(", ")}
-              onChange={(e) =>
-                setEditing({
-                  ...editing,
-                  scopes: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                })
-              }
-              placeholder="profile, groups"
-            />
-          </label>
-          <label className={styles.field}>
-            <span>{t("oidc.groupsClaim")}</span>
-            <input
-              value={editing.groupsClaim}
-              onChange={(e) => setEditing({ ...editing, groupsClaim: e.target.value })}
-              placeholder="groups"
-            />
-          </label>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={editing.autoCreateUsers}
-              onChange={(e) => setEditing({ ...editing, autoCreateUsers: e.target.checked })}
-            />
-            <span>{t("oidc.autoCreate")}</span>
-          </label>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={editing.enabled}
-              onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })}
-            />
-            <span>{t("oidc.enabled")}</span>
-          </label>
+
+          <div className={styles.formBody}>
+            <div className={styles.fieldGroup}>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("oidc.providerId")}</span>
+                <input
+                  type="text"
+                  value={editing.id}
+                  onChange={(e) => setEditing({ ...editing, id: e.target.value })}
+                  placeholder="keycloak-1"
+                  disabled={!isNewProvider}
+                />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("oidc.displayName")}</span>
+                <input
+                  type="text"
+                  value={editing.displayName}
+                  onChange={(e) => setEditing({ ...editing, displayName: e.target.value })}
+                  placeholder="Keycloak"
+                />
+              </label>
+            </div>
+
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>{t("oidc.issuerUrl")}</span>
+              <input
+                type="url"
+                value={editing.issuerUrl}
+                onChange={(e) => setEditing({ ...editing, issuerUrl: e.target.value })}
+                placeholder="https://keycloak.example.com/realms/myrealm"
+              />
+            </label>
+
+            <div className={styles.fieldGroup}>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("oidc.clientId")}</span>
+                <input
+                  type="text"
+                  value={editing.clientId}
+                  onChange={(e) => setEditing({ ...editing, clientId: e.target.value })}
+                />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("oidc.clientSecret")}</span>
+                <input
+                  type="password"
+                  value={editing.clientSecret ?? ""}
+                  onChange={(e) => setEditing({ ...editing, clientSecret: e.target.value })}
+                  placeholder={editing.hasSecret ? t("oidc.secretUnchanged") : ""}
+                />
+              </label>
+            </div>
+
+            <div className={styles.fieldGroup}>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("oidc.scopes")}</span>
+                <input
+                  type="text"
+                  value={editing.scopes.join(", ")}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      scopes: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                    })
+                  }
+                  placeholder="profile, groups"
+                />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>{t("oidc.groupsClaim")}</span>
+                <input
+                  type="text"
+                  value={editing.groupsClaim}
+                  onChange={(e) => setEditing({ ...editing, groupsClaim: e.target.value })}
+                  placeholder="groups"
+                />
+              </label>
+            </div>
+
+            <label className={styles.checkRow}>
+              <input
+                type="checkbox"
+                checked={editing.autoCreateUsers}
+                onChange={(e) => setEditing({ ...editing, autoCreateUsers: e.target.checked })}
+              />
+              <span>{t("oidc.autoCreate")}</span>
+            </label>
+            <label className={styles.checkRow}>
+              <input
+                type="checkbox"
+                checked={editing.enabled}
+                onChange={(e) => setEditing({ ...editing, enabled: e.target.checked })}
+              />
+              <span>{t("oidc.enabled")}</span>
+            </label>
+          </div>
+
           <div className={styles.formActions}>
             <button className={styles.primary} onClick={save} disabled={busy}>
               {t("oidc.save")}
@@ -195,6 +241,7 @@ export function OidcSettings() {
         </div>
       ) : (
         <button className={styles.addBtn} onClick={startNew}>
+          <PlusIcon />
           {t("oidc.addProvider")}
         </button>
       )}
