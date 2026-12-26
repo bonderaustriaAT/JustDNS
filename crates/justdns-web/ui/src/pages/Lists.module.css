@@ -818,7 +818,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .ruleCard {
@@ -1570,7 +1570,7 @@ a.hits:hover {
   padding: 1rem;
   border-radius: var(--radius, 8px);
   border-inline-start: 4px solid var(--list-color, var(--accent, #3b82f6));
-  background: var(--card-bg, #fff);
+  background: var(--surface);
   box-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.06));
   transition: opacity 0.15s;
 }
@@ -1641,10 +1641,25 @@ a.hits:hover {
   gap: 0.25rem;
   margin-block-start: 0.25rem;
   padding-block-start: 0.5rem;
-  border-block-start: 1px solid var(--border, #e5e7eb);
+  border-block-start: 1px solid var(--line);
 }
 
 .btnDanger { color: var(--danger, #dc2626) !important; }
+
+.clEntries {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-block-size: 70vh;
+  overflow-y: auto;
+}
+
+.clEntriesBar {
+  display: flex;
+  justify-content: flex-end;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--line);
+}
 
 .customColorRow {
   display: flex;
@@ -1669,7 +1684,7 @@ a.hits:hover {
 }
 .colorDot[data-selected] {
   border-color: var(--text, #111);
-  box-shadow: 0 0 0 2px var(--card-bg, #fff);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 
 .emojiInput {

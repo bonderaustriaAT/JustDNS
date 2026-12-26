@@ -515,7 +515,7 @@
 /* User list: one grid, rows on subgrid so columns line up */
 .userTable {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) 190px max-content max-content max-content;
+  grid-template-columns: minmax(140px, 1.3fr) 190px max-content max-content max-content;
   column-gap: 20px;
 }
 
