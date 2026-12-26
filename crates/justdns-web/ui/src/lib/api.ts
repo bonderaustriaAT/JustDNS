@@ -2400,6 +2400,17 @@ export interface AuditEntry {
   target?: string;
   outcome: AuditOutcome;
   detail?: string;
+  ip?: string;
+  userAgent?: string;
+  nodeId?: string;
+}
+
+export interface AuditQuery {
+  limit?: number;
+  offset?: number;
+  actor?: string;
+  action?: string;
+  outcome?: string;
 }
 
 /** A diagnostic-log severity, as the server tags each event. */
@@ -3718,8 +3729,16 @@ export const api = {
 
   // --- Audit log (admin only) ---
   /** The most recent audit entries, newest first. */
-  audit: (limit = 200, signal?: AbortSignal) =>
-    getJson<AuditEntry[]>(`/api/audit?limit=${limit}`, signal),
+  audit: (q: AuditQuery = {}, signal?: AbortSignal) => {
+    const p = new URLSearchParams();
+    if (q.limit) p.set("limit", String(q.limit));
+    if (q.offset) p.set("offset", String(q.offset));
+    if (q.actor) p.set("actor", q.actor);
+    if (q.action) p.set("action", q.action);
+    if (q.outcome) p.set("outcome", q.outcome);
+    return getJson<AuditEntry[]>(`/api/audit?${p}`, signal);
+  },
+  auditCsv: () => `/api/audit/csv`,
 
   // --- System / diagnostics (admin only) ---
   /** The most recent diagnostic-log events, newest first. Pass `level` to keep

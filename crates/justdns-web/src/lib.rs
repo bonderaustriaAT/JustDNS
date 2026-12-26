@@ -1263,6 +1263,7 @@ fn router(state: AppState) -> Router {
             delete(api_tokens::revoke_for_user),
         )
         .route("/api/audit", get(get_audit))
+        .route("/api/audit/csv", get(get_audit_csv))
         // System diagnostics: the operational log ring and the runtime snapshot.
         .route("/api/logs/system", get(system_logs))
         // Raise or lower the live log verbosity (temporary; not persisted).
@@ -1351,6 +1352,7 @@ fn router(state: AppState) -> Router {
         .route("/api/ha/depart", post(ha_depart))
         .route("/api/ha/queries", get(ha_queries))
         .route("/api/ha/queries/purge", post(log_purge::peer_purge))
+        .route("/api/ha/audit", get(ha_audit_snapshot))
         // Key-authed peer side of remote node management: the managing node reads
         // or sets this node's identity fields, or triggers its update. Sealed under
         // the shared key, like the snapshot.
@@ -1893,8 +1895,46 @@ fn audit_fields(changed: &[String]) -> String {
 /// Record an audit entry, ignoring a disk-write failure (the running instance
 /// stays consistent; a lost line is not worth failing the request over).
 fn record(state: &AppState, entry: AuditEntry) {
+    let entry = stamp_node_id(state, entry);
     journal_audit(&entry);
     let _ = state.audit.record(entry);
+}
+
+fn stamp_node_id(state: &AppState, mut entry: AuditEntry) -> AuditEntry {
+    if entry.node_id.is_none() {
+        let name = state.config.get().instance_name.clone();
+        if !name.is_empty() {
+            entry.node_id = Some(name);
+        }
+    }
+    entry
+}
+
+fn request_ip(headers: &HeaderMap, addr: Option<IpAddr>) -> Option<String> {
+    if let Some(fwd) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        let first = fwd.split(',').next().unwrap_or("").trim();
+        if !first.is_empty() {
+            return Some(first.to_owned());
+        }
+    }
+    if let Some(real) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+        let trimmed = real.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
+        }
+    }
+    addr.map(|ip| ip.to_string())
+}
+
+fn request_ua(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| {
+            let s = s.trim();
+            if s.len() > 128 { s[..128].to_owned() } else { s.to_owned() }
+        })
+        .filter(|s| !s.is_empty())
 }
 
 /// Failure audit for a handler error; success is recorded by the handler.
@@ -2322,7 +2362,8 @@ async fn auth_login(
             &state,
             AuditEntry::failure("system", "login.failure")
                 .target(&creds.username)
-                .detail("password"),
+                .detail("password")
+                .request_context(request_ip(&headers, addr), request_ua(&headers)),
         );
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -2370,7 +2411,9 @@ async fn auth_login(
     let token = state.sessions.create(&username);
     record(
         &state,
-        AuditEntry::success(&username, "login.success").target(&username),
+        AuditEntry::success(&username, "login.success")
+            .target(&username)
+            .request_context(request_ip(&headers, addr), request_ua(&headers)),
     );
     let mut jar = jar.add(session_cookie(token, secure));
     if creds.remember {
@@ -2394,6 +2437,7 @@ async fn auth_mfa(
     State(state): State<AppState>,
     jar: CookieJar,
     ClientAddr(addr): ClientAddr,
+    headers: HeaderMap,
     Json(body): Json<CodeBody>,
 ) -> Result<(CookieJar, Json<LoginResponse>), (StatusCode, String)> {
     let Some((username, SessionState::PendingMfa)) = current_pending(&state, &jar) else {
@@ -2434,7 +2478,8 @@ async fn auth_mfa(
             &state,
             AuditEntry::failure("system", "login.failure")
                 .target(&username)
-                .detail("mfa"),
+                .detail("mfa")
+                .request_context(request_ip(&headers, addr), request_ua(&headers)),
         );
         return Err((StatusCode::UNAUTHORIZED, "invalid code".into()));
     };
@@ -2447,7 +2492,8 @@ async fn auth_mfa(
         &state,
         AuditEntry::success(&username, "login.success")
             .target(&username)
-            .detail(method),
+            .detail(method)
+            .request_context(request_ip(&headers, addr), request_ua(&headers)),
     );
     Ok((
         jar,
@@ -3058,15 +3104,76 @@ async fn delete_user(
 struct AuditParams {
     #[serde(default)]
     limit: Option<usize>,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    actor: Option<String>,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    outcome: Option<String>,
 }
 
-/// The most recent audit entries, newest first.
+/// Audit entries with optional filter by actor, action prefix and outcome.
 async fn get_audit(
     State(state): State<AppState>,
     Query(params): Query<AuditParams>,
 ) -> Json<Vec<AuditEntry>> {
     let limit = params.limit.unwrap_or(200).min(justdns_audit::MAX_ENTRIES);
-    Json(state.audit.recent(limit))
+    let offset = params.offset.unwrap_or(0);
+    let actor = params.actor.as_deref().filter(|s| !s.is_empty());
+    let action = params.action.as_deref().filter(|s| !s.is_empty());
+    let outcome_filter = params.outcome.as_deref().and_then(|s| match s {
+        "success" => Some(justdns_audit::Outcome::Success),
+        "failure" => Some(justdns_audit::Outcome::Failure),
+        _ => None,
+    });
+    if actor.is_some() || action.is_some() || outcome_filter.is_some() {
+        let (entries, _total) = state.audit.query(actor, action, outcome_filter, offset, limit);
+        Json(entries)
+    } else {
+        let all = state.audit.recent(justdns_audit::MAX_ENTRIES);
+        Json(all.into_iter().skip(offset).take(limit).collect())
+    }
+}
+
+/// CSV export of the full audit log.
+async fn get_audit_csv(State(state): State<AppState>) -> axum::response::Response {
+    let entries = state.audit.recent(justdns_audit::MAX_ENTRIES);
+    let mut csv = String::from("time,actor,action,target,outcome,detail,ip,user_agent,node_id\n");
+    for e in &entries {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{}\n",
+            e.time,
+            csv_field(&e.actor),
+            csv_field(&e.action),
+            csv_field(e.target.as_deref().unwrap_or("")),
+            csv_field(match e.outcome { justdns_audit::Outcome::Success => "success", justdns_audit::Outcome::Failure => "failure" }),
+            csv_field(e.detail.as_deref().unwrap_or("")),
+            csv_field(e.ip.as_deref().unwrap_or("")),
+            csv_field(e.user_agent.as_deref().unwrap_or("")),
+            csv_field(e.node_id.as_deref().unwrap_or("")),
+        ));
+    }
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"audit-log.csv\"",
+            ),
+        ],
+        csv,
+    )
+        .into_response()
+}
+
+fn csv_field(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_owned()
+    }
 }
 
 /// Explain why a name is on a block list: the broad category (`"custom"`), the
@@ -4490,8 +4597,15 @@ async fn remove_rewrite(
 }
 
 /// Drop every entry in the DNS response cache. Returns 204 on success.
-async fn clear_cache(State(cache): State<DnsCache>) -> StatusCode {
-    cache.clear();
+async fn clear_cache(
+    State(state): State<AppState>,
+    identity: Identity,
+) -> StatusCode {
+    state.cache.clear();
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "cache.clear"),
+    );
     StatusCode::NO_CONTENT
 }
 
@@ -4545,7 +4659,8 @@ async fn blocking_pause(
     state.cache.clear();
     record(
         &state,
-        AuditEntry::success(&identity.username, "blocking.pause"),
+        AuditEntry::success(&identity.username, "blocking.pause")
+            .detail(&format!("{}s", body.seconds)),
     );
     Ok(Json(BlockingState {
         paused_until_ms: Some(until),
@@ -7382,6 +7497,8 @@ fn sync_peer(state: &AppState, peer: &ha::Peer) -> Result<ha_diag::Observation, 
     // durable log, incrementally by a per-peer watermark. Best-effort — a failed
     // or partial pull just resumes next cycle — so it never fails the config sync.
     sync_peer_queries(state, &remote.node_id, &peer.url);
+    // Stage D: pull audit entries from the peer and merge (primary collects all).
+    sync_peer_audit(state, &remote.node_id, &peer.url);
     Ok(observation)
 }
 
@@ -7585,6 +7702,19 @@ fn sync_peer_queries(state: &AppState, peer_node_id: &str, peer_url: &str) {
                 "querylog-pull",
                 format!("from {peer_node_id}: {error}"),
             );
+        }
+    }
+}
+
+fn sync_peer_audit(state: &AppState, peer_node_id: &str, peer_url: &str) {
+    match state.ha.fetch_audit(peer_url) {
+        Ok(entries) => {
+            if !entries.is_empty() {
+                let _ = state.audit.merge_remote(entries);
+            }
+        }
+        Err(error) => {
+            warn!(%error, peer = %peer_node_id, "peer audit-log pull failed");
         }
     }
 }
@@ -8012,6 +8142,19 @@ async fn ha_queries(
             events,
         },
     )
+}
+
+async fn ha_audit_snapshot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match ha_peer_authorize(&state, &headers, "GET", "/api/ha/audit") {
+        Ok(caller) => caller,
+        Err(deny) => return deny.into_response(),
+    };
+    ha_note_caller(&state, &caller);
+    let entries = state.audit.snapshot();
+    ha_sealed(&state, &entries)
 }
 
 /// The HA status for the management UI (never includes the key).
@@ -12805,12 +12948,23 @@ async fn justgeo_status(
 }
 
 async fn justgeo_reload(
-    State(holder): State<Option<Arc<justdns_geoip::GeoDbHolder>>>,
+    State(state): State<AppState>,
+    identity: Identity,
 ) -> axum::response::Response {
+    let holder = state.geo_holder.clone();
     match holder {
         Some(h) => match h.reload() {
-            Ok(()) => (StatusCode::OK, "reloaded").into_response(),
-            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+            Ok(()) => {
+                record(&state, AuditEntry::success(&identity.username, "justgeo.reload"));
+                (StatusCode::OK, "reloaded").into_response()
+            }
+            Err(e) => {
+                record(
+                    &state,
+                    AuditEntry::failure(&identity.username, "justgeo.reload").detail(&e),
+                );
+                (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+            }
         },
         None => (StatusCode::NOT_FOUND, "no geoip database configured").into_response(),
     }

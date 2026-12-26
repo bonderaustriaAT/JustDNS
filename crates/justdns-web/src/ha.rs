@@ -1320,6 +1320,11 @@ impl Ha {
         self.get_announced(&url)
     }
 
+    pub fn fetch_audit(&self, peer_url: &str) -> Result<Vec<justdns_audit::AuditEntry>, String> {
+        let url = endpoint(peer_url, "api/ha/audit");
+        self.get_announced(&url)
+    }
+
     /// Refresh a peer's known version from a snapshot it served (matched by node
     /// id). An older peer that predates the snapshot `version` field sends an empty
     /// string; that is ignored so a known version is never clobbered with nothing.
