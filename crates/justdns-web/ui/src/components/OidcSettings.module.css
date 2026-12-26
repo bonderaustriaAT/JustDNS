@@ -1,76 +1,118 @@
+/* OIDC provider settings */
+
 .section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
 .header {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .title {
   font-size: 1.1rem;
-  font-weight: 600;
+  font-weight: 650;
   margin: 0;
 }
 
 .description {
   font-size: 0.88rem;
-  color: var(--c-muted);
+  color: var(--text-muted);
   margin: 0;
+  max-width: 46em;
 }
+
+/* Provider list */
 
 .list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-m, 8px);
-  background: var(--c-surface);
+  gap: 14px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.15s;
+}
+
+.row:hover {
+  border-color: var(--line-strong);
 }
 
 .rowInfo {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.providerIcon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--signal-soft);
+  color: var(--signal);
+  flex-shrink: 0;
+}
+
+.providerIcon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nameBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
 .name {
   font-weight: 600;
+  font-size: 0.95rem;
 }
 
 .url {
-  font-size: 0.82rem;
-  color: var(--c-muted);
+  font-size: 0.8rem;
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-inline-size: 280px;
+  max-inline-size: 320px;
 }
 
 .badge {
-  font-size: 0.75rem;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--c-bg-muted);
-  color: var(--c-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--text-muted);
 }
 
 .badge[data-on] {
-  background: var(--c-success-bg, #e8f5e9);
-  color: var(--c-success, #2e7d32);
+  background: color-mix(in srgb, var(--s-ok) 14%, transparent);
+  color: var(--s-ok);
 }
 
 .rowActions {
@@ -80,92 +122,189 @@
 }
 
 .smallBtn {
-  padding: 5px 12px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-s, 6px);
-  background: var(--c-surface);
-  color: var(--c-text);
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
   font: inherit;
   font-size: 0.82rem;
+  font-weight: 500;
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
 }
 
 .smallBtn:hover {
-  background: var(--c-bg-hover);
+  background: var(--surface);
+  border-color: var(--line-strong);
 }
 
 .danger {
-  color: var(--c-error, #d32f2f);
-  border-color: var(--c-error, #d32f2f);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 
 .danger:hover {
-  background: color-mix(in srgb, var(--c-error, #d32f2f) 8%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-color: var(--danger);
 }
+
+/* Edit form */
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-m, 8px);
-  background: var(--c-surface);
+  gap: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
 }
 
-.error {
-  color: var(--c-error, #d32f2f);
-  font-size: 0.88rem;
-  margin: 0;
+.formHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.formBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.fieldGroup {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+}
+
+.fieldGroup > :nth-child(odd) {
+  border-right: 1px solid var(--line);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 0.88rem;
+  gap: 6px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
 }
 
-.field span {
-  font-weight: 500;
+.fieldLabel {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
-.field input {
-  padding: 7px 10px;
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-s, 6px);
-  background: var(--c-bg);
-  color: var(--c-text);
+.field input[type="text"],
+.field input[type="password"],
+.field input[type="url"] {
+  width: 100%;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--field);
+  color: var(--text);
   font: inherit;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.check {
+.field input::placeholder {
+  color: var(--text-faint);
+}
+
+.field input:hover:not(:disabled) {
+  border-color: var(--text-faint);
+}
+
+.field input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.field input:disabled {
+  color: var(--text-muted);
+  background: var(--surface-sunken);
+  cursor: not-allowed;
+}
+
+.error {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 0;
+  padding: 12px 20px;
+  color: var(--danger);
   font-size: 0.88rem;
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.checkRow:last-of-type {
+  border-bottom: none;
+}
+
+.checkRow:hover {
+  background: color-mix(in srgb, var(--signal) 4%, transparent);
+}
+
+.checkRow input[type="checkbox"] {
+  accent-color: var(--s-ok);
+  width: 16px;
+  height: 16px;
   cursor: pointer;
 }
 
 .formActions {
   display: flex;
   gap: 8px;
-  margin-block-start: 4px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
 }
 
 .primary {
-  padding: 8px 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 22px;
   border: none;
-  border-radius: var(--radius-s, 6px);
-  background: var(--c-accent);
-  color: var(--c-on-accent, #fff);
+  border-radius: var(--radius-pill);
+  background: var(--signal);
+  color: var(--signal-ink);
   font: inherit;
   font-weight: 600;
+  font-size: 0.9rem;
   cursor: pointer;
+  transition: background 0.15s, transform 0.12s;
 }
 
-.primary:hover {
-  opacity: 0.9;
+.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--signal) 88%, var(--text));
+}
+
+.primary:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .primary:disabled {
@@ -175,17 +314,53 @@
 
 .addBtn {
   align-self: flex-start;
-  padding: 8px 16px;
-  border: 1px dashed var(--c-border);
-  border-radius: var(--radius-m, 8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--c-text);
+  color: var(--text);
   font: inherit;
   font-size: 0.88rem;
+  font-weight: 500;
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, border-style 0.15s;
 }
 
 .addBtn:hover {
-  background: var(--c-bg-hover);
+  background: var(--surface);
   border-style: solid;
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.addBtn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+}
+
+@media (max-width: 640px) {
+  .fieldGroup {
+    grid-template-columns: 1fr;
+  }
+
+  .fieldGroup > :nth-child(odd) {
+    border-right: none;
+  }
+
+  .row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .url {
+    max-inline-size: 100%;
+  }
 }
