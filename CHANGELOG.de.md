@@ -19,6 +19,14 @@ Format Jahr-Monat-Tag.
 - Neue Aktionen: DNS-Cache leeren, GeoIP-Datenbank laden
 - Schutz-Pause mit Dauer im Detail
 
+## [1.2.1-rc3] - 2026-12-25 (Beta)
+
+### Neu
+
+- **OIDC-Anmeldung**: Externe Identitaetsprovider (Keycloak, Authentik, Authelia u. a.) fuer die Anmeldung per OpenID Connect. Provider werden unter Benutzer konfiguriert, Login-Seite zeigt OIDC-Buttons automatisch. Lokaler Admin bleibt Pflicht und immer erreichbar.
+- Rollen-Mapping: OIDC-Gruppen koennen automatisch auf JustDNS-Rollen (Admin/Editor/Viewer) gemappt werden.
+- OIDC-Provider werden im HA-Cluster automatisch synchronisiert.
+
 ## [1.2.1-rc2] - 2026-12-25 (Beta)
 
 ### Sicherheit

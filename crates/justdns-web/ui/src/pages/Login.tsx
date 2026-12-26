@@ -1,6 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, useEffect, type FormEvent, type ReactNode } from "react";
 
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, type OidcProviderInfo } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
 import { DiscordLink } from "../components/DiscordLink";
@@ -111,6 +111,13 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [oidcProviders, setOidcProviders] = useState<OidcProviderInfo[]>([]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    api.oidcProviders(ac.signal).then(setOidcProviders).catch(() => {});
+    return () => ac.abort();
+  }, []);
 
   async function onPassword(event: FormEvent) {
     event.preventDefault();
@@ -210,6 +217,25 @@ export function Login() {
               {busy ? t("auth.signingIn") : t("auth.signIn")}
             </button>
           </form>
+          {oidcProviders.length > 0 && (
+            <div className={styles.oidcSection}>
+              <div className={styles.divider}>
+                <span>{t("auth.orContinueWith")}</span>
+              </div>
+              {oidcProviders.map((p) => (
+                <a
+                  key={p.id}
+                  className={styles.oidcButton}
+                  href={`/api/auth/oidc/${encodeURIComponent(p.id)}/login`}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className={styles.oidcIcon}>
+                    <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 14.5v-9l7 4.5-7 4.5Z" />
+                  </svg>
+                  {p.displayName}
+                </a>
+              ))}
+            </div>
+          )}
         </>
       )}
 

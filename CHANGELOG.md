@@ -18,6 +18,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - New actions: DNS cache clear, GeoIP database reload
 - Protection pause now shows duration in detail
 
+## [1.2.1-rc3] - 2026-12-25 (Beta)
+
+### Added
+
+- **OIDC sign-in**: External identity providers (Keycloak, Authentik, Authelia, etc.) for sign-in via OpenID Connect. Providers are configured under Users, login page shows OIDC buttons automatically. Local admin remains mandatory and always accessible.
+- Role mapping: OIDC groups can be mapped automatically to JustDNS roles (Admin/Editor/Viewer).
+- OIDC providers are synchronised automatically across HA cluster nodes.
+
 ## [1.2.1-rc2] - 2026-12-25 (Beta)
 
 ### Security

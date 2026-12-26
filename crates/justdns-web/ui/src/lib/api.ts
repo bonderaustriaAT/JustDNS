@@ -2337,6 +2337,30 @@ export interface MfaSetup {
   recoveryCodes: string[];
 }
 
+export interface OidcProviderInfo {
+  id: string;
+  displayName: string;
+}
+
+export interface OidcProviderAdmin {
+  id: string;
+  displayName: string;
+  issuerUrl: string;
+  clientId: string;
+  clientSecret?: string | null;
+  hasSecret?: boolean;
+  scopes: string[];
+  groupsClaim: string;
+  roleMapping?: {
+    adminGroups: string[];
+    editorGroups: string[];
+    viewerGroups: string[];
+    defaultRole: string;
+  } | null;
+  autoCreateUsers: boolean;
+  enabled: boolean;
+}
+
 /** A freshly minted set of recovery codes, returned when regenerating them. */
 export interface RecoveryCodes {
   recoveryCodes: string[];
@@ -3652,6 +3676,18 @@ export const api = {
   /** Finish that enrolment with a code; promotes the session. */
   enrollConfirm: (code: string) => postJson<LoginResponse>("/api/auth/enroll/confirm", { code }),
   logout: () => postJson<void>("/api/auth/logout", {}),
+  /** OIDC providers enabled for login. */
+  oidcProviders: (signal?: AbortSignal) =>
+    getJson<OidcProviderInfo[]>("/api/auth/oidc/providers", signal),
+  /** Admin: list all OIDC providers. */
+  oidcAdminProviders: (signal?: AbortSignal) =>
+    getJson<OidcProviderAdmin[]>("/api/auth/oidc/admin/providers", signal),
+  /** Admin: create or update an OIDC provider. */
+  oidcAdminSet: (provider: OidcProviderAdmin) =>
+    sendJson<void>("PUT", "/api/auth/oidc/admin/providers", provider),
+  /** Admin: remove an OIDC provider. */
+  oidcAdminRemove: (id: string) =>
+    sendJson<void>("DELETE", `/api/auth/oidc/admin/providers/${encodeURIComponent(id)}`, undefined),
 
   // --- Own account (any signed-in user) ---
   /** The signed-in user's own account summary. */
