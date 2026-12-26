@@ -85,6 +85,7 @@ mod metrics;
 mod node_health;
 mod mail;
 mod notify;
+mod oidc_web;
 mod page_capture;
 mod privacy_module;
 mod reports;
@@ -345,6 +346,8 @@ struct AppState {
     privacy_cache: Arc<PrivacyCache>,
     users: UserStore,
     sessions: SessionStore,
+    /// In-flight OIDC authorization states (state param → pending).
+    oidc_states: Arc<oidc_web::OidcStateStore>,
     /// The append-only security audit log (logins, account and settings changes).
     audit: AuditStore,
     /// Soft rate limiter for the login and second-factor endpoints, so a stolen
@@ -669,6 +672,7 @@ pub async fn serve(
         privacy_cache: Arc::default(),
         users,
         sessions,
+        oidc_states: Arc::new(oidc_web::OidcStateStore::new()),
         audit,
         throttle: LoginThrottle::new(),
         peer_auth_throttle: LoginThrottle::new(),
@@ -1262,6 +1266,8 @@ fn router(state: AppState) -> Router {
             "/api/users/{username}/tokens/{id}",
             delete(api_tokens::revoke_for_user),
         )
+        .route("/api/auth/oidc/admin/providers", get(oidc_web::oidc_admin_list).put(oidc_web::oidc_admin_set))
+        .route("/api/auth/oidc/admin/providers/{id}", delete(oidc_web::oidc_admin_remove))
         .route("/api/audit", get(get_audit))
         // System diagnostics: the operational log ring and the runtime snapshot.
         .route("/api/logs/system", get(system_logs))
@@ -1371,6 +1377,9 @@ fn router(state: AppState) -> Router {
         .route("/api/auth/mfa", post(auth_mfa))
         .route("/api/auth/enroll/begin", post(auth_enroll_begin))
         .route("/api/auth/enroll/confirm", post(auth_enroll_confirm))
+        .route("/api/auth/oidc/providers", get(oidc_web::oidc_providers))
+        .route("/api/auth/oidc/{id}/login", get(oidc_web::oidc_login))
+        .route("/api/auth/oidc/{id}/callback", get(oidc_web::oidc_callback))
         .fallback(static_handler);
 
     protected
@@ -6322,6 +6331,9 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
         }
         put("user", &user.username.clone(), serde_json::to_value(user));
     }
+    for prov in state.users.oidc_providers() {
+        put("oidcProvider", &prov.id.clone(), serde_json::to_value(prov));
+    }
     // JustConnect per entry; credentials carry their secret (peer channel only).
     let connect = state.connect.export_for_sync();
     for folder in &connect.data.folders {
@@ -6420,7 +6432,7 @@ fn ha_cert_key(kind: &str, name: &str, label: Option<&str>) -> String {
 /// Node reached over HTTPS once (redirect allowed).
 const WEB_HTTPS_MARKER: &str = "web-https-reachable";
 
-const HA_KNOWN_COLLECTIONS: [&str; 33] = [
+const HA_KNOWN_COLLECTIONS: [&str; 34] = [
     "settings",
     "blockPage",
     // Entferntes Feature: nur noch gelistet, damit Eintraege aelterer Nodes nicht
@@ -6456,6 +6468,7 @@ const HA_KNOWN_COLLECTIONS: [&str; 33] = [
     "acmeProvider",
     "acmeOrder",
     "dhcpLease",
+    "oidcProvider",
 ];
 
 /// One API token in the HA snapshot, with its account.
@@ -6536,6 +6549,7 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "acmeProvider" => ok::<justacme::AcmeProvider>(value),
         "acmeOrder" => ok::<justacme::AcmeOrder>(value),
         "dhcpLease" => ok::<justdns_dhcp::Lease>(value),
+        "oidcProvider" => ok::<justdns_auth::oidc::OidcProvider>(value),
         _ => false,
     }
 }
@@ -7180,6 +7194,12 @@ fn ha_apply(
             }
             Err(error) => return Err(error.to_string()),
         }
+    }
+
+    let oidc_providers: Vec<justdns_auth::oidc::OidcProvider> =
+        ha_collect(collections, "oidcProvider")?;
+    if !oidc_providers.is_empty() {
+        let _ = state.users.replace_oidc_providers(oidc_providers);
     }
 
     // Apply the shared certificate store before the settings, so a certificate id
@@ -13181,6 +13201,7 @@ mod tests {
             blocker,
             users,
             sessions: SessionStore::new(justdns_auth::DEFAULT_SESSION_TTL),
+            oidc_states: Arc::new(oidc_web::OidcStateStore::new()),
             audit,
             throttle: LoginThrottle::new(),
             peer_auth_throttle: LoginThrottle::new(),

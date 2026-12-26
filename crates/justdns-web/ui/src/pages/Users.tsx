@@ -7,6 +7,7 @@ import { api, ApiError, type Role, type UserInfo } from "../lib/api";
 import { useJustHomeAvailable } from "../lib/home";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
+import { OidcSettings } from "../components/OidcSettings";
 import { WriteGuard } from "../components/WriteGuard";
 import { useSettings } from "../state/settings";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -347,6 +348,8 @@ export function Users() {
           ))}
         </ul>
       </section>
+
+      <OidcSettings />
 
       {/* Create a user. */}
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title={t("users.addDialog")}>

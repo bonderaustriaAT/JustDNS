@@ -18,6 +18,7 @@ use justdns_secret::{Sealer, is_sealed};
 use serde::{Deserialize, Serialize};
 
 use crate::mfa;
+use crate::oidc::OidcProvider;
 use crate::password;
 use crate::role::{Role, default_admin};
 use crate::token::{self, ApiToken, ApiTokenInfo, MAX_TOKEN_NAME_CHARS, MAX_TOKENS_PER_USER};
@@ -77,14 +78,43 @@ pub struct PendingMfa {
     pub bound_session: Option<String>,
 }
 
+/// How the account authenticates.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AuthSource {
+    /// Password stored locally (the original and default method).
+    #[default]
+    Local,
+    /// Authenticated via an external OIDC provider.
+    Oidc {
+        /// The `id` of the [`OidcProvider`] that issued this identity.
+        provider: String,
+        /// The `sub` claim from the ID token, stable across name changes.
+        subject: String,
+    },
+}
+
+/// Where a user's role comes from.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoleSource {
+    /// Set by a local admin, never overwritten by OIDC claims.
+    #[default]
+    Manual,
+    /// Derived from OIDC group claims on every login.
+    Mapped,
+}
+
 /// A single account. The hash is a PHC string (algorithm, parameters and salt
-/// baked in); the plaintext password is never stored.
+/// baked in); the plaintext password is never stored. OIDC accounts have no
+/// password hash.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct User {
     /// The login name, compared case-sensitively.
     pub username: String,
-    /// The Argon2 PHC hash of the password.
-    pub password_hash: String,
+    /// The Argon2 PHC hash of the password, `None` for OIDC-only accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<String>,
     /// What this account may do. Defaults to [`Role::Admin`] for a record written
     /// before roles existed, so the original admin keeps full control.
     #[serde(default = "default_admin")]
@@ -99,6 +129,19 @@ pub struct User {
     /// API tokens (hashes only). Absent in files written before tokens existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tokens: Vec<ApiToken>,
+    /// How this account authenticates. Absent (= Local) in older files.
+    #[serde(default, skip_serializing_if = "is_local")]
+    pub auth_source: AuthSource,
+    /// Where the role comes from. Absent (= Manual) in older files.
+    #[serde(default, skip_serializing_if = "is_manual")]
+    pub role_source: RoleSource,
+}
+
+fn is_local(s: &AuthSource) -> bool {
+    *s == AuthSource::Local
+}
+fn is_manual(s: &RoleSource) -> bool {
+    *s == RoleSource::Manual
 }
 
 /// A request authenticated by an API token.
@@ -121,6 +164,8 @@ pub struct UserInfo {
     pub mfa_enabled: bool,
     pub mfa_required: bool,
     pub tokens: usize,
+    pub auth_source: AuthSource,
+    pub role_source: RoleSource,
 }
 
 impl UserInfo {
@@ -131,6 +176,8 @@ impl UserInfo {
             mfa_enabled: user.mfa.as_ref().is_some_and(|m| m.confirmed),
             mfa_required: user.mfa_required,
             tokens: user.tokens.len(),
+            auth_source: user.auth_source.clone(),
+            role_source: user.role_source,
         }
     }
 }
@@ -140,6 +187,9 @@ impl UserInfo {
 struct Document {
     #[serde(default)]
     users: Vec<User>,
+    /// OIDC identity providers. Absent in files written before OIDC support.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    oidc_providers: Vec<OidcProvider>,
 }
 
 /// Things that can go wrong while loading, saving or using the account store.
@@ -196,6 +246,7 @@ struct Inner {
     path: PathBuf,
     sealer: Sealer,
     users: RwLock<Vec<User>>,
+    oidc_providers: RwLock<Vec<OidcProvider>>,
     /// Whether the "was sealed" markers are known to exist.
     marked: AtomicBool,
 }
@@ -238,9 +289,9 @@ impl UserStore {
                         path: path.clone(),
                         source,
                     })?;
-                doc.users
+                (doc.users, doc.oidc_providers)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (Vec::new(), Vec::new()),
             Err(source) => {
                 return Err(AuthError::Io {
                     path: path.clone(),
@@ -249,11 +300,13 @@ impl UserStore {
             }
         };
 
+        let (users, oidc_providers) = users;
         let store = Self {
             inner: Arc::new(Inner {
                 path,
                 sealer: sealer.clone(),
                 users: RwLock::new(users),
+                oidc_providers: RwLock::new(oidc_providers),
                 marked: AtomicBool::new(false),
             }),
         };
@@ -286,11 +339,13 @@ impl UserStore {
         }
         users.push(User {
             username,
-            password_hash: hash,
+            password_hash: Some(hash),
             role: Role::Admin,
             mfa: None,
             mfa_required: false,
             tokens: Vec::new(),
+            auth_source: AuthSource::Local,
+            role_source: RoleSource::Manual,
         });
         self.persist(&users)
     }
@@ -311,11 +366,9 @@ impl UserStore {
                 .map(|user| (user.username.clone(), user.password_hash.clone()))
         };
         match candidate {
-            Some((name, hash)) if password::verify(password, &hash) => Some(name),
+            Some((name, Some(hash))) if password::verify(password, &hash) => Some(name),
             Some(_) => None,
             None => {
-                // Verify against a throwaway hash so a missing user costs the
-                // same time as a present one with a wrong password.
                 password::verify(password, DUMMY_HASH);
                 None
             }
@@ -333,7 +386,7 @@ impl UserStore {
         self.read()
             .iter()
             .find(|u| u.username == username)
-            .map(|u| u.password_hash.clone())
+            .and_then(|u| u.password_hash.clone())
     }
 
     // ---- Roles & user management -----------------------------------------
@@ -376,11 +429,13 @@ impl UserStore {
         }
         users.push(User {
             username,
-            password_hash: hash,
+            password_hash: Some(hash),
             role,
             mfa: None,
             mfa_required,
             tokens: Vec::new(),
+            auth_source: AuthSource::Local,
+            role_source: RoleSource::Manual,
         });
         self.persist(&users)
     }
@@ -404,7 +459,7 @@ impl UserStore {
         validate_password(new_password)?;
         let hash = password::hash(new_password).map_err(AuthError::Hash)?;
         let mut users = self.write();
-        find_mut(&mut users, username)?.password_hash = hash;
+        find_mut(&mut users, username)?.password_hash = Some(hash);
         self.persist(&users)
     }
 
@@ -560,7 +615,11 @@ impl UserStore {
         let mut seen = std::collections::HashSet::new();
         let cleaned: Vec<User> = incoming
             .into_iter()
-            .filter(|u| !u.username.trim().is_empty() && !u.password_hash.trim().is_empty())
+            .filter(|u| {
+                !u.username.trim().is_empty()
+                    && (u.auth_source != AuthSource::Local
+                        || u.password_hash.as_ref().is_some_and(|h| !h.trim().is_empty()))
+            })
             .filter(|u| seen.insert(u.username.clone()))
             .collect();
         if !cleaned.iter().any(|u| u.role == Role::Admin) {
@@ -568,6 +627,157 @@ impl UserStore {
         }
         let mut users = self.write();
         *users = cleaned;
+        self.persist(&users)
+    }
+
+    // ---- OIDC providers -----------------------------------------------------
+
+    /// All configured OIDC providers (for the UI and login page).
+    pub fn oidc_providers(&self) -> Vec<OidcProvider> {
+        self.read_providers().clone()
+    }
+
+    /// Enabled OIDC providers only (for the login page).
+    pub fn oidc_providers_enabled(&self) -> Vec<OidcProvider> {
+        self.read_providers()
+            .iter()
+            .filter(|p| p.enabled)
+            .cloned()
+            .collect()
+    }
+
+    /// Look up a single OIDC provider by id.
+    pub fn oidc_provider(&self, id: &str) -> Option<OidcProvider> {
+        self.read_providers().iter().find(|p| p.id == id).cloned()
+    }
+
+    /// Add or update an OIDC provider. The id must be unique for a new one.
+    pub fn set_oidc_provider(&self, provider: OidcProvider) -> Result<(), AuthError> {
+        {
+            let mut providers = self.write_providers();
+            if let Some(existing) = providers.iter_mut().find(|p| p.id == provider.id) {
+                *existing = provider;
+            } else {
+                providers.push(provider);
+            }
+        }
+        let users = self.read().clone();
+        self.persist(&users)
+    }
+
+    /// Remove an OIDC provider. OIDC users linked to it keep their accounts
+    /// but can no longer log in via OIDC (password reset needed).
+    pub fn remove_oidc_provider(&self, id: &str) -> Result<(), AuthError> {
+        {
+            let mut providers = self.write_providers();
+            providers.retain(|p| p.id != id);
+        }
+        let users = self.read().clone();
+        self.persist(&users)
+    }
+
+    /// Find or create a user for an OIDC login. Returns the username for session
+    /// creation. If `auto_create` is true and no matching user exists, a new one
+    /// is created with the given role.
+    pub fn oidc_login(
+        &self,
+        provider_id: &str,
+        subject: &str,
+        preferred_username: Option<&str>,
+        groups: &[String],
+    ) -> Result<String, AuthError> {
+        let provider = self
+            .oidc_provider(provider_id)
+            .ok_or_else(|| AuthError::Invalid(format!("unknown OIDC provider: {provider_id}")))?;
+
+        let mapped_role = provider.role_mapping.as_ref().map(|m| m.resolve(groups));
+
+        // Suche existierenden User mit diesem Provider+Subject
+        {
+            let users = self.read();
+            if let Some(user) = users.iter().find(|u| {
+                matches!(&u.auth_source, AuthSource::Oidc { provider, subject: s }
+                    if provider == provider_id && s == subject)
+            }) {
+                let username = user.username.clone();
+                let rs = user.role_source;
+                drop(users);
+
+                if let (RoleSource::Mapped, Some(role)) = (rs, mapped_role) {
+                    let mut users = self.write();
+                    if let Some(u) = users.iter_mut().find(|u| u.username == username) {
+                        u.role = role;
+                    }
+                    let _ = self.persist(&users);
+                }
+                return Ok(username);
+            }
+        }
+
+        if !provider.auto_create_users {
+            return Err(AuthError::Invalid(
+                "automatic account creation is disabled for this provider".into(),
+            ));
+        }
+
+        // Neuen OIDC-User anlegen
+        let base_name = preferred_username
+            .filter(|n| !n.is_empty())
+            .unwrap_or(subject);
+        let username = {
+            let users = self.read();
+            let mut candidate = base_name.to_owned();
+            let mut counter = 1u32;
+            while users.iter().any(|u| u.username == candidate) {
+                counter += 1;
+                candidate = format!("{base_name}_{counter}");
+            }
+            candidate
+        };
+
+        let role = mapped_role.unwrap_or(
+            provider
+                .role_mapping
+                .as_ref()
+                .map(|m| m.default_role)
+                .unwrap_or(Role::Viewer),
+        );
+        let role_source = if provider.role_mapping.is_some() {
+            RoleSource::Mapped
+        } else {
+            RoleSource::Manual
+        };
+
+        let mut users = self.write();
+        users.push(User {
+            username: username.clone(),
+            password_hash: None,
+            role,
+            mfa: None,
+            mfa_required: false,
+            tokens: Vec::new(),
+            auth_source: AuthSource::Oidc {
+                provider: provider_id.to_owned(),
+                subject: subject.to_owned(),
+            },
+            role_source,
+        });
+        self.persist(&users)?;
+        Ok(username)
+    }
+
+    /// OIDC provider snapshot for HA sync.
+    pub fn oidc_snapshot(&self) -> Vec<OidcProvider> {
+        self.read_providers().clone()
+    }
+
+    /// Replace OIDC providers from HA sync.
+    pub fn replace_oidc_providers(&self, providers: Vec<OidcProvider>) -> Result<(), AuthError> {
+        {
+            let mut current = self.write_providers();
+            *current = providers;
+        }
+        let users = self.read().clone();
         self.persist(&users)
     }
 
@@ -812,9 +1022,25 @@ impl UserStore {
         self.inner.users.write().expect("user lock poisoned")
     }
 
+    fn read_providers(&self) -> std::sync::RwLockReadGuard<'_, Vec<OidcProvider>> {
+        self.inner
+            .oidc_providers
+            .read()
+            .expect("oidc lock poisoned")
+    }
+
+    fn write_providers(&self) -> std::sync::RwLockWriteGuard<'_, Vec<OidcProvider>> {
+        self.inner
+            .oidc_providers
+            .write()
+            .expect("oidc lock poisoned")
+    }
+
     fn persist(&self, users: &[User]) -> Result<(), AuthError> {
+        let providers = self.read_providers().clone();
         let doc = Document {
             users: users.to_vec(),
+            oidc_providers: providers,
         };
         let json = serde_json::to_vec_pretty(&doc).map_err(|source| AuthError::Parse {
             path: self.inner.path.clone(),
@@ -1242,11 +1468,13 @@ mod tests {
         store.create_admin("admin", "hunter2hunter2").unwrap();
         let viewer = User {
             username: "bob".into(),
-            password_hash: password::hash("viewerpass12").unwrap(),
+            password_hash: Some(password::hash("viewerpass12").unwrap()),
             role: Role::Viewer,
             mfa: None,
             mfa_required: false,
             tokens: Vec::new(),
+            auth_source: AuthSource::Local,
+            role_source: RoleSource::Manual,
         };
         // An incoming set with no administrator is rejected and the current
         // admin is left untouched, so a bad merge can never lock the box out.
