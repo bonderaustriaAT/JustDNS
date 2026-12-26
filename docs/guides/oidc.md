@@ -28,6 +28,34 @@ JustDNS supports signing in through external identity providers
    - **Enabled**: Only enabled providers appear on the login page.
 4. Click **Save**.
 
+When editing, the stored client secret is kept if the field is left empty.
+
+## Registering the redirect URI at the provider
+
+The provider's client must list the redirect URI exactly like this:
+
+```
+https://<address>/api/auth/oidc/<provider ID>/callback
+```
+
+Example for the provider ID `keycloak`:
+
+```
+https://192.168.20.5:9443/api/auth/oidc/keycloak/callback
+```
+
+- `<address>` is the host and port from the browser's address bar when
+  JustDNS is open. The default port (443 for HTTPS, 80 for HTTP) is omitted.
+- If JustDNS is used through several addresses (IP, hostname, other HA
+  nodes), register one redirect URI for each.
+- When opened without HTTPS, the URI starts with `http://`.
+- Behind a reverse proxy, the proxy must set `X-Forwarded-Proto: https` and
+  pass the host on as `Host` or `X-Forwarded-Host`, including the port if it
+  is not the default.
+
+If Keycloak reports "Invalid parameter: redirect_uri", the registered entry
+does not match the address in use.
+
 ## Role mapping
 
 OIDC users can receive their role in two ways:
