@@ -545,6 +545,7 @@ async fn run() -> ExitCode {
     // then on a long interval. Each pass is blocking (it downloads), so it runs
     // on the blocking pool and never stalls the resolver or the web server.
     spawn_feed_refresh(lists.clone(), status.clone());
+    spawn_custom_list_refresh(lists.clone());
 
     // Local DNS rewrites (name → IP) live on the data volume too. Loading them
     // fills the shared rewriter the pipeline reads per query, so a mapping takes
@@ -1708,6 +1709,46 @@ fn spawn_feed_refresh(lists: ListStore, status: Arc<RuntimeStatus>) {
                 backoff.min(until_full)
             };
             tokio::time::sleep(wait).await;
+        }
+    });
+}
+
+/// Background task: periodically refresh custom lists subscribed via URL.
+/// Runs every 6 hours, offset from the feed refresh by 2 minutes.
+fn spawn_custom_list_refresh(lists: ListStore) {
+    const NAME: &str = "custom-list-refresh";
+    const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+    const DELAY: Duration = Duration::from_secs(2 * 60);
+    liveness::global().register(NAME, None);
+    tokio::spawn(async move {
+        tokio::time::sleep(DELAY).await;
+        loop {
+            let worker = lists.clone();
+            let pass = tokio::task::spawn_blocking(move || {
+                worker.refresh_all_custom_list_subscriptions()
+            })
+            .await;
+            match pass {
+                Ok(results) => {
+                    for (id, result) in &results {
+                        match result {
+                            Ok(r) => {
+                                if r.added > 0 || r.removed > 0 {
+                                    info!(list = %id, added = r.added, removed = r.removed, kept_local = r.kept_local, "custom list refreshed");
+                                }
+                            }
+                            Err(e) => {
+                                warn!(list = %id, error = %e, "custom list refresh failed");
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    warn!(%e, "custom list refresh task panicked");
+                }
+            }
+            liveness::global().tick(NAME);
+            tokio::time::sleep(INTERVAL).await;
         }
     });
 }

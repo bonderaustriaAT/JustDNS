@@ -70,6 +70,18 @@ pub enum ListError {
     UnknownPreset(String),
     #[error("could not fetch the list: {0}")]
     Fetch(String),
+    #[error("no custom list with id '{0}'")]
+    ListNotFound(String),
+    #[error("too many custom lists (max {0})")]
+    TooManyLists(usize),
+    #[error("too many entries in list (max {0})")]
+    TooManyEntries(usize),
+    #[error("list name must not be empty")]
+    EmptyName,
+    #[error("list '{0}' is not a subscription (no source URL)")]
+    NotSubscribed(String),
+    #[error("invalid .justlist file: {0}")]
+    InvalidJustList(String),
 }
 
 /// A subscription to an external domain feed. Persisted, so the status fields
@@ -266,6 +278,87 @@ impl<'de> Deserialize<'de> for ListEntry {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_color() -> String {
+    "#6B7280".to_string()
+}
+
+/// A named, user-created list that is either an allow or a block list.
+/// Custom lists can be shared via the `.justlist` export format and
+/// optionally kept in sync with an external URL.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomList {
+    /// Stable identifier, always prefixed `custom:` followed by a UUID.
+    pub id: String,
+    /// Display name chosen by the user or imported from a `.justlist` file.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    pub kind: ListKind,
+    #[serde(default = "default_color")]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub emoji: String,
+    #[serde(default)]
+    pub entries: Vec<ListEntry>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// When set, the list is kept in sync with this URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_version: Option<u32>,
+    #[serde(default)]
+    pub created_ms: u64,
+    #[serde(default)]
+    pub updated_ms: u64,
+}
+
+/// The `.justlist` export format: a portable, self-describing JSON file that
+/// carries one list with all its entries and metadata.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JustListFile {
+    /// Format version, currently always `1`.
+    pub justlist: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    pub kind: ListKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub emoji: String,
+    pub version: u32,
+    pub created: String,
+    pub entries: Vec<JustListEntry>,
+}
+
+/// One entry inside a `.justlist` file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JustListEntry {
+    pub domain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Result of refreshing a subscribed custom list from its source URL.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomListRefreshResult {
+    pub added: usize,
+    pub removed: usize,
+    pub kept_local: usize,
+}
+
 /// The persisted shape: the user's own entries plus their subscriptions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -276,6 +369,15 @@ pub struct UserLists {
     pub block: Vec<ListEntry>,
     /// Subscriptions to external feeds.
     pub subscriptions: Vec<Subscription>,
+    /// Named custom lists the user created or imported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_lists: Vec<CustomList>,
+    /// Set after the one-time migration of `allow`/`block` into custom lists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub migrated: bool,
+    /// Set when the user dismissed the migration banner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub migration_notice_dismissed: bool,
 }
 
 /// A preset with the live flags the dashboard needs to render its toggle.
@@ -318,6 +420,25 @@ impl ListEntryView {
     }
 }
 
+/// A custom list as the dashboard sees it.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomListView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub author: String,
+    pub kind: ListKind,
+    pub color: String,
+    pub emoji: String,
+    pub entries: Vec<ListEntryView>,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    pub entry_count: usize,
+    pub active_count: usize,
+}
+
 /// Everything the dashboard's list view needs in one payload.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -330,6 +451,10 @@ pub struct ListsView {
     pub subscriptions: Vec<Subscription>,
     /// The curated catalogue, each marked active/enabled.
     pub presets: Vec<PresetView>,
+    /// Named custom lists the user created or imported.
+    pub custom_lists: Vec<CustomListView>,
+    /// Whether the UI should show the one-time migration notice.
+    pub show_migration_notice: bool,
     /// Namen der zusammengefuehrten Freigabemenge: eigene Eintraege plus
     /// aktive Allow-Abos plus Upstream-Hostnamen, je Name einmal. Das ist
     /// bewusst etwas anderes als die Zahl der gespeicherten Eintraege in
@@ -486,6 +611,10 @@ pub struct ResolvedLists {
     pub own_block: DomainSet,
     /// Every block feed subscription, resolved, with its global enabled flag.
     pub block_feeds: Vec<ListObject>,
+    /// Custom block lists, resolved, with their global enabled flag.
+    pub custom_block_lists: Vec<ListObject>,
+    /// Custom allow lists, resolved, with their global enabled flag.
+    pub custom_allow_lists: Vec<ListObject>,
     /// The merged newly-registered-domain warn set: every enabled warn feed.
     /// Handed to the phishing detector, never to the blocking policy.
     pub warn: Arc<DomainSet>,
@@ -504,6 +633,54 @@ pub struct ResolvedLists {
 #[derive(Clone)]
 pub struct ListStore {
     inner: Arc<Inner>,
+}
+
+/// One-time migration: move the flat `allow` and `block` entries into named
+/// custom lists so users can manage everything through the new list UI.
+/// Does nothing when `migrated` is already set or both buckets are empty.
+fn migrate_to_custom_lists(lists: &mut UserLists, now_ms: u64) {
+    if lists.migrated {
+        return;
+    }
+    if lists.allow.is_empty() && lists.block.is_empty() {
+        lists.migrated = true;
+        return;
+    }
+    if !lists.allow.is_empty() {
+        lists.custom_lists.push(CustomList {
+            id: "custom:default-allow".into(),
+            name: "My Allows".into(),
+            description: String::new(),
+            author: String::new(),
+            kind: ListKind::Allow,
+            color: "#22C55E".into(),
+            emoji: "\u{2705}".into(),
+            entries: std::mem::take(&mut lists.allow),
+            enabled: true,
+            source_url: None,
+            source_version: None,
+            created_ms: now_ms,
+            updated_ms: now_ms,
+        });
+    }
+    if !lists.block.is_empty() {
+        lists.custom_lists.push(CustomList {
+            id: "custom:default-block".into(),
+            name: "My Blocks".into(),
+            description: String::new(),
+            author: String::new(),
+            kind: ListKind::Block,
+            color: "#EF4444".into(),
+            emoji: "\u{1F6AB}".into(),
+            entries: std::mem::take(&mut lists.block),
+            enabled: true,
+            source_url: None,
+            source_version: None,
+            created_ms: now_ms,
+            updated_ms: now_ms,
+        });
+    }
+    lists.migrated = true;
 }
 
 impl ListStore {
@@ -542,7 +719,14 @@ impl ListStore {
         if cleaned != lists {
             write_atomic(&path, &cleaned)?;
         }
-        let lists = cleaned;
+        let mut lists = cleaned;
+
+        // One-time migration: move flat allow/block into named custom lists.
+        let was_migrated = lists.migrated;
+        migrate_to_custom_lists(&mut lists, now_ms());
+        if !was_migrated && lists.migrated {
+            write_atomic(&path, &lists)?;
+        }
 
         let store = Self {
             inner: Arc::new(Inner {
@@ -649,11 +833,38 @@ impl ListStore {
             });
         }
 
+        let mut custom_block_lists = Vec::new();
+        let mut custom_allow_lists = Vec::new();
+        for cl in &lists.custom_lists {
+            let mut set = DomainSet::new();
+            for entry in active(&cl.entries) {
+                match cl.kind {
+                    ListKind::Allow => set.add_allow_rule(&entry.domain),
+                    _ => set.add_rules(&entry.domain),
+                }
+            }
+            let obj = ListObject {
+                id: cl.id.clone(),
+                label: cl.name.clone(),
+                set: Arc::new(set),
+                enabled: cl.enabled,
+            };
+            match cl.kind {
+                ListKind::Allow => custom_allow_lists.push(obj),
+                _ => {
+                    block_feeds.push(obj.clone());
+                    custom_block_lists.push(obj);
+                }
+            }
+        }
+
         ResolvedLists {
             allow,
             own_allow: Arc::new(own_allow),
             own_block,
             block_feeds,
+            custom_block_lists,
+            custom_allow_lists,
             warn,
             ip_block,
             ip_allow,
@@ -807,18 +1018,34 @@ impl ListStore {
     /// input changed.
     fn merged_allow(&self, lists: &UserLists) -> Arc<DomainSet> {
         let feeds = self.kind_stamps(lists, ListKind::Allow);
+        // Collect custom allow list entries for the cache key.
+        let custom_allow_entries: Vec<&ListEntry> = lists
+            .custom_lists
+            .iter()
+            .filter(|cl| cl.enabled && cl.kind == ListKind::Allow)
+            .flat_map(|cl| cl.entries.iter())
+            .collect();
         let upstream = {
             let guard = self.inner.upstream_hosts.lock().expect("upstream_hosts poisoned");
-            let key = merge_allow_key(&lists.allow, &feeds, &guard);
+            let key = merge_allow_key_ext(&lists.allow, &custom_allow_entries, &feeds, &guard);
             if let Some(set) = take_cached(&self.inner.merged_allow, key) {
                 return set;
             }
             guard.clone()
         };
-        let key = merge_allow_key(&lists.allow, &feeds, &upstream);
+        let key = merge_allow_key_ext(&lists.allow, &custom_allow_entries, &feeds, &upstream);
         let mut set = DomainSet::new();
         for entry in active(&lists.allow) {
             set.add_allow_rule(&entry.domain);
+        }
+        // Custom allow lists.
+        for cl in &lists.custom_lists {
+            if !cl.enabled || cl.kind != ListKind::Allow {
+                continue;
+            }
+            for entry in active(&cl.entries) {
+                set.add_allow_rule(&entry.domain);
+            }
         }
         for (id, _) in &feeds {
             stream_allow_into(&mut set, &self.cache_file(id));
@@ -886,7 +1113,7 @@ impl ListStore {
     /// every feed's domains. Order matches [`resolved`](Self::resolved).
     pub fn block_feed_catalog(&self) -> Vec<BlockFeedEntry> {
         let lists = self.read();
-        lists
+        let mut catalog: Vec<BlockFeedEntry> = lists
             .subscriptions
             .iter()
             .filter(|sub| sub.kind == ListKind::Block)
@@ -895,7 +1122,18 @@ impl ListStore {
                 label: sub.name.clone(),
                 enabled: sub.enabled,
             })
-            .collect()
+            .collect();
+        // Custom block lists are toggleable per scope too.
+        for cl in &lists.custom_lists {
+            if cl.kind == ListKind::Block {
+                catalog.push(BlockFeedEntry {
+                    id: cl.id.clone(),
+                    label: cl.name.clone(),
+                    enabled: cl.enabled,
+                });
+            }
+        }
+        catalog
     }
 
     /// Build the domain set a catalogue preset would contribute, **without**
@@ -981,6 +1219,42 @@ impl ListStore {
                 }
             })
             .collect();
+        let custom_lists = lists
+            .custom_lists
+            .iter()
+            .map(|cl| {
+                let which = match cl.kind {
+                    ListKind::Allow => Which::Allow,
+                    _ => Which::Block,
+                };
+                let entries: Vec<ListEntryView> = cl
+                    .entries
+                    .iter()
+                    .map(|entry| ListEntryView::of(entry, which))
+                    .collect();
+                let active_count = cl.entries.iter().filter(|e| e.enabled).count();
+                CustomListView {
+                    id: cl.id.clone(),
+                    name: cl.name.clone(),
+                    description: cl.description.clone(),
+                    author: cl.author.clone(),
+                    kind: cl.kind,
+                    color: cl.color.clone(),
+                    emoji: cl.emoji.clone(),
+                    entry_count: entries.len(),
+                    active_count,
+                    entries,
+                    enabled: cl.enabled,
+                    source_url: cl.source_url.clone(),
+                }
+            })
+            .collect();
+
+        // The migration notice shows once: when the migration happened but
+        // custom lists exist (entries were moved into them).
+        let show_migration_notice =
+            lists.migrated && !lists.migration_notice_dismissed && !lists.custom_lists.is_empty() && lists.allow.is_empty() && lists.block.is_empty();
+
         ListsView {
             allow: lists
                 .allow
@@ -994,6 +1268,8 @@ impl ListStore {
                 .collect(),
             subscriptions: lists.subscriptions.clone(),
             presets,
+            custom_lists,
+            show_migration_notice,
             allow_active: self.inner.blocker.allow_len(),
             block_active: self.inner.blocker.custom_len(),
         }
@@ -1399,6 +1675,501 @@ impl ListStore {
         }
     }
 
+    /// Dismiss the migration banner permanently.
+    pub fn dismiss_migration_notice(&self) -> Result<(), ListError> {
+        let mut lists = self.write();
+        lists.migration_notice_dismissed = true;
+        self.persist(&lists)?;
+        Ok(())
+    }
+
+    // ── Custom List CRUD ──────────────────────────────────────────────
+
+    const MAX_CUSTOM_LISTS: usize = 50;
+    const MAX_ENTRIES_PER_LIST: usize = 10_000;
+
+    pub fn add_custom_list(
+        &self,
+        name: &str,
+        kind: ListKind,
+        description: &str,
+        author: &str,
+        color: &str,
+        emoji: &str,
+    ) -> Result<CustomList, ListError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ListError::EmptyName);
+        }
+        let mut lists = self.write();
+        if lists.custom_lists.len() >= Self::MAX_CUSTOM_LISTS {
+            return Err(ListError::TooManyLists(Self::MAX_CUSTOM_LISTS));
+        }
+        let cl = CustomList {
+            id: format!("custom:{}", uuid_v4()),
+            name: name.to_owned(),
+            description: description.to_owned(),
+            author: author.to_owned(),
+            kind,
+            color: color.to_owned(),
+            emoji: emoji.to_owned(),
+            entries: Vec::new(),
+            enabled: true,
+            created_ms: now_ms(),
+            updated_ms: now_ms(),
+            source_version: Some(1),
+            source_url: None,
+        };
+        let out = cl.clone();
+        lists.custom_lists.push(cl);
+        self.persist(&lists)?;
+        // No rebuild needed: empty list changes nothing.
+        drop(lists);
+        self.fire_on_change();
+        Ok(out)
+    }
+
+    pub fn remove_custom_list(&self, id: &str) -> Result<(), ListError> {
+        let mut lists = self.write();
+        let before = lists.custom_lists.len();
+        lists.custom_lists.retain(|cl| cl.id != id);
+        if lists.custom_lists.len() == before {
+            return Err(ListError::ListNotFound(id.to_owned()));
+        }
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+        Ok(())
+    }
+
+    pub fn update_custom_list(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        description: Option<&str>,
+        color: Option<&str>,
+        emoji: Option<&str>,
+    ) -> Result<(), ListError> {
+        if let Some(n) = name {
+            if n.trim().is_empty() {
+                return Err(ListError::EmptyName);
+            }
+        }
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == id)
+            .ok_or_else(|| ListError::ListNotFound(id.to_owned()))?;
+        if let Some(n) = name {
+            cl.name = n.trim().to_owned();
+        }
+        if let Some(d) = description {
+            cl.description = d.to_owned();
+        }
+        if let Some(c) = color {
+            cl.color = c.to_owned();
+        }
+        if let Some(e) = emoji {
+            cl.emoji = e.to_owned();
+        }
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        drop(lists);
+        Ok(())
+    }
+
+    pub fn set_custom_list_enabled(&self, id: &str, enabled: bool) -> Result<(), ListError> {
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == id)
+            .ok_or_else(|| ListError::ListNotFound(id.to_owned()))?;
+        if cl.enabled == enabled {
+            drop(lists);
+            return Ok(());
+        }
+        cl.enabled = enabled;
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+        Ok(())
+    }
+
+    pub fn add_custom_list_entry(
+        &self,
+        list_id: &str,
+        domain: &str,
+        note: Option<&str>,
+    ) -> Result<(), ListError> {
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == list_id)
+            .ok_or_else(|| ListError::ListNotFound(list_id.to_owned()))?;
+        let which = match cl.kind {
+            ListKind::Allow => Which::Allow,
+            _ => Which::Block,
+        };
+        let normalised = which
+            .parse(domain)
+            .ok_or_else(|| ListError::InvalidDomain(domain.to_owned()))?;
+        if cl.entries.len() >= Self::MAX_ENTRIES_PER_LIST {
+            return Err(ListError::TooManyEntries(Self::MAX_ENTRIES_PER_LIST));
+        }
+        match cl.entries.iter_mut().find(|e| e.domain == normalised) {
+            Some(existing) => {
+                existing.enabled = true;
+                existing.note = clean_note(note).or(existing.note.take());
+            }
+            None => {
+                cl.entries.push(ListEntry {
+                    domain: normalised,
+                    note: clean_note(note),
+                    enabled: true,
+                });
+                cl.entries.sort_by(|a, b| a.domain.cmp(&b.domain));
+            }
+        }
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+        Ok(())
+    }
+
+    pub fn remove_custom_list_entry(
+        &self,
+        list_id: &str,
+        domain: &str,
+    ) -> Result<(), ListError> {
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == list_id)
+            .ok_or_else(|| ListError::ListNotFound(list_id.to_owned()))?;
+        let which = match cl.kind {
+            ListKind::Allow => Which::Allow,
+            _ => Which::Block,
+        };
+        let normalised = which.parse(domain).unwrap_or_else(|| domain.to_owned());
+        cl.entries.retain(|e| e.domain != normalised);
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+        Ok(())
+    }
+
+    pub fn set_custom_list_entry_enabled(
+        &self,
+        list_id: &str,
+        domain: &str,
+        enabled: bool,
+    ) -> Result<(), ListError> {
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == list_id)
+            .ok_or_else(|| ListError::ListNotFound(list_id.to_owned()))?;
+        let which = match cl.kind {
+            ListKind::Allow => Which::Allow,
+            _ => Which::Block,
+        };
+        let normalised = which.parse(domain).unwrap_or_else(|| domain.to_owned());
+        let entry = cl
+            .entries
+            .iter_mut()
+            .find(|e| e.domain == normalised)
+            .ok_or_else(|| ListError::InvalidDomain(domain.to_owned()))?;
+        if entry.enabled == enabled {
+            drop(lists);
+            return Ok(());
+        }
+        entry.enabled = enabled;
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+        Ok(())
+    }
+
+    pub fn set_custom_list_entry_note(
+        &self,
+        list_id: &str,
+        domain: &str,
+        note: Option<&str>,
+    ) -> Result<(), ListError> {
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == list_id)
+            .ok_or_else(|| ListError::ListNotFound(list_id.to_owned()))?;
+        let which = match cl.kind {
+            ListKind::Allow => Which::Allow,
+            _ => Which::Block,
+        };
+        let normalised = which.parse(domain).unwrap_or_else(|| domain.to_owned());
+        let entry = cl
+            .entries
+            .iter_mut()
+            .find(|e| e.domain == normalised)
+            .ok_or_else(|| ListError::InvalidDomain(domain.to_owned()))?;
+        entry.note = clean_note(note);
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        // No rebuild: notes don't affect blocking.
+        drop(lists);
+        Ok(())
+    }
+
+    /// Export a custom list as a `.justlist` JSON file.
+    pub fn export_custom_list(&self, id: &str) -> Result<JustListFile, ListError> {
+        let lists = self.read();
+        let cl = lists
+            .custom_lists
+            .iter()
+            .find(|cl| cl.id == id)
+            .ok_or_else(|| ListError::ListNotFound(id.to_owned()))?;
+        Ok(JustListFile {
+            justlist: 1,
+            name: cl.name.clone(),
+            description: cl.description.clone(),
+            author: cl.author.clone(),
+            kind: cl.kind,
+            color: cl.color.clone(),
+            emoji: cl.emoji.clone(),
+            version: cl.source_version.unwrap_or(1),
+            created: {
+                let secs = cl.created_ms / 1000;
+                let days = secs / 86400;
+                // 1970-01-01 as base
+                let (y, m, d) = days_to_ymd(days);
+                format!("{y:04}-{m:02}-{d:02}")
+            },
+            entries: cl
+                .entries
+                .iter()
+                .map(|e| JustListEntry {
+                    domain: e.domain.clone(),
+                    note: e.note.clone(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Import a `.justlist` file as a new custom list (copy mode).
+    pub fn import_custom_list(
+        &self,
+        file: &JustListFile,
+        source_url: Option<&str>,
+    ) -> Result<CustomList, ListError> {
+        if file.name.trim().is_empty() {
+            return Err(ListError::EmptyName);
+        }
+        let mut lists = self.write();
+        if lists.custom_lists.len() >= Self::MAX_CUSTOM_LISTS {
+            return Err(ListError::TooManyLists(Self::MAX_CUSTOM_LISTS));
+        }
+        let which = match file.kind {
+            ListKind::Allow => Which::Allow,
+            _ => Which::Block,
+        };
+        if file.entries.len() > Self::MAX_ENTRIES_PER_LIST {
+            return Err(ListError::TooManyEntries(Self::MAX_ENTRIES_PER_LIST));
+        }
+        let entries: Vec<ListEntry> = file
+            .entries
+            .iter()
+            .filter_map(|e| {
+                let domain = which.parse(&e.domain)?;
+                Some(ListEntry {
+                    domain,
+                    note: clean_note(e.note.as_deref()),
+                    enabled: true,
+                })
+            })
+            .collect();
+        let cl = CustomList {
+            id: format!("custom:{}", uuid_v4()),
+            name: file.name.trim().to_owned(),
+            description: file.description.clone(),
+            author: file.author.clone(),
+            kind: file.kind,
+            color: file.color.clone(),
+            emoji: file.emoji.clone(),
+            entries,
+            enabled: true,
+            created_ms: now_ms(),
+            updated_ms: now_ms(),
+            source_version: Some(file.version),
+            source_url: source_url.map(str::to_owned),
+        };
+        let out = cl.clone();
+        lists.custom_lists.push(cl);
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+        Ok(out)
+    }
+
+    // ── Custom List Subscribe + Refresh ─────────────────────────────
+
+    /// Subscribe to a `.justlist` URL: download, parse, create as custom list.
+    /// Blocking (network I/O).
+    pub fn subscribe_custom_list(&self, url: &str) -> Result<CustomList, ListError> {
+        let content = download_justlist(url)?;
+        let file: JustListFile = serde_json::from_slice(&content)
+            .map_err(|e| ListError::InvalidJustList(e.to_string()))?;
+        self.import_custom_list(&file, Some(url))
+    }
+
+    /// Refresh a subscribed custom list from its source URL. Blocking.
+    /// Merge strategy: new domains added, absent domains removed unless
+    /// the user edited them locally (disabled or note set).
+    pub fn refresh_custom_list(&self, id: &str) -> Result<CustomListRefreshResult, ListError> {
+        let url = {
+            let lists = self.read();
+            let cl = lists
+                .custom_lists
+                .iter()
+                .find(|cl| cl.id == id)
+                .ok_or_else(|| ListError::ListNotFound(id.to_owned()))?;
+            cl.source_url
+                .clone()
+                .ok_or_else(|| ListError::NotSubscribed(id.to_owned()))?
+        };
+        let content = download_justlist(&url)?;
+        let file: JustListFile = serde_json::from_slice(&content)
+            .map_err(|e| ListError::InvalidJustList(e.to_string()))?;
+        self.apply_custom_list_refresh(id, &file)
+    }
+
+    /// Refresh from already-downloaded content (for testing or pre-fetched data).
+    pub fn refresh_custom_list_from_bytes(
+        &self,
+        id: &str,
+        content: &[u8],
+    ) -> Result<CustomListRefreshResult, ListError> {
+        let file: JustListFile = serde_json::from_slice(content)
+            .map_err(|e| ListError::InvalidJustList(e.to_string()))?;
+        self.apply_custom_list_refresh(id, &file)
+    }
+
+    fn apply_custom_list_refresh(
+        &self,
+        id: &str,
+        file: &JustListFile,
+    ) -> Result<CustomListRefreshResult, ListError> {
+        let mut lists = self.write();
+        let cl = lists
+            .custom_lists
+            .iter_mut()
+            .find(|cl| cl.id == id)
+            .ok_or_else(|| ListError::ListNotFound(id.to_owned()))?;
+
+        let which = match cl.kind {
+            ListKind::Allow => Which::Allow,
+            _ => Which::Block,
+        };
+
+        // Build set of incoming domains (normalised).
+        let incoming: std::collections::HashSet<String> = file
+            .entries
+            .iter()
+            .filter_map(|e| which.parse(&e.domain))
+            .collect();
+
+        // Incoming notes for new entries.
+        let incoming_notes: std::collections::HashMap<String, Option<String>> = file
+            .entries
+            .iter()
+            .filter_map(|e| {
+                let d = which.parse(&e.domain)?;
+                Some((d, clean_note(e.note.as_deref())))
+            })
+            .collect();
+
+        let mut added = 0usize;
+        let mut removed = 0usize;
+        let mut kept_local = 0usize;
+
+        // Remove entries absent from source, unless locally modified.
+        cl.entries.retain(|entry| {
+            if incoming.contains(&entry.domain) {
+                return true;
+            }
+            // Locally modified: keep it.
+            if !entry.enabled || entry.note.is_some() {
+                kept_local += 1;
+                return true;
+            }
+            removed += 1;
+            false
+        });
+
+        // Add new entries not yet present locally.
+        let existing: std::collections::HashSet<String> =
+            cl.entries.iter().map(|e| e.domain.clone()).collect();
+        for domain in &incoming {
+            if !existing.contains(domain.as_str()) {
+                cl.entries.push(ListEntry {
+                    domain: domain.clone(),
+                    note: incoming_notes.get(domain).cloned().flatten(),
+                    enabled: true,
+                });
+                added += 1;
+            }
+        }
+        cl.entries.sort_by(|a, b| a.domain.cmp(&b.domain));
+
+        cl.source_version = Some(file.version);
+        cl.updated_ms = now_ms();
+        self.persist(&lists)?;
+        self.rebuild(&lists);
+        drop(lists);
+        self.fire_on_change();
+
+        Ok(CustomListRefreshResult {
+            added,
+            removed,
+            kept_local,
+        })
+    }
+
+    /// Refresh all custom lists that have a source_url. Returns one result per
+    /// list; errors are logged and collected, not propagated.
+    pub fn refresh_all_custom_list_subscriptions(&self) -> Vec<(String, Result<CustomListRefreshResult, ListError>)> {
+        let ids_urls: Vec<(String, String)> = {
+            let lists = self.read();
+            lists
+                .custom_lists
+                .iter()
+                .filter(|cl| cl.enabled && cl.source_url.is_some())
+                .map(|cl| (cl.id.clone(), cl.source_url.clone().unwrap()))
+                .collect()
+        };
+        ids_urls
+            .into_iter()
+            .map(|(id, _)| {
+                let result = self.refresh_custom_list(&id);
+                (id, result)
+            })
+            .collect()
+    }
+
     /// Fetch every enabled subscription, cache the results, record the status
     /// and rebuild the blocker. Blocking (it does network I/O), so callers on an
     /// async runtime should wrap it in `spawn_blocking`. Downloads are
@@ -1577,6 +2348,26 @@ impl ListStore {
                 set: Arc::new(own),
                 rules: Arc::new(justdns_filter::RuleSet::new()),
             });
+        }
+
+        // Custom block lists: each is its own BlockSource.
+        for cl in &lists.custom_lists {
+            if !cl.enabled || cl.kind != ListKind::Block {
+                continue;
+            }
+            let mut set = DomainSet::new();
+            for entry in active(&cl.entries) {
+                set.add_rules(&entry.domain);
+            }
+            if !set.is_empty() {
+                sources.push(BlockSource {
+                    category: BlockCategory::Custom,
+                    label: cl.name.clone(),
+                    key: cl.id.as_str().into(),
+                    set: Arc::new(set),
+                    rules: Arc::new(justdns_filter::RuleSet::new()),
+                });
+            }
         }
 
         let feed_sets = self.block_feed_sets(lists);
@@ -1798,6 +2589,16 @@ fn clean_lists(lists: UserLists) -> UserLists {
         allow: clean_bucket(lists.allow, Which::Allow),
         block: clean_bucket(lists.block, Which::Block),
         subscriptions: lists.subscriptions,
+        custom_lists: lists.custom_lists.into_iter().map(|mut cl| {
+            let which = match cl.kind {
+                ListKind::Allow => Which::Allow,
+                _ => Which::Block,
+            };
+            cl.entries = clean_bucket(cl.entries, which);
+            cl
+        }).collect(),
+        migrated: lists.migrated,
+        migration_notice_dismissed: lists.migration_notice_dismissed,
     }
 }
 
@@ -1827,9 +2628,22 @@ fn merge_key(entries: &[ListEntry], feeds: &[(String, Stamp)]) -> u64 {
 }
 
 fn merge_allow_key(entries: &[ListEntry], feeds: &[(String, Stamp)], upstream: &[String]) -> u64 {
+    merge_allow_key_ext(entries, &[], feeds, upstream)
+}
+
+fn merge_allow_key_ext(
+    entries: &[ListEntry],
+    custom_entries: &[&ListEntry],
+    feeds: &[(String, Stamp)],
+    upstream: &[String],
+) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in entries {
+        entry.domain.hash(&mut hasher);
+        entry.enabled.hash(&mut hasher);
+    }
+    for entry in custom_entries {
         entry.domain.hash(&mut hasher);
         entry.enabled.hash(&mut hasher);
     }
@@ -2009,6 +2823,34 @@ fn download_to(url: &str, tmp: &Path, kind: ListKind) -> Result<FeedResult, Stri
     write_feed(reader, tmp, kind)
 }
 
+/// Download a `.justlist` URL into memory (JSON, max 2 MiB).
+fn download_justlist(url: &str) -> Result<Vec<u8>, ListError> {
+    if justdns_netguard::host_is_disallowed(url) {
+        return Err(ListError::Fetch(
+            "URL points at a link-local/metadata address".to_owned(),
+        ));
+    }
+    let response = justdns_netguard::guarded_agent(FETCH_TIMEOUT)
+        .get(url)
+        .call()
+        .map_err(|e| ListError::Fetch(e.to_string()))?;
+    if !response.status().is_success() {
+        return Err(ListError::Fetch(format!(
+            "HTTP {}",
+            response.status().as_u16()
+        )));
+    }
+    const MAX_BODY: u64 = 2 * 1024 * 1024;
+    let mut buf = Vec::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(MAX_BODY)
+        .read_to_end(&mut buf)
+        .map_err(|e| ListError::Fetch(e.to_string()))?;
+    Ok(buf)
+}
+
 fn write_feed(reader: impl Read, tmp: &Path, kind: ListKind) -> Result<FeedResult, String> {
     use std::io::Write;
     let file = std::fs::File::create(tmp).map_err(|e| e.to_string())?;
@@ -2027,12 +2869,45 @@ fn write_feed(reader: impl Read, tmp: &Path, kind: ListKind) -> Result<FeedResul
 }
 
 /// A short, collision-resistant id for a hand-added subscription.
+fn uuid_v4() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    now_nanos().hash(&mut h);
+    std::thread::current().id().hash(&mut h);
+    let a = h.finish();
+    // Second round for more entropy.
+    a.hash(&mut h);
+    let b = h.finish();
+    format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        (a >> 32) as u32,
+        (a >> 16) as u16 & 0xffff,
+        (a as u16 & 0x0fff) | 0x4000,
+        (b >> 48) as u16 & 0x3fff | 0x8000,
+        b & 0xffffffffffff,
+    )
+}
+
 fn gen_id(url: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut hasher);
     now_nanos().hash(&mut hasher);
     format!("url-{:016x}", hasher.finish())
+}
+
+fn days_to_ymd(days: u64) -> (u64, u64, u64) {
+    // Civil calendar from day count since 1970-01-01.
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
 }
 
 fn now_ms() -> u64 {
@@ -2509,7 +3384,7 @@ mod tests {
         // plain string arrays, with no note field anywhere.
         std::fs::write(
             dir.path().join("lists.json"),
-            r#"{"allow":["nas.home"],"block":["ads.test"],"subscriptions":[]}"#,
+            r#"{"allow":["nas.home"],"block":["ads.test"],"subscriptions":[],"migrated":true}"#,
         )
         .unwrap();
         let blocker = Arc::new(Blocker::new());
@@ -2530,7 +3405,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lists.json");
         // Exactly what main writes: bare strings, plus one entry with a note.
-        let before = r#"{"allow":["nas.home"],"block":["ads.test",{"domain":"tracker.test","note":"telemetry"}],"subscriptions":[]}"#;
+        let before = r#"{"allow":["nas.home"],"block":["ads.test",{"domain":"tracker.test","note":"telemetry"}],"subscriptions":[],"migrated":true}"#;
         std::fs::write(&path, before).unwrap();
         let blocker = Arc::new(Blocker::new());
         let store = ListStore::load(&path, dir.path().join("cache"), blocker).unwrap();
@@ -2617,6 +3492,9 @@ mod tests {
                 },
             ],
             subscriptions: Vec::new(),
+            custom_lists: Vec::new(),
+            migrated: false,
+            migration_notice_dismissed: false,
         };
         let written = serde_json::to_string(&lists).unwrap();
         let raw: serde_json::Value = serde_json::from_str(&written).unwrap();
@@ -3179,7 +4057,7 @@ b.example
     fn load_merges_entries_that_normalise_to_one_name() {
         let (_dir, store, blocker) = load_from(
             r#"{"allow":[{"domain":"Example.COM","note":"gross"},{"domain":"*.example.com","note":"stern"}],
-                "block":[{"domain":"Ads.TEST"},{"domain":"*.ads.test"}]}"#,
+                "block":[{"domain":"Ads.TEST"},{"domain":"*.ads.test"}],"migrated":true}"#,
         );
         let view = store.view();
         assert_eq!(view.allow.len(), 1, "ein Eintrag je Name");
@@ -3200,7 +4078,7 @@ b.example
     fn load_keeps_an_entry_without_effect_and_marks_it() {
         let (_dir, store, _blocker) = load_from(
             r##"{"allow":[{"domain":"# alter Kommentar","note":"bleibt"},{"domain":"gut.test"}],
-                "block":[{"domain":"! kaputt"}]}"##,
+                "block":[{"domain":"! kaputt"}],"migrated":true}"##,
         );
         let view = store.view();
         assert_eq!(view.allow.len(), 2, "nichts entsorgt");
@@ -3258,6 +4136,9 @@ b.example
                     },
                 ],
                 subscriptions: Vec::new(),
+                custom_lists: Vec::new(),
+                migrated: false,
+                migration_notice_dismissed: false,
             })
             .unwrap();
         let view = store.view();
@@ -3285,7 +4166,7 @@ b.example
     fn a_clean_lists_file_is_loaded_and_written_back_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lists.json");
-        let json = "{\"allow\":[\"example.com\"],\"block\":[\"ads.test\"],\"subscriptions\":[]}";
+        let json = "{\"allow\":[\"example.com\"],\"block\":[\"ads.test\"],\"subscriptions\":[],\"migrated\":true}";
         std::fs::write(&path, json).unwrap();
         let blocker = Arc::new(Blocker::new());
         let store =
@@ -3342,5 +4223,533 @@ b.example
         assert!(view.allow.iter().any(|e| e.domain == "keep.com"));
         assert!(view.block.iter().any(|e| e.domain == "a.com"));
         assert!(view.block.iter().any(|e| e.domain == "b.com"));
+    }
+
+    // ── Custom lists ────────────────────────────────────────────────
+
+    #[test]
+    fn custom_list_round_trip() {
+        let list = CustomList {
+            id: "custom:abc-123".into(),
+            name: "Gaming Tracker".into(),
+            description: "Telemetrie".into(),
+            author: "tester".into(),
+            kind: ListKind::Block,
+            color: "#EF4444".into(),
+            emoji: "\u{1F3AE}".into(),
+            entries: vec![
+                ListEntry::new("telemetry.epicgames.com"),
+                ListEntry {
+                    domain: "tracking.ea.com".into(),
+                    note: Some("EA Analytics".into()),
+                    enabled: false,
+                },
+            ],
+            enabled: true,
+            source_url: Some("https://example.com/gaming.justlist".into()),
+            source_version: Some(2),
+            created_ms: 1_700_000_000_000,
+            updated_ms: 1_700_000_001_000,
+        };
+        let json = serde_json::to_string_pretty(&list).unwrap();
+        let back: CustomList = serde_json::from_str(&json).unwrap();
+        assert_eq!(list.id, back.id);
+        assert_eq!(list.name, back.name);
+        assert_eq!(list.description, back.description);
+        assert_eq!(list.author, back.author);
+        assert_eq!(list.kind, back.kind);
+        assert_eq!(list.color, back.color);
+        assert_eq!(list.emoji, back.emoji);
+        assert_eq!(list.entries.len(), back.entries.len());
+        assert_eq!(list.entries[0].domain, back.entries[0].domain);
+        assert_eq!(list.entries[1].enabled, back.entries[1].enabled);
+        assert_eq!(list.enabled, back.enabled);
+        assert_eq!(list.source_url, back.source_url);
+        assert_eq!(list.source_version, back.source_version);
+        assert_eq!(list.created_ms, back.created_ms);
+        assert_eq!(list.updated_ms, back.updated_ms);
+    }
+
+    #[test]
+    fn user_lists_with_custom_lists_loads_from_old_format() {
+        let old_json = r#"{
+            "allow": ["safe.com"],
+            "block": ["bad.com"],
+            "subscriptions": []
+        }"#;
+        let lists: UserLists = serde_json::from_str(old_json).unwrap();
+        assert_eq!(lists.allow.len(), 1);
+        assert_eq!(lists.block.len(), 1);
+        assert!(lists.custom_lists.is_empty());
+        assert!(!lists.migrated);
+    }
+
+    #[test]
+    fn user_lists_with_custom_lists_round_trips() {
+        let lists = UserLists {
+            allow: vec![ListEntry::new("ok.com")],
+            block: vec![],
+            subscriptions: vec![],
+            custom_lists: vec![CustomList {
+                id: "custom:test-1".into(),
+                name: "Test".into(),
+                description: String::new(),
+                author: String::new(),
+                kind: ListKind::Block,
+                color: "#FF0000".into(),
+                emoji: String::new(),
+                entries: vec![ListEntry::new("x.com")],
+                enabled: true,
+                source_url: None,
+                source_version: None,
+                created_ms: 0,
+                updated_ms: 0,
+            }],
+            migrated: true,
+            migration_notice_dismissed: false,
+        };
+        let json = serde_json::to_string(&lists).unwrap();
+        let back: UserLists = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.custom_lists.len(), 1);
+        assert_eq!(back.custom_lists[0].name, "Test");
+        assert!(back.migrated);
+    }
+
+    #[test]
+    fn justlist_file_round_trip() {
+        let file = JustListFile {
+            justlist: 1,
+            name: "Smart-TV".into(),
+            description: "Block tracking, allow updates".into(),
+            author: "tester".into(),
+            kind: ListKind::Block,
+            color: "#3B82F6".into(),
+            emoji: "\u{1F4FA}".into(),
+            version: 1,
+            created: "2026-12-26".into(),
+            entries: vec![
+                JustListEntry {
+                    domain: "telemetry.tv.com".into(),
+                    note: None,
+                },
+                JustListEntry {
+                    domain: "ads.tv.com".into(),
+                    note: Some("pre-roll ads".into()),
+                },
+            ],
+        };
+        let json = serde_json::to_string_pretty(&file).unwrap();
+        let back: JustListFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(file.justlist, back.justlist);
+        assert_eq!(file.name, back.name);
+        assert_eq!(file.entries.len(), back.entries.len());
+        assert_eq!(file.entries[1].note, back.entries[1].note);
+    }
+
+    #[test]
+    fn custom_list_defaults() {
+        let minimal = r#"{
+            "id": "custom:min",
+            "name": "Minimal",
+            "kind": "allow"
+        }"#;
+        let list: CustomList = serde_json::from_str(minimal).unwrap();
+        assert_eq!(list.id, "custom:min");
+        assert_eq!(list.name, "Minimal");
+        assert_eq!(list.kind, ListKind::Allow);
+        assert_eq!(list.color, "#6B7280");
+        assert!(list.emoji.is_empty());
+        assert!(list.description.is_empty());
+        assert!(list.author.is_empty());
+        assert!(list.entries.is_empty());
+        assert!(list.enabled);
+        assert!(list.source_url.is_none());
+        assert!(list.source_version.is_none());
+        assert_eq!(list.created_ms, 0);
+        assert_eq!(list.updated_ms, 0);
+    }
+
+    #[test]
+    fn custom_list_skips_empty_optional_fields_in_json() {
+        let list = CustomList {
+            id: "custom:sparse".into(),
+            name: "Sparse".into(),
+            description: String::new(),
+            author: String::new(),
+            kind: ListKind::Block,
+            color: "#000000".into(),
+            emoji: String::new(),
+            entries: vec![],
+            enabled: true,
+            source_url: None,
+            source_version: None,
+            created_ms: 0,
+            updated_ms: 0,
+        };
+        let json = serde_json::to_string(&list).unwrap();
+        assert!(!json.contains("description"));
+        assert!(!json.contains("author"));
+        assert!(!json.contains("emoji"));
+        assert!(!json.contains("sourceUrl"));
+        assert!(!json.contains("sourceVersion"));
+    }
+
+    // ── Migration tests ─────────────────────────────────────────────
+
+    #[test]
+    fn migration_moves_allow_entries_to_custom_list() {
+        let mut lists = UserLists {
+            allow: vec![
+                ListEntry { domain: "good.test".into(), note: None, enabled: true },
+                ListEntry { domain: "also-good.test".into(), note: None, enabled: true },
+            ],
+            ..Default::default()
+        };
+        migrate_to_custom_lists(&mut lists, 1000);
+        assert!(lists.migrated);
+        assert!(lists.allow.is_empty());
+        assert_eq!(lists.custom_lists.len(), 1);
+        let cl = &lists.custom_lists[0];
+        assert_eq!(cl.id, "custom:default-allow");
+        assert_eq!(cl.kind, ListKind::Allow);
+        assert_eq!(cl.entries.len(), 2);
+        assert_eq!(cl.entries[0].domain, "good.test");
+        assert_eq!(cl.color, "#22C55E");
+        assert_eq!(cl.created_ms, 1000);
+    }
+
+    #[test]
+    fn migration_moves_block_entries_to_custom_list() {
+        let mut lists = UserLists {
+            block: vec![
+                ListEntry { domain: "bad.test".into(), note: None, enabled: true },
+            ],
+            ..Default::default()
+        };
+        migrate_to_custom_lists(&mut lists, 2000);
+        assert!(lists.migrated);
+        assert!(lists.block.is_empty());
+        assert_eq!(lists.custom_lists.len(), 1);
+        let cl = &lists.custom_lists[0];
+        assert_eq!(cl.id, "custom:default-block");
+        assert_eq!(cl.kind, ListKind::Block);
+        assert_eq!(cl.entries.len(), 1);
+        assert_eq!(cl.color, "#EF4444");
+    }
+
+    #[test]
+    fn migration_handles_both_allow_and_block() {
+        let mut lists = UserLists {
+            allow: vec![
+                ListEntry { domain: "ok.test".into(), note: None, enabled: true },
+            ],
+            block: vec![
+                ListEntry { domain: "nope.test".into(), note: None, enabled: true },
+            ],
+            ..Default::default()
+        };
+        migrate_to_custom_lists(&mut lists, 3000);
+        assert!(lists.migrated);
+        assert!(lists.allow.is_empty());
+        assert!(lists.block.is_empty());
+        assert_eq!(lists.custom_lists.len(), 2);
+        assert_eq!(lists.custom_lists[0].id, "custom:default-allow");
+        assert_eq!(lists.custom_lists[1].id, "custom:default-block");
+    }
+
+    #[test]
+    fn migration_skips_when_already_migrated() {
+        let mut lists = UserLists {
+            allow: vec![
+                ListEntry { domain: "leftover.test".into(), note: None, enabled: true },
+            ],
+            migrated: true,
+            ..Default::default()
+        };
+        migrate_to_custom_lists(&mut lists, 4000);
+        assert!(lists.migrated);
+        assert_eq!(lists.allow.len(), 1, "entries must stay untouched");
+        assert!(lists.custom_lists.is_empty());
+    }
+
+    #[test]
+    fn migration_skips_when_empty() {
+        let mut lists = UserLists::default();
+        assert!(!lists.migrated);
+        migrate_to_custom_lists(&mut lists, 5000);
+        assert!(lists.migrated);
+        assert!(lists.custom_lists.is_empty());
+    }
+
+    #[test]
+    fn migration_preserves_notes_and_enabled_state() {
+        let mut lists = UserLists {
+            allow: vec![
+                ListEntry { domain: "noted.test".into(), note: Some("keep me".into()), enabled: true },
+                ListEntry { domain: "off.test".into(), note: None, enabled: false },
+            ],
+            block: vec![
+                ListEntry { domain: "noted-block.test".into(), note: Some("also keep".into()), enabled: false },
+            ],
+            ..Default::default()
+        };
+        migrate_to_custom_lists(&mut lists, 6000);
+        let allow_list = &lists.custom_lists[0];
+        assert_eq!(allow_list.entries[0].note.as_deref(), Some("keep me"));
+        assert!(allow_list.entries[0].enabled);
+        assert!(!allow_list.entries[1].enabled);
+
+        let block_list = &lists.custom_lists[1];
+        assert_eq!(block_list.entries[0].note.as_deref(), Some("also keep"));
+        assert!(!block_list.entries[0].enabled);
+    }
+
+    // ── Custom List CRUD tests ──────────────────────────────────────
+
+    #[test]
+    fn add_and_remove_custom_list() {
+        let (_dir, store, _blocker) = store();
+        let cl = store
+            .add_custom_list("Gaming", ListKind::Block, "Telemetrie", "", "#FF0000", "")
+            .unwrap();
+        assert!(cl.id.starts_with("custom:"));
+        assert_eq!(cl.name, "Gaming");
+        assert_eq!(cl.kind, ListKind::Block);
+
+        let view = store.view();
+        assert_eq!(view.custom_lists.len(), 1);
+        assert_eq!(view.custom_lists[0].name, "Gaming");
+
+        store.remove_custom_list(&cl.id).unwrap();
+        assert!(store.view().custom_lists.is_empty());
+    }
+
+    #[test]
+    fn custom_list_entry_crud() {
+        let (_dir, store, blocker) = store();
+        let cl = store
+            .add_custom_list("Test", ListKind::Block, "", "", "#000", "")
+            .unwrap();
+
+        store.add_custom_list_entry(&cl.id, "evil.test", Some("boese")).unwrap();
+        assert!(blocker.blocks("evil.test"));
+
+        store.set_custom_list_entry_enabled(&cl.id, "evil.test", false).unwrap();
+        assert!(!blocker.blocks("evil.test"));
+
+        store.set_custom_list_entry_enabled(&cl.id, "evil.test", true).unwrap();
+        assert!(blocker.blocks("evil.test"));
+
+        store.set_custom_list_entry_note(&cl.id, "evil.test", Some("harmlos")).unwrap();
+        let view = store.view();
+        assert_eq!(view.custom_lists[0].entries[0].note.as_deref(), Some("harmlos"));
+
+        store.remove_custom_list_entry(&cl.id, "evil.test").unwrap();
+        assert!(!blocker.blocks("evil.test"));
+    }
+
+    #[test]
+    fn custom_allow_list_allows_domain() {
+        let (_dir, store, blocker) = store();
+        store.add_block("tracker.test", None).unwrap();
+        assert!(blocker.blocks("tracker.test"));
+
+        let cl = store
+            .add_custom_list("Freigaben", ListKind::Allow, "", "", "#0F0", "")
+            .unwrap();
+        store.add_custom_list_entry(&cl.id, "tracker.test", None).unwrap();
+        assert!(!blocker.blocks("tracker.test"));
+    }
+
+    #[test]
+    fn custom_list_toggle_enabled() {
+        let (_dir, store, blocker) = store();
+        let cl = store
+            .add_custom_list("Block", ListKind::Block, "", "", "#000", "")
+            .unwrap();
+        store.add_custom_list_entry(&cl.id, "off.test", None).unwrap();
+        assert!(blocker.blocks("off.test"));
+
+        store.set_custom_list_enabled(&cl.id, false).unwrap();
+        assert!(!blocker.blocks("off.test"));
+
+        store.set_custom_list_enabled(&cl.id, true).unwrap();
+        assert!(blocker.blocks("off.test"));
+    }
+
+    #[test]
+    fn custom_list_update_metadata() {
+        let (_dir, store, _blocker) = store();
+        let cl = store
+            .add_custom_list("Alt", ListKind::Block, "", "", "#000", "")
+            .unwrap();
+        store.update_custom_list(&cl.id, Some("Neu"), Some("Beschreibung"), Some("#FFF"), Some("X")).unwrap();
+        let view = store.view();
+        assert_eq!(view.custom_lists[0].name, "Neu");
+        assert_eq!(view.custom_lists[0].description, "Beschreibung");
+        assert_eq!(view.custom_lists[0].color, "#FFF");
+        assert_eq!(view.custom_lists[0].emoji, "X");
+    }
+
+    #[test]
+    fn custom_list_limit_enforced() {
+        let (_dir, store, _blocker) = store();
+        for i in 0..50 {
+            store
+                .add_custom_list(&format!("L{i}"), ListKind::Block, "", "", "#000", "")
+                .unwrap();
+        }
+        let err = store
+            .add_custom_list("overflow", ListKind::Block, "", "", "#000", "")
+            .unwrap_err();
+        assert!(matches!(err, ListError::TooManyLists(50)));
+    }
+
+    #[test]
+    fn export_import_round_trip() {
+        let (_dir, store, blocker) = store();
+        let cl = store
+            .add_custom_list("Shared", ListKind::Block, "shared list", "me", "#F00", "X")
+            .unwrap();
+        store.add_custom_list_entry(&cl.id, "ad.test", None).unwrap();
+        store.add_custom_list_entry(&cl.id, "spy.test", Some("spion")).unwrap();
+
+        let file = store.export_custom_list(&cl.id).unwrap();
+        assert_eq!(file.justlist, 1);
+        assert_eq!(file.name, "Shared");
+        assert_eq!(file.entries.len(), 2);
+
+        let imported = store.import_custom_list(&file, Some("https://example.test/list.justlist")).unwrap();
+        assert_ne!(imported.id, cl.id);
+        assert_eq!(imported.name, "Shared");
+        assert!(blocker.blocks("ad.test"));
+        assert!(blocker.blocks("spy.test"));
+        assert_eq!(imported.source_url.as_deref(), Some("https://example.test/list.justlist"));
+    }
+
+    #[test]
+    fn custom_block_list_appears_in_catalog() {
+        let (_dir, store, _blocker) = store();
+        let cl = store
+            .add_custom_list("Katalog", ListKind::Block, "", "", "#000", "")
+            .unwrap();
+        let catalog = store.block_feed_catalog();
+        assert!(catalog.iter().any(|e| e.id == cl.id && e.label == "Katalog"));
+    }
+
+    #[test]
+    fn subscribe_creates_list_from_justlist_bytes() {
+        let (_dir, store, blocker) = store();
+        let file = JustListFile {
+            justlist: 1,
+            name: "Remote".to_owned(),
+            description: "from URL".to_owned(),
+            author: "tester".to_owned(),
+            kind: ListKind::Block,
+            color: "#F00".to_owned(),
+            emoji: "🔒".to_owned(),
+            version: 3,
+            created: "2026-01-01".to_owned(),
+            entries: vec![
+                JustListEntry { domain: "bad.test".to_owned(), note: None },
+                JustListEntry { domain: "evil.test".to_owned(), note: Some("evil".to_owned()) },
+            ],
+        };
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let imported = store.import_custom_list(&file, Some("https://example.test/remote.justlist")).unwrap();
+        assert_eq!(imported.name, "Remote");
+        assert_eq!(imported.source_url.as_deref(), Some("https://example.test/remote.justlist"));
+        assert_eq!(imported.source_version, Some(3));
+        assert_eq!(imported.entries.len(), 2);
+        assert!(blocker.blocks("bad.test"));
+        assert!(blocker.blocks("evil.test"));
+
+        // Refresh with new + removed entries.
+        let file2 = JustListFile {
+            justlist: 1,
+            name: "Remote".to_owned(),
+            description: "updated".to_owned(),
+            author: "tester".to_owned(),
+            kind: ListKind::Block,
+            color: "#F00".to_owned(),
+            emoji: "🔒".to_owned(),
+            version: 4,
+            created: "2026-01-01".to_owned(),
+            entries: vec![
+                JustListEntry { domain: "evil.test".to_owned(), note: None },
+                JustListEntry { domain: "new.test".to_owned(), note: None },
+            ],
+        };
+        let bytes2 = serde_json::to_vec(&file2).unwrap();
+        let result = store.refresh_custom_list_from_bytes(&imported.id, &bytes2).unwrap();
+        assert_eq!(result.added, 1);
+        assert_eq!(result.removed, 1);
+        assert_eq!(result.kept_local, 0);
+        assert!(blocker.blocks("evil.test"));
+        assert!(blocker.blocks("new.test"));
+        assert!(!blocker.blocks("bad.test"));
+    }
+
+    #[test]
+    fn refresh_keeps_local_changes() {
+        let (_dir, store, blocker) = store();
+        let file = JustListFile {
+            justlist: 1,
+            name: "Abo".to_owned(),
+            description: String::new(),
+            author: String::new(),
+            kind: ListKind::Block,
+            color: "#000".to_owned(),
+            emoji: String::new(),
+            version: 1,
+            created: "2026-01-01".to_owned(),
+            entries: vec![
+                JustListEntry { domain: "a.test".to_owned(), note: None },
+                JustListEntry { domain: "b.test".to_owned(), note: None },
+                JustListEntry { domain: "c.test".to_owned(), note: None },
+            ],
+        };
+        let cl = store.import_custom_list(&file, Some("https://example.test/abo.justlist")).unwrap();
+
+        // User disables b.test and adds a note to c.test.
+        store.set_custom_list_entry_enabled(&cl.id, "b.test", false).unwrap();
+        store.set_custom_list_entry_note(&cl.id, "c.test", Some("keep me")).unwrap();
+
+        // Source removes a.test, b.test and c.test, adds d.test.
+        let file2 = JustListFile {
+            justlist: 1,
+            name: "Abo".to_owned(),
+            description: String::new(),
+            author: String::new(),
+            kind: ListKind::Block,
+            color: "#000".to_owned(),
+            emoji: String::new(),
+            version: 2,
+            created: "2026-01-01".to_owned(),
+            entries: vec![
+                JustListEntry { domain: "d.test".to_owned(), note: None },
+            ],
+        };
+        let bytes2 = serde_json::to_vec(&file2).unwrap();
+        let result = store.refresh_custom_list_from_bytes(&cl.id, &bytes2).unwrap();
+        // a.test removed (no local change), b.test kept (disabled), c.test kept (note).
+        assert_eq!(result.added, 1);
+        assert_eq!(result.removed, 1);
+        assert_eq!(result.kept_local, 2);
+
+        assert!(blocker.blocks("d.test"));
+        assert!(!blocker.blocks("a.test"));
+        // b.test kept but disabled → not blocking.
+        assert!(!blocker.blocks("b.test"));
+        // c.test kept with note → still blocking.
+        assert!(blocker.blocks("c.test"));
+    }
+
+    #[test]
+    fn refresh_not_subscribed_errors() {
+        let (_dir, store, _blocker) = store();
+        let cl = store.add_custom_list("Local", ListKind::Block, "", "", "#000", "").unwrap();
+        let err = store.refresh_custom_list(&cl.id).unwrap_err();
+        assert!(matches!(err, ListError::NotSubscribed(_)));
     }
 }

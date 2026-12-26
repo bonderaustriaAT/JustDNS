@@ -38,7 +38,8 @@ use justdns_dns::cert_store::{CertInfo, CertKind, CertRecord, CertStore};
 use justdns_filter::Blocker;
 use justdns_geoip::{GeoDb, GeoInfo};
 use justdns_lists::{
-    ListEntry, ListError, ListKind, ListStore, ListsView, RefreshOutcome, Subscription, UserLists,
+    CustomList, ListEntry, ListError, ListKind, ListStore, ListsView, RefreshOutcome, Subscription,
+    UserLists,
 };
 use justdns_rewrite::{Alias, CertLink, Rewrite, RewriteError, RewriteStore, RewritesView};
 use justdns_schedule::{
@@ -1166,6 +1167,23 @@ fn router(state: AppState) -> Router {
             put(set_subscription_enabled).patch(update_subscription).delete(remove_subscription),
         )
         .route("/api/lists/presets/{key}", put(set_preset))
+        .route("/api/lists/custom", post(create_custom_list))
+        .route("/api/lists/custom/import", post(import_custom_list))
+        .route(
+            "/api/lists/custom/{id}",
+            put(update_custom_list).delete(delete_custom_list),
+        )
+        .route("/api/lists/custom/{id}/enabled", put(set_custom_list_enabled))
+        .route(
+            "/api/lists/custom/{id}/entry",
+            post(add_custom_list_entry).delete(remove_custom_list_entry),
+        )
+        .route("/api/lists/custom/{id}/entry/enabled", put(set_custom_list_entry_enabled))
+        .route("/api/lists/custom/{id}/entry/note", put(set_custom_list_entry_note))
+        .route("/api/lists/custom/{id}/export", get(export_custom_list))
+        .route("/api/lists/custom/{id}/refresh", post(refresh_custom_list))
+        .route("/api/lists/custom/subscribe", post(subscribe_custom_list))
+        .route("/api/lists/migration/dismiss", post(dismiss_migration_notice))
         .route("/api/lists/refresh", post(refresh_lists))
         .route("/api/lists/simulate", post(simulate_list))
         .route("/api/lists/hits", get(clock::lists_hits))
@@ -3236,8 +3254,9 @@ fn subscription_url_is_private(url: &str) -> bool {
 
 fn list_error(error: ListError) -> (StatusCode, String) {
     let status = match &error {
-        ListError::InvalidDomain(_) | ListError::InvalidUrl(_) => StatusCode::BAD_REQUEST,
-        ListError::UnknownSubscription(_) | ListError::UnknownPreset(_) => StatusCode::NOT_FOUND,
+        ListError::InvalidDomain(_) | ListError::InvalidUrl(_) | ListError::EmptyName | ListError::InvalidJustList(_) => StatusCode::BAD_REQUEST,
+        ListError::UnknownSubscription(_) | ListError::UnknownPreset(_) | ListError::ListNotFound(_) | ListError::NotSubscribed(_) => StatusCode::NOT_FOUND,
+        ListError::TooManyLists(_) | ListError::TooManyEntries(_) => StatusCode::CONFLICT,
         ListError::Fetch(_) => StatusCode::BAD_GATEWAY,
         ListError::Io { .. } | ListError::Parse { .. } => StatusCode::INTERNAL_SERVER_ERROR,
     };
@@ -3745,6 +3764,205 @@ async fn set_preset(
         fetch_feed_in_background(&lists, format!("preset-{key}"));
     }
     Ok(Json(lists.view()))
+}
+
+// ── Custom List API ─────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateCustomListBody {
+    name: String,
+    kind: ListKind,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    color: String,
+    #[serde(default)]
+    emoji: String,
+}
+
+async fn create_custom_list(
+    State(lists): State<ListStore>,
+    Json(body): Json<CreateCustomListBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .add_custom_list(&body.name, body.kind, &body.description, &body.author, &body.color, &body.emoji)
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn delete_custom_list(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists.remove_custom_list(&id).map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCustomListBody {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    emoji: Option<String>,
+}
+
+async fn update_custom_list(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateCustomListBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .update_custom_list(
+            &id,
+            body.name.as_deref(),
+            body.description.as_deref(),
+            body.color.as_deref(),
+            body.emoji.as_deref(),
+        )
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn set_custom_list_enabled(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+    Json(body): Json<EnabledBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_custom_list_enabled(&id, body.enabled)
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn add_custom_list_entry(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+    Json(body): Json<DomainBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .add_custom_list_entry(&id, &body.domain, body.note.as_deref())
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn remove_custom_list_entry(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+    Json(body): Json<DomainBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .remove_custom_list_entry(&id, &body.domain)
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn set_custom_list_entry_enabled(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+    Json(body): Json<EntryEnabledBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_custom_list_entry_enabled(&id, &body.domain, body.enabled)
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn set_custom_list_entry_note(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+    Json(body): Json<DomainBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .set_custom_list_entry_note(&id, &body.domain, body.note.as_deref())
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn export_custom_list(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+) -> Result<([(axum::http::header::HeaderName, String); 1], Json<justdns_lists::JustListFile>), (StatusCode, String)> {
+    let file = lists.export_custom_list(&id).map_err(list_error)?;
+    let slug: String = file.name.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
+    let filename = if slug.is_empty() { "list.justlist".to_owned() } else { format!("{slug}.justlist") };
+    Ok(([
+        (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{filename}\"")),
+    ], Json(file)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportCustomListBody {
+    #[serde(flatten)]
+    file: justdns_lists::JustListFile,
+    #[serde(default)]
+    source_url: Option<String>,
+}
+
+async fn import_custom_list(
+    State(lists): State<ListStore>,
+    Json(body): Json<ImportCustomListBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    lists
+        .import_custom_list(&body.file, body.source_url.as_deref())
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubscribeBody {
+    url: String,
+}
+
+async fn dismiss_migration_notice(
+    State(lists): State<ListStore>,
+) -> Result<Json<justdns_lists::ListsView>, (StatusCode, String)> {
+    lists.dismiss_migration_notice().map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn subscribe_custom_list(
+    State(lists): State<ListStore>,
+    Json(body): Json<SubscribeBody>,
+) -> Result<Json<ListsView>, (StatusCode, String)> {
+    let worker = lists.clone();
+    let url = body.url.clone();
+    tokio::task::spawn_blocking(move || worker.subscribe_custom_list(&url))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(list_error)?;
+    Ok(Json(lists.view()))
+}
+
+async fn refresh_custom_list(
+    State(lists): State<ListStore>,
+    Path(id): Path<String>,
+) -> Result<Json<CustomListRefreshResponse>, (StatusCode, String)> {
+    let worker = lists.clone();
+    let refresh_id = id.clone();
+    let result = tokio::task::spawn_blocking(move || worker.refresh_custom_list(&refresh_id))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(list_error)?;
+    Ok(Json(CustomListRefreshResponse {
+        result,
+        lists: lists.view(),
+    }))
+}
+
+#[derive(Serialize)]
+struct CustomListRefreshResponse {
+    result: justdns_lists::CustomListRefreshResult,
+    lists: ListsView,
 }
 
 /// What a manual refresh returns: the per-feed outcomes and the fresh view.
@@ -6356,6 +6574,9 @@ fn ha_collections(state: &AppState) -> BTreeMap<String, ha::Collection> {
     for sub in &lists.subscriptions {
         put("subscription", &sub.id, serde_json::to_value(sub));
     }
+    for cl in &lists.custom_lists {
+        put("custom_list", &cl.id, serde_json::to_value(cl));
+    }
     // Cert links travel in "certLink": older nodes drop unknown fields and
     // would spread the stripped entity, a separate collection they pass through.
     for mut rewrite in state.rewrites.snapshot() {
@@ -6616,6 +6837,7 @@ fn ha_entity_readable(collection: &str, value: &serde_json::Value) -> bool {
         "blockingPause" => ok::<BlockingPauseSync>(value),
         "cert" => ok::<CertRecord>(value),
         "allow" | "block" => ok::<ListEntry>(value),
+        "custom_list" => ok::<CustomList>(value),
         "subscription" => serde_json::from_value::<Subscription>(value.clone())
             .is_ok_and(|sub| sub.kind != justdns_lists::ListKind::Unknown),
         "rewrite" => ok::<Rewrite>(value),
@@ -7274,10 +7496,15 @@ fn ha_apply(
         .replace(schedules)
         .map_err(|error| error.to_string())?;
 
+    let custom_lists: Vec<CustomList> = ha_collect(collections, "custom_list")
+        .unwrap_or_default();
     let lists = UserLists {
         allow: ha_collect::<ListEntry>(collections, "allow")?,
         block: ha_collect::<ListEntry>(collections, "block")?,
         subscriptions: ha_collect::<Subscription>(collections, "subscription")?,
+        custom_lists,
+        migrated: true,
+        migration_notice_dismissed: false,
     };
     state
         .lists

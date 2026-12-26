@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -17,6 +18,8 @@ import {
   ApiError,
   api,
   type ClientsView,
+  type CustomListView,
+  type JustListFile,
   type ListEntry,
   type ListKind,
   type ListsView,
@@ -106,6 +109,9 @@ const GLYPHS = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   flask: "M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9",
   pen: "M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
+  download: "M12 3v12M7 11l5 5 5-5M5 21h14",
+  upload: "M12 21V9M7 13l5-5 5 5M5 3h14",
+  info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM12 11v5M12 8h.01",
 } as const;
 
 function Glyph({ name }: { name: keyof typeof GLYPHS }) {
@@ -795,6 +801,115 @@ function FeedRow({
   );
 }
 
+const PRESET_COLORS = [
+  "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6",
+  "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1",
+];
+
+function CustomListCard({ list, pending, canEdit, onToggle, onEdit, onExport, onDelete }: {
+  list: CustomListView; pending: boolean; canEdit: boolean;
+  onToggle: (on: boolean) => void; onEdit: () => void; onExport: () => void; onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const entryLabel = list.entryCount === 1
+    ? t("lists.customEntriesOne")
+    : t("lists.customEntries", { n: list.entryCount });
+  return (
+    <div className={styles.customCard} style={{ "--list-color": list.color } as CSSProperties} data-disabled={!list.enabled || undefined}>
+      <div className={styles.customCardHead}>
+        <span className={styles.customEmoji}>{list.emoji || "\uD83D\uDCCB"}</span>
+        <div className={styles.customCardMeta}>
+          <strong className={styles.customCardName}>{list.name}</strong>
+          {list.description ? <span className={styles.customCardDesc}>{list.description}</span> : null}
+        </div>
+        <Toggle checked={list.enabled} onChange={onToggle} disabled={pending || !canEdit} label={list.name} />
+      </div>
+      <div className={styles.customCardBody}>
+        <span className={styles.customCardKind}>{list.kind === "allow" ? t("lists.customKindAllow") : t("lists.customKindBlock")}</span>
+        <span className={styles.customCardCount}>{entryLabel}</span>
+        {list.sourceUrl ? <span className={styles.customCardSub} title={list.sourceUrl}>{t("lists.customSubscribed", { url: (() => { try { return new URL(list.sourceUrl).hostname; } catch { return list.sourceUrl; } })() })}</span> : null}
+      </div>
+      {canEdit ? (
+        <div className={styles.customCardActions}>
+          <button type="button" className={styles.btnGhost} data-size="sm" onClick={onEdit}>{t("lists.customEdit")}</button>
+          <button type="button" className={styles.btnGhost} data-size="sm" onClick={onExport}><Glyph name="download" />{t("lists.customExport")}</button>
+          <button type="button" className={`${styles.btnGhost} ${styles.btnDanger}`} data-size="sm" onClick={onDelete}>{t("lists.customDelete")}</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CreateCustomListModal({ open, editing, onClose, onSubmit }: {
+  open: boolean; editing: CustomListView | null; onClose: () => void;
+  onSubmit: (data: { name: string; kind: ListKind; description: string; author: string; color: string; emoji: string }) => void;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState(editing?.name ?? "");
+  const [kind, setKind] = useState<ListKind>(editing?.kind ?? "block");
+  const [description, setDescription] = useState(editing?.description ?? "");
+  const [author, setAuthor] = useState(editing?.author ?? "");
+  const [color, setColor] = useState(editing?.color ?? PRESET_COLORS[0]);
+  const [emoji, setEmoji] = useState(editing?.emoji ?? "");
+  const [nameError, setNameError] = useState(false);
+  useEffect(() => {
+    if (editing) { setName(editing.name); setKind(editing.kind); setDescription(editing.description); setAuthor(editing.author); setColor(editing.color); setEmoji(editing.emoji); }
+    else { setName(""); setKind("block"); setDescription(""); setAuthor(""); setColor(PRESET_COLORS[Math.floor(Math.random() * PRESET_COLORS.length)]); setEmoji(""); }
+    setNameError(false);
+  }, [editing, open]);
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) { setNameError(true); return; }
+    onSubmit({ name: name.trim(), kind, description: description.trim(), author: author.trim(), color, emoji: emoji.trim() });
+  }
+  return (
+    <Modal open={open} onClose={onClose} title={editing ? t("lists.customEdit") : t("lists.customNew")}>
+      <form onSubmit={submit} noValidate>
+        <div className={styles.composerFields}>
+          <label className={styles.fieldLabel}>{t("lists.customName")}
+            <input className={styles.input} data-invalid={nameError || undefined} value={name} onChange={(e) => { setName(e.target.value); setNameError(false); }} placeholder={t("lists.customNamePlaceholder")} autoFocus autoComplete="off" />
+          </label>
+          {nameError ? <p className={styles.fieldError}><Glyph name="alert" />{t("lists.customNameEmpty")}</p> : null}
+          {!editing ? (
+            <div className={styles.seg} role="radiogroup" aria-label={t("lists.customKind")}>
+              {(["block", "allow"] as ListKind[]).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={kind === k} className={styles.segButton} onClick={() => setKind(k)}>
+                  {k === "allow" ? t("lists.customKindAllow") : t("lists.customKindBlock")}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <label className={styles.fieldLabel}>{t("lists.customDescription")}
+            <input className={styles.input} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("lists.customDescriptionPlaceholder")} autoComplete="off" />
+          </label>
+          <label className={styles.fieldLabel}>{t("lists.customAuthor")}
+            <input className={styles.input} value={author} onChange={(e) => setAuthor(e.target.value)} placeholder={t("lists.customAuthorPlaceholder")} autoComplete="off" />
+          </label>
+          <div className={styles.customColorRow}>
+            <label className={styles.fieldLabel}>{t("lists.customColor")}
+              <div className={styles.colorPicker}>
+                {PRESET_COLORS.map((c) => (
+                  <button key={c} type="button" className={styles.colorDot} data-selected={color === c || undefined} style={{ background: c }} onClick={() => setColor(c)} aria-label={c} />
+                ))}
+              </div>
+            </label>
+            <label className={styles.fieldLabel}>{t("lists.customEmoji")}
+              <input className={`${styles.input} ${styles.emojiInput}`} value={emoji} onChange={(e) => setEmoji(e.target.value)} placeholder={t("lists.customEmojiPlaceholder")} autoComplete="off" maxLength={4} />
+            </label>
+          </div>
+        </div>
+        <div className={styles.composerBar}>
+          <div />
+          <div className={styles.composerButtons}>
+            <button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={onClose}>{t("lists.noteCancel")}</button>
+            <button type="submit" className={styles.btn}>{editing ? t("lists.customUpdate") : t("lists.customCreate")}</button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /** Which part of the lists area this page shows: "mine" holds URL feeds plus
  *  the own allow/block rules, "presets" the curated catalogue. */
 export type ListsSection = "mine" | "presets";
@@ -816,6 +931,12 @@ export function Lists({ section }: { section: ListsSection }) {
     name: string;
   } | null>(null);
 
+  // Custom list modal state.
+  const [clModalOpen, setClModalOpen] = useState(false);
+  const [clEditing, setClEditing] = useState<CustomListView | null>(null);
+  const [migrationDismissed, setMigrationDismissed] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   // Composer for a hand-added subscription.
   const [composing, setComposing] = useState(searchParams.get("add") === "1");
   const [feedName, setFeedName] = useState("");
@@ -835,6 +956,7 @@ export function Lists({ section }: { section: ListsSection }) {
   const addRef = useRef<HTMLButtonElement>(null);
   const hits = useListHits();
   const [scoped, setScoped] = useState<ScopedAllow[]>([]);
+
 
   // Geräte- und Gruppenfreigaben, damit sie hier sichtbar und entfernbar sind.
   function loadScoped(signal?: AbortSignal) {
@@ -959,6 +1081,48 @@ export function Lists({ section }: { section: ListsSection }) {
       setError(t("lists.refreshFailed"));
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function createOrUpdateCustomList(data: { name: string; kind: ListKind; description: string; author: string; color: string; emoji: string }) {
+    if (clEditing) {
+      const next = await run(`cl:${clEditing.id}`, () => api.updateCustomList(clEditing.id, data.name, data.description, data.author, data.color, data.emoji));
+      if (next) { setClModalOpen(false); setClEditing(null); }
+    } else {
+      const next = await run("cl:create", () => api.createCustomList(data.name, data.kind, data.description, data.author, data.color, data.emoji));
+      if (next) { setClModalOpen(false); }
+    }
+  }
+
+  async function deleteCustomList(list: CustomListView) {
+    if (!window.confirm(t("lists.customDeleteConfirm", { name: list.name }))) return;
+    await run(`cl:${list.id}`, () => api.deleteCustomList(list.id));
+  }
+
+  async function exportCustomList(list: CustomListView) {
+    try {
+      const file = await api.exportCustomList(list.id);
+      const blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${list.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.justlist`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(t("lists.customExported"));
+    } catch (err) {
+      setError(t(errorKey(err)));
+    }
+  }
+
+  async function importCustomListFile(file: File) {
+    try {
+      const text = await file.text();
+      const parsed: JustListFile = JSON.parse(text);
+      const next = await run("cl:import", () => api.importCustomList(parsed));
+      if (next) setNotice(t("lists.customImported", { name: parsed.name }));
+    } catch (err) {
+      setError(t(errorKey(err)));
     }
   }
 
@@ -1462,6 +1626,67 @@ export function Lists({ section }: { section: ListsSection }) {
             </p>
           ) : null}
         </section>
+
+        {view.showMigrationNotice && !migrationDismissed ? (
+          <div className={styles.migrationBanner} role="status">
+            <Glyph name="info" />
+            <p>
+              {t("lists.migrationNotice", {
+                allow: view.customLists.find((cl) => cl.kind === "allow")?.name ?? "?",
+                block: view.customLists.find((cl) => cl.kind === "block")?.name ?? "?",
+              })}
+            </p>
+            <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => { setMigrationDismissed(true); api.dismissMigrationNotice().catch(() => {}); }}>
+              {t("lists.migrationDismiss")}
+            </button>
+          </div>
+        ) : null}
+
+        <section className={styles.section} aria-labelledby="custom-title">
+          <div className={styles.sectionHead}>
+            <h2 id="custom-title" className={styles.sectionTitle}>{t("lists.customTitle")}</h2>
+            <p className={styles.sectionLead}>{t("lists.customLead")}</p>
+          </div>
+          <div className={styles.customActions}>
+            {canEdit ? (
+              <>
+                <button type="button" className={styles.btn} onClick={() => { setClEditing(null); setClModalOpen(true); }}>
+                  <Glyph name="plus" />{t("lists.customNew")}
+                </button>
+                <button type="button" className={`${styles.btn} ${styles.btnGhost}`} onClick={() => fileInputRef.current?.click()}>
+                  <Glyph name="upload" />{t("lists.customImport")}
+                </button>
+                <input ref={fileInputRef} type="file" accept=".justlist,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCustomListFile(f); e.target.value = ""; }} />
+              </>
+            ) : null}
+          </div>
+          {view.customLists.length === 0 ? (
+            <div className={styles.card}>
+              <div className={styles.empty}>
+                <EmptyArt />
+                <h3 className={styles.emptyTitle}>{t("lists.customEmpty")}</h3>
+                <p className={styles.emptyText}>{t("lists.customEmptyHint")}</p>
+              </div>
+            </div>
+          ) : (
+            <div className={styles.customGrid}>
+              {view.customLists.map((cl) => (
+                <CustomListCard
+                  key={cl.id}
+                  list={cl}
+                  pending={pending.has(`cl:${cl.id}`)}
+                  canEdit={canEdit}
+                  onToggle={(on) => run(`cl:${cl.id}`, () => api.setCustomListEnabled(cl.id, on))}
+                  onEdit={() => { setClEditing(cl); setClModalOpen(true); }}
+                  onExport={() => void exportCustomList(cl)}
+                  onDelete={() => void deleteCustomList(cl)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <CreateCustomListModal open={clModalOpen} editing={clEditing} onClose={() => { setClModalOpen(false); setClEditing(null); }} onSubmit={createOrUpdateCustomList} />
 
         <section className={styles.section} aria-labelledby="rules-title">
           <div className={styles.sectionHead}>

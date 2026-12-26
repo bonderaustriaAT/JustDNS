@@ -84,7 +84,39 @@ name again. On load and on restore, entries that come down to the same name (say
 `Example.COM` and `*.example.com`) are also merged into one row; both notes are kept,
 and an active entry stays active.
 
-### 3. Subscriptions & the catalogue
+### 3. Custom lists
+
+You can create named lists to group domains by topic, e.g. "Gaming without trackers"
+or "Smart TV". Each list is either an allow list or a block list, has a name,
+description, colour and optionally an emoji.
+
+**Migration.** On first start after the update your existing entries from *Always
+allow* and *Always block* are moved into two pre-created lists ("My Allows" /
+"My Blocks"). No entries are lost. A notice appears when you first open the page.
+
+**Creating.** Click **+ New list**, choose a name, type (allow or block), optionally
+colour/emoji, and confirm. You can create up to 50 lists with up to 10,000 entries
+each.
+
+**Adding entries.** In a list's detail view, add domains just like in *Always
+allow*/*Always block*. In the query log you can click **Add to list** to assign a
+domain directly to a specific list.
+
+**Export and share.** Click **Export** on a list to download it as a `.justlist`
+file (JSON). The file contains name, description, author and all entries. Share it
+via email, a forum or on GitHub.
+
+**Import.** Click **Import** and choose a `.justlist` file. JustDNS creates a new
+list with its entries.
+
+**Subscribe.** Instead of a file you can also supply a URL to a `.justlist` file.
+JustDNS downloads the list and refreshes it regularly. Local changes (disabled
+entries) are preserved across refreshes.
+
+**Scope.** Custom block lists appear automatically in the policies page: you can
+toggle them per device or group, just like subscriptions.
+
+### 4. Subscriptions & the catalogue
 
 A **subscription** is an external block list (a "feed") that JustDNS downloads and
 keeps updated — for example the curated
@@ -239,3 +271,9 @@ adblock rules, subscribed lists are parsed for them automatically, see
 [Extended adblock syntax](extended-syntax.md). Lines with a path, port or partial
 wildcard are skipped, so a malformed line never becomes an over-broad rule. IP block lists accept single IPv4 addresses and IPv4 CIDR ranges
 (`/0` to `/32`); lines starting with `#`, `;` or `!` are comments.
+
+---
+
+> **Downgrade notice:** Custom Lists are available from the version that introduced
+> this feature. Downgrading to an older version removes custom lists from the UI.
+> The data remains in `lists.json` and becomes visible again after upgrading back.

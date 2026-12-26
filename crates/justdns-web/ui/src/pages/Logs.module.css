@@ -1628,3 +1628,44 @@ select.input optgroup {
 .tagField::placeholder {
   color: var(--text-faint);
 }
+
+/* ── List picker (add to custom list) ──────────────── */
+
+.listPickerWrap {
+  position: relative;
+  display: inline-block;
+}
+
+.listPicker {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 200px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-block-start: 4px;
+  padding: 4px;
+  border-radius: var(--radius, 8px);
+  background: var(--card-bg, #fff);
+  box-shadow: var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12));
+  border: 1px solid var(--border, #e5e7eb);
+}
+
+.listPickerItem {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: none;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  color: var(--text, #111);
+  text-align: start;
+}
+.listPickerItem:hover {
+  background: var(--hover-bg, #f3f4f6);
+}

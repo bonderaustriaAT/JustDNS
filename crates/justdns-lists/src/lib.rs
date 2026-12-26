@@ -22,7 +22,8 @@ pub use justdns_netguard::{
 };
 pub use presets::{Preset, preset, presets};
 pub use store::{
-    BlockFeedEntry, ListEntry, ListError, ListObject, ListStore, ListsView, OWN_BLOCK_KEY,
+    BlockFeedEntry, CustomList, CustomListRefreshResult, CustomListView, JustListEntry,
+    JustListFile, ListEntry, ListError, ListObject, ListStore, ListsView, OWN_BLOCK_KEY,
     PresetView, RefreshOutcome, ResolvedLists, Subscription, UserLists,
 };
 

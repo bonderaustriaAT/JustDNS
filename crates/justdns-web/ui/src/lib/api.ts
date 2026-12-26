@@ -2268,12 +2268,44 @@ export interface ListEntry {
   effective?: boolean;
 }
 
+/** A named custom list (allow or block) the user created or imported. */
+export interface CustomListView {
+  id: string;
+  name: string;
+  description: string;
+  author: string;
+  kind: ListKind;
+  color: string;
+  emoji: string;
+  entries: ListEntry[];
+  entryCount: number;
+  activeCount: number;
+  enabled: boolean;
+  sourceUrl?: string;
+}
+
+/** The .justlist export/import format. */
+export interface JustListFile {
+  justlist: number;
+  name: string;
+  kind: "allow" | "block";
+  description: string;
+  author: string;
+  color: string;
+  emoji: string;
+  version: number;
+  created: string;
+  entries: { domain: string; note?: string; enabled?: boolean }[];
+}
+
 /** Everything the "Listen" view shows in one payload. */
 export interface ListsView {
   allow: ListEntry[];
   block: ListEntry[];
   subscriptions: Subscription[];
   presets: Preset[];
+  customLists: CustomListView[];
+  showMigrationNotice: boolean;
   /** Namen der zusammengeführten Freigabemenge: eigene Einträge, aktive
    *  Freigabelisten und Upstream-Server, jeder Name einmal. Nicht die Zahl der
    *  gespeicherten Einträge in `allow`. */
@@ -3450,6 +3482,32 @@ export const api = {
   setPreset: (key: string, on: boolean) =>
     sendJson<ListsView>("PUT", `/api/lists/presets/${encodeURIComponent(key)}`, { on }),
   refreshLists: () => sendJson<RefreshResponse>("POST", "/api/lists/refresh"),
+  createCustomList: (name: string, kind: ListKind, description: string, author: string, color: string, emoji: string) =>
+    sendJson<ListsView>("POST", "/api/lists/custom", { name, kind, description, author, color, emoji }),
+  updateCustomList: (id: string, name: string, description: string, author: string, color: string, emoji: string) =>
+    sendJson<ListsView>("PUT", `/api/lists/custom/${encodeURIComponent(id)}`, { name, description, author, color, emoji }),
+  deleteCustomList: (id: string) =>
+    sendJson<ListsView>("DELETE", `/api/lists/custom/${encodeURIComponent(id)}`),
+  setCustomListEnabled: (id: string, enabled: boolean) =>
+    sendJson<ListsView>("PUT", `/api/lists/custom/${encodeURIComponent(id)}/enabled`, { enabled }),
+  addCustomListEntry: (id: string, domain: string, note?: string) =>
+    sendJson<ListsView>("POST", `/api/lists/custom/${encodeURIComponent(id)}/entry`, { domain, note }),
+  removeCustomListEntry: (id: string, domain: string) =>
+    sendJson<ListsView>("DELETE", `/api/lists/custom/${encodeURIComponent(id)}/entry`, { domain }),
+  setCustomListEntryEnabled: (id: string, domain: string, enabled: boolean) =>
+    sendJson<ListsView>("PUT", `/api/lists/custom/${encodeURIComponent(id)}/entry/enabled`, { domain, enabled }),
+  setCustomListEntryNote: (id: string, domain: string, note: string) =>
+    sendJson<ListsView>("PUT", `/api/lists/custom/${encodeURIComponent(id)}/entry/note`, { domain, note }),
+  exportCustomList: (id: string) =>
+    getJson<JustListFile>(`/api/lists/custom/${encodeURIComponent(id)}/export`),
+  importCustomList: (file: JustListFile, sourceUrl?: string) =>
+    sendJson<ListsView>("POST", "/api/lists/custom/import", { file, source_url: sourceUrl }),
+  subscribeCustomList: (url: string) =>
+    sendJson<ListsView>("POST", "/api/lists/custom/subscribe", { url }),
+  dismissMigrationNotice: () =>
+    sendJson<ListsView>("POST", "/api/lists/migration/dismiss"),
+  refreshCustomList: (id: string) =>
+    sendJson<{ result: { count?: number; error?: string }; lists: ListsView }>("POST", `/api/lists/custom/${encodeURIComponent(id)}/refresh`),
   /** Blocked lookups per list. Without from/to: last 24 h (cached 60 s). */
   listHits: (signal?: AbortSignal, from?: number, to?: number) => {
     const p = new URLSearchParams();
