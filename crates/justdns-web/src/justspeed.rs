@@ -28,17 +28,12 @@ pub const SPEED_BYPASS_DOMAINS: &[&str] = &[
 
 // ── Config ──────────────────────────────────────────────────────────
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum ServerMode {
+    #[default]
     Auto,
     Custom,
-}
-
-impl Default for ServerMode {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1028,7 +1023,7 @@ fn parse_period(s: &str) -> u64 {
         s[..s.len() - 1].parse().unwrap_or(7)
     } else if s.ends_with('h') {
         let hours: u64 = s[..s.len() - 1].parse().unwrap_or(24);
-        (hours + 23) / 24
+        hours.div_ceil(24)
     } else {
         s.parse().unwrap_or(7)
     }
@@ -1115,9 +1110,11 @@ mod tests {
 
     #[test]
     fn schedule_check() {
-        let mut sched = SpeedSchedule::default();
-        sched.mon = true;
-        sched.times.push("06:00".into());
+        let sched = SpeedSchedule {
+            mon: true,
+            times: vec!["06:00".into()],
+            ..Default::default()
+        };
         // Prueft nur die Logik, nicht die Uhrzeit
         assert!(!day_enabled(&sched, Weekday::Tue));
         assert!(day_enabled(&sched, Weekday::Mon));

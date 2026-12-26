@@ -211,16 +211,15 @@ pub fn parse_extended_rule(line: &str) -> Option<Rule> {
                 if !types.is_empty() {
                     dns_types = Some(DnsTypeFilter { types, exclude });
                 }
-            } else if let Some(domains) = opt.strip_prefix("denyallow=") {
+            } else {
+                // Unknown option: skip entire rule for safety
+                let domains = opt.strip_prefix("denyallow=")?;
                 for d in domains.split('|') {
                     let d = normalise(d);
                     if !d.is_empty() {
                         denyallow.push(d);
                     }
                 }
-            } else {
-                // Unknown option: skip entire rule for safety
-                return None;
             }
         }
     }
@@ -276,15 +275,14 @@ pub fn parse_line_extended(line: &str) -> Option<Rule> {
                     if !types.is_empty() {
                         dns_types = Some(DnsTypeFilter { types, exclude });
                     }
-                } else if let Some(domains) = opt.strip_prefix("denyallow=") {
+                } else {
+                    let domains = opt.strip_prefix("denyallow=")?;
                     for d in domains.split('|') {
                         let d = normalise(d);
                         if !d.is_empty() {
                             denyallow.push(d);
                         }
                     }
-                } else {
-                    return None;
                 }
             }
         }

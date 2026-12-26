@@ -61,24 +61,13 @@ impl GeoBlockHit {
 
 /// Aufgeloeste, prueffertige Regelsaetze. Hinter ArcSwap, damit Aenderungen
 /// sofort greifen.
+#[derive(Default)]
 struct Resolved {
     enabled: bool,
     blocked_countries: HashSet<String>,
     blocked_asns: HashSet<u32>,
     allowed_countries: HashSet<String>,
     allowed_asns: HashSet<u32>,
-}
-
-impl Default for Resolved {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            blocked_countries: HashSet::new(),
-            blocked_asns: HashSet::new(),
-            allowed_countries: HashSet::new(),
-            allowed_asns: HashSet::new(),
-        }
-    }
 }
 
 impl Resolved {
@@ -203,18 +192,6 @@ impl GeoBlocker {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn blocker_with(countries: &[&str], asns: &[u32]) -> GeoBlocker {
-        let b = GeoBlocker::new();
-        b.publish(&GeoBlockConfig {
-            enabled: true,
-            countries: countries.iter().map(|s| s.to_string()).collect(),
-            asns: asns.to_vec(),
-            allow_countries: vec![],
-            allow_asns: vec![],
-        });
-        b
-    }
 
     #[test]
     fn disabled_blocker_never_hits() {
