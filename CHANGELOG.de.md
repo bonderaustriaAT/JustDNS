@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.2.1-rc6] - 2026-12-26 (Beta)
+
+### Einstellungen
+- OIDC-Provider-Verwaltung: Pill-Inputs, Card-Formular mit 2-Spalten-Layout, Provider-Icon, Status-Badge, Responsive
+
 ## [1.2.1-rc5] - 2026-12-26 (Beta)
 
 ### Neu

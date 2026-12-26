@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.1-rc6] - 2026-12-26 (Beta)
+
+### Settings
+- OIDC provider admin: pill inputs, card form with two-column layout, provider icon, status badge, responsive
+
 ## [1.2.1-rc5] - 2026-12-26 (Beta)
 
 ### Added
