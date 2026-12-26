@@ -5,6 +5,23 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.0-rc1] - 2026-12-26 (Beta)
+
+### New
+- Custom Lists: create named allow and block lists with color and emoji
+- Export and import lists as .justlist files
+- Subscribe to lists by URL (auto-refresh every 6 hours, local changes preserved)
+- Assign lists per client or group (scope)
+- Query log: add a domain to a list directly
+
+### Migration
+- Existing allows and blocks automatically move into "My Allows" and "My Blocks" lists
+- Info banner on first open after the update
+
+### Docs
+- Custom Lists guide (DE + EN)
+- Downgrade warning: custom lists are lost when reverting to older versions
+
 ## [1.2.1-rc6] - 2026-12-26 (Beta)
 
 ### Settings

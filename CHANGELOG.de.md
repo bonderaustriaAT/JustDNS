@@ -6,6 +6,23 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.0-rc1] - 2026-12-26 (Beta)
+
+### Neu
+- Custom Lists: eigene benannte Allow- und Block-Listen anlegen, mit Farbe und Emoji
+- Listen als .justlist-Datei exportieren und importieren
+- Listen per URL abonnieren (Auto-Update alle 6 Stunden, lokale Aenderungen bleiben)
+- Listen per Client oder Gruppe zuweisbar (Scope)
+- Query-Log: Domain direkt in eine Liste aufnehmen
+
+### Migration
+- Bestehende Freigaben und Sperren wandern automatisch in die Listen "Meine Freigaben" und "Meine Sperren"
+- Hinweis-Banner beim ersten Oeffnen nach dem Update
+
+### Doku
+- Anleitung Custom Lists (DE + EN)
+- Downgrade-Warnung: Custom Lists gehen bei Rueckfall auf aeltere Versionen verloren
+
 ## [1.2.1-rc6] - 2026-12-26 (Beta)
 
 ### Einstellungen
