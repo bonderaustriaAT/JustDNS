@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { api, type ClassifyResult, type QueryTrace, type TraceStep } from "../lib/api";
+import { api, type ClassifyResult, type CustomListView, type QueryTrace, type TraceStep } from "../lib/api";
 import { RECURSIVE_RESOLVER, blockListLabel, resolverLabel, transportLabel } from "../lib/dns";
 import { countryName, describeGeo } from "../lib/geo";
 import { useI18n } from "../lib/i18n";
@@ -171,6 +171,10 @@ export function LogDetail({
   const [action, setAction] = useState<ActionState>("idle");
   const [deviceAction, setDeviceAction] = useState<ActionState>("idle");
   const [deviceTarget, setDeviceTarget] = useState("");
+  const [customLists, setCustomLists] = useState<CustomListView[]>([]);
+  const [listPickerOpen, setListPickerOpen] = useState(false);
+  const [addedToList, setAddedToList] = useState<string | null>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const clientUsable = isAddress(row.client);
   const closeRef = useRef<HTMLButtonElement>(null);
   const deviceNoteRef = useRef<HTMLParagraphElement>(null);
@@ -179,6 +183,30 @@ export function LogDetail({
   useEffect(() => {
     if (window.matchMedia("(max-width: 1179px)").matches) closeRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (!canEdit) return;
+    const controller = new AbortController();
+    api.lists(controller.signal).then((v) => setCustomLists(v.customLists ?? [])).catch(() => {});
+    return () => controller.abort();
+  }, [canEdit]);
+
+  useEffect(() => {
+    if (!listPickerOpen) return;
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") setListPickerOpen(false); }
+    function onClick(e: MouseEvent) { if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) setListPickerOpen(false); }
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onClick);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onClick); };
+  }, [listPickerOpen]);
+
+  async function addToCustomList(listId: string, listName: string) {
+    try {
+      await api.addCustomListEntry(listId, row.name);
+      setAddedToList(listName);
+      setListPickerOpen(false);
+    } catch { /* ignore */ }
+  }
 
   async function act() {
     setAction("pending");
@@ -364,6 +392,30 @@ export function LogDetail({
           </button>
         ) : null}
         <CopyButton text={row.name} />
+        {canEdit && customLists.length > 0 && !addedToList ? (
+          <div className={styles.listPickerWrap} ref={pickerRef}>
+            <button type="button" className={styles.btnGhost} data-size="sm" onClick={() => setListPickerOpen(!listPickerOpen)}>
+              <Icon name="plus" />
+              {t("lists.addToList")}
+            </button>
+            {listPickerOpen ? (
+              <div className={styles.listPicker}>
+                {customLists.map((cl) => (
+                  <button key={cl.id} type="button" className={styles.listPickerItem} onClick={() => void addToCustomList(cl.id, cl.name)}>
+                    <span>{cl.emoji || "\uD83D\uDCCB"}</span> {cl.name}
+                    <span className={styles.traceNote}>{cl.kind === "allow" ? t("lists.customKindAllow") : t("lists.customKindBlock")}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {addedToList ? (
+          <span className={styles.note} role="status">
+            <Icon name="check" />
+            {t("lists.addedToList", { domain: row.name, list: addedToList })}
+          </span>
+        ) : null}
       </div>
       {canEdit && row.isBlocked && deviceAction === "idle" && action !== "done" && !row.deviceName ? (
         <p className={styles.traceNote}>

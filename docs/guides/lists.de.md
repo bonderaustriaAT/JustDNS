@@ -90,7 +90,40 @@ Beim Laden und beim Wiederherstellen werden ausserdem Eintraege, die auf denselb
 Namen hinauslaufen (etwa `Example.COM` und `*.example.com`), zu einer Zeile
 zusammengelegt; Notizen beider bleiben erhalten, und ein aktiver Eintrag bleibt aktiv.
 
-### 3. Abos & der Katalog
+### 3. Eigene Listen (Custom Lists)
+
+Du kannst eigene benannte Listen anlegen, um Domains thematisch zu bündeln, z. B.
+„Gaming ohne Tracker" oder „Smart-TV". Jede Liste ist entweder eine Freigabe- oder
+eine Blockliste, hat einen Namen, eine Beschreibung, Farbe und optional ein Emoji.
+
+**Migration.** Beim ersten Start nach dem Update wandern deine bisherigen Einträge aus
+*Immer erlauben* und *Immer blocken* automatisch in zwei vorgefertigte Listen
+(„Meine Freigaben" / „Meine Sperren"). Die Einträge gehen nicht verloren.
+Beim ersten Öffnen der Seite erscheint ein Hinweis dazu.
+
+**Anlegen.** Klick **+ Neue Liste**, vergib einen Namen, wähle den Typ (Freigabe oder
+Block), optional Farbe/Emoji, und bestätige. Du kannst bis zu 50 Listen mit je
+10.000 Einträgen anlegen.
+
+**Einträge hinzufügen.** In der Detailansicht einer Liste gibst du Domains ein wie
+bei *Immer erlauben*/*Immer blocken*. Im Protokoll kannst du über **Zu Liste
+hinzufügen** eine Domain direkt einer bestimmten Liste zuordnen.
+
+**Exportieren und teilen.** Klick **Exportieren** an einer Liste, um sie als
+`.justlist`-Datei (JSON) herunterzuladen. Die Datei enthält Name, Beschreibung,
+Autor und alle Einträge. Teile sie per Mail, in einem Forum oder auf GitHub.
+
+**Importieren.** Klick **Importieren** und wähle eine `.justlist`-Datei. JustDNS legt
+eine neue Liste mit den Einträgen an.
+
+**Abonnieren.** Statt einer Datei kannst du auch eine URL zu einer `.justlist`-Datei
+angeben. JustDNS lädt die Liste und aktualisiert sie regelmäßig. Lokale Änderungen
+(deaktivierte Einträge) bleiben bei einer Aktualisierung erhalten.
+
+**Scope.** Custom Block-Listen tauchen automatisch in den Richtlinien auf: du kannst
+sie dort pro Gerät oder Gruppe ein-/ausschalten, genau wie Abos.
+
+### 4. Abos & der Katalog
 
 Ein **Abo** ist eine externe Blockliste (ein „Feed“), die JustDNS herunterlädt und
 aktuell hält — zum Beispiel die kuratierten
@@ -259,3 +292,10 @@ Teil-Wildcard werden übersprungen, damit eine kaputte Zeile nie zu einer zu bre
 Regel wird. IP-Blocklisten akzeptieren einzelne IPv4-Adressen und
 IPv4-CIDR-Bereiche (`/0` bis `/32`); Zeilen, die mit `#`, `;` oder `!` beginnen, sind
 Kommentare.
+
+---
+
+> **Downgrade-Hinweis:** Eigene Listen (Custom Lists) sind ab der Version verfuegbar,
+> die dieses Feature eingefuehrt hat. Ein Downgrade auf eine aeltere Version entfernt
+> die eigenen Listen aus der Oberflaeche. Die Daten bleiben in `lists.json` erhalten
+> und sind nach einem erneuten Update wieder sichtbar.

@@ -91,6 +91,7 @@ const ICON_PATHS = {
   trash: "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13M11 10v7M13 10v7",
   "panel-right": "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15 3v18",
   "panel-right-close": "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15 3v18M10 9l-3 3 3 3",
+  plus: "M12 5v14M5 12h14",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
