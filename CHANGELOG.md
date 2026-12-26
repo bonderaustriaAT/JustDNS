@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.2.1-rc5] - 2026-12-26 (Beta)
+
+### Added
+- OIDC sign-in and audit log overhaul merged
+
 ## [1.2.1-rc4] - 2026-12-26 (Beta)
 
 ### Audit log
