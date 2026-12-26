@@ -806,11 +806,18 @@ const PRESET_COLORS = [
   "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1",
 ];
 
+function defaultListName(id: string, t: T): string | null {
+  if (id === "custom:default-allow") return t("lists.defaultAllowName");
+  if (id === "custom:default-block") return t("lists.defaultBlockName");
+  return null;
+}
+
 function CustomListCard({ list, pending, canEdit, onToggle, onEdit, onExport, onDelete }: {
   list: CustomListView; pending: boolean; canEdit: boolean;
   onToggle: (on: boolean) => void; onEdit: () => void; onExport: () => void; onDelete: () => void;
 }) {
   const { t } = useI18n();
+  const displayName = defaultListName(list.id, t) ?? list.name;
   const entryLabel = list.entryCount === 1
     ? t("lists.customEntriesOne")
     : t("lists.customEntries", { n: list.entryCount });
@@ -819,10 +826,10 @@ function CustomListCard({ list, pending, canEdit, onToggle, onEdit, onExport, on
       <div className={styles.customCardHead}>
         <span className={styles.customEmoji}>{list.emoji || "\uD83D\uDCCB"}</span>
         <div className={styles.customCardMeta}>
-          <strong className={styles.customCardName}>{list.name}</strong>
+          <strong className={styles.customCardName}>{displayName}</strong>
           {list.description ? <span className={styles.customCardDesc}>{list.description}</span> : null}
         </div>
-        <Toggle checked={list.enabled} onChange={onToggle} disabled={pending || !canEdit} label={list.name} />
+        <Toggle checked={list.enabled} onChange={onToggle} disabled={pending || !canEdit} label={displayName} />
       </div>
       <div className={styles.customCardBody}>
         <span className={styles.customCardKind}>{list.kind === "allow" ? t("lists.customKindAllow") : t("lists.customKindBlock")}</span>
@@ -837,6 +844,114 @@ function CustomListCard({ list, pending, canEdit, onToggle, onEdit, onExport, on
         </div>
       ) : null}
     </div>
+  );
+}
+
+function CustomListEntriesModal({ list, open, onClose, onChanged, onOpenSettings }: {
+  list: CustomListView | null; open: boolean; onClose: () => void;
+  onChanged: (next: ListsView) => void; onOpenSettings: () => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState("");
+  const [noteDraft, setNoteDraft] = useState("");
+  const [invalid, setInvalid] = useState<"empty" | "shape" | null>(null);
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (open) { setDraft(""); setNoteDraft(""); setInvalid(null); setError(null); setEditing(null); } }, [open]);
+
+  if (!list) return null;
+  const displayName = defaultListName(list.id, t) ?? list.name;
+
+  function markBusy(domain: string, on: boolean) {
+    setBusy((prev) => { const next = new Set(prev); if (on) next.add(domain); else next.delete(domain); return next; });
+  }
+
+  async function run(domain: string, action: () => Promise<ListsView>) {
+    markBusy(domain, true);
+    setError(null);
+    try { const next = await action(); onChanged(next); } catch (err) { setError(err instanceof ApiError ? err.message : t("common.saveFailed")); } finally { markBusy(domain, false); }
+  }
+
+  async function addEntry(event: FormEvent) {
+    event.preventDefault();
+    const domain = draft.trim();
+    if (!domain) { setInvalid("empty"); inputRef.current?.focus(); return; }
+    if (!looksLikeDomain(domain)) { setInvalid("shape"); inputRef.current?.focus(); return; }
+    markBusy(domain, true);
+    setError(null);
+    try {
+      const next = await api.addCustomListEntry(list!.id, domain, noteDraft.trim() || undefined);
+      onChanged(next);
+      setDraft(""); setNoteDraft("");
+    } catch (err) { setError(err instanceof ApiError ? err.message : t("common.saveFailed")); } finally { markBusy(domain, false); }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title={`${displayName} — ${t("lists.customEditEntries")}`}>
+      <div className={styles.clEntries}>
+        {error ? <p className={styles.fieldError}><Glyph name="alert" />{error}</p> : null}
+
+        <form className={styles.ruleForm} onSubmit={addEntry} noValidate>
+          <div className={styles.ruleFields}>
+            <input
+              ref={inputRef}
+              className={styles.input}
+              data-invalid={invalid ? true : undefined}
+              value={draft}
+              onChange={(e) => { setDraft(e.target.value); setInvalid(null); }}
+              placeholder={t("lists.customAddPlaceholder")}
+              aria-label={t("lists.customAddEntry")}
+              autoComplete="off" spellCheck={false}
+            />
+            <button type="submit" className={`${styles.btn} ${list.kind === "block" ? styles.btnDanger : ""}`}>
+              {t("lists.customAddEntry")}
+            </button>
+          </div>
+          {invalid ? <p className={styles.fieldError}><Glyph name="alert" />{invalid === "empty" ? t("lists.ruleEmpty") : t("lists.ruleInvalid")}</p> : null}
+          {draft.trim() ? (
+            <input className={`${styles.input} ${styles.inputSm} ${styles.noteField}`} value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder={t("lists.notePlaceholder")} autoComplete="off" maxLength={NOTE_MAX} />
+          ) : null}
+        </form>
+
+        {list.entries.length === 0 ? (
+          <div className={styles.empty} data-compact>
+            <EmptyArt />
+            <h4 className={styles.emptyTitle}>{t("lists.customNoEntries")}</h4>
+            <p className={styles.emptyText}>{t("lists.customNoEntriesHint")}</p>
+          </div>
+        ) : (
+          <ul className={styles.rules}>
+            {list.entries.map((entry) =>
+              editing === entry.domain ? (
+                <li key={entry.domain} className={styles.rule}>
+                  <NoteEditor entry={entry} busy={busy.has(entry.domain)} onCancel={() => setEditing(null)} onSave={(note) => { run(entry.domain, () => api.setCustomListEntryNote(list!.id, entry.domain, note)); setEditing(null); }} />
+                </li>
+              ) : (
+                <li key={entry.domain} className={styles.rule} data-busy={busy.has(entry.domain) || undefined} data-off={!entry.enabled || undefined}>
+                  <Toggle label={entry.domain} checked={entry.enabled} disabled={busy.has(entry.domain)} onChange={(on) => run(entry.domain, () => api.setCustomListEntryEnabled(list!.id, entry.domain, on))} />
+                  <div className={styles.ruleMain}>
+                    <span className={styles.ruleDomain}>{entry.domain}</span>
+                    {entry.note ? <span className={styles.ruleNote}>{entry.note}</span> : null}
+                    {!entry.enabled ? <span className={styles.ruleOff}>{t("lists.entryOffHint")}</span> : null}
+                  </div>
+                  <button type="button" className={styles.textButton} onClick={() => setEditing(entry.domain)}>{t("lists.noteLabel")}</button>
+                  <button type="button" className={styles.iconButton} aria-label={t("lists.removeAria", { name: entry.domain })} title={t("common.remove")} onClick={() => run(entry.domain, () => api.removeCustomListEntry(list!.id, entry.domain))}><Glyph name="x" /></button>
+                </li>
+              ),
+            )}
+          </ul>
+        )}
+
+        <div className={styles.clEntriesBar}>
+          <button type="button" className={`${styles.btn} ${styles.btnGhost} ${styles.btnSm}`} onClick={onOpenSettings}>
+            <Glyph name="pen" />{t("lists.customSettings")}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -934,6 +1049,7 @@ export function Lists({ section }: { section: ListsSection }) {
   // Custom list modal state.
   const [clModalOpen, setClModalOpen] = useState(false);
   const [clEditing, setClEditing] = useState<CustomListView | null>(null);
+  const [clEntriesFor, setClEntriesFor] = useState<CustomListView | null>(null);
   const [migrationDismissed, setMigrationDismissed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1632,8 +1748,8 @@ export function Lists({ section }: { section: ListsSection }) {
             <Glyph name="info" />
             <p>
               {t("lists.migrationNotice", {
-                allow: view.customLists.find((cl) => cl.kind === "allow")?.name ?? "?",
-                block: view.customLists.find((cl) => cl.kind === "block")?.name ?? "?",
+                allow: (() => { const cl = view.customLists.find((c) => c.kind === "allow"); return cl ? (defaultListName(cl.id, t) ?? cl.name) : "?"; })(),
+                block: (() => { const cl = view.customLists.find((c) => c.kind === "block"); return cl ? (defaultListName(cl.id, t) ?? cl.name) : "?"; })(),
               })}
             </p>
             <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => { setMigrationDismissed(true); api.dismissMigrationNotice().catch(() => {}); }}>
@@ -1677,7 +1793,7 @@ export function Lists({ section }: { section: ListsSection }) {
                   pending={pending.has(`cl:${cl.id}`)}
                   canEdit={canEdit}
                   onToggle={(on) => run(`cl:${cl.id}`, () => api.setCustomListEnabled(cl.id, on))}
-                  onEdit={() => { setClEditing(cl); setClModalOpen(true); }}
+                  onEdit={() => setClEntriesFor(cl)}
                   onExport={() => void exportCustomList(cl)}
                   onDelete={() => void deleteCustomList(cl)}
                 />
@@ -1686,6 +1802,13 @@ export function Lists({ section }: { section: ListsSection }) {
           )}
         </section>
 
+        <CustomListEntriesModal
+          list={clEntriesFor ? (view.customLists.find((cl) => cl.id === clEntriesFor.id) ?? clEntriesFor) : null}
+          open={clEntriesFor !== null}
+          onClose={() => setClEntriesFor(null)}
+          onChanged={setView}
+          onOpenSettings={() => { setClEditing(clEntriesFor); setClModalOpen(true); setClEntriesFor(null); }}
+        />
         <CreateCustomListModal open={clModalOpen} editing={clEditing} onClose={() => { setClModalOpen(false); setClEditing(null); }} onSubmit={createOrUpdateCustomList} />
 
         <section className={styles.section} aria-labelledby="rules-title">
