@@ -5,6 +5,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+### Custom Lists
+- Your own allows again hold against phishing, NRD, CNAME uncloaking and threat IPs after the move to custom lists
+
 ## [1.3.0-rc1] - 2026-12-26 (Beta)
 
 ### New

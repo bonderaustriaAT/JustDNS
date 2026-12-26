@@ -105,6 +105,10 @@ Beim ersten Öffnen der Seite erscheint ein Hinweis dazu.
 Block), optional Farbe/Emoji, und bestätige. Du kannst bis zu 50 Listen mit je
 10.000 Einträgen anlegen.
 
+**Vorrang.** Einträge in einer eigenen Freigabeliste gelten wie *Immer erlauben*, also
+auch gegen Phishing, NRD, CNAME-Uncloaking und Threat-IPs. Per URL abonnierte
+Freigabelisten heben nur Blocklisten und Dienste auf.
+
 **Einträge hinzufügen.** In der Detailansicht einer Liste gibst du Domains ein wie
 bei *Immer erlauben*/*Immer blocken*. Im Protokoll kannst du über **Zu Liste
 hinzufügen** eine Domain direkt einer bestimmten Liste zuordnen.

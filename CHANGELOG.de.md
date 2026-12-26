@@ -6,6 +6,9 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### Custom Lists
+- Eigene Freigaben gelten nach der Umstellung wieder auch gegen Phishing, NRD, CNAME-Uncloaking und Threat-IPs
+
 ## [1.3.0-rc1] - 2026-12-26 (Beta)
 
 ### Neu
