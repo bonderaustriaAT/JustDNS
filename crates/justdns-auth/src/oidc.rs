@@ -104,6 +104,8 @@ pub struct OidcPending {
     pub provider_id: String,
     pub pkce_verifier: String,
     pub nonce: String,
+    /// Absolute redirect URI sent at login, repeated unchanged in the token exchange.
+    pub redirect_uri: String,
     pub created_at: std::time::Instant,
 }
 

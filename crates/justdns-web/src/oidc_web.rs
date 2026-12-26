@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use ring::rand::SecureRandom;
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use justdns_auth::oidc::{OidcPending, OidcProvider, OidcProviderInfo};
 use justdns_auth::Role;
 
-use crate::{AppState, AuditEntry, blocking, record, session_cookie, is_https};
+use crate::{AppState, AuditEntry, internal, is_https, record, session_cookie};
 
 /// OIDC pending states, keyed by the `state` parameter. Short-lived (10 min).
 pub struct OidcStateStore {
@@ -100,6 +100,9 @@ pub async fn oidc_providers(State(state): State<AppState>) -> Json<Vec<OidcProvi
 pub async fn oidc_login(
     State(state): State<AppState>,
     Path(provider_id): Path<String>,
+    https: Option<axum::Extension<crate::web_https::ViaHttps>>,
+    uri: Uri,
+    headers: HeaderMap,
 ) -> Result<Response, (StatusCode, String)> {
     let provider = state
         .users
@@ -107,13 +110,20 @@ pub async fn oidc_login(
         .filter(|p| p.enabled)
         .ok_or((StatusCode::NOT_FOUND, "unknown provider".into()))?;
 
-    let discovery = fetch_discovery(&provider.issuer_url).map_err(|e| {
-        tracing::warn!(provider = %provider_id, "OIDC Discovery fehlgeschlagen: {e}");
-        (
-            StatusCode::BAD_GATEWAY,
-            "OIDC-Provider nicht erreichbar".into(),
-        )
-    })?;
+    let secure = state.cookie_secure || is_https(&https, &headers);
+    let redirect_uri = redirect_uri(secure, &headers, &uri, &provider_id)
+        .ok_or((StatusCode::BAD_REQUEST, "missing or invalid host".into()))?;
+
+    let issuer_url = provider.issuer_url.clone();
+    let discovery = provider_call(move || fetch_discovery(&issuer_url))
+        .await?
+        .map_err(|e| {
+            tracing::warn!(provider = %provider_id, "OIDC Discovery fehlgeschlagen: {e}");
+            (
+                StatusCode::BAD_GATEWAY,
+                "OIDC-Provider nicht erreichbar".into(),
+            )
+        })?;
 
     let (verifier, challenge) = pkce_pair();
     let oidc_state = random_string(32);
@@ -125,6 +135,7 @@ pub async fn oidc_login(
             provider_id: provider_id.clone(),
             pkce_verifier: verifier,
             nonce: nonce.clone(),
+            redirect_uri: redirect_uri.clone(),
             created_at: Instant::now(),
         },
     );
@@ -132,8 +143,6 @@ pub async fn oidc_login(
     let mut scopes = vec!["openid".to_owned()];
     scopes.extend(provider.scopes.iter().cloned());
     let scope = scopes.join(" ");
-
-    let redirect_uri = format!("/api/auth/oidc/{provider_id}/callback");
 
     let url = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&nonce={}&code_challenge={}&code_challenge_method=S256",
@@ -202,10 +211,9 @@ pub async fn oidc_callback(
     let prov = provider.clone();
     let verifier = pending.pkce_verifier.clone();
     let nonce = pending.nonce.clone();
-    let pid = provider_id.clone();
-    let redirect_uri = format!("/api/auth/oidc/{pid}/callback");
+    let redirect_uri = pending.redirect_uri;
 
-    let (claims, groups) = blocking(move || {
+    let (claims, groups) = provider_call(move || {
         exchange_and_decode(&prov, &code, &verifier, &nonce, &redirect_uri)
     })
     .await?
@@ -326,7 +334,94 @@ impl From<OidcProvider> for OidcProviderSafe {
     }
 }
 
+// ---- Redirect-URI ----------------------------------------------------------
+
+/// Absolute Callback-URL, wie der Browser JustDNS sieht. Host-Quelle:
+/// X-Forwarded-Host (erster Eintrag), Host, `:authority` (HTTP/2).
+fn redirect_uri(secure: bool, headers: &HeaderMap, uri: &Uri, provider_id: &str) -> Option<String> {
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let host = [
+        text("x-forwarded-host").and_then(|v| v.split(',').next()),
+        text(header::HOST.as_str()),
+        uri.authority().map(|a| a.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|host| public_host(host, secure))?;
+    let scheme = if secure { "https" } else { "http" };
+    let id = urlencoded(provider_id);
+    Some(format!("{scheme}://{host}/api/auth/oidc/{id}/callback"))
+}
+
+/// Geprueftes `host[:port]`, klein geschrieben, ohne Standardport.
+fn public_host(raw: &str, secure: bool) -> Option<String> {
+    let raw = raw.trim().to_ascii_lowercase();
+    let (name, port) = if let Some(rest) = raw.strip_prefix('[') {
+        let (ip, tail) = rest.split_once(']')?;
+        let ip: std::net::Ipv6Addr = ip.parse().ok()?;
+        let port = match tail {
+            "" => None,
+            _ => Some(tail.strip_prefix(':')?),
+        };
+        (format!("[{ip}]"), port)
+    } else {
+        let (name, port) = match raw.split_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (raw.as_str(), None),
+        };
+        let ok = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        if !ok {
+            return None;
+        }
+        (name.to_owned(), port)
+    };
+    let default_port = if secure { 443 } else { 80 };
+    match port.map(str::parse::<u16>).transpose().ok()? {
+        Some(0) => None,
+        Some(port) if port != default_port => Some(format!("{name}:{port}")),
+        _ => Some(name),
+    }
+}
+
 // ---- OIDC-Client Hilfsfunktionen ------------------------------------------
+
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
+const PROVIDER_PERMITS: usize = 4;
+static PROVIDER_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(PROVIDER_PERMITS);
+
+/// Provider-HTTP im Blocking-Thread. Eigenes Limit, getrennt vom Passwort-Login:
+/// haengender Provider darf lokale Anmeldung nicht bremsen.
+async fn provider_call<T, F>(task: F) -> Result<T, (StatusCode, String)>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let permit = tokio::time::timeout(PROVIDER_TIMEOUT, PROVIDER_GATE.acquire())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "server busy, try again shortly".to_owned(),
+            )
+        })?
+        .map_err(|_| internal("provider gate closed".to_owned()))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        task()
+    })
+    .await
+    .map_err(|error| internal(format!("background task failed: {error}")))
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(PROVIDER_TIMEOUT))
+        .build()
+        .into()
+}
 
 fn read_response_body(resp: ureq::http::Response<ureq::Body>) -> Result<String, String> {
     use std::io::Read;
@@ -345,7 +440,8 @@ fn fetch_discovery(issuer_url: &str) -> Result<Discovery, String> {
         issuer_url.trim_end_matches('/')
     );
     let body = read_response_body(
-        ureq::get(&url)
+        agent()
+            .get(&url)
             .call()
             .map_err(|e| format!("discovery request: {e}"))?,
     )?;
@@ -373,7 +469,8 @@ fn exchange_and_decode(
     }
 
     let body = read_response_body(
-        ureq::post(&discovery.token_endpoint)
+        agent()
+            .post(&discovery.token_endpoint)
             .send_form(form)
             .map_err(|e| format!("token exchange: {e}"))?,
     )?;
@@ -430,7 +527,8 @@ fn fetch_userinfo_groups(
     groups_claim: &str,
 ) -> Result<Vec<String>, String> {
     let body = read_response_body(
-        ureq::get(url)
+        agent()
+            .get(url)
             .header("Authorization", &format!("Bearer {access_token}"))
             .call()
             .map_err(|e| format!("userinfo: {e}"))?,
@@ -482,4 +580,92 @@ fn urlencoded(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(secure: bool, headers: &[(&'static str, &str)], uri: &str) -> Option<String> {
+        let mut map = HeaderMap::new();
+        for (k, v) in headers {
+            map.insert(*k, v.parse().unwrap());
+        }
+        redirect_uri(secure, &map, &uri.parse().unwrap(), "keycloak")
+    }
+
+    const PATH: &str = "/api/auth/oidc/keycloak/login";
+
+    #[test]
+    fn redirect_uri_is_absolute() {
+        assert_eq!(
+            build(true, &[("host", "192.168.20.5:9443")], PATH).as_deref(),
+            Some("https://192.168.20.5:9443/api/auth/oidc/keycloak/callback")
+        );
+        assert_eq!(
+            build(false, &[("host", "dns.lan:8080")], PATH).as_deref(),
+            Some("http://dns.lan:8080/api/auth/oidc/keycloak/callback")
+        );
+    }
+
+    #[test]
+    fn redirect_uri_uses_authority_without_host_header() {
+        assert_eq!(
+            build(true, &[], &format!("https://192.168.20.5:9443{PATH}")).as_deref(),
+            Some("https://192.168.20.5:9443/api/auth/oidc/keycloak/callback")
+        );
+        assert_eq!(build(true, &[], PATH), None);
+    }
+
+    #[test]
+    fn redirect_uri_prefers_forwarded_host() {
+        let expected = Some("https://dns.example.com/api/auth/oidc/keycloak/callback");
+        for forwarded in ["dns.example.com", "dns.example.com, proxy.internal"] {
+            let headers = [("host", "10.0.0.2:8080"), ("x-forwarded-host", forwarded)];
+            assert_eq!(build(true, &headers, PATH).as_deref(), expected);
+        }
+        let headers = [("host", "dns.example.com"), ("x-forwarded-host", "a/b")];
+        assert_eq!(build(true, &headers, PATH).as_deref(), expected);
+    }
+
+    #[test]
+    fn host_is_normalised_and_checked() {
+        let host = |raw, secure| public_host(raw, secure);
+        assert_eq!(host("DNS.lan:443", true).as_deref(), Some("dns.lan"));
+        assert_eq!(host("dns.lan:80", false).as_deref(), Some("dns.lan"));
+        assert_eq!(host("dns.lan:80", true).as_deref(), Some("dns.lan:80"));
+        assert_eq!(
+            host("[fd00::5]:9443", true).as_deref(),
+            Some("[fd00::5]:9443")
+        );
+        assert_eq!(host("[fd00::5]", true).as_deref(), Some("[fd00::5]"));
+        for bad in [
+            "",
+            ":9443",
+            "a b",
+            "a/b",
+            "user@evil.example",
+            "a:b",
+            "a:0",
+            "a:99999",
+            "a:1:2",
+            "[fd00::5",
+            "[x]",
+            "[fd00::5]9443",
+            "a?b",
+            "a#b",
+        ] {
+            assert_eq!(host(bad, true), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn provider_id_is_encoded_in_path() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "dns.lan".parse().unwrap());
+        assert_eq!(
+            redirect_uri(true, &headers, &Uri::from_static("/"), "a b/c").as_deref(),
+            Some("https://dns.lan/api/auth/oidc/a%20b%2Fc/callback")
+        );
+    }
 }

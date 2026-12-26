@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### Anmeldung
+- OIDC: Anmeldung ueber Keycloak und andere Provider funktioniert jetzt (Redirect-URI mit voller Adresse)
+- OIDC: Client-Secret bleibt beim Bearbeiten eines Providers erhalten
+- OIDC: nicht erreichbarer Provider bremst die lokale Anmeldung nicht mehr
+
 ## [1.3.0-rc1] - 2026-12-26 (Beta)
 
 ### Neu
