@@ -1378,8 +1378,8 @@ fn router(state: AppState) -> Router {
         .route("/api/auth/enroll/begin", post(auth_enroll_begin))
         .route("/api/auth/enroll/confirm", post(auth_enroll_confirm))
         .route("/api/auth/oidc/providers", get(oidc_web::oidc_providers))
-        .route("/api/auth/oidc/:id/login", get(oidc_web::oidc_login))
-        .route("/api/auth/oidc/:id/callback", get(oidc_web::oidc_callback))
+        .route("/api/auth/oidc/{id}/login", get(oidc_web::oidc_login))
+        .route("/api/auth/oidc/{id}/callback", get(oidc_web::oidc_callback))
         .fallback(static_handler);
 
     protected
