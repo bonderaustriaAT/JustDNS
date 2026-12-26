@@ -19605,6 +19605,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oidc_login_and_token_exchange_send_the_same_absolute_redirect_uri() {
+        use base64::Engine;
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let nonce = Arc::new(std::sync::Mutex::new(String::new()));
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        {
+            let (issuer, nonce) = (issuer.clone(), nonce.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let mut stream = stream.unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut first = String::new();
+                    reader.read_line(&mut first).unwrap();
+                    let mut len = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).unwrap();
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                        let line = line.to_ascii_lowercase();
+                        if let Some(v) = line.strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap();
+                        }
+                    }
+                    let mut form = vec![0; len];
+                    reader.read_exact(&mut form).unwrap();
+                    let body = if first.starts_with("POST") {
+                        tx.send(String::from_utf8(form).unwrap()).unwrap();
+                        let claims = serde_json::json!({
+                            "sub": "u1",
+                            "preferred_username": "erika",
+                            "nonce": *nonce.lock().unwrap(),
+                            "groups": ["users"],
+                        });
+                        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .encode(claims.to_string());
+                        serde_json::json!({"access_token": "a", "id_token": format!("e.{claims}.s")})
+                    } else {
+                        serde_json::json!({
+                            "authorization_endpoint": format!("{issuer}/auth"),
+                            "token_endpoint": format!("{issuer}/token"),
+                        })
+                    };
+                    let body = body.to_string();
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                }
+            });
+        }
+
+        let (store, _writer) = Store::in_memory(100).unwrap();
+        let state = test_state(store);
+        state.users.create_admin("admin", "hunter2hunter2").unwrap();
+        state
+            .users
+            .set_oidc_provider(
+                serde_json::from_value(serde_json::json!({
+                    "id": "keycloak",
+                    "displayName": "Keycloak",
+                    "issuerUrl": issuer,
+                    "clientId": "justdns",
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let app = router(state);
+
+        let res = send(
+            &app,
+            Request::get("/api/auth/oidc/keycloak/login")
+                .header("host", "192.168.20.5:9443")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+        let location = res.headers()["location"].to_str().unwrap().to_owned();
+        let param = |name: &str| {
+            let (_, rest) = location.split_once(&format!("&{name}=")).unwrap();
+            rest.split('&').next().unwrap().to_owned()
+        };
+        let expected =
+            "https%3A%2F%2F192.168.20.5%3A9443%2Fapi%2Fauth%2Foidc%2Fkeycloak%2Fcallback";
+        assert_eq!(param("redirect_uri"), expected);
+        *nonce.lock().unwrap() = param("nonce");
+
+        // Anderer Host beim Callback: gespeicherter Wert zaehlt.
+        let res = send(
+            &app,
+            Request::get(format!(
+                "/api/auth/oidc/keycloak/callback?code=c&state={}",
+                param("state")
+            ))
+            .header("host", "other.lan")
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(res.headers()["location"], "/");
+        assert!(res.headers().contains_key("set-cookie"));
+        let form = rx.recv().unwrap();
+        assert!(form.contains(&format!("redirect_uri={expected}")), "{form}");
+    }
+
+    #[tokio::test]
     async fn cross_site_writes_are_refused_but_scripts_and_same_origin_pass() {
         let (store, _writer) = Store::in_memory(100).unwrap();
         let state = test_state(store);

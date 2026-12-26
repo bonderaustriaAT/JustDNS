@@ -28,6 +28,36 @@ JustDNS unterstuetzt die Anmeldung ueber externe Identitaetsprovider
    - **Aktiviert**: Nur aktivierte Provider erscheinen auf der Login-Seite.
 4. **Speichern**.
 
+Beim Bearbeiten bleibt das gespeicherte Client-Secret erhalten, wenn das
+Feld leer bleibt.
+
+## Redirect-URI beim Provider eintragen
+
+Im Client des Providers muss die Redirect-URI exakt so stehen:
+
+```
+https://<Adresse>/api/auth/oidc/<Provider-ID>/callback
+```
+
+Beispiel fuer die Provider-ID `keycloak`:
+
+```
+https://192.168.20.5:9443/api/auth/oidc/keycloak/callback
+```
+
+- `<Adresse>` ist Host und Port aus der Adresszeile des Browsers, mit
+  der JustDNS geoeffnet wird. Der Standardport (443 bei HTTPS, 80 bei HTTP)
+  entfaellt.
+- Wird JustDNS ueber mehrere Adressen genutzt (IP, Hostname, weitere
+  HA-Nodes), fuer jede eine eigene Redirect-URI eintragen.
+- Bei Aufruf ohne HTTPS beginnt die URI mit `http://`.
+- Hinter einem Reverse-Proxy muss dieser `X-Forwarded-Proto: https`
+  setzen und den Host als `Host` oder `X-Forwarded-Host` weitergeben,
+  bei abweichendem Port inklusive Port.
+
+Meldet Keycloak "Ungueltiger Parameter: redirect_uri", stimmt der Eintrag
+nicht mit der verwendeten Adresse ueberein.
+
 ## Rollen-Mapping
 
 OIDC-Benutzer koennen ihre Rolle auf zwei Arten erhalten:

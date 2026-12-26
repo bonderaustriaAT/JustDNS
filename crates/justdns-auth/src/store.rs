@@ -652,10 +652,17 @@ impl UserStore {
     }
 
     /// Add or update an OIDC provider. The id must be unique for a new one.
-    pub fn set_oidc_provider(&self, provider: OidcProvider) -> Result<(), AuthError> {
+    /// On update a missing `client_secret` keeps the stored one, an empty one
+    /// removes it.
+    pub fn set_oidc_provider(&self, mut provider: OidcProvider) -> Result<(), AuthError> {
         {
             let mut providers = self.write_providers();
-            if let Some(existing) = providers.iter_mut().find(|p| p.id == provider.id) {
+            let existing = providers.iter_mut().find(|p| p.id == provider.id);
+            if provider.client_secret.is_none() {
+                provider.client_secret = existing.as_ref().and_then(|p| p.client_secret.clone());
+            }
+            provider.client_secret = provider.client_secret.filter(|s| !s.is_empty());
+            if let Some(existing) = existing {
                 *existing = provider;
             } else {
                 providers.push(provider);
@@ -1205,6 +1212,36 @@ mod tests {
         let (dir, path) = temp_path();
         let store = UserStore::load(&path, &Sealer::ephemeral()).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn oidc_update_keeps_secret_unless_replaced_or_cleared() {
+        let (_dir, store) = store();
+        let provider = |secret: Option<&str>, name: &str| OidcProvider {
+            id: "keycloak".into(),
+            display_name: name.into(),
+            issuer_url: "https://kc.example.com/realms/test".into(),
+            client_id: "justdns".into(),
+            client_secret: secret.map(str::to_owned),
+            scopes: vec![],
+            groups_claim: "groups".into(),
+            role_mapping: None,
+            auto_create_users: true,
+            enabled: true,
+        };
+        let secret = || store.oidc_provider("keycloak").unwrap().client_secret;
+
+        store.set_oidc_provider(provider(Some("alt"), "A")).unwrap();
+        store.set_oidc_provider(provider(None, "B")).unwrap();
+        assert_eq!(secret().as_deref(), Some("alt"));
+        assert_eq!(store.oidc_provider("keycloak").unwrap().display_name, "B");
+
+        store.set_oidc_provider(provider(Some("neu"), "B")).unwrap();
+        assert_eq!(secret().as_deref(), Some("neu"));
+
+        store.set_oidc_provider(provider(Some(""), "B")).unwrap();
+        assert_eq!(secret(), None);
+        assert_eq!(store.oidc_providers().len(), 1);
     }
 
     #[test]
