@@ -6,13 +6,22 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.0-rc2] - 2026-12-26 (Beta)
+
 ### Custom Lists
 - Eigene Freigaben gelten nach der Umstellung wieder auch gegen Phishing, NRD, CNAME-Uncloaking und Threat-IPs
+- Eintrags-Editor: Domains direkt in der Liste hinzufuegen, entfernen, ein/ausschalten und mit Notiz versehen
+- Migrationslisten heissen jetzt "Meine Freigaben" / "Meine Sperren" (vorher englisch)
+- Karten im Dark Theme nicht mehr weiss
+- Freigabe- und Sperr-Karten gleich hoch
 
 ### Anmeldung
 - OIDC: Anmeldung ueber Keycloak und andere Provider funktioniert jetzt (Redirect-URI mit voller Adresse)
 - OIDC: Client-Secret bleibt beim Bearbeiten eines Providers erhalten
 - OIDC: nicht erreichbarer Provider bremst die lokale Anmeldung nicht mehr
+
+### Konto
+- Benutzername in der Kontotabelle nicht mehr abgeschnitten
 
 ## [1.3.0-rc1] - 2026-12-26 (Beta)
 
