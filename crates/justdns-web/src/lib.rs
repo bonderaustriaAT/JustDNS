@@ -4887,7 +4887,7 @@ async fn blocking_pause(
     record(
         &state,
         AuditEntry::success(&identity.username, "blocking.pause")
-            .detail(&format!("{}s", body.seconds)),
+            .detail(format!("{}s", body.seconds)),
     );
     Ok(Json(BlockingState {
         paused_until_ms: Some(until),

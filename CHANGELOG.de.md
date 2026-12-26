@@ -6,6 +6,9 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+### Custom Lists
+- Eigene Freigaben gelten nach der Umstellung wieder auch gegen Phishing, NRD, CNAME-Uncloaking und Threat-IPs
+
 ### Anmeldung
 - OIDC: Anmeldung ueber Keycloak und andere Provider funktioniert jetzt (Redirect-URI mit voller Adresse)
 - OIDC: Client-Secret bleibt beim Bearbeiten eines Providers erhalten

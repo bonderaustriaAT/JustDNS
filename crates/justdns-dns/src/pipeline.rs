@@ -52,6 +52,9 @@ const EDNS_PAYLOAD: u16 = 1232;
 /// One upstream lookup shared by every query for the same key while it runs.
 type Flight = Shared<BoxFuture<'static, Result<Resolved, ProtoError>>>;
 
+/// Prueft, ob ein Name am Blocking vorbei darf.
+pub type SystemBypass = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Options the pipeline reads while handling a query. `ipv6_enabled` is a
 /// shared flag rather than a plain bool so the config store can flip it at
 /// runtime and the next query sees the change without a restart.
@@ -113,7 +116,7 @@ pub struct PipelineOptions {
     pub private_clients_only: Arc<AtomicBool>,
     /// System-level bypass: domains that internal modules need (e.g. speed test
     /// endpoints). Checked before block lists, invisible in allow-list UI/logs.
-    pub system_bypass: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
+    pub system_bypass: Option<SystemBypass>,
     /// JustGeo: Geo-/ASN-Blocking auf Antwort-Ebene. `None` = aus.
     pub geo_block: Option<Arc<GeoBlocker>>,
     /// GeoIP-Datenbank fuer JustGeo-Lookups. Ohne DB kein Geo-Blocking.

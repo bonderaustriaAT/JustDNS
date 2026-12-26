@@ -5,6 +5,9 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+### Custom Lists
+- Your own allows again hold against phishing, NRD, CNAME uncloaking and threat IPs after the move to custom lists
+
 ### Sign-in
 - OIDC: signing in through Keycloak and other providers now works (redirect URI carries the full address)
 - OIDC: the client secret is kept when editing a provider

@@ -689,7 +689,7 @@ pub(crate) async fn delete_lease(
         record(
             &state,
             AuditEntry::success(&identity.username, "dhcp.lease.delete")
-                .detail(&format!("{mac} ({})", lease.ip)),
+                .detail(format!("{mac} ({})", lease.ip)),
         );
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -723,7 +723,7 @@ pub(crate) async fn convert_to_static(
     record(
         &state,
         AuditEntry::success(&identity.username, "dhcp.lease.to_static")
-            .detail(&format!("{mac} -> {}", sl.ip)),
+            .detail(format!("{mac} -> {}", sl.ip)),
     );
 
     Ok(Json(StaticLeaseView {

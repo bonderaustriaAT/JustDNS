@@ -11,7 +11,7 @@ use std::sync::Arc;
 use justdns_auth::{Role, UserStore};
 use justdns_clients::{ClientStore, DeviceKind};
 use justdns_config::{BlockResponse, ConfigStore, CustomTransport, Settings, SpeedProfile};
-use justdns_filter::Blocker;
+use justdns_filter::{Blocker, DomainSet, Policy};
 use justdns_lists::{ListKind, ListStore};
 use justdns_rewrite::{RewriteStore, Rewriter};
 use justdns_schedule::{EffectMode, ScheduleStore, TargetScope};
@@ -91,30 +91,49 @@ fn check_lists(dir: &Path) -> (ListStore, Arc<Blocker>) {
     let store =
         ListStore::load(dir.join("lists.json"), dir.join("cache"), blocker.clone()).unwrap();
     let view = store.view();
-    let allow: Vec<_> = view
-        .allow
+    // Alte Freigaben und Sperren wandern einmalig in zwei eigene Listen.
+    assert!(view.allow.is_empty() && view.block.is_empty());
+    let custom: Vec<_> = view
+        .custom_lists
         .iter()
-        .map(|e| (e.domain.as_str(), e.note.as_deref()))
+        .map(|list| {
+            let entries: Vec<_> = list
+                .entries
+                .iter()
+                .map(|e| (e.domain.as_str(), e.note.as_deref(), e.enabled))
+                .collect();
+            (list.id.as_str(), list.kind, list.enabled, entries)
+        })
         .collect();
     assert_eq!(
-        allow,
+        custom,
         vec![
-            ("allowed-bare.test", None),
-            ("allowed-noted.test", Some("bank login"))
+            (
+                "custom:default-allow",
+                ListKind::Allow,
+                true,
+                vec![
+                    ("allowed-bare.test", None, true),
+                    ("allowed-noted.test", Some("bank login"), true)
+                ]
+            ),
+            (
+                "custom:default-block",
+                ListKind::Block,
+                true,
+                vec![
+                    ("blocked-bare.test", None, true),
+                    ("blocked-noted.test", Some("kids"), true)
+                ]
+            ),
         ]
     );
-    let block: Vec<_> = view
-        .block
-        .iter()
-        .map(|e| (e.domain.as_str(), e.note.as_deref()))
-        .collect();
-    assert_eq!(
-        block,
-        vec![
-            ("blocked-bare.test", None),
-            ("blocked-noted.test", Some("kids"))
-        ]
-    );
+    // Eigene Freigaben behalten den vollen Vorrang (Phishing, CNAME, Antwort-IP).
+    let resolved = store.resolved();
+    let policy = Policy::new(resolved.allow, DomainSet::new(), Vec::new())
+        .with_own_allow(resolved.own_allow);
+    assert!(policy.allows_name("allowed-bare.test"));
+    assert!(policy.allows_name("allowed-noted.test"));
     let kinds: Vec<_> = view
         .subscriptions
         .iter()

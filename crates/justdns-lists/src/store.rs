@@ -800,6 +800,14 @@ impl ListStore {
         for entry in active(&lists.allow) {
             own_allow.add_allow_rule(&entry.domain);
         }
+        // Eigene Listen zaehlen wie eigene Freigaben, abonnierte (source_url) nicht.
+        for cl in &lists.custom_lists {
+            if cl.enabled && cl.kind == ListKind::Allow && cl.source_url.is_none() {
+                for entry in active(&cl.entries) {
+                    own_allow.add_allow_rule(&entry.domain);
+                }
+            }
+        }
         own_allow.shrink_to_fit();
 
         let mut own_block = DomainSet::new();
@@ -2880,7 +2888,7 @@ fn uuid_v4() -> String {
     let b = h.finish();
     format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
         (a >> 32) as u32,
-        (a >> 16) as u16 & 0xffff,
+        (a >> 16) as u16,
         (a as u16 & 0x0fff) | 0x4000,
         (b >> 48) as u16 & 0x3fff | 0x8000,
         b & 0xffffffffffff,
@@ -4397,6 +4405,47 @@ b.example
     // ── Migration tests ─────────────────────────────────────────────
 
     #[test]
+    fn own_allow_covers_custom_lists_but_not_subscribed_or_disabled() {
+        let (_dir, store, _blocker) = store();
+        let list = |id: &str, enabled: bool, source_url: Option<&str>| CustomList {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            author: String::new(),
+            kind: ListKind::Allow,
+            color: String::new(),
+            emoji: String::new(),
+            entries: vec![ListEntry {
+                domain: format!("{id}.test"),
+                note: None,
+                enabled: true,
+            }],
+            enabled,
+            source_url: source_url.map(str::to_owned),
+            source_version: None,
+            created_ms: 0,
+            updated_ms: 0,
+        };
+        store
+            .replace(UserLists {
+                custom_lists: vec![
+                    list("mine", true, None),
+                    list("off", false, None),
+                    list("feed", true, Some("https://example.invalid/a.justlist")),
+                ],
+                migrated: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let resolved = store.resolved();
+        let policy = justdns_filter::Policy::new(resolved.allow, DomainSet::new(), Vec::new())
+            .with_own_allow(resolved.own_allow);
+        assert!(policy.allows_name("mine.test"));
+        assert!(!policy.allows_name("off.test"));
+        assert!(!policy.allows_name("feed.test"));
+    }
+
+    #[test]
     fn migration_moves_allow_entries_to_custom_list() {
         let mut lists = UserLists {
             allow: vec![
@@ -4655,7 +4704,6 @@ b.example
                 JustListEntry { domain: "evil.test".to_owned(), note: Some("evil".to_owned()) },
             ],
         };
-        let bytes = serde_json::to_vec(&file).unwrap();
         let imported = store.import_custom_list(&file, Some("https://example.test/remote.justlist")).unwrap();
         assert_eq!(imported.name, "Remote");
         assert_eq!(imported.source_url.as_deref(), Some("https://example.test/remote.justlist"));

@@ -98,6 +98,10 @@ allow* and *Always block* are moved into two pre-created lists ("My Allows" /
 colour/emoji, and confirm. You can create up to 50 lists with up to 10,000 entries
 each.
 
+**Priority.** Entries in an allow list of your own count like *Always allow*, so they
+also hold against phishing, NRD, CNAME uncloaking and threat IPs. Allow lists
+subscribed by URL only lift block lists and services.
+
 **Adding entries.** In a list's detail view, add domains just like in *Always
 allow*/*Always block*. In the query log you can click **Add to list** to assign a
 domain directly to a specific list.

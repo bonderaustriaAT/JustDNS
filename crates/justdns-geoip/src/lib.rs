@@ -367,7 +367,7 @@ impl GeoDbHolder {
             last_checked_ms: self.last_checked_ms.lock().ok().and_then(|v| *v),
             last_error: self.last_error.lock().ok().and_then(|v| v.clone()),
             file_age_days: age,
-            stale: age.map_or(true, |d| d > STALE_DAYS),
+            stale: age.is_none_or(|d| d > STALE_DAYS),
         }
     }
 
