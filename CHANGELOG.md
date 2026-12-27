@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.0-rc6] - 2026-12-27 (Beta)
+
+### Statistics
+- Names in the donut card legends were cut off on narrow cards; the legend now moves below the ring
+
 ## [1.3.0-rc5] - 2026-12-27 (Beta)
 
 ### Statistics
