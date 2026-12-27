@@ -1241,6 +1241,11 @@ export function Stats() {
     };
   });
 
+  const blockShareData = [
+    { label: t("stats.kpiBlocked"), value: blocked, color: "var(--s-block)" },
+    { label: t("stats.donutPassed"), value: Math.max(total - blocked, 0), color: "var(--signal)" },
+  ];
+
   const topBlockedMax = maxOf(
     (range?.topBlocked ?? []).map((e) => e.count),
     1,
@@ -1385,6 +1390,15 @@ export function Stats() {
             <span className={styles.cardTitle}>{t("stats.blockLists")}</span>
             {hasDonutData(listDonutData) ? (
               <DonutChart data={listDonutData} />
+            ) : (
+              <div className={styles.empty}>{t("stats.noData")}</div>
+            )}
+          </div>
+
+          <div className={styles.card}>
+            <span className={styles.cardTitle}>{t("stats.blockShare")}</span>
+            {hasDonutData(blockShareData) ? (
+              <DonutChart data={blockShareData} />
             ) : (
               <div className={styles.empty}>{t("stats.noData")}</div>
             )}

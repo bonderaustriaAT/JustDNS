@@ -37,7 +37,7 @@
 .sectionTitle { font: 600 1rem var(--font-display); letter-spacing: -0.01em; }
 .sectionNote { color: var(--text-faint); font-size: 0.8rem; margin-block-start: 2px; }
 
-.donutRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.donutRow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .tablesRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 
 .card { min-inline-size: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
@@ -97,6 +97,9 @@
 
 @media (min-width: 1500px) {
   .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-width: 1500px) {
+  .donutRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1100px) {
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
