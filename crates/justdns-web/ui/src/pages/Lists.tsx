@@ -9,7 +9,6 @@ import {
 } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { InfoHint } from "../components/InfoHint";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { WriteGuard } from "../components/WriteGuard";
@@ -17,7 +16,6 @@ import { useAuth } from "../state/auth";
 import {
   ApiError,
   api,
-  type ClientsView,
   type CustomListView,
   type JustListFile,
   type ListEntry,
@@ -244,293 +242,6 @@ function NoteEditor({
       </div>
     </form>
   );
-}
-
-/** One rule card (allow or block): add field, removable rows, friendly empty
- *  state. Each row keeps its optional note, edited in place. */
-function RuleCard({
-  id,
-  title,
-  say,
-  hint,
-  accent,
-  placeholder,
-  entries,
-  count,
-  busy,
-  onAdd,
-  onRemove,
-  onSetNote,
-  onSetEnabled,
-  scoped = [],
-  scopedBusy,
-  onRemoveScoped,
-}: {
-  id?: string;
-  title: string;
-  say: string;
-  hint: string;
-  accent: "allow" | "block";
-  placeholder: string;
-  entries: ListEntry[];
-  count: number;
-  busy: (domain: string) => boolean;
-  onAdd: (domain: string, note: string | undefined) => Promise<boolean>;
-  onRemove: (domain: string) => void;
-  onSetNote: (domain: string, note: string) => void;
-  onSetEnabled: (domain: string, enabled: boolean) => void;
-  /** Freigaben einzelner Geräte/Gruppen, nur Anzeige + Entfernen. */
-  scoped?: ScopedAllow[];
-  scopedBusy?: (row: ScopedAllow) => boolean;
-  onRemoveScoped?: (row: ScopedAllow) => void;
-}) {
-  const { t, locale } = useI18n();
-  const [draft, setDraft] = useState("");
-  const [noteDraft, setNoteDraft] = useState("");
-  const [editing, setEditing] = useState<string | null>(null);
-  const [invalid, setInvalid] = useState<"empty" | "shape" | null>(null);
-  const [fresh, setFresh] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const errorId = `${accent}-rule-error`;
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const domain = draft.trim();
-    if (!domain) {
-      setInvalid("empty");
-      inputRef.current?.focus();
-      return;
-    }
-    if (!looksLikeDomain(domain)) {
-      setInvalid("shape");
-      inputRef.current?.focus();
-      return;
-    }
-    const ok = await onAdd(domain, noteDraft.trim() || undefined);
-    if (ok) {
-      setFresh(domain.toLowerCase().replace(/^\*\./, ""));
-      setDraft("");
-      setNoteDraft("");
-    }
-  }
-
-  return (
-    <section
-      id={id}
-      className={styles.ruleCard}
-      data-accent={accent}
-      aria-labelledby={`${accent}-title`}
-    >
-      <div className={styles.ruleHead}>
-        <h3 id={`${accent}-title`} className={styles.ruleTitle}>
-          {title}
-          <InfoHint label={title} text={hint} />
-        </h3>
-        <span
-          className={styles.ruleCount}
-          title={t("lists.ruleCountTitle", { n: entries.length.toLocaleString(locale) })}
-        >
-          {entries.length === 1
-            ? t("lists.ruleCountOne")
-            : t("lists.ruleCount", { n: entries.length.toLocaleString(locale) })}
-        </span>
-      </div>
-      <p className={styles.ruleSay}>{say}</p>
-
-      <WriteGuard>
-        <form className={styles.ruleForm} onSubmit={submit} noValidate>
-          <div className={styles.ruleFields}>
-            <input
-              ref={inputRef}
-              className={styles.input}
-              data-invalid={invalid ? true : undefined}
-              aria-invalid={invalid ? true : undefined}
-              aria-describedby={invalid ? errorId : undefined}
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setInvalid(null);
-              }}
-              placeholder={placeholder}
-              aria-label={t("lists.addDomainAria", { title })}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button
-              type="submit"
-              className={`${styles.btn} ${accent === "block" ? styles.btnDanger : ""}`}
-            >
-              {accent === "allow" ? t("lists.allowAction") : t("lists.blockAction")}
-            </button>
-          </div>
-          {invalid ? (
-            <p id={errorId} className={styles.fieldError}>
-              <Glyph name="alert" />
-              {invalid === "empty" ? t("lists.ruleEmpty") : t("lists.ruleInvalid")}
-            </p>
-          ) : null}
-          {draft.trim() ? (
-            <input
-              className={`${styles.input} ${styles.inputSm} ${styles.noteField}`}
-              value={noteDraft}
-              onChange={(event) => setNoteDraft(event.target.value)}
-              placeholder={t("lists.notePlaceholder")}
-              aria-label={t("lists.noteFieldAria", { title })}
-              maxLength={NOTE_MAX}
-              autoComplete="off"
-            />
-          ) : null}
-        </form>
-
-        {entries.length === 0 && scoped.length === 0 ? (
-          <div className={styles.empty} data-compact>
-            <EmptyArt />
-            <h4 className={styles.emptyTitle}>
-              {accent === "allow" ? t("lists.allowEmptyTitle") : t("lists.blockEmptyTitle")}
-            </h4>
-            <p className={styles.emptyText}>
-              {accent === "allow" ? t("lists.allowEmptyText") : t("lists.blockEmptyText")}
-            </p>
-            {accent === "allow" ? (
-              <Link to="/protokoll" className={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`}>
-                {t("lists.toLog")}
-              </Link>
-            ) : null}
-          </div>
-        ) : (
-          <ul className={styles.rules}>
-            {entries.map((entry) =>
-              editing === entry.domain ? (
-                <li key={entry.domain} className={styles.rule}>
-                  <NoteEditor
-                    entry={entry}
-                    busy={busy(entry.domain)}
-                    onCancel={() => setEditing(null)}
-                    onSave={(note) => {
-                      onSetNote(entry.domain, note);
-                      setEditing(null);
-                    }}
-                  />
-                </li>
-              ) : (
-                <li
-                  key={entry.domain}
-                  className={styles.rule}
-                  data-busy={busy(entry.domain) || undefined}
-                  data-fresh={fresh === entry.domain || undefined}
-                  data-off={!entry.enabled || undefined}
-                >
-                  <Toggle
-                    label={t("lists.entryActiveAria", { name: entry.domain })}
-                    checked={entry.enabled}
-                    disabled={busy(entry.domain)}
-                    onChange={(on) => onSetEnabled(entry.domain, on)}
-                  />
-                  <div className={styles.ruleMain}>
-                    <span className={styles.ruleDomain}>{entry.domain}</span>
-                    {entry.note ? <span className={styles.ruleNote}>{entry.note}</span> : null}
-                    {!entry.enabled ? (
-                      <span className={styles.ruleOff}>{t("lists.entryOffHint")}</span>
-                    ) : null}
-                    {entry.effective === false ? (
-                      <span className={styles.ruleOff}>
-                        {t("lists.entryNoEffect")}
-                        <InfoHint label={entry.domain} text={t("lists.entryNoEffectHint")} />
-                      </span>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    className={styles.textButton}
-                    aria-label={t(entry.note ? "lists.editNoteAria" : "lists.addNoteAria", {
-                      name: entry.domain,
-                    })}
-                    onClick={() => setEditing(entry.domain)}
-                  >
-                    {t("lists.noteLabel")}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.iconButton}
-                    aria-label={t("lists.removeAria", { name: entry.domain })}
-                    title={t("common.remove")}
-                    onClick={() => onRemove(entry.domain)}
-                  >
-                    <Glyph name="x" />
-                  </button>
-                </li>
-              ),
-            )}
-          </ul>
-        )}
-        {entries.length > 0 ? (
-          <p className={styles.ruleMerged}>
-            {t(accent === "allow" ? "lists.allowMerged" : "lists.blockMerged", {
-              n: count.toLocaleString(locale),
-            })}
-          </p>
-        ) : null}
-        {scoped.length > 0 ? (
-          <div className={styles.scoped}>
-            <h4 className={styles.scopedTitle}>{t("lists.scopedTitle")}</h4>
-            <ul className={styles.rules}>
-              {scoped.map((row) => (
-                <li
-                  key={`${row.scope}:${row.key}:${row.domain}`}
-                  className={styles.rule}
-                  data-busy={scopedBusy?.(row) || undefined}
-                >
-                  <div className={styles.ruleMain}>
-                    <span className={styles.ruleDomain}>{row.domain}</span>
-                    <span className={styles.ruleNote}>
-                      {t(row.scope === "device" ? "lists.scopedDevice" : "lists.scopedGroup", {
-                        name: row.label,
-                      })}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={styles.iconButton}
-                    aria-label={t("lists.removeAria", { name: row.domain })}
-                    title={t("common.remove")}
-                    onClick={() => onRemoveScoped?.(row)}
-                  >
-                    <Glyph name="x" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </WriteGuard>
-    </section>
-  );
-}
-
-/** Freigabe, die nur für ein Gerät oder eine Gruppe gilt. */
-interface ScopedAllow {
-  domain: string;
-  scope: "device" | "group";
-  /** Ziel des Geräts bzw. Gruppen-Id. */
-  key: string;
-  label: string;
-}
-
-/** Geräte- und Gruppenfreigaben aus der Geräteansicht flachziehen. */
-function scopedAllows(view: ClientsView): ScopedAllow[] {
-  const rows: ScopedAllow[] = [];
-  for (const client of view.clients) {
-    if (!client.known) continue;
-    for (const domain of client.policy?.allow ?? []) {
-      rows.push({ domain, scope: "device", key: client.target, label: client.name ?? client.target });
-    }
-  }
-  for (const group of view.groups) {
-    for (const domain of group.policy?.allow ?? []) {
-      rows.push({ domain, scope: "group", key: group.id, label: group.name });
-    }
-  }
-  return rows.sort((a, b) => a.domain.localeCompare(b.domain) || a.label.localeCompare(b.label));
 }
 
 /** How often the per-list hit counts are re-read (server caches 60 s). */
@@ -858,9 +569,10 @@ function CustomListEntriesModal({ list, open, onClose, onChanged, onOpenSettings
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (open) { setDraft(""); setNoteDraft(""); setInvalid(null); setError(null); setEditing(null); } }, [open]);
+  useEffect(() => { if (open) { setDraft(""); setNoteDraft(""); setInvalid(null); setError(null); setEditing(null); setSearch(""); } }, [open]);
 
   if (!list) return null;
   const displayName = defaultListName(list.id, t) ?? list.name;
@@ -890,7 +602,7 @@ function CustomListEntriesModal({ list, open, onClose, onChanged, onOpenSettings
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={`${displayName} — ${t("lists.customEditEntries")}`}>
+    <Modal open={open} onClose={onClose} title={`${displayName} — ${t("lists.customEditEntries")}`} variant="wide">
       <div className={styles.clEntries}>
         {error ? <p className={styles.fieldError}><Glyph name="alert" />{error}</p> : null}
 
@@ -916,6 +628,17 @@ function CustomListEntriesModal({ list, open, onClose, onChanged, onOpenSettings
           ) : null}
         </form>
 
+        {list.entries.length > 0 ? (
+          <input
+            className={`${styles.input} ${styles.inputSm}`}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("lists.customSearchPlaceholder")}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        ) : null}
+
         {list.entries.length === 0 ? (
           <div className={styles.empty} data-compact>
             <EmptyArt />
@@ -924,7 +647,11 @@ function CustomListEntriesModal({ list, open, onClose, onChanged, onOpenSettings
           </div>
         ) : (
           <ul className={styles.rules}>
-            {list.entries.map((entry) =>
+            {list.entries.filter((entry) => {
+              if (!search.trim()) return true;
+              const q = search.trim().toLowerCase();
+              return entry.domain.toLowerCase().includes(q) || (entry.note ?? "").toLowerCase().includes(q);
+            }).map((entry) =>
               editing === entry.domain ? (
                 <li key={entry.domain} className={styles.rule}>
                   <NoteEditor entry={entry} busy={busy.has(entry.domain)} onCancel={() => setEditing(null)} onSave={(note) => { run(entry.domain, () => api.setCustomListEntryNote(list!.id, entry.domain, note)); setEditing(null); }} />
@@ -1071,39 +798,6 @@ export function Lists({ section }: { section: ListsSection }) {
   const nameRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const hits = useListHits();
-  const [scoped, setScoped] = useState<ScopedAllow[]>([]);
-
-
-  // Geräte- und Gruppenfreigaben, damit sie hier sichtbar und entfernbar sind.
-  function loadScoped(signal?: AbortSignal) {
-    api
-      .clients(signal)
-      .then((clients) => setScoped(scopedAllows(clients)))
-      .catch(() => {
-        // Ohne Geräteansicht bleibt nur die globale Liste sichtbar.
-      });
-  }
-  useEffect(() => {
-    if (section !== "mine") return;
-    const controller = new AbortController();
-    loadScoped(controller.signal);
-    return () => controller.abort();
-  }, [section]);
-
-  async function removeScoped(row: ScopedAllow) {
-    const key = `scoped:${row.scope}:${row.key}:${row.domain}`;
-    mark(key, true);
-    setError(null);
-    try {
-      await api.removeScopedAllow(row.scope, row.key, row.domain);
-      setScoped((prev) => prev.filter((r) => r !== row));
-    } catch (err) {
-      setError(t(errorKey(err)));
-      loadScoped();
-    } finally {
-      mark(key, false);
-    }
-  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1810,61 +1504,6 @@ export function Lists({ section }: { section: ListsSection }) {
           onOpenSettings={() => { setClEditing(clEntriesFor); setClModalOpen(true); setClEntriesFor(null); }}
         />
         <CreateCustomListModal open={clModalOpen} editing={clEditing} onClose={() => { setClModalOpen(false); setClEditing(null); }} onSubmit={createOrUpdateCustomList} />
-
-        <section className={styles.section} aria-labelledby="rules-title">
-          <div className={styles.sectionHead}>
-            <h2 id="rules-title" className={styles.sectionTitle}>
-              {t("lists.rulesTitle")}
-            </h2>
-            <p className={styles.sectionLead}>{t("lists.lead")}</p>
-          </div>
-          <div className={styles.ruleGrid}>
-            <RuleCard
-              id="list-allow"
-              title={t("lists.allowShort")}
-              say={t("lists.allowSay")}
-              hint={t("lists.allowHint")}
-              accent="allow"
-              placeholder={t("lists.allowPlaceholder")}
-              entries={view.allow}
-              count={view.allowActive}
-              busy={(domain) => pending.has(`allow:${domain}`)}
-              onAdd={async (domain, note) =>
-                (await run(`allow:${domain}`, () => api.addAllow(domain, note))) !== null
-              }
-              onRemove={(domain) => run(`allow:${domain}`, () => api.removeAllow(domain))}
-              onSetNote={(domain, note) =>
-                run(`allow:${domain}`, () => api.setAllowNote(domain, note))
-              }
-              onSetEnabled={(domain, enabled) =>
-                run(`allow:${domain}`, () => api.setAllowEnabled(domain, enabled))
-              }
-              scoped={scoped}
-              scopedBusy={(row) => pending.has(`scoped:${row.scope}:${row.key}:${row.domain}`)}
-              onRemoveScoped={(row) => void removeScoped(row)}
-            />
-            <RuleCard
-              title={t("lists.blockShort")}
-              say={t("lists.blockSay")}
-              hint={t("lists.blockHint")}
-              accent="block"
-              placeholder={t("lists.blockPlaceholder")}
-              entries={view.block}
-              count={view.blockActive}
-              busy={(domain) => pending.has(`block:${domain}`)}
-              onAdd={async (domain, note) =>
-                (await run(`block:${domain}`, () => api.addBlock(domain, note))) !== null
-              }
-              onRemove={(domain) => run(`block:${domain}`, () => api.removeBlock(domain))}
-              onSetNote={(domain, note) =>
-                run(`block:${domain}`, () => api.setBlockNote(domain, note))
-              }
-              onSetEnabled={(domain, enabled) =>
-                run(`block:${domain}`, () => api.setBlockEnabled(domain, enabled))
-              }
-            />
-          </div>
-        </section>
 
         <SimulateModal target={simTarget} onClose={() => setSimTarget(null)} />
       </div>
