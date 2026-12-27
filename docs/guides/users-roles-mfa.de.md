@@ -125,6 +125,13 @@ den Schalter **Zwei-Faktor-Anmeldung verpflichtend** um und klick auf **Anlegen*
 einen vertrauenswürdigen Kanal mit; die Person kann es auf ihrer eigenen
 Konto-Seite ändern.
 
+### Woher ein Konto kommt
+
+Unter dem Benutzernamen steht die Herkunft des Kontos: **Lokales Konto** für ein
+Konto mit Passwort in JustDNS, sonst der Name des OIDC-Providers (zum Beispiel
+*Keycloak*), über den sich die Person anmeldet. Konten aus einem Provider entstehen
+bei der ersten Anmeldung dort und haben kein lokales Passwort.
+
 ### Ein Konto ändern
 
 Jede Zeile erlaubt dir:
@@ -139,7 +146,10 @@ Jede Zeile erlaubt dir:
   weiter Pflicht, richtet die Person sie bei der nächsten Anmeldung neu ein. Auch ihre
   Sitzungen werden abgemeldet, da die Zwei-Faktor-Anmeldung nun nicht mehr wacht.
 - Das Konto **löschen** (seine Sitzungen enden sofort). Dein eigenes kannst du nicht
-  löschen, und der letzte Administrator ist geschützt.
+  löschen, und der letzte Administrator ist geschützt. Das gilt auch für Konten aus
+  einem OIDC-Provider: melde dich mit einem anderen Administrator an, um sie zu
+  löschen. Meldet sich die Person danach erneut über den Provider an und legt dieser
+  Konten automatisch an, entsteht das Konto neu.
 
 ## API-Tokens
 

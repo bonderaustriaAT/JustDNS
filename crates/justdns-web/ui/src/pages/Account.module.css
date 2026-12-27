@@ -515,7 +515,7 @@
 /* User list: one grid, rows on subgrid so columns line up */
 .userTable {
   display: grid;
-  grid-template-columns: minmax(140px, 1.3fr) 190px max-content max-content max-content;
+  grid-template-columns: minmax(220px, 1.6fr) 180px max-content max-content minmax(0, max-content);
   column-gap: 20px;
 }
 
@@ -584,14 +584,38 @@
 }
 
 .whoName {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.whoLine {
+  display: flex;
+  align-items: baseline;
+  min-inline-size: 0;
 }
 
 .whoName strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
+}
+
+/* Where the account signs in: local password or an OIDC provider. */
+.sourceLocal,
+.sourceOidc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 0.733rem/1.5 var(--font-body);
+  letter-spacing: 0.01em;
+  color: var(--text-faint);
+}
+
+.sourceOidc {
+  color: var(--signal-strong);
 }
 
 .userRole .select {

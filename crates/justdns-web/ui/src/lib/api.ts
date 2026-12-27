@@ -2426,7 +2426,16 @@ export interface UserInfo {
   mfaRequired: boolean;
   /** API tokens held; absent on an older server. */
   tokens?: number;
+  /** Where the account authenticates; absent on an older server (= local). */
+  authSource?: AuthSource;
+  /** Where the role comes from; absent on an older server (= manual). */
+  roleSource?: "manual" | "mapped";
 }
+
+/** How an account signs in: a local password or an OIDC provider. */
+export type AuthSource =
+  | { type: "local" }
+  | { type: "oidc"; provider: string; subject: string };
 
 /** An API token without its secret. `lastUsedMs` is per node, kept in memory. */
 export interface ApiTokenInfo {
