@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.0-rc6] - 2026-12-27 (Beta)
+
+### Statistik
+- Namen in der Legende der Donut-Karten waren auf schmalen Karten abgeschnitten, jetzt rutscht die Legende unter den Ring
+
 ## [1.3.0-rc5] - 2026-12-27 (Beta)
 
 ### Statistik
