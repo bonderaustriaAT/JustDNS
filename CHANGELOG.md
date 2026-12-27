@@ -5,18 +5,33 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [1.3.0-rc6] - 2026-12-27 (Beta)
+## [1.3.0] - 2026-12-27
 
-### Statistics
-- Names in the donut card legends were cut off on narrow cards; the legend now moves below the ring
+### Custom lists (new)
+- Create your own named allow and block lists, with colour and emoji
+- Entry editor: add, remove, toggle and annotate domains directly inside a list
+- Search field in the entries modal, filters live by domain and note
+- Export and import lists as .justlist files
+- Subscribe to lists by URL, auto-refresh every 6 hours, local changes are kept
+- Assign lists per client or group
+- Query log: add a domain to a list directly
+- Your own allows also hold against phishing, NRD, CNAME uncloaking and threat IPs
+- The old custom rules section has been replaced
 
-## [1.3.0-rc5] - 2026-12-27 (Beta)
+### OIDC sign-in (new)
+- External identity providers (Keycloak, Authentik, Authelia and others) for sign-in via OpenID Connect
+- Providers are set up under Users, the sign-in page shows the buttons by itself
+- A local admin stays mandatory and always reachable
+- Role mapping: OIDC groups can map automatically to Admin, Editor or Viewer
+- Providers are distributed to all nodes in a cluster automatically
+- An unreachable provider no longer slows down local sign-in
 
-### Statistics
-- Fourth donut card Blocked share: how many percent of all queries in the selected range were blocked
-- The donut row now uses four columns on wide screens, two below that
-
-## [1.3.0-rc4] - 2026-12-27 (Beta)
+### Admin audit log
+- IP address and browser identification recorded on sign-in
+- Node id on every entry, follower entries move to the primary node in a cluster
+- Filter by user, action and outcome, 50 entries per page
+- Expandable detail with IP, browser identification and node, plus CSV export
+- New actions: DNS cache clear, GeoIP database reload, protection pause with duration
 
 ### Theme
 - Four colour worlds: Horizon, Night, Amber and Contrast, each in light and dark
@@ -25,113 +40,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - Light and dark stay a separate choice
 - The choice applies per browser and is not part of a backup
 
-## [1.3.0-rc3] - 2026-12-27 (Beta)
+### Statistics
+- Fourth donut card Blocked share: how many percent of all queries in the selected range were blocked
+- The donut row uses four columns on wide screens, two below that
+- On narrow cards the legend moves below the ring, so names are fully readable again
 
-### Lists
-- Removed legacy custom rules section (replaced by custom lists)
-- Search field in list entries modal, filters live by domain and note
-- Entries modal wider (640px)
-
-### Account
-- User list shows auth source (local/OIDC)
-- Names in user list no longer truncated
-
-## [1.3.0-rc2] - 2026-12-26 (Beta)
-
-### Custom Lists
-- Your own allows again hold against phishing, NRD, CNAME uncloaking and threat IPs after the move to custom lists
-- Entry editor: add, remove, toggle and annotate domains directly inside a list
-- Migration lists now show as "Meine Freigaben" / "Meine Sperren" (previously English)
-- Cards no longer white in dark theme
-- Allow and block rule cards now equal height
-
-### Sign-in
-- OIDC: signing in through Keycloak and other providers now works (redirect URI carries the full address)
-- OIDC: the client secret is kept when editing a provider
-- OIDC: an unreachable provider no longer slows down local sign-in
-
-### Account
-- Username no longer truncated in the account table
-
-## [1.3.0-rc1] - 2026-12-26 (Beta)
-
-### New
-- Custom Lists: create named allow and block lists with color and emoji
-- Export and import lists as .justlist files
-- Subscribe to lists by URL (auto-refresh every 6 hours, local changes preserved)
-- Assign lists per client or group (scope)
-- Query log: add a domain to a list directly
-
-### Migration
-- Existing allows and blocks automatically move into "My Allows" and "My Blocks" lists
-- Info banner on first open after the update
-
-### Docs
-- Custom Lists guide (DE + EN)
-- Downgrade warning: custom lists are lost when reverting to older versions
-
-## [1.2.1-rc6] - 2026-12-26 (Beta)
-
-### Settings
-- OIDC provider admin: pill inputs, card form with two-column layout, provider icon, status badge, responsive
-
-## [1.2.1-rc5] - 2026-12-26 (Beta)
-
-### Added
-- OIDC sign-in and audit log overhaul merged
-
-## [1.2.1-rc4] - 2026-12-26 (Beta)
-
-### Audit log
-- IP address and user agent recorded on sign-in events
-- Node ID on every entry (for HA clusters)
-- Filter by user, action and outcome
-- Pagination (50 entries per page)
-- Expandable detail row with IP, user agent and node
-- CSV export
-- HA: follower audit entries synced to primary node
-- New actions: DNS cache clear, GeoIP database reload
-- Protection pause now shows duration in detail
-
-## [1.2.1-rc3] - 2026-12-25 (Beta)
-
-### Added
-
-- **OIDC sign-in**: External identity providers (Keycloak, Authentik, Authelia, etc.) for sign-in via OpenID Connect. Providers are configured under Users, login page shows OIDC buttons automatically. Local admin remains mandatory and always accessible.
-- Role mapping: OIDC groups can be mapped automatically to JustDNS roles (Admin/Editor/Viewer).
-- OIDC providers are synchronised automatically across HA cluster nodes.
-
-## [1.2.1-rc2] - 2026-12-25 (Beta)
-
-### Security
-- Feed downloads capped at 256 MB total and 1 MB per line
-- DHCP: random IDs via OS CSPRNG instead of timestamp
-- DHCP: rate limit 10 packets/s per MAC, table capped at 4096
-- HA: warning logged when a peer connects without TLS
-- HA: IPv6-mapped-IPv4 and loopback rejected in peer URLs
-- SSH: unknown host keys logged with fingerprint
-- DNS TCP: oversized responses (>64 KB) cleanly rejected instead of truncated
-- DNS: IPv4-mapped-IPv6 addresses checked by response IP filter
-- DNS: rate limit table capped at 16384 entries (memory protection)
-- DNS proxy: internal target addresses detected and warned
-- Schedules: maximum 256 entries (memory protection)
-- Import: YAML depth guard counts correctly across all lines
-- Import: SQLite import streams rows instead of loading all into memory
-- ACME: TXT records no longer double-quoted for Cloudflare
-- Connection error messages no longer expose internal details
-
-### Improved
-- DNS: pipeline reliably cleans up in-flight queries on panic
-- DNS: TLS certificate swap is now atomic (no brief race window)
-- DNS: DoH POST body processed without extra copy
-- DNS: fingerprint calculation uses a single buffer instead of many small strings
-- GeoIP: multicast and reserved addresses (240.0.0.0/4, ff00::/8) no longer classified as global
-- Lists: lock released earlier when merging allow lists
-- DHCP: configuration written atomically (temp file + rename)
-- SSH: stderr output capped at 512 KB (memory protection)
-- Config: hour values clamped to 0-23, cache size to 8-4096 MB
-
-## [1.2.1-rc1] - 2026-12-24 (Beta)
+### Account and settings
+- The user list shows where an account comes from (local or OIDC)
+- Long user names are no longer truncated in the list
+- OIDC provider admin with a two-column form, provider icon and status
 
 ### JustSpeed
 - Upload was reported far too high, especially on lines with a weak upload
@@ -140,9 +57,38 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 - A test run therefore takes about 25 instead of 30 seconds
 - Note: older history entries come from the previous measurement, new values come out lower
 
+### Security
+- Feed downloads capped at 256 MB total and 1 MB per line
+- DHCP: random ids via the operating system generator instead of timestamps
+- DHCP: rate limit 10 packets/s per MAC address, table capped at 4096
+- HA: warning logged when a peer connects without TLS, loopback and IPv6-mapped-IPv4 rejected in peer URLs
+- SSH: unknown host keys logged with fingerprint, stderr capped at 512 KB
+- DNS TCP: oversized responses (over 64 KB) cleanly rejected instead of truncated
+- DNS: IPv4-mapped-IPv6 addresses covered by the response IP check, rate limit table capped at 16384 entries
+- DNS proxy: internal target addresses detected and warned about
+- Schedules: at most 256 entries
+- Import: YAML depth guard counts correctly, SQLite import streams rows instead of loading all into memory
+- ACME: TXT records no longer double-quoted for Cloudflare
+- Connection error messages no longer expose internal details
+
+### Improved
+- DNS: the pipeline reliably cleans up in-flight queries on a panic
+- DNS: the TLS certificate swap is atomic, no brief race window
+- DNS: DoH POST body processed without an extra copy, fingerprint uses a single buffer
+- GeoIP: multicast and reserved addresses are no longer classified as global
+- Lists: the lock is released earlier when merging
+- DHCP: configuration written atomically
+- Config: hour values clamped to 0 to 23, cache size to 8 to 4096 MB
+
 ### Guides
 - New: quickstart, DNS setup, glossary and FAQ, in German and English
+- New: guides for custom lists and for the theme
 - Corrected outdated version numbers, missing sections and language errors
+
+### Update notes
+- Existing allows and blocks move automatically into the lists My Allows and My Blocks, an info banner appears on first open
+- Custom lists are lost when reverting to an older version
+- JustDHCP and the import from Pi-hole and AdGuard stay marked as Beta
 
 ## [1.2.0] - 2026-12-24
 

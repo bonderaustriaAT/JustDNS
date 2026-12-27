@@ -6,18 +6,33 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-## [1.3.0-rc6] - 2026-12-27 (Beta)
+## [1.3.0] - 2026-12-27
 
-### Statistik
-- Namen in der Legende der Donut-Karten waren auf schmalen Karten abgeschnitten, jetzt rutscht die Legende unter den Ring
+### Eigene Listen (neu)
+- Eigene benannte Freigabe- und Sperrlisten anlegen, mit Farbe und Emoji
+- Eintrags-Editor: Domains direkt in der Liste hinzufuegen, entfernen, ein- und ausschalten und mit Notiz versehen
+- Suchfeld im Eintraege-Modal, filtert live nach Domain und Notiz
+- Listen als .justlist-Datei exportieren und importieren
+- Listen per URL abonnieren, Auto-Update alle 6 Stunden, lokale Aenderungen bleiben erhalten
+- Listen per Client oder Gruppe zuweisbar
+- Protokoll: Domain direkt in eine Liste aufnehmen
+- Eigene Freigaben gelten auch gegen Phishing, NRD, CNAME-Uncloaking und Threat-IPs
+- Die alte Eigene-Regeln-Sektion ist abgeloest
 
-## [1.3.0-rc5] - 2026-12-27 (Beta)
+### Anmeldung mit OIDC (neu)
+- Externe Identitaetsprovider (Keycloak, Authentik, Authelia und andere) fuer die Anmeldung per OpenID Connect
+- Provider werden unter Benutzer eingerichtet, die Anmeldeseite zeigt die Schaltflaechen von selbst
+- Lokaler Admin bleibt Pflicht und immer erreichbar
+- Rollen-Mapping: OIDC-Gruppen koennen automatisch auf Admin, Editor oder Viewer gemappt werden
+- Provider werden im Verbund automatisch auf alle Nodes verteilt
+- Ein nicht erreichbarer Provider bremst die lokale Anmeldung nicht
 
-### Statistik
-- Vierte Donut-Karte Blockanteil: wie viel Prozent aller Anfragen im gewaehlten Zeitraum geblockt wurden
-- Donut-Reihe bricht auf breiten Bildschirmen vierspaltig um, darunter zweispaltig
-
-## [1.3.0-rc4] - 2026-12-27 (Beta)
+### Verwaltungsprotokoll
+- IP-Adresse und Browserkennung bei Anmeldungen aufgezeichnet
+- Node-ID bei jedem Eintrag, im Verbund wandern Eintraege der Follower zum Hauptnode
+- Filter nach Benutzer, Aktion und Ergebnis, 50 Eintraege je Seite
+- Detail-Aufklapper mit IP, Browserkennung und Node, dazu CSV-Export
+- Neue Aktionen: DNS-Cache leeren, GeoIP-Datenbank laden, Schutz-Pause mit Dauer
 
 ### Design
 - Vier Farbwelten: Horizont, Nacht, Bernstein und Kontrast, jede in hell und dunkel
@@ -26,124 +41,55 @@ Format Jahr-Monat-Tag.
 - Hell und Dunkel bleiben davon getrennt einstellbar
 - Die Wahl gilt je Browser und ist nicht Teil der Sicherung
 
-## [1.3.0-rc3] - 2026-12-27 (Beta)
+### Statistik
+- Vierte Donut-Karte Blockanteil: wie viel Prozent aller Anfragen im gewaehlten Zeitraum geblockt wurden
+- Donut-Reihe bricht auf breiten Bildschirmen vierspaltig um, darunter zweispaltig
+- Legende rutscht auf schmalen Karten unter den Ring, Namen sind wieder vollstaendig lesbar
 
-### Listen
-- Eigene-Regeln-Sektion entfernt (durch Eigene Listen abgeloest)
-- Suchfeld im Eintraege-Modal, filtert live nach Domain und Notiz
-- Eintraege-Modal breiter (640px)
-
-### Konto
-- Benutzerliste zeigt Herkunft (lokal/OIDC)
-- Namen in der Benutzerliste nicht mehr abgeschnitten
-
-## [1.3.0-rc2] - 2026-12-26 (Beta)
-
-### Custom Lists
-- Eigene Freigaben gelten nach der Umstellung wieder auch gegen Phishing, NRD, CNAME-Uncloaking und Threat-IPs
-- Eintrags-Editor: Domains direkt in der Liste hinzufuegen, entfernen, ein/ausschalten und mit Notiz versehen
-- Migrationslisten heissen jetzt "Meine Freigaben" / "Meine Sperren" (vorher englisch)
-- Karten im Dark Theme nicht mehr weiss
-- Freigabe- und Sperr-Karten gleich hoch
-
-### Anmeldung
-- OIDC: Anmeldung ueber Keycloak und andere Provider funktioniert jetzt (Redirect-URI mit voller Adresse)
-- OIDC: Client-Secret bleibt beim Bearbeiten eines Providers erhalten
-- OIDC: nicht erreichbarer Provider bremst die lokale Anmeldung nicht mehr
-
-### Konto
-- Benutzername in der Kontotabelle nicht mehr abgeschnitten
-
-## [1.3.0-rc1] - 2026-12-26 (Beta)
-
-### Neu
-- Custom Lists: eigene benannte Allow- und Block-Listen anlegen, mit Farbe und Emoji
-- Listen als .justlist-Datei exportieren und importieren
-- Listen per URL abonnieren (Auto-Update alle 6 Stunden, lokale Aenderungen bleiben)
-- Listen per Client oder Gruppe zuweisbar (Scope)
-- Query-Log: Domain direkt in eine Liste aufnehmen
-
-### Migration
-- Bestehende Freigaben und Sperren wandern automatisch in die Listen "Meine Freigaben" und "Meine Sperren"
-- Hinweis-Banner beim ersten Oeffnen nach dem Update
-
-### Doku
-- Anleitung Custom Lists (DE + EN)
-- Downgrade-Warnung: Custom Lists gehen bei Rueckfall auf aeltere Versionen verloren
-
-## [1.2.1-rc6] - 2026-12-26 (Beta)
-
-### Einstellungen
-- OIDC-Provider-Verwaltung: Pill-Inputs, Card-Formular mit 2-Spalten-Layout, Provider-Icon, Status-Badge, Responsive
-
-## [1.2.1-rc5] - 2026-12-26 (Beta)
-
-### Neu
-- OIDC-Anmeldung und Audit-Log-Umbau zusammengefuehrt
-
-## [1.2.1-rc4] - 2026-12-26 (Beta)
-
-### Audit-Log
-- IP-Adresse und User-Agent bei Anmeldungen aufgezeichnet
-- Node-ID bei jedem Eintrag (fuer HA-Cluster)
-- Filter nach Benutzer, Aktion und Ergebnis
-- Paginierung (50 Eintraege pro Seite)
-- Detail-Aufklapper mit IP, User-Agent und Node
-- CSV-Export
-- HA: Follower-Audit-Eintraege werden zum Hauptnode synchronisiert
-- Neue Aktionen: DNS-Cache leeren, GeoIP-Datenbank laden
-- Schutz-Pause mit Dauer im Detail
-
-## [1.2.1-rc3] - 2026-12-25 (Beta)
-
-### Neu
-
-- **OIDC-Anmeldung**: Externe Identitaetsprovider (Keycloak, Authentik, Authelia u. a.) fuer die Anmeldung per OpenID Connect. Provider werden unter Benutzer konfiguriert, Login-Seite zeigt OIDC-Buttons automatisch. Lokaler Admin bleibt Pflicht und immer erreichbar.
-- Rollen-Mapping: OIDC-Gruppen koennen automatisch auf JustDNS-Rollen (Admin/Editor/Viewer) gemappt werden.
-- OIDC-Provider werden im HA-Cluster automatisch synchronisiert.
-
-## [1.2.1-rc2] - 2026-12-25 (Beta)
-
-### Sicherheit
-- Feed-Download begrenzt auf 256 MB gesamt und 1 MB pro Zeile
-- DHCP: Zufalls-IDs per Betriebssystem-Zufallsgenerator statt Zeitstempel
-- DHCP: Ratenlimit 10 Pakete/s pro MAC-Adresse, Tabelle auf 4096 begrenzt
-- HA: Warnung im Log wenn ein Peer ohne TLS verbunden ist
-- HA: IPv6-mapped-IPv4 und Loopback in Peer-URLs erkannt und abgelehnt
-- SSH: unbekannte Host-Keys werden mit Fingerprint protokolliert
-- DNS TCP: uebergrosse Antworten (>64 KB) werden sauber abgelehnt statt abgeschnitten
-- DNS: IPv4-mapped-IPv6-Adressen werden von der Antwort-IP-Pruefung erfasst
-- DNS: Ratenlimit-Tabelle auf 16384 Eintraege begrenzt (Speicherschutz)
-- DNS Proxy: interne Zieladressen werden erkannt und gewarnt
-- Zeitplaene: maximal 256 Eintraege (Speicherschutz)
-- Import: YAML-Tiefenpruefung zaehlt korrekt ueber alle Zeilen
-- Import: SQLite-Import streamt Zeilen statt alles in den Speicher zu laden
-- ACME: TXT-Records werden bei Cloudflare nicht mehr doppelt gequotet
-- Fehlermeldungen bei Verbindungsproblemen zeigen keine internen Details mehr
-
-### Verbessert
-- DNS: Pipeline raeumt bei Absturz offene Anfragen zuverlaessig auf
-- DNS: TLS-Zertifikatwechsel erfolgt jetzt atomar (kein kurzes Zeitfenster mehr)
-- DNS: DoH POST-Body wird ohne zusaetzliche Kopie verarbeitet
-- DNS: Fingerprint-Berechnung nutzt einen Buffer statt vieler kleiner Strings
-- GeoIP: Multicast- und reservierte Adressen (240.0.0.0/4, ff00::/8) gelten nicht mehr als global
-- Listen: Lock beim Zusammenfuehren wird frueher freigegeben
-- DHCP: Konfiguration wird atomar geschrieben (Temp-Datei + Umbenennen)
-- SSH: stderr-Ausgabe auf 512 KB begrenzt (Speicherschutz)
-- Konfiguration: Stundenangaben auf 0-23, Cache-Groesse auf 8-4096 MB begrenzt
-
-## [1.2.1-rc1] - 2026-12-24 (Beta)
+### Konto und Einstellungen
+- Benutzerliste zeigt die Herkunft eines Kontos (lokal oder OIDC)
+- Lange Benutzernamen werden in der Liste nicht mehr abgeschnitten
+- OIDC-Provider-Verwaltung mit zweispaltigem Formular, Provider-Symbol und Status
 
 ### JustSpeed
 - Upload wurde deutlich zu hoch gemeldet, vor allem auf Anschluessen mit schwachem Upload
 - Messung folgt jetzt der Methodik des RTR-Netztests: drei Verbindungen, 2 Sekunden Vortest, 7 Sekunden Messfenster
 - Beim Upload zaehlen nur noch Daten, die der Gegenstelle bestaetigt wurden
 - Ein Testlauf dauert dadurch rund 25 statt 30 Sekunden
-- Hinweis: Alte Eintraege im Verlauf stammen aus der frueheren Messung, neue Werte fallen niedriger aus
+- Hinweis: alte Eintraege im Verlauf stammen aus der frueheren Messung, neue Werte fallen niedriger aus
+
+### Sicherheit
+- Feed-Download begrenzt auf 256 MB gesamt und 1 MB pro Zeile
+- DHCP: Zufalls-IDs per Betriebssystem-Zufallsgenerator statt Zeitstempel
+- DHCP: Ratenlimit 10 Pakete/s pro MAC-Adresse, Tabelle auf 4096 begrenzt
+- HA: Warnung im Log wenn ein Peer ohne TLS verbunden ist, Loopback und IPv6-mapped-IPv4 in Peer-URLs abgelehnt
+- SSH: unbekannte Host-Keys werden mit Fingerprint protokolliert, stderr auf 512 KB begrenzt
+- DNS TCP: uebergrosse Antworten (ueber 64 KB) werden sauber abgelehnt statt abgeschnitten
+- DNS: IPv4-mapped-IPv6-Adressen werden von der Antwort-IP-Pruefung erfasst, Ratenlimit-Tabelle auf 16384 Eintraege begrenzt
+- DNS Proxy: interne Zieladressen werden erkannt und gewarnt
+- Zeitplaene: maximal 256 Eintraege
+- Import: YAML-Tiefenpruefung zaehlt korrekt, SQLite-Import streamt Zeilen statt alles in den Speicher zu laden
+- ACME: TXT-Records werden bei Cloudflare nicht mehr doppelt gequotet
+- Fehlermeldungen bei Verbindungsproblemen zeigen keine internen Details mehr
+
+### Verbessert
+- DNS: Pipeline raeumt bei Absturz offene Anfragen zuverlaessig auf
+- DNS: TLS-Zertifikatwechsel erfolgt atomar, kein kurzes Zeitfenster mehr
+- DNS: DoH POST-Body wird ohne zusaetzliche Kopie verarbeitet, Fingerprint nutzt einen Buffer
+- GeoIP: Multicast- und reservierte Adressen gelten nicht mehr als global
+- Listen: Lock beim Zusammenfuehren wird frueher freigegeben
+- DHCP: Konfiguration wird atomar geschrieben
+- Konfiguration: Stundenangaben auf 0 bis 23, Cache-Groesse auf 8 bis 4096 MB begrenzt
 
 ### Anleitungen
 - Neu: Schnellstart, DNS-Einrichtung, Glossar und FAQ, jeweils deutsch und englisch
+- Neu: Anleitung zu den eigenen Listen und zur Darstellung
 - Veraltete Versionsangaben, fehlende Abschnitte und Sprachfehler korrigiert
+
+### Hinweise zum Update
+- Bestehende Freigaben und Sperren wandern automatisch in die Listen Meine Freigaben und Meine Sperren, ein Hinweis-Banner erscheint beim ersten Oeffnen
+- Eigene Listen gehen bei einem Rueckfall auf aeltere Versionen verloren
+- JustDHCP und die Uebernahme aus Pi-hole und AdGuard bleiben weiterhin als Beta gekennzeichnet
 
 ## [1.2.0] - 2026-12-24
 
