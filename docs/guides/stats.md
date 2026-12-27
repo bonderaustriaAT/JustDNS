@@ -47,9 +47,10 @@ Note for clusters: older nodes do not deliver the new values yet. For those node
 interface falls back to 0, so the timelines show flat zero lines and the key figures
 show 0 until the node has been updated.
 
-## The three donut cards
+## The four donut cards
 
-**Query types**, **Block reasons** and **Block lists** sit side by side, each as a donut
+**Query types**, **Block reasons**, **Block lists** and **Blocked share** sit side by side,
+each as a donut
 with a legend next to it. The legend gives colour, name and share in percent per entry.
 Hover a segment or a legend row and the others step back while the centre of the donut
 shows the name and the share. A card without data shows the empty-range notice instead.
@@ -74,6 +75,12 @@ Which list produced how many hits in the selected range, the eight largest. Subs
 lists and blocked services appear with their name, your own blocks under **Own list**. A
 list without a name shows its shortened id; the full value appears when you rest on the
 row.
+
+### Blocked share
+
+How many percent of all queries in the selected range were blocked: **Blocked** against
+**Passed**. The same value appears as a number in the **Blocked** metric at the top of the
+page.
 
 ## Top blocked domains / Top clients
 

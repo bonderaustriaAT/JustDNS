@@ -50,9 +50,10 @@ Hinweis für Cluster: ältere Knoten liefern die neuen Werte noch nicht. Für di
 fällt die Oberfläche auf 0 zurück, es erscheinen also flache Nulllinien im Verlauf und
 Kennzahlen mit 0, bis der Knoten aktualisiert ist.
 
-## Die drei Donut-Karten
+## Die vier Donut-Karten
 
-Nebeneinander stehen **Abfragetypen**, **Blockierungsgründe** und **Blocklisten**, jeweils
+Nebeneinander stehen **Abfragetypen**, **Blockierungsgründe**, **Blocklisten** und
+**Blockanteil**, jeweils
 als Donut mit Legende daneben. Die Legende nennt je Eintrag Farbe, Namen und Anteil in
 Prozent. Fährst du über ein Segment oder eine Legendenzeile, treten die übrigen zurück und
 die Mitte des Donuts zeigt Namen und Anteil. Eine Karte, zu der es keine Daten gibt, zeigt
@@ -78,6 +79,12 @@ Welche Liste wie viele Treffer im gewählten Zeitraum hatte, die acht größten.
 Listen und gesperrte Dienste stehen mit ihrem Namen, deine eigenen Sperren unter **Eigene
 Liste**. Hat eine Liste keinen Namen, steht dort ihre gekürzte ID; der vollständige Wert
 erscheint, wenn du auf der Zeile stehen bleibst.
+
+### Blockanteil
+
+Wie viel Prozent aller Anfragen im gewählten Zeitraum blockiert wurden: **Geblockt** gegen
+**Durchgelassen**. Derselbe Wert steht als Zahl in der Kennzahl **Geblockt** oben auf der
+Seite.
 
 ## Top geblockte Domains / Top-Geräte
 
