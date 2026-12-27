@@ -40,7 +40,7 @@
 .donutRow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .tablesRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 
-.card { min-inline-size: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.card { container-type: inline-size; min-inline-size: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .cardTitle { font: 600 0.933rem var(--font-display); }
 
 .bars { display: flex; flex-direction: column; gap: 8px; }
@@ -92,6 +92,13 @@
 .legDot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 .legName { flex: 1 1 auto; min-inline-size: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .legPct { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Schmale Karte: Ring ueber die Legende, sonst bleibt fuer die Namen kein Platz. */
+@container (max-width: 420px) {
+  .donutWrap { flex-direction: column; align-items: center; gap: 12px; }
+  .donutSvg, .donutSvg svg { width: 160px; height: 160px; }
+  .donutLegend { inline-size: 100%; padding-top: 0; }
+}
 .legendItem { display: flex; align-items: center; gap: 6px; cursor: default; }
 .legendDot { display: inline-block; width: 12px; height: 3px; border-radius: 2px; flex-shrink: 0; }
 
