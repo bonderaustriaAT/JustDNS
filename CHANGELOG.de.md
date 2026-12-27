@@ -6,6 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.0-rc4] - 2026-12-27 (Beta)
+
+### Design
+- Vier Farbwelten: Horizont, Nacht, Bernstein und Kontrast, jede in hell und dunkel
+- Umschalter mit Farbtupfern im Benutzermenue und im Tab Mehr, ein Klick wechselt sofort
+- Kontrast-Welt ohne Glas und Schein, mit harten Linien und maximalem Textkontrast
+- Hell und Dunkel bleiben davon getrennt einstellbar
+- Die Wahl gilt je Browser und ist nicht Teil der Sicherung
+
 ## [1.3.0-rc3] - 2026-12-27 (Beta)
 
 ### Listen

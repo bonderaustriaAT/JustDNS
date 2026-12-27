@@ -5,6 +5,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.0-rc4] - 2026-12-27 (Beta)
+
+### Theme
+- Four colour worlds: Horizon, Night, Amber and Contrast, each in light and dark
+- Swatch picker in the user menu and in the More tab, one click switches at once
+- Contrast world without glass or glow, with hard lines and maximum text contrast
+- Light and dark stay a separate choice
+- The choice applies per browser and is not part of a backup
+
 ## [1.3.0-rc3] - 2026-12-27 (Beta)
 
 ### Lists
