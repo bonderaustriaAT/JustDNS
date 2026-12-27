@@ -193,7 +193,7 @@
   inset-inline: 4px;
   block-size: 2px;
   border-radius: 1px;
-  background: #fff;
+  background: var(--on-fill);
   translate: 0 -50%;
 }
 

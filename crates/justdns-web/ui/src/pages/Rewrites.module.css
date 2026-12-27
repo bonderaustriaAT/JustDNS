@@ -1,18 +1,4 @@
-/* DNS-Rewrites (Horizont): Regel-Tabelle mit Composer oben, darunter die
-   Adressobjekte in eigener Karte. */
-.page {
-  --lift: var(--surface);
-}
 
-:root[data-theme="dark"] .page {
-  --lift: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .page {
-    --lift: rgba(255, 255, 255, 0.11);
-  }
-}
 
 .page > * {
   animation: rise 0.5s var(--ease) both;

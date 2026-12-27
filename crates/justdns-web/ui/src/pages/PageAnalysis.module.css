@@ -39,7 +39,6 @@
   text-wrap: pretty;
 }
 
-
 .rec,
 .kpi,
 .hint,
@@ -307,7 +306,7 @@
   flex: none;
   border-radius: 50%;
   background: var(--warn);
-  color: #fff;
+  color: var(--on-fill);
   font-weight: 800;
 }
 
@@ -616,6 +615,6 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--surface);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  box-shadow: var(--shadow);
   white-space: nowrap;
 }

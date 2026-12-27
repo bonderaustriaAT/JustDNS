@@ -37,6 +37,7 @@ New to JustDNS? Start with [First-run setup](guides/setup.md), then
 | [JustGeo](guides/justgeo.md) | Block DNS responses by country: world map, presets, CDN protection, GeoIP database with auto-update |
 | [JustSpeed](guides/justspeed.md) | Periodic and manual speed tests with download, upload, latency, schedule and notification |
 | [Devices](guides/devices.md) | Give your network's clients friendly names |
+| [Theme](guides/design.md) | Four colour worlds for the interface, switched with one click, plus light and dark |
 | [Per-device & per-group policies](guides/policies.md) | Give a device or a group its own filtering rules |
 | [Schedules](guides/schedules.md) | Pause or tighten filtering on a recurring weekly timetable |
 | [DNS rewrites & address objects](guides/rewrites.md) | Answer your own names from fixed addresses |

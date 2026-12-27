@@ -348,13 +348,13 @@
 }
 
 .badge[data-state="bogus"] {
-  color: #fff;
+  color: var(--on-fill);
   background: var(--s-block);
   border-color: transparent;
 }
 
 .badge[data-state="bogus"]::before {
-  background: #fff;
+  background: var(--on-fill);
 }
 
 /* Empty state */

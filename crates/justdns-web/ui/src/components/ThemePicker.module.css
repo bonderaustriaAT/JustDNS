@@ -1,0 +1,52 @@
+.row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.swatch {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition: box-shadow 0.18s var(--ease);
+}
+
+.swatch:hover .disc {
+  transform: scale(1.06);
+}
+
+.swatch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.swatch[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--signal);
+}
+
+.disc {
+  position: relative;
+  display: block;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  overflow: hidden;
+  transition: transform 0.18s var(--spring);
+}
+
+/* The dot carries the signal color over the lighter half. */
+.dot {
+  position: absolute;
+  inset-block-end: 3px;
+  inset-inline-end: 3px;
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 50%;
+}

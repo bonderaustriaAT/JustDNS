@@ -186,20 +186,8 @@
 
 .subnavItem[aria-current] {
   color: var(--text);
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-}
-
-:global(:root[data-theme="dark"]) .subnavItem[aria-current] {
-  background: rgba(255, 255, 255, 0.09);
-  box-shadow: none;
-}
-
-@media (prefers-color-scheme: dark) {
-  :global(:root:not([data-theme="light"])) .subnavItem[aria-current] {
-    background: rgba(255, 255, 255, 0.09);
-    box-shadow: none;
-  }
+  background: var(--lift);
+  box-shadow: var(--lift-shadow);
 }
 
 .dirtyDot {
@@ -961,19 +949,9 @@
 }
 
 .segBtn[aria-pressed="true"] {
-  background: var(--surface);
+  background: var(--lift);
   color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
-}
-
-:global(:root[data-theme="dark"]) .segBtn[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :global(:root:not([data-theme="light"])) .segBtn[aria-pressed="true"] {
-    background: rgba(255, 255, 255, 0.11);
-  }
+  box-shadow: var(--shadow-xs);
 }
 
 /* Upstream-Zeilen */
@@ -1550,7 +1528,7 @@
 
 .toastError {
   background: var(--danger-fill);
-  color: #fff;
+  color: var(--on-fill);
 }
 
 .toastError > .ic {

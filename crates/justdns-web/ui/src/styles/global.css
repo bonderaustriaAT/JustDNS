@@ -1,5 +1,8 @@
 @import "./fonts.css";
 @import "./tokens.css";
+@import "./themes/nacht.css";
+@import "./themes/bernstein.css";
+@import "./themes/kontrast.css";
 
 *,
 *::before,

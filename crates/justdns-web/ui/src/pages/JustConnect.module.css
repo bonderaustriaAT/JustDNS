@@ -435,7 +435,7 @@
 .tab[data-on] {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-xs);
 }
 
 .tabMain {
@@ -476,7 +476,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #0a1a18;
+  background: var(--term-bg);
 }
 
 .pick {
@@ -485,7 +485,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  color: #8b9d97;
+  color: var(--term-muted);
   text-align: center;
 }
 
@@ -504,7 +504,7 @@
 }
 
 .xterm :global(.xterm-viewport) {
-  scrollbar-color: rgba(215, 230, 224, 0.25) transparent;
+  scrollbar-color: var(--term-scrollbar) transparent;
 }
 
 .sessionNote {
@@ -514,7 +514,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #8b9d97;
+  color: var(--term-muted);
   font: 400 0.867rem var(--font-mono);
 }
 
@@ -522,8 +522,8 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 2px solid rgba(139, 157, 151, 0.35);
-  border-top-color: #4cc193;
+  border: 2px solid var(--term-line);
+  border-top-color: var(--term-accent);
   animation: spin 0.8s linear infinite;
 }
 
@@ -535,7 +535,7 @@
   place-items: center;
   padding: 20px;
   overflow: auto;
-  background: rgba(3, 10, 9, 0.55);
+  background: var(--scrim);
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }

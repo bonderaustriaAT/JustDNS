@@ -1,21 +1,4 @@
-/* Geräte (Horizont): Seitenkopf mit Satz, Karte mit Zeilen, Seitenpanel bzw.
-   Bottom-Sheet für Detail und Bearbeiten. */
-.page,
-.panel {
-  --lift: var(--surface);
-}
 
-:root[data-theme="dark"] .page,
-:root[data-theme="dark"] .panel {
-  --lift: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .page,
-  :root:not([data-theme="light"]) .panel {
-    --lift: rgba(255, 255, 255, 0.11);
-  }
-}
 
 .page {
   display: block;
@@ -240,7 +223,7 @@
 .seg button[aria-pressed="true"] {
   background: var(--lift);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-xs);
 }
 
 .seg button:focus-visible {
@@ -720,7 +703,7 @@
   position: fixed;
   inset: 0;
   z-index: 44;
-  background: rgba(4, 14, 12, 0.42);
+  background: var(--scrim);
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
   animation: fade 0.3s ease both;

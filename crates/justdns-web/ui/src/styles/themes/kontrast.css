@@ -1,0 +1,128 @@
+/* Kontrast: hard edges, no glass, no glow, AA+ text. */
+:root[data-skin="kontrast"] {
+  color-scheme: light;
+  --bg0: #ffffff;
+  --bg1: #ffffff;
+  --surface: #ffffff;
+  --surface-sunken: #f2f2f2;
+  --text: #000000;
+  --text-muted: #262626;
+  --text-faint: #3d3d3d;
+  --line: rgba(0, 0, 0, 0.45);
+  --line-strong: #000000;
+  --toggle-off: #5c5c5c;
+  --field: #ffffff;
+  --signal: #06402b;
+  --signal-strong: #06402b;
+  --signal-ink: #ffffff;
+  --signal-soft: rgba(6, 64, 43, 0.14);
+  --danger: #8a0f0a;
+  --danger-fill: #8a0f0a;
+  --danger-soft: rgba(138, 15, 10, 0.12);
+  --warn: #5c3f00;
+  --warn-soft: rgba(92, 63, 0, 0.14);
+  --s-ok: #06402b;
+  --s-cache: #5c3f00;
+  --s-rw: #123f73;
+  --s-block: #8a0f0a;
+  --glass: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-line: rgba(0, 0, 0, 0.45);
+  --glow: transparent;
+  --cell0: rgba(0, 0, 0, 0.12);
+  --shadow: none;
+  --shadow-strong: none;
+  --shadow-pop: none;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --lift-shadow: none;
+  --focus: #000000;
+  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #000000;
+  --lift: #e6e6e6;
+}
+
+:root[data-skin="kontrast"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg0: #000000;
+  --bg1: #000000;
+  --surface: #0b0b0b;
+  --surface-sunken: #050505;
+  --text: #ffffff;
+  --text-muted: #e0e0e0;
+  --text-faint: #c4c4c4;
+  --line: rgba(255, 255, 255, 0.45);
+  --line-strong: #ffffff;
+  --toggle-off: #8a8a8a;
+  --field: #121212;
+  --signal: #5fe0ab;
+  --signal-strong: #7df0bf;
+  --signal-ink: #00150d;
+  --signal-soft: rgba(95, 224, 171, 0.16);
+  --danger: #ff8f87;
+  --danger-fill: #b3261e;
+  --danger-soft: rgba(255, 143, 135, 0.16);
+  --warn: #ffcf5a;
+  --warn-soft: rgba(255, 207, 90, 0.16);
+  --s-ok: #5fe0ab;
+  --s-cache: #ffcf5a;
+  --s-rw: #8ab8f5;
+  --s-block: #ff8f87;
+  --glass: #0b0b0b;
+  --glass-strong: #0b0b0b;
+  --glass-line: rgba(255, 255, 255, 0.45);
+  --glow: transparent;
+  --cell0: rgba(255, 255, 255, 0.14);
+  --shadow: none;
+  --shadow-strong: none;
+  --shadow-pop: none;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --lift-shadow: none;
+  --focus: #ffffff;
+  --focus-ring: 0 0 0 2px #000000, 0 0 0 4px #ffffff;
+  --lift: #1f1f1f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="kontrast"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg0: #000000;
+    --bg1: #000000;
+    --surface: #0b0b0b;
+    --surface-sunken: #050505;
+    --text: #ffffff;
+    --text-muted: #e0e0e0;
+    --text-faint: #c4c4c4;
+    --line: rgba(255, 255, 255, 0.45);
+    --line-strong: #ffffff;
+    --toggle-off: #8a8a8a;
+    --field: #121212;
+    --signal: #5fe0ab;
+    --signal-strong: #7df0bf;
+    --signal-ink: #00150d;
+    --signal-soft: rgba(95, 224, 171, 0.16);
+    --danger: #ff8f87;
+    --danger-fill: #b3261e;
+    --danger-soft: rgba(255, 143, 135, 0.16);
+    --warn: #ffcf5a;
+    --warn-soft: rgba(255, 207, 90, 0.16);
+    --s-ok: #5fe0ab;
+    --s-cache: #ffcf5a;
+    --s-rw: #8ab8f5;
+    --s-block: #ff8f87;
+    --glass: #0b0b0b;
+    --glass-strong: #0b0b0b;
+    --glass-line: rgba(255, 255, 255, 0.45);
+    --glow: transparent;
+    --cell0: rgba(255, 255, 255, 0.14);
+    --shadow: none;
+    --shadow-strong: none;
+    --shadow-pop: none;
+    --shadow-xs: none;
+    --shadow-sm: none;
+    --lift-shadow: none;
+    --focus: #ffffff;
+    --focus-ring: 0 0 0 2px #000000, 0 0 0 4px #ffffff;
+    --lift: #1f1f1f;
+  }
+}
