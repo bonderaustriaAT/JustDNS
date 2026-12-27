@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.0-rc5] - 2026-12-27 (Beta)
+
+### Statistik
+- Vierte Donut-Karte Blockanteil: wie viel Prozent aller Anfragen im gewaehlten Zeitraum geblockt wurden
+- Donut-Reihe bricht auf breiten Bildschirmen vierspaltig um, darunter zweispaltig
+
 ## [1.3.0-rc4] - 2026-12-27 (Beta)
 
 ### Design

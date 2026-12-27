@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.0-rc5] - 2026-12-27 (Beta)
+
+### Statistics
+- Fourth donut card Blocked share: how many percent of all queries in the selected range were blocked
+- The donut row now uses four columns on wide screens, two below that
+
 ## [1.3.0-rc4] - 2026-12-27 (Beta)
 
 ### Theme
