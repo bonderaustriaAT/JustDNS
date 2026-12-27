@@ -118,6 +118,13 @@ characters), pick a **role**, optionally flip on **Require
 two-factor**, and click **Create**. Tell them the password over a trusted channel;
 they can change it on their own Account page.
 
+### Where an account comes from
+
+Below the username the list shows where the account signs in: **Local account** for
+an account with a password in JustDNS, otherwise the name of the OIDC provider (for
+example *Keycloak*) it comes from. Provider accounts are created at their first
+sign-in there and have no local password.
+
 ### Change an existing account
 
 Each row lets you:
@@ -132,7 +139,10 @@ Each row lets you:
   required for them, they enrol again at the next sign-in. Their sessions are
   signed out too, since the second factor no longer stands guard.
 - **Delete** the account (its sessions end at once). You cannot delete your own, and
-  the last administrator is protected.
+  the last administrator is protected. That holds for provider accounts too: sign in
+  as another administrator to delete one. If that person signs in through the
+  provider again and the provider creates accounts automatically, the account comes
+  back.
 
 ## API tokens
 

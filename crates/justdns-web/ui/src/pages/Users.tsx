@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Role, type UserInfo } from "../lib/api";
+import { api, ApiError, type OidcProviderInfo, type Role, type UserInfo } from "../lib/api";
 import { useJustHomeAvailable } from "../lib/home";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
@@ -52,6 +52,7 @@ export function Users() {
   const homeAvailable = useJustHomeAvailable() === true;
   const roles: Role[] = homeAvailable ? [...ROLES, "portal"] : ROLES;
   const [users, setUsers] = useState<UserInfo[]>([]);
+  const [providers, setProviders] = useState<OidcProviderInfo[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Add-user dialog.
@@ -101,6 +102,21 @@ export function Users() {
   useEffect(() => {
     void refresh();
   }, []);
+
+  // Provider names for the source badge; the id stands in when one is gone.
+  useEffect(() => {
+    api
+      .oidcProviders()
+      .then(setProviders)
+      .catch(() => {});
+  }, []);
+
+  /** Label for an account's login source. */
+  function sourceLabel(user: UserInfo) {
+    const src = user.authSource;
+    if (!src || src.type === "local") return t("users.sourceLocal");
+    return providers.find((p) => p.id === src.provider)?.displayName ?? src.provider;
+  }
 
   function report(error: unknown) {
     setMsg({ ok: false, text: error instanceof ApiError ? error.message : t("auth.loginFailed") });
@@ -270,8 +286,19 @@ export function Users() {
                   {u.username.trim().charAt(0).toUpperCase() || "?"}
                 </span>
                 <span className={styles.whoName}>
-                  <strong>{u.username}</strong>
-                  {u.username === me && <span className={styles.you}>{t("users.you")}</span>}
+                  <span className={styles.whoLine}>
+                    <strong title={u.username}>{u.username}</strong>
+                    {u.username === me && <span className={styles.you}>{t("users.you")}</span>}
+                  </span>
+                  <span
+                    className={
+                      u.authSource && u.authSource.type === "oidc"
+                        ? styles.sourceOidc
+                        : styles.sourceLocal
+                    }
+                  >
+                    {sourceLabel(u)}
+                  </span>
                 </span>
               </div>
               <div className={styles.userRole}>
@@ -335,14 +362,17 @@ export function Users() {
                     {t("users.resetMfa")}
                   </button>
                 )}
-                <button
-                  type="button"
-                  className={styles.buttonDangerSm}
-                  onClick={() => setConfirm({ kind: "delete", user: u.username })}
-                  disabled={u.username === me}
-                >
-                  {t("users.delete")}
-                </button>
+                {/* Wrapper: a disabled button shows no tooltip of its own. */}
+                <span title={u.username === me ? t("users.deleteSelfHint") : undefined}>
+                  <button
+                    type="button"
+                    className={styles.buttonDangerSm}
+                    onClick={() => setConfirm({ kind: "delete", user: u.username })}
+                    disabled={u.username === me}
+                  >
+                    {t("users.delete")}
+                  </button>
+                </span>
               </div>
             </li>
           ))}
