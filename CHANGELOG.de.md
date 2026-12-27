@@ -6,6 +6,17 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.0-rc3] - 2026-12-27 (Beta)
+
+### Listen
+- Eigene-Regeln-Sektion entfernt (durch Eigene Listen abgeloest)
+- Suchfeld im Eintraege-Modal, filtert live nach Domain und Notiz
+- Eintraege-Modal breiter (640px)
+
+### Konto
+- Benutzerliste zeigt Herkunft (lokal/OIDC)
+- Namen in der Benutzerliste nicht mehr abgeschnitten
+
 ## [1.3.0-rc2] - 2026-12-26 (Beta)
 
 ### Custom Lists

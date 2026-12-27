@@ -5,6 +5,17 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.0-rc3] - 2026-12-27 (Beta)
+
+### Lists
+- Removed legacy custom rules section (replaced by custom lists)
+- Search field in list entries modal, filters live by domain and note
+- Entries modal wider (640px)
+
+### Account
+- User list shows auth source (local/OIDC)
+- Names in user list no longer truncated
+
 ## [1.3.0-rc2] - 2026-12-26 (Beta)
 
 ### Custom Lists
