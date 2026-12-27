@@ -54,7 +54,7 @@
 .barCount { flex: 0 0 60px; text-align: end; font-size: 0.867rem; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 
 .list { display: flex; flex-direction: column; gap: 2px; }
-.listRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-inline-size: 0; padding: 7px 10px; border-block-end: 1px solid rgba(255,255,255,0.05); font-size: 0.833rem; }
+.listRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-inline-size: 0; padding: 7px 10px; border-block-end: 1px solid var(--line); font-size: 0.833rem; }
 .listRow:last-child { border: 0; }
 .listName { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .listCount { flex: none; font-variant-numeric: tabular-nums; color: var(--text-muted); text-align: right; }

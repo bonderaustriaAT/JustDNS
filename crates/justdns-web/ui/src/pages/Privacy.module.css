@@ -97,21 +97,9 @@
 
 .switchButton[data-active],
 .moduleTab[data-active] {
-  background: var(--surface);
+  background: var(--lift);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-}
-
-:root[data-theme="dark"] .switchButton[data-active],
-:root[data-theme="dark"] .moduleTab[data-active] {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .switchButton[data-active],
-  :root:not([data-theme="light"]) .moduleTab[data-active] {
-    background: rgba(255, 255, 255, 0.11);
-  }
+  box-shadow: var(--shadow-xs);
 }
 
 /* Blocked vs allowed, one quiet line */
@@ -1007,22 +995,22 @@
   block-size: 24px;
   margin-block-start: -9px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--knob);
   border: 0;
   box-shadow:
     0 0 0 6px var(--signal-soft),
-    0 1px 3px rgba(0, 0, 0, 0.35);
+    var(--shadow-sm);
 }
 
 .range::-moz-range-thumb {
   inline-size: 24px;
   block-size: 24px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--knob);
   border: 0;
   box-shadow:
     0 0 0 6px var(--signal-soft),
-    0 1px 3px rgba(0, 0, 0, 0.35);
+    var(--shadow-sm);
 }
 
 .range:focus-visible {

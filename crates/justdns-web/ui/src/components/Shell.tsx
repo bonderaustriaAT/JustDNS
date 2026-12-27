@@ -10,6 +10,7 @@ import { DiscordLink } from "./DiscordLink";
 import type { MessageKey } from "../lib/messages";
 import { focusFirst, trapTab } from "../lib/focus";
 import { useTheme } from "../lib/theme";
+import { ThemePicker } from "./ThemePicker";
 import { useSettings } from "../state/settings";
 import { FeatureGuide } from "./FeatureGuide";
 import { InstallBanner } from "./InstallBanner";
@@ -451,6 +452,10 @@ function AccountMenu() {
             </Link>
           )}
           <div className={styles.menuRow}>
+            <span>{t("theme.title")}</span>
+            <ThemePicker />
+          </div>
+          <div className={styles.menuRow}>
             <span>{t("lang.label")}</span>
             <LangSwitch />
           </div>
@@ -567,6 +572,10 @@ function AreasSheet({
             <span className={styles.sheetIcon}>{ICONS.settings}</span>
             <span>{dark ? t("nav.themeToLight") : t("nav.themeToDark")}</span>
           </button>
+          <div className={styles.sheetRow}>
+            <span>{t("theme.title")}</span>
+            <ThemePicker />
+          </div>
           <div className={styles.sheetRow}>
             <span>{t("lang.label")}</span>
             <LangSwitch />

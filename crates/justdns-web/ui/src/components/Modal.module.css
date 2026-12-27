@@ -5,7 +5,6 @@
    Phone: bottom sheet. */
 
 .overlay {
-  --scrim: rgba(4, 14, 12, 0.5);
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -18,8 +17,7 @@
   background: var(--scrim);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  animation: scrimIn 0.25s ease both;
-}
+  animation: scrimIn 0.25s ease both;}
 
 .dialog,
 .palette {

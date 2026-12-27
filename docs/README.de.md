@@ -37,6 +37,7 @@ Neu bei JustDNS? Beginne mit [Ersteinrichtung](guides/setup.de.md), danach
 | [JustGeo](guides/justgeo.de.md) | DNS-Antworten nach Land blocken: Weltkarte, Presets, CDN-Schutz, GeoIP-Datenbank mit Auto-Update |
 | [JustSpeed](guides/justspeed.de.md) | Periodische und manuelle Speedtests mit Download, Upload, Latenz, Zeitplan und Benachrichtigung |
 | [Geräte](guides/devices.de.md) | Gib den Clients im Netzwerk sprechende Namen |
+| [Design](guides/design.de.md) | Vier Farbwelten der Oberflaeche, per Klick umschaltbar, dazu hell und dunkel |
 | [Richtlinien pro Gerät & Gruppe](guides/policies.de.md) | Gib einem Gerät oder einer Gruppe eigene Filterregeln |
 | [Zeitpläne](guides/schedules.de.md) | Filterung nach wiederkehrendem Wochenplan pausieren oder verschärfen |
 | [DNS-Rewrites & Adress-Objekte](guides/rewrites.de.md) | Eigene Namen aus festen Adressen beantworten |

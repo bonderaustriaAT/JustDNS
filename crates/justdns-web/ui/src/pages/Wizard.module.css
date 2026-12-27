@@ -37,18 +37,8 @@
 
 .langButton[data-active] {
   color: var(--text);
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-}
-
-:root[data-theme="dark"] .langButton[data-active] {
-  background: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .langButton[data-active] {
-    background: rgba(255, 255, 255, 0.11);
-  }
+  background: var(--lift);
+  box-shadow: var(--shadow-xs);
 }
 
 .langButton:focus-visible {
@@ -178,8 +168,8 @@
   margin-inline-start: 8px;
   padding: 2px 8px;
   font: 600 0.7rem var(--font-body);
-  color: #fff;
-  background: #e67e22;
+  color: var(--on-fill);
+  background: var(--badge-beta);
   border-radius: var(--radius-pill);
   vertical-align: middle;
   letter-spacing: 0.02em;

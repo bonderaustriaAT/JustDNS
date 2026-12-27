@@ -1,22 +1,4 @@
-/* JustHome-Verwaltung (Horizont): Portal-Karten, Einstellungen eines Portals und
-   die Dialoge. Die Glas-Seite selbst liegt in assets/home-glass. */
-.page {
-  --lift: var(--surface);
-}
 
-:root[data-theme="dark"] .page,
-:root[data-theme="dark"] .dialogForm,
-:root[data-theme="dark"] .done {
-  --lift: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .page,
-  :root:not([data-theme="light"]) .dialogForm,
-  :root:not([data-theme="light"]) .done {
-    --lift: rgba(255, 255, 255, 0.11);
-  }
-}
 
 .page > * {
   animation: rise 0.5s var(--ease) both;

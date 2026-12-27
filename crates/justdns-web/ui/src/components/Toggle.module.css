@@ -33,8 +33,8 @@
   inline-size: 22px;
   block-size: 22px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  background: var(--knob);
+  box-shadow: var(--shadow-sm);
   transition: transform 0.32s var(--spring);
 }
 

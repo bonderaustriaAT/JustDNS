@@ -560,7 +560,7 @@ a.rankRow:hover .rankName {
   inline-size: 9px;
   block-size: 2px;
   border-radius: 1px;
-  background: #fff;
+  background: var(--on-fill);
   transform: rotate(-45deg);
 }
 

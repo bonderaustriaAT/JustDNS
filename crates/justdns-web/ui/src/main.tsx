@@ -7,11 +7,12 @@ import { App } from "./App";
 import { AuthProvider } from "./state/auth";
 import { I18nProvider } from "./lib/i18n";
 import { startPeriodicAppUpdateCheck } from "./lib/swUpdate";
-import { applyTheme } from "./lib/theme";
+import { applySkin, applyTheme } from "./lib/theme";
 import { installClientErrorHandlers } from "./lib/clientErrors";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 applyTheme();
+applySkin();
 installClientErrorHandlers();
 
 startPeriodicAppUpdateCheck();

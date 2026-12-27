@@ -4,21 +4,9 @@
 /* Policy editor (Horizont): lists and services as rows with a three-way segment,
    domain boxes below. Lives inside the device/group panel and the schedule editor. */
 .policy {
-  --lift: var(--surface);
   container-type: inline-size;
   display: grid;
-  gap: 26px;
-}
-
-:root[data-theme="dark"] .policy {
-  --lift: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .policy {
-    --lift: rgba(255, 255, 255, 0.11);
-  }
-}
+  gap: 26px;}
 
 .policyLabel {
   display: inline-flex;
@@ -107,7 +95,7 @@
 .listSegment[data-active] {
   background: var(--lift);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-xs);
 }
 
 .listSegment[data-active][data-state="on"] {

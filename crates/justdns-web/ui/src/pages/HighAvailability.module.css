@@ -106,7 +106,7 @@
 .step[data-state="done"] .marker {
   border-color: var(--signal-strong, var(--signal));
   background: var(--signal-strong, var(--signal));
-  color: #fff;
+  color: var(--on-fill);
 }
 
 .stepBody {
@@ -347,7 +347,7 @@
 
 .buttonPrimary {
   margin-block-start: var(--space-2);
-  color: #fff;
+  color: var(--on-fill);
   background: var(--signal-strong, var(--signal));
   border-color: var(--signal-strong, var(--signal));
 }
@@ -408,8 +408,8 @@
 }
 
 .dot[data-health="ok"] {
-  background: #2ea043;
-  box-shadow: 0 0 0 4px color-mix(in srgb, #2ea043 22%, transparent);
+  background: var(--s-ok);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--s-ok) 22%, transparent);
 }
 
 .dot[data-health="stale"],
@@ -1053,7 +1053,7 @@
 .segment[data-active="true"] {
   color: var(--text);
   background: var(--surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-xs);
 }
 
 .summary {

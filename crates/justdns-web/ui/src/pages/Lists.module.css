@@ -706,22 +706,10 @@
   border-radius: var(--radius-pill);
   background: var(--surface-sunken);
   overflow-x: auto;
-  scrollbar-width: none;
-  --seg-on: var(--surface);
-}
+  scrollbar-width: none;}
 
 .seg::-webkit-scrollbar {
   display: none;
-}
-
-:global(:root[data-theme="dark"]) .seg {
-  --seg-on: rgba(255, 255, 255, 0.11);
-}
-
-@media (prefers-color-scheme: dark) {
-  :global(:root:not([data-theme="light"])) .seg {
-    --seg-on: rgba(255, 255, 255, 0.11);
-  }
 }
 
 .segButton {
@@ -749,7 +737,7 @@
 .segButton[aria-checked="true"] {
   background: var(--seg-on);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-xs);
 }
 
 .segCount {
@@ -1624,7 +1612,7 @@ a.hits:hover {
   padding: 0.125rem 0.5rem;
   border-radius: 999px;
   background: var(--list-color, var(--accent));
-  color: #fff;
+  color: var(--on-fill);
   font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
