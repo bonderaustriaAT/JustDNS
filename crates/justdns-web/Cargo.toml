@@ -11,7 +11,7 @@ zeroize = "1"
 justdns-journal = { path = "../justdns-journal" }
 justdns-rewrite = { path = "../justdns-rewrite" }
 justdns-zone = { path = "../justdns-zone" }
-axum = { version = "0.8.4", features = ["ws"] }
+axum = { version = "0.8.9", features = ["ws"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
 justdns-acme = { path = "../justdns-acme" }
 justdns-audit = { path = "../justdns-audit" }
@@ -28,16 +28,16 @@ justdns-lists = { path = "../justdns-lists" }
 justdns-schedule = { path = "../justdns-schedule" }
 justdns-secret = { path = "../justdns-secret" }
 justdns-store = { path = "../justdns-store" }
-rust-embed = { version = "8.7.2", features = ["mime-guess"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.145"
-tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
+rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.1", features = ["macros", "net", "rt", "sync", "time"] }
 tracing = "0.1"
 arc-swap = "1.7"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 tracing-subscriber = { version = "0.3", features = ["registry"] }
-chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 ureq = "3.5"
 # SMTP-Versand der Benachrichtigungen. Bewusst schmal: ohne Vorgabe-Features kommt
@@ -51,7 +51,7 @@ lettre = { version = "0.11", default-features = false, features = [
     "webpki-roots",
     "hostname",
 ] }
-ring = "0.17"
+ring = "0.17.14"
 time = "0.3"
 base64 = "0.23"
 # NFS backup transport (optional, Linux-only). libnfs binds the C library libnfs
@@ -64,10 +64,10 @@ libnfs = { version = "0.1.1", optional = true }
 # features that define them, so none are requested here. Pinned to libnfs's minor
 # so the types unify.
 nix = { version = "0.25", optional = true }
-regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode-perl"] }
-zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-perl"] }
+zip = { version = "9.6.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # gzip fuer UI-Assets
-flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 # Stream-Trait fuer Download-Bodies
 futures-core = "0.3"
 tokio-stream = "0.1"
@@ -82,7 +82,7 @@ rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 nfs = ["dep:libnfs", "dep:nix"]
 
 [dev-dependencies]
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-tempfile = "3.23.0"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["macros", "rt"] }
 tower = { version = "0.5.2", features = ["util"] }
