@@ -544,7 +544,7 @@ fn rewrite_location(headers: &mut HeaderMap, target: &ProxyTarget, host: &str) {
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-fn is_internal_target(target: &ProxyTarget) -> bool {
+pub fn is_internal_target(target: &ProxyTarget) -> bool {
     if let Ok(ip) = target.host.parse::<std::net::IpAddr>() {
         return match ip {
             std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
@@ -560,9 +560,6 @@ fn is_internal_target(target: &ProxyTarget) -> bool {
 async fn connect(
     target: &ProxyTarget,
 ) -> std::io::Result<hyper::client::conn::http1::SendRequest<Tracked>> {
-    if is_internal_target(target) {
-        tracing::warn!(host = %target.host, port = target.port, "Reverse-Proxy: Ziel ist eine interne Adresse");
-    }
     let timed_out = |what: &str| std::io::Error::new(std::io::ErrorKind::TimedOut, what.to_owned());
     let slot = tokio::time::timeout(CONNECT_TIMEOUT, UPSTREAM.acquire())
         .await
