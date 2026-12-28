@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.1-rc1] - 2026-12-28 (Beta)
+
+### Allgemein
+- 20 Abhaengigkeiten auf aktuelle Versionen aktualisiert (u.a. tokio, axum, hyper, rustls, serde, chrono, ring, maxminddb, rust-embed, zip)
+
 ## [1.3.0] - 2026-12-27
 
 ### Eigene Listen (neu)

@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.1-rc1] - 2026-12-28 (Beta)
+
+### General
+- Updated 20 dependencies to current versions (incl. tokio, axum, hyper, rustls, serde, chrono, ring, maxminddb, rust-embed, zip)
+
 ## [1.3.0] - 2026-12-27
 
 ### Custom lists (new)
