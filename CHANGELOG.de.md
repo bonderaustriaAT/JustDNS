@@ -6,6 +6,11 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.1-rc2] - 2026-12-28 (Beta)
+
+### Reverse-Proxy
+- Warnung "Ziel ist eine interne Adresse" erscheint nur noch einmal beim Laden der Konfiguration statt bei jedem HTTP-Request
+
 ## [1.3.1-rc1] - 2026-12-28 (Beta)
 
 ### Allgemein

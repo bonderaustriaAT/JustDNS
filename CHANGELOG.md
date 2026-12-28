@@ -5,6 +5,11 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.1-rc2] - 2026-12-28 (Beta)
+
+### Reverse Proxy
+- Warning "target is an internal address" now logged once on config load instead of on every HTTP request
+
 ## [1.3.1-rc1] - 2026-12-28 (Beta)
 
 ### General
