@@ -10,14 +10,14 @@ license.workspace = true
 
 [dependencies]
 justdns-clients = { path = "../justdns-clients" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.145"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2"
 tracing = "0.1"
 # Local-time evaluation of the weekly windows. `clock` gives `Utc::now`; the tz
 # database in chrono-tz makes the configured IANA zone DST-correct.
-chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 
 [dev-dependencies]
-tempfile = "3.23.0"
+tempfile = "3.27.0"

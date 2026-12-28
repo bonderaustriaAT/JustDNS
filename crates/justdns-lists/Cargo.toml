@@ -9,11 +9,11 @@ license.workspace = true
 justdns-journal = { path = "../justdns-journal" }
 justdns-netguard = { path = "../justdns-netguard" }
 justdns-filter = { path = "../justdns-filter" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.145"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2"
 tracing = "0.1"
 ureq = "3.5"
 
 [dev-dependencies]
-tempfile = "3.23.0"
+tempfile = "3.27.0"

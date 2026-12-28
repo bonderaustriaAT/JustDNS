@@ -11,11 +11,11 @@ license.workspace = true
 [dependencies]
 base64 = "0.23"
 hickory-proto = { version = "0.26.4", features = ["dnssec-ring"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-ring = "0.17"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.145"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+ring = "0.17.14"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2"
 tracing = "0.1"
-ureq = "3.5"
+ureq = "=3.5.2"
 zeroize = { version = "1", features = ["derive"] }

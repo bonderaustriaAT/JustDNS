@@ -23,26 +23,26 @@ hickory-proto = { version = "0.26.4", features = ["dnssec-ring"] }
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "tls-ring", "https-ring", "webpki-roots", "dnssec-ring", "recursor"] }
 ipnet = "2"
 moka = { version = "0.12.16", features = ["future"] }
-tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "io-util", "fs", "sync"] }
+tokio = { version = "1.55.1", features = ["rt", "macros", "net", "time", "io-util", "fs", "sync"] }
 tracing = "0.1"
 # Server-side TLS for the DoT/DoH client endpoints. We pin everything to the
 # `ring` crypto provider (already compiled in via hickory's tls-ring) so the
 # static release build never pulls the aws-lc C toolchain.
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "x509-parser"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem", "x509-parser"] }
 # PEM parsing via rustls-pki-types' own `PemObject` API; `std` enables the `pem`
 # module (rustls-pemfile is archived — RUSTSEC-2025-0134).
 rustls-pki-types = { version = "1", features = ["std"] }
 # Read validity dates, subject and SANs out of a stored/uploaded certificate so
 # the dashboard can show expiry and the "renew" flow can refuse an expired cert.
-x509-parser = "0.18"
+x509-parser = "0.18.1"
 socket2 = { version = "0.6", features = ["all"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
+sha2 = "0.11.3"
 base64 = "0.23"
-hyper = { version = "1.12", features = ["server", "client", "http1", "http2"] }
+hyper = { version = "1.13", features = ["server", "client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "tokio", "service"] }
 webpki-roots = "1"
 http-body-util = "0.1"
@@ -50,4 +50,4 @@ http = "1"
 bytes = "1"
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time", "rt-multi-thread", "io-util", "test-util"] }
+tokio = { version = "1.55.1", features = ["rt", "macros", "net", "time", "rt-multi-thread", "io-util", "test-util"] }
