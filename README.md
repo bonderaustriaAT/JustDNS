@@ -166,21 +166,17 @@ leaves your box: no accounts, no cloud.
 ## How it compares
 
 JustDNS plays in the same space as Pi-hole, AdGuard Home and Node64. Here is
-where it differs:
+where it differs. Node64 is a multi-purpose home server; DNS64 is one of its
+modules and requires a separate Node64 installation.
 
-### Visibility & control
-
-| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
-|---|:---:|:---:|:---:|:---:|
+| | **JustDNS** | **Pi-hole** | **AdGuard Home** | **Node64 DNS64** |
+|---|---|---|---|---|
+| **Visibility & control** | | | | |
 | Company privacy dashboard + world map | ✅ | ❌ | ❌ | ❌ |
 | Block companies with one click | ✅ global or per device | ❌ | ❌ | ❌ |
 | Phishing detection + page analysis | ✅ real-time | ❌ | ❌ | ❌ |
 | Response-IP blocklists (IPv4 + CIDR) | ✅ + own threat IPs | ❌ | ❌ | ❌ |
-
-### DNS filtering
-
-| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
-|---|:---:|:---:|:---:|:---:|
+| **DNS filtering** | | | | |
 | Blocklist catalogue | ✅ | ✅ | ✅ | ✅ |
 | Per-device / group rules | ✅ | ⚠️ limited | ✅ | ✅ |
 | Schedules (time-based rules) | ✅ | ❌ | ✅ | ❌ |
@@ -188,45 +184,27 @@ where it differs:
 | DNSSEC validation | ✅ | ✅ | ✅ | ✅ |
 | Local DNS zones (SOA, MX, SRV) | ✅ JustZone | ❌ | ❌ | ✅ |
 | DHCP server | ✅ | ✅ | ✅ | ✅ |
-
-### High availability
-
-| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
-|---|:---:|:---:|:---:|:---:|
+| **High availability** | | | | |
 | Native multi-node HA | ✅ mesh, up to 8 nodes | ⚠️ third-party | ❌ | ⚠️ sync without failover |
 | Rolling update, no DNS outage | ✅ | ❌ | ✅ | ✅ |
-
-### Security
-
-| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
-|---|:---:|:---:|:---:|:---:|
+| **Security** | | | | |
 | Users + roles + TOTP | ✅ | ⚠️ single password | ❌ | ✅ |
 | Secrets encrypted at rest | ✅ | ❌ | ❌ | ✅ |
-
-### Built-in modules
-
-| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
-|---|:---:|:---:|:---:|:---:|
+| **Built-in modules** | | | | |
 | Reverse proxy + local CA | ✅ JustPort | ❌ | ❌ | ✅ |
 | SSH in the browser | ✅ JustConnect | ❌ | ❌ | ❌ |
 | ACME / Let's Encrypt | ✅ JustACME | ❌ | ❌ | ✅ |
 | Home Assistant integration | ✅ | ❌ | ✅ | ✅ |
-
-### Platform
-
-| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
-|---|:---:|:---:|:---:|:---:|
+| **Platform** | | | | |
 | Full German UI + handbook | ✅ | ⚠️ partial | ⚠️ partial | ✅ |
 | One-click update | ✅ | ⚠️ CLI | ✅ | ✅ |
 | Open source | ✅ AGPL-3.0 | ✅ EUPL | ✅ GPL-3.0 | ✅ Apache-2.0 |
 | Cloud-free, no account needed | ✅ | ✅ | ✅ | ⚠️ optional ipv64 key |
 
 All four are solid projects. Pi-hole and AdGuard Home have the biggest
-communities and the longest track records. Node64 is a multi-purpose home
-server: DNS64 is one of many modules and requires a separate Node64
-installation. Reach for JustDNS when you want **native HA with failover across
-up to eight nodes**, real accounts and 2FA, encrypted secrets, and a fully
-German interface out of the box.
+communities and the longest track records. Reach for JustDNS when you want
+**native HA with failover across up to eight nodes**, real accounts and 2FA,
+encrypted secrets, and a fully German interface out of the box.
 
 ## Quick start (Docker)
 
