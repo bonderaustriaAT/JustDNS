@@ -185,7 +185,7 @@ modules and requires a separate Node64 installation.
 | Local DNS zones (SOA, MX, SRV) | ✅ JustZone | ❌ | ❌ | ✅ |
 | DHCP server | ✅ | ✅ | ✅ | ✅ |
 | **High availability** | | | | |
-| Native multi-node HA | ✅ mesh, up to 8 nodes | ⚠️ third-party | ❌ | ⚠️ sync without failover |
+| Native multi-node HA | ✅ mesh, up to 8 nodes | ⚠️ third-party | ❌ | ✅ |
 | Rolling update, no DNS outage | ✅ | ❌ | ✅ | ✅ |
 | **Security** | | | | |
 | Users + roles + TOTP | ✅ | ⚠️ single password | ❌ | ✅ |
