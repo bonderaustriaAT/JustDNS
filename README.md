@@ -165,35 +165,67 @@ leaves your box: no accounts, no cloud.
 
 ## How it compares
 
-JustDNS plays in the same space as Pi-hole and AdGuard Home. Here is where it
-differs — honestly, parity included:
+JustDNS plays in the same space as Pi-hole, AdGuard Home and Node64. Here is
+where it differs:
 
-| | **JustDNS** | Pi-hole | AdGuard Home |
-|---|---|---|---|
-| Core | Rust, single binary | C (FTL) | Go |
-| Company-level privacy dashboard | ✅ with world map | — | — |
-| Native multi-node HA | ✅ mesh, up to 4 equal nodes | ⚠️ third-party (gravity-sync, keepalived) | — |
-| Rolling update, no DNS outage | ✅ | — | — |
-| Encrypted upstream by default | ✅ DoT out of the box | ⚠️ add-on (cloudflared/unbound) | ✅ supported |
-| DNSSEC validation | ✅ | ✅ | ✅ |
-| Response-IP blocklists (answer IPs, IPv4 + CIDR) | ✅ | — | — |
-| Phishing protection + page analysis | ✅ | — | — |
-| Per-device & per-group policies | ✅ | ⚠️ client groups | ✅ clients |
-| Schedules (time-based rules) | ✅ | — | ✅ |
-| Conditional forwarding | ✅ | ✅ | ✅ |
-| Local DNS zones (SOA, MX, SRV, …) | ✅ JustZone | — | — |
-| Built-in reverse proxy | ✅ JustPort with local CA | — | — |
-| SSH in the browser | ✅ JustConnect | — | — |
-| ACME client (DNS-01) | ✅ JustACME | — | — |
-| Users, roles & TOTP 2FA | ✅ | ⚠️ single password + TOTP | — single login |
-| Secrets encrypted at rest | ✅ | — | — |
-| One-click in-app update | ✅ | ⚠️ CLI | ✅ |
-| German UI + full handbook | ✅ | ⚠️ partial | ⚠️ partial |
+### Visibility & control
 
-Pi-hole and AdGuard Home are excellent, far more battle-tested projects — if you
-want the biggest community and the longest track record, use them. Reach for
-JustDNS when you want **more than one node without a DNS outage**, real accounts
-and 2FA, encryption and EU resolvers by default, and a fully German interface.
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Company privacy dashboard + world map | ✅ | ❌ | ❌ | ❌ |
+| Block companies with one click | ✅ global or per device | ❌ | ❌ | ❌ |
+| Phishing detection + page analysis | ✅ real-time | ❌ | ❌ | ❌ |
+| Response-IP blocklists (IPv4 + CIDR) | ✅ + own threat IPs | ❌ | ❌ | ❌ |
+
+### DNS filtering
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Blocklist catalogue | ✅ | ✅ | ✅ | ✅ |
+| Per-device / group rules | ✅ | ⚠️ limited | ✅ | ✅ |
+| Schedules (time-based rules) | ✅ | ❌ | ✅ | ❌ |
+| Encrypted upstream (DoT/DoH) | ✅ default | ⚠️ add-on | ✅ | ✅ |
+| DNSSEC validation | ✅ | ✅ | ✅ | ✅ |
+| Local DNS zones (SOA, MX, SRV) | ✅ JustZone | ❌ | ❌ | ✅ |
+| DHCP server | ✅ | ✅ | ✅ | ✅ |
+
+### High availability
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Native multi-node HA | ✅ mesh, up to 8 nodes | ⚠️ third-party | ❌ | ⚠️ sync without failover |
+| Rolling update, no DNS outage | ✅ | ❌ | ✅ | ✅ |
+
+### Security
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Users + roles + TOTP | ✅ | ⚠️ single password | ❌ | ✅ |
+| Secrets encrypted at rest | ✅ | ❌ | ❌ | ✅ |
+
+### Built-in modules
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Reverse proxy + local CA | ✅ JustPort | ❌ | ❌ | ✅ |
+| SSH in the browser | ✅ JustConnect | ❌ | ❌ | ❌ |
+| ACME / Let's Encrypt | ✅ JustACME | ❌ | ❌ | ✅ |
+| Home Assistant integration | ✅ | ❌ | ✅ | ✅ |
+
+### Platform
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Full German UI + handbook | ✅ | ⚠️ partial | ⚠️ partial | ✅ |
+| One-click update | ✅ | ⚠️ CLI | ✅ | ✅ |
+| Open source | ✅ AGPL-3.0 | ✅ EUPL | ✅ GPL-3.0 | ✅ Apache-2.0 |
+| Cloud-free, no account needed | ✅ | ✅ | ✅ | ⚠️ optional ipv64 key |
+
+All four are solid projects. Pi-hole and AdGuard Home have the biggest
+communities and the longest track records. Node64 covers monitoring, honeypot
+and DynDNS alongside DNS. Reach for JustDNS when you want **native HA with
+failover across up to eight nodes**, real accounts and 2FA, encrypted secrets,
+and a fully German interface out of the box.
 
 ## Quick start (Docker)
 
