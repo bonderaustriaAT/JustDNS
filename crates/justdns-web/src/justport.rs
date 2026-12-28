@@ -36,7 +36,7 @@ use justdns_dns::portal::{
 };
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
 use justdns_dns::local_ca::{self, CaInfo, LeafInfo, LocalCa};
-use justdns_dns::proxy::{Admit, ProxyTarget};
+use justdns_dns::proxy::{Admit, ProxyTarget, is_internal_target};
 use justdns_rewrite::{CertLink, Rewriter, SrvRecord};
 use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
@@ -741,6 +741,14 @@ impl PortService {
                             addrs: Vec::new(),
                             options: justport_proxy::options(entry.proxy.as_ref()),
                         };
+                        if is_internal_target(&target) {
+                            tracing::warn!(
+                                name = %entry.name,
+                                host = %target.host,
+                                port = target.port,
+                                "Reverse-Proxy: Ziel ist eine interne Adresse",
+                            );
+                        }
                         let rules = Guard::new(&entry.name, entry.proxy.as_ref()).map(Arc::new);
                         if let Some(public) = &entry.public_name
                             && !entry.cert.is_empty()
