@@ -129,29 +129,68 @@ Maschine: keine Konten, keine Cloud.
 
 ## Im Vergleich
 
-JustDNS spielt in derselben Liga wie Pi-hole und AdGuard Home. Hier sind die
-Unterschiede — ehrlich, Gleichstand inklusive:
+JustDNS spielt in derselben Liga wie Pi-hole, AdGuard Home und Node64. Hier
+sind die Unterschiede:
 
-| | **JustDNS** | Pi-hole | AdGuard Home |
-|---|---|---|---|
-| Kern | Rust, ein Binary | C (FTL) | Go |
-| Firmen-Privacy-Dashboard | ✅ mit Weltkarte | — | — |
-| Natives Mehrknoten-HA | ✅ Mesh, bis zu 4 gleichberechtigt | ⚠️ über Dritte (gravity-sync, keepalived) | — |
-| Rollendes Update ohne DNS-Ausfall | ✅ | — | — |
-| Verschlüsselter Upstream per Vorgabe | ✅ DoT von Haus aus | ⚠️ Zusatz (cloudflared/unbound) | ✅ unterstützt |
-| DNSSEC-Validierung | ✅ | ✅ | ✅ |
-| Response-IP-Blocklisten (Antwort-IPs, IPv4 + CIDR) | ✅ | — | — |
-| Richtlinien pro Gerät & Gruppe | ✅ | ⚠️ Client-Gruppen | ✅ Clients |
-| Benutzer, Rollen & Zwei-Faktor-Anmeldung (TOTP) | ✅ | ⚠️ ein Passwort + TOTP | — ein Login |
-| Geheimnisse verschlüsselt gespeichert | ✅ | — | — |
-| One-Click-Update in der App | ✅ | ⚠️ CLI | ✅ |
-| Deutsche UI + komplettes Handbuch | ✅ | ⚠️ teilweise | ⚠️ teilweise |
+### Sichtbarkeit und Kontrolle
 
-Pi-hole und AdGuard Home sind hervorragende, weit erprobtere Projekte — wenn du
-die größte Community und die längste Historie willst, nimm sie. Greif zu JustDNS,
-wenn du **mehr als einen Knoten ohne DNS-Ausfall** willst, echte Konten und Zwei-Faktor-Anmeldung,
-Verschlüsselung und Upstream-Server aus der EU als Vorgabe und eine durchgängig deutsche
-Oberfläche.
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Firmen-Privacy-Dashboard + Weltkarte | ✅ | ❌ | ❌ | ❌ |
+| Firmen mit einem Klick sperren | ✅ global oder pro Geraet | ❌ | ❌ | ❌ |
+| Phishing-Erkennung + Seitenanalyse | ✅ Echtzeit | ❌ | ❌ | ❌ |
+| Response-IP-Blocklisten (IPv4 + CIDR) | ✅ + eigene Threat-IPs | ❌ | ❌ | ❌ |
+
+### DNS-Filterung
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Blocklisten-Katalog | ✅ | ✅ | ✅ | ✅ |
+| Pro-Geraet-/Gruppen-Regeln | ✅ | ⚠️ eingeschraenkt | ✅ | ✅ |
+| Zeitplaene (zeitgesteuerte Regeln) | ✅ | ❌ | ✅ | ❌ |
+| Verschluesselter Upstream (DoT/DoH) | ✅ Standard | ⚠️ Zusatz | ✅ | ✅ |
+| DNSSEC-Validierung | ✅ | ✅ | ✅ | ✅ |
+| Lokale DNS-Zonen (SOA, MX, SRV) | ✅ JustZone | ❌ | ❌ | ✅ |
+| DHCP-Server | ✅ | ✅ | ✅ | ✅ |
+
+### Hochverfuegbarkeit
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Natives Multi-Node HA | ✅ Mesh, bis zu 8 Nodes | ⚠️ Drittanbieter | ❌ | ⚠️ Sync ohne Failover |
+| Rolling Update ohne DNS-Ausfall | ✅ | ❌ | ✅ | ✅ |
+
+### Sicherheit
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Benutzer + Rollen + TOTP | ✅ | ⚠️ ein Passwort | ❌ | ✅ |
+| Secrets verschluesselt gespeichert | ✅ | ❌ | ❌ | ✅ |
+
+### Eingebaute Module
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Reverse Proxy + lokale CA | ✅ JustPort | ❌ | ❌ | ✅ |
+| SSH im Browser | ✅ JustConnect | ❌ | ❌ | ❌ |
+| ACME / Let's Encrypt | ✅ JustACME | ❌ | ❌ | ✅ |
+| Home Assistant Integration | ✅ | ❌ | ✅ | ✅ |
+
+### Plattform
+
+| | **JustDNS** | Pi-hole | AdGuard Home | Node64 DNS64 |
+|---|:---:|:---:|:---:|:---:|
+| Komplett deutsche UI + Handbuch | ✅ | ⚠️ teilweise | ⚠️ teilweise | ✅ |
+| Ein-Klick-Update | ✅ | ⚠️ CLI | ✅ | ✅ |
+| Open Source | ✅ AGPL-3.0 | ✅ EUPL | ✅ GPL-3.0 | ✅ Apache-2.0 |
+| Cloud-frei, kein Account | ✅ | ✅ | ✅ | ⚠️ opt. ipv64-Key |
+
+Alle vier sind solide Projekte. Pi-hole und AdGuard Home haben die groessten
+Communities und die laengste Historie. Node64 ist ein Mehrzweck-Homeserver:
+DNS64 ist eines von vielen Modulen und setzt eine eigene Node64-Installation
+voraus. Greif zu JustDNS, wenn du **natives HA mit Failover ueber bis zu acht
+Knoten** willst, echte Konten und Zwei-Faktor-Anmeldung, verschluesselte
+Secrets und eine durchgaengig deutsche Oberflaeche.
 
 ## Schnellstart (Docker)
 
