@@ -222,10 +222,11 @@ where it differs:
 | Cloud-free, no account needed | ✅ | ✅ | ✅ | ⚠️ optional ipv64 key |
 
 All four are solid projects. Pi-hole and AdGuard Home have the biggest
-communities and the longest track records. Node64 covers monitoring, honeypot
-and DynDNS alongside DNS. Reach for JustDNS when you want **native HA with
-failover across up to eight nodes**, real accounts and 2FA, encrypted secrets,
-and a fully German interface out of the box.
+communities and the longest track records. Node64 is a multi-purpose home
+server: DNS64 is one of many modules and requires a separate Node64
+installation. Reach for JustDNS when you want **native HA with failover across
+up to eight nodes**, real accounts and 2FA, encrypted secrets, and a fully
+German interface out of the box.
 
 ## Quick start (Docker)
 

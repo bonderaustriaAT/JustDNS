@@ -186,10 +186,11 @@ sind die Unterschiede:
 | Cloud-frei, kein Account | ✅ | ✅ | ✅ | ⚠️ opt. ipv64-Key |
 
 Alle vier sind solide Projekte. Pi-hole und AdGuard Home haben die groessten
-Communities und die laengste Historie. Node64 deckt neben DNS auch Monitoring,
-Honeypot und DynDNS ab. Greif zu JustDNS, wenn du **natives HA mit Failover
-ueber bis zu acht Knoten** willst, echte Konten und Zwei-Faktor-Anmeldung,
-verschluesselte Secrets und eine durchgaengig deutsche Oberflaeche.
+Communities und die laengste Historie. Node64 ist ein Mehrzweck-Homeserver:
+DNS64 ist eines von vielen Modulen und setzt eine eigene Node64-Installation
+voraus. Greif zu JustDNS, wenn du **natives HA mit Failover ueber bis zu acht
+Knoten** willst, echte Konten und Zwei-Faktor-Anmeldung, verschluesselte
+Secrets und eine durchgaengig deutsche Oberflaeche.
 
 ## Schnellstart (Docker)
 
