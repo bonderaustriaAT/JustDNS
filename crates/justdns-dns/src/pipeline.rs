@@ -3052,6 +3052,7 @@ mod tests {
             enabled: true,
             note: String::new(),
             cert: Default::default(),
+            last_seen: None,
         };
         let zones = Arc::new(Zones::new());
         zones.set(&[

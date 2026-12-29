@@ -567,6 +567,7 @@ function ZoneCard({
                 <span />
                 <span>{t("zone.colAnswer")}</span>
                 <span>TTL</span>
+                <span>{t("zone.colLastSeen")}</span>
                 <span />
               </div>
               <ul className={rw.rows}>
@@ -729,6 +730,17 @@ function RecordRow({
           </span>
           <span className={styles.ttl} data-default={record.ttl === null || undefined}>
             {record.kind === "forward" ? "" : `${record.ttl ?? zone.defaultTtl} s`}
+          </span>
+          <span className={styles.lastSeen}>
+            {record.lastSeen
+              ? new Date(record.lastSeen).toLocaleDateString(undefined, {
+                  day: "2-digit",
+                  month: "2-digit",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : t("zone.never")}
           </span>
           <span className={rw.rowActions}>
             <button

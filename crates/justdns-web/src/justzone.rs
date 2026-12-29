@@ -262,6 +262,34 @@ impl ZoneService {
         self.refresh();
         Ok(())
     }
+
+    /// Drain last-seen timestamps from the live table into the stored zones
+    /// and persist them. Called periodically.
+    pub fn flush_last_seen(&self) {
+        let hits = self.live.drain_last_seen();
+        if hits.is_empty() {
+            return;
+        }
+        let _guard = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut zones = self.snapshot();
+        let mut changed = false;
+        for ((zone_name, label), ts) in &hits {
+            if let Some(zone) = zones.iter_mut().find(|z| z.name.as_str() == &**zone_name) {
+                if let Some(record) = zone.records.iter_mut().find(|r| r.label.as_str() == &**label)
+                {
+                    let dominated = record.last_seen.is_some_and(|old| old >= *ts);
+                    if !dominated {
+                        record.last_seen = Some(*ts);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            let _ = write_atomic(&self.path, &zones);
+            *self.zones.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(zones);
+        }
+    }
 }
 
 /// Keep a copy of the file when loading skipped zones, so a later save
@@ -354,7 +382,19 @@ pub(crate) struct ZoneView {
 
 fn view(state: &AppState) -> ZoneView {
     let service = &state.zones;
-    let zones = service.snapshot();
+    let mut zones = service.snapshot();
+    // Live timestamps die noch nicht geflusht wurden einmischen.
+    let pending = service.live.peek_last_seen();
+    for ((zone_name, label), ts) in &pending {
+        if let Some(zone) = zones.iter_mut().find(|z| z.name.as_str() == &**zone_name) {
+            if let Some(record) = zone.records.iter_mut().find(|r| r.label.as_str() == &**label) {
+                let dominated = record.last_seen.is_some_and(|old| old >= *ts);
+                if !dominated {
+                    record.last_seen = Some(*ts);
+                }
+            }
+        }
+    }
     let shadowed = zones
         .iter()
         .flat_map(|zone| {

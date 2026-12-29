@@ -95,6 +95,12 @@ Einträge können auf Adressobjekte der DNS-Rewrites zeigen. Änderst du die IPs
 antworten alle Einträge sofort mit den neuen Adressen. Benennst du ein Objekt um, ziehen die
 Zonen mit. Ein Objekt, das eine Zone noch nutzt, lässt sich nicht löschen.
 
+## Zuletzt verwendet
+
+Die Tabelle zeigt für jeden Eintrag, wann eine DNS-Anfrage ihn zuletzt getroffen hat. Neu
+angelegte Einträge zeigen *nie*, bis die erste Anfrage eintrifft. Der Zeitstempel wird alle
+fünf Minuten und beim Herunterfahren gespeichert und überlebt einen Neustart.
+
 ## Zertifikat
 
 Jeder Eintrag kann ein Zertifikat verknüpfen, genau wie ein

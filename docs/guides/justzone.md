@@ -92,6 +92,12 @@ Entries can point at the address objects of the DNS rewrites. Change an object's
 entry answers with the new addresses at once. Rename an object and the zones follow. An object
 a zone still uses cannot be deleted.
 
+## Last used
+
+The table shows when a DNS query last matched each entry. Newly created entries show *never*
+until the first query arrives. The timestamp is saved every five minutes and on shutdown and
+survives a restart.
+
 ## Certificate
 
 Every entry can link a certificate, just like a [DNS rewrite](rewrites.md#linking-a-certificate):

@@ -937,6 +937,7 @@ async fn run() -> ExitCode {
                     enabled: true,
                     note: String::new(),
                     cert: Default::default(),
+                    last_seen: None,
                 };
                 match zone_idx {
                     Some(idx) => {
@@ -1183,6 +1184,19 @@ async fn run() -> ExitCode {
 
     spawn_dns_selftest(config.listen);
 
+    // JustZone: last-seen Flush alle 5 Minuten.
+    {
+        let zones_for_flush = zones.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(300));
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                zones_for_flush.flush_last_seen();
+            }
+        });
+    }
+
     // DHCP-Server: als Hintergrundtask starten wenn aktiviert. Der Listener
     // laeuft auf jedem Node, vergeben wird nur auf dem Hauptnode: den Riegel
     // setzt der Web-Server ueber set_serving.
@@ -1233,6 +1247,9 @@ async fn run() -> ExitCode {
     // DHCP-Server sauber stoppen und Leases speichern.
     dhcp.stop();
     dhcp_handle.abort();
+
+    // JustZone: letzte Timestamps speichern.
+    zones.flush_last_seen();
 
     // Release our handle and let the query-log writer flush its final batch.
     drop(store);

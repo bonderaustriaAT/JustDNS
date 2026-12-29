@@ -15,7 +15,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
 pub use justdns_rewrite::CertLink;
@@ -101,6 +102,9 @@ pub struct ZoneRecord {
     /// Linked certificate.
     #[serde(flatten)]
     pub cert: CertLink,
+    /// Unix-ms when a query last matched this entry; `None` = never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<i64>,
 }
 
 fn yes() -> bool {
@@ -271,8 +275,8 @@ pub fn clean_zone(zone: Zone, aliases: &HashSet<String>) -> Result<Zone, ZoneErr
                     ttl: record.ttl,
                     enabled: record.enabled,
                     note,
-                    // Bad link: dropped, entry kept.
                     cert: record.cert.cleaned().unwrap_or_default(),
+                    last_seen: record.last_seen,
                 }
             }
             RecordKind::Cname => {
@@ -295,8 +299,8 @@ pub fn clean_zone(zone: Zone, aliases: &HashSet<String>) -> Result<Zone, ZoneErr
                     ttl: record.ttl,
                     enabled: record.enabled,
                     note,
-                    // Bad link: dropped, entry kept.
                     cert: record.cert.cleaned().unwrap_or_default(),
+                    last_seen: record.last_seen,
                 }
             }
             RecordKind::Forward => ZoneRecord {
@@ -309,6 +313,7 @@ pub fn clean_zone(zone: Zone, aliases: &HashSet<String>) -> Result<Zone, ZoneErr
                 enabled: record.enabled,
                 note,
                 cert: Default::default(),
+                last_seen: record.last_seen,
             },
         };
         records.push(cleaned);
@@ -405,6 +410,8 @@ pub struct Hit {
     pub zone: Arc<str>,
     /// The entry's owner name, `*.apps.home.example` for a wildcard.
     pub owner: Arc<str>,
+    /// The record label (`@`, `nas`, `*`, `*.apps`).
+    pub label: Arc<str>,
     pub ttl: u32,
     pub answer: Answer,
 }
@@ -459,6 +466,7 @@ impl Table {
                 let hit = Arc::new(Hit {
                     zone: name.clone(),
                     owner: Arc::from(owner.as_str()),
+                    label: Arc::from(record.label.as_str()),
                     ttl: record.ttl.unwrap_or(zone.default_ttl),
                     answer,
                 });
@@ -517,10 +525,21 @@ impl CompiledZone {
     }
 }
 
+/// Key for the last-seen tracker: `(zone_name, label)`.
+pub type SeenKey = (Arc<str>, Arc<str>);
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 /// The live zone table. Lock-free for readers.
 #[derive(Debug, Default)]
 pub struct Zones {
     table: ArcSwap<Table>,
+    last_seen: Mutex<HashMap<SeenKey, i64>>,
 }
 
 impl Zones {
@@ -545,16 +564,38 @@ impl Zones {
         if table.zones.is_empty() {
             return None;
         }
-        // Wire names are already lowercase ASCII: skip the copy.
         let trimmed = name.strip_suffix('.').unwrap_or(name);
-        if trimmed
+        let result = if trimmed
             .bytes()
             .any(|b| b.is_ascii_uppercase() || b.is_ascii_whitespace())
         {
             table.lookup(&normalise(name))
         } else {
             table.lookup(trimmed)
+        };
+        if let Some(Lookup::Entry(hit)) = &result {
+            if hit.answer != Answer::Forward {
+                let key = (hit.zone.clone(), hit.label.clone());
+                if let Ok(mut map) = self.last_seen.lock() {
+                    map.insert(key, now_ms());
+                }
+            }
         }
+        result
+    }
+
+    /// Take all accumulated last-seen timestamps and clear the internal map.
+    pub fn drain_last_seen(&self) -> HashMap<SeenKey, i64> {
+        let mut map = self.last_seen.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *map)
+    }
+
+    /// Read current timestamps without clearing (for API responses).
+    pub fn peek_last_seen(&self) -> HashMap<SeenKey, i64> {
+        self.last_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -582,6 +623,7 @@ mod tests {
             enabled: true,
             note: String::new(),
             cert: Default::default(),
+            last_seen: None,
         }
     }
 
