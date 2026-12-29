@@ -574,6 +574,8 @@ export interface ZoneRecord {
   note: string;
   certId?: string;
   acmeOrderId?: string;
+  /** Unix-ms when a query last matched this entry; absent = never. */
+  lastSeen?: number;
 }
 
 /** Certificate link of a rewrite or zone entry, at most one id. Empty = none. */

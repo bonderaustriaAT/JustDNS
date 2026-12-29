@@ -172,9 +172,16 @@ form.newZone {
   color: var(--text-faint);
 }
 
-/* Zeilen: Rewrites-Raster plus TTL-Spalte */
+.lastSeen {
+  font: 400 0.8rem/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Zeilen: Rewrites-Raster plus TTL- und Last-Seen-Spalte */
 .zone .row {
-  grid-template-columns: 52px minmax(0, 1fr) 28px minmax(0, 1.4fr) 64px auto;
+  grid-template-columns: 52px minmax(0, 1fr) 28px minmax(0, 1.4fr) 64px minmax(80px, auto) auto;
 }
 
 .note {
@@ -233,6 +240,11 @@ form.composer {
   .zone .row > .ttl {
     grid-column: 2;
     grid-row: 3;
+  }
+
+  .zone .row > .lastSeen {
+    grid-column: 2;
+    grid-row: 4;
   }
 
   .bar {
