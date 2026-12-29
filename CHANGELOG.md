@@ -5,6 +5,15 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.1-rc3] - 2026-12-29 (Beta)
+
+### JustZone
+- New column "Last used": shows when a DNS query last matched each entry
+- Timestamp survives restarts (flushed every 5 minutes and on shutdown)
+
+### Statistics
+- Allowed breakdown shows cache and local hits separately
+
 ## [1.3.1-rc2] - 2026-12-28 (Beta)
 
 ### Reverse Proxy

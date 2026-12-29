@@ -6,6 +6,15 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.1-rc3] - 2026-12-29 (Beta)
+
+### JustZone
+- Neue Spalte "Zuletzt verwendet": zeigt pro Eintrag, wann eine DNS-Anfrage ihn zuletzt getroffen hat
+- Zeitstempel ueberlebt Neustarts (Flush alle 5 Minuten und beim Herunterfahren)
+
+### Statistik
+- Erlaubt-Aufschluesselung zeigt Cache- und lokale Treffer getrennt
+
 ## [1.3.1-rc2] - 2026-12-28 (Beta)
 
 ### Reverse-Proxy
