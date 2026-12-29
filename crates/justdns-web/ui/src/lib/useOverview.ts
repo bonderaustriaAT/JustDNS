@@ -52,6 +52,8 @@ export interface OverviewData {
   total: number;
   blocked: number;
   cacheRate: number;
+  cacheHits: number;
+  local: number;
   activeClients: number;
   /** Queries per hour over the last 24 hours, oldest first. */
   recent: RecentQuery[];
@@ -212,6 +214,8 @@ export function useOverview(node = "all"): OverviewState {
           total: stats.total,
           blocked: stats.blocked,
           cacheRate: stats.total === 0 ? 0 : Math.round((stats.cache_hits / stats.total) * 100),
+          cacheHits: stats.cache_hits,
+          local: stats.local,
           activeClients: stats.active_clients,
           recent: feed.slice(0, RECENT_LIMIT),
           lastBlocked: feed.find((row) => row.kind === "blocked") ?? null,

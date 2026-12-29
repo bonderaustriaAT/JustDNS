@@ -211,7 +211,6 @@ export function Overview() {
     (acc, s) => ({ total: acc.total + s.total, blocked: acc.blocked + s.blocked, cached: acc.cached + s.cached }),
     { total: 0, blocked: 0, cached: 0 },
   );
-  const cachePct = day.total ? Math.round((day.cached / day.total) * 100) : 0;
   const activeDevices = dayStats?.activeClients ?? data.activeClients;
   const median = dayStats?.medianMs ?? (data.day.total ? data.day.medianDurationMs : null);
 
@@ -471,9 +470,16 @@ export function Overview() {
       </section>
 
       <p className={styles.nums}>
-        {t("overview.numsTotal")} <b>{nf.format(data.total)}</b> {t("overview.numsResolved")}{" "}
-        <b>{nf.format(data.blocked)}</b> {t("overview.numsBlocked")} <b>{cachePct}&#8239;%</b>{" "}
-        {t("overview.numsCache")} <b>{nf.format(activeDevices)}</b>{" "}
+        {t("overview.numsTotal")} <b>{nf.format(data.total)}</b> {t("overview.numsQueries")}{" "}
+        <b>{nf.format(data.total - data.blocked)}</b> {t("overview.numsAllowed")} (
+        {t("overview.numsOfWhich")} <b>{nf.format(data.cacheHits)}</b> {t("overview.numsFromCache")}
+        {data.local > 0 && (
+          <>
+            , <b>{nf.format(data.local)}</b> {t("overview.numsLocal")}
+          </>
+        )}
+        ), <b>{nf.format(data.blocked)}</b> {t("overview.numsBlocked2")}{" "}
+        <b>{nf.format(activeDevices)}</b>{" "}
         {t(activeDevices === 1 ? "overview.numsDevice" : "overview.numsDevices")}
       </p>
 
