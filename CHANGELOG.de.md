@@ -6,6 +6,36 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.1-rc5] - 2026-12-30 (Beta)
+
+### JustConnect
+- Terminal-Farbschema passt sich an alle 4 Welten (Horizont/Nacht/Bernstein/Kontrast) + Hell/Dunkel an
+- Script-Editor mit Syntax-Highlighting (CodeMirror, Shell/Bash)
+- Host duplizieren: Kontextmenue-Eintrag zum Kopieren eines Hosts
+- Favoriten/Pinning: Stern am Host, Favoriten im Baum oben sortiert
+- Host-Tags: Filterung im Baum nach frei vergebenen Labels
+- Drag-and-Drop: Hosts zwischen Ordnern verschieben, Terminal-Tabs umsortieren
+- Bulk-Aktionen: mehrere Hosts gleichzeitig loeschen oder verschieben
+- Tastatur-Shortcut Ctrl+N fuer neue Verbindung
+- Script loeschen mit Bestaetigungsdialog
+- Scrollback auf 10 000 Zeilen erhoeht
+- Kontextmenue per Tastatur erreichbar (Shift+F10)
+- Script-Liste fuer Screenreader zugaenglich (role="button")
+- Alle ConnectScripts-Texte uebersetzt (DE+EN, 54 Keys)
+- Script-Runner: Code-Duplikation aufgeloest (3 Funktionspaare zusammengefuehrt)
+- Host-Key TOFU fuer Script-Laeufe (kein blinder Accept mehr bei Erstkontakt)
+- Cron-Ausdruck wird beim Speichern validiert
+- WebSocket-Output-Limit 10 MB pro interaktiver Session
+- Cron-Scheduler: Scripts laufen automatisch nach Zeitplan (neuer Hintergrund-Task)
+- Script-Verlauf: letzte 25 Laeufe je Script persistent, Uhr-Button im UI
+- SSH-Agent-Forwarding: Toggle pro Host, leitet SSH-Agent durch
+- Keyboard-Interactive-Auth: 2FA-Challenges im Terminal-Dialog
+- Sitzungsaufzeichnung: optionales Recording pro Host (asciicast v2), Wiedergabe/Download im UI
+- SFTP-Dateimanager: Verzeichnisse durchsuchen, Dateien hoch-/runterladen, Umbenennen, Loeschen (neuer Tab neben Terminal)
+- RDP-Session Backend: ironrdp-Integration, TLS/NLA, Frame-Decode, FastPath-Input (UI-Anbindung folgt)
+- Objekt-Limits in der Doku ergaenzt (Ordner 100, Hosts 1000, Credentials 500 usw.)
+- Script-Parameter-Details dokumentiert (Standardwert, Pflichtfeld)
+
 ## [1.3.1-rc4] - 2026-12-30 (Beta)
 
 ### JustPort (Reverse-Proxy)

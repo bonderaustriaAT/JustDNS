@@ -5,6 +5,36 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.1-rc5] - 2026-12-30 (Beta)
+
+### JustConnect
+- Terminal color scheme adapts to all 4 skins (Horizont/Nacht/Bernstein/Kontrast) + light/dark
+- Script editor with syntax highlighting (CodeMirror, Shell/Bash)
+- Duplicate host: context menu entry to copy a host with all fields
+- Favorites/pinning: star icon on hosts, favorites sorted to the top of the tree
+- Host tags: filter the tree by freely assigned labels
+- Drag and drop: move hosts between folders, reorder terminal tabs
+- Bulk actions: delete or move multiple hosts at once
+- Keyboard shortcut Ctrl+N for new connection
+- Script deletion now requires confirmation dialog
+- Scrollback increased to 10,000 lines
+- Context menu reachable via keyboard (Shift+F10)
+- Script list accessible to screen readers (role="button")
+- All ConnectScripts strings translated (DE+EN, 54 keys)
+- Script runner: code duplication removed (3 function pairs merged)
+- Host key TOFU for script runs (no more blind accept on first contact)
+- Cron expression validated on save
+- WebSocket output limit 10 MB per interactive session
+- Cron scheduler: scripts run automatically on schedule (new background task)
+- Script run history: last 25 runs per script persisted, clock button in UI
+- SSH agent forwarding: per-host toggle, forwards SSH agent
+- Keyboard-interactive auth: 2FA challenges in terminal dialog
+- Session recording: optional per-host recording (asciicast v2), playback/download in UI
+- SFTP file manager: browse directories, upload/download files, rename, delete (new tab next to terminal)
+- RDP session backend: ironrdp integration, TLS/NLA, frame decode, FastPath input (UI integration follows)
+- Object limits added to documentation (folders 100, hosts 1000, credentials 500 etc.)
+- Script parameter details documented (default value, required flag)
+
 ## [1.3.1-rc4] - 2026-12-30 (Beta)
 
 ### JustPort (Reverse Proxy)
