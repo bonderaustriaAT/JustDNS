@@ -842,6 +842,46 @@ pub async fn serve(
     // is allowed anywhere). Its own thread like the checkers above.
     backup_sync::spawn_scheduler(app_state.clone());
 
+    // Cron-Scheduler: active script schedules
+    let _scheduler = {
+        let connect = app_state.connect.clone();
+        let audit_store = app_state.audit.clone();
+        let data_fn: Arc<dyn Fn() -> Arc<justdns_connect::Data> + Send + Sync> =
+            Arc::new(move || connect.store.snapshot());
+        let connect2 = app_state.connect.clone();
+        let credential_fn: justdns_connect::scheduler::CredentialFn =
+            Arc::new(move |cred_id: &str| {
+                use justdns_connect::credentials;
+                let secret = credentials::secret_for(&connect2.store, &connect2.secrets, cred_id).ok()?;
+                match secret {
+                    justdns_connect::Secret::Key { ref openssh } => {
+                        justdns_connect::keys::load(openssh)
+                            .ok()
+                            .map(|k| justdns_connect::script_runner::ScriptAuth::Key(Box::new(k)))
+                    }
+                    justdns_connect::Secret::Password { ref password } => {
+                        Some(justdns_connect::script_runner::ScriptAuth::Password(
+                            zeroize::Zeroizing::new(password.clone()),
+                        ))
+                    }
+                }
+            });
+        let audit_fn: justdns_connect::scheduler::AuditFn =
+            Arc::new(move |action: &str, detail: &str, _user: &str| {
+                let combined = format!("{action}: {detail}");
+                let entry = justdns_audit::AuditEntry::success("scheduler", combined);
+                journal_audit(&entry);
+                let _ = audit_store.record(entry);
+            });
+        justdns_connect::scheduler::start(
+            data_fn,
+            app_state.connect.run_history.clone(),
+            credential_fn,
+            audit_fn,
+            justdns_connect::session::is_private_target,
+        )
+    };
+
     let app = router(app_state.clone());
     web_https::spawn(app_state, web_https_addr, app.clone());
 
@@ -1140,6 +1180,8 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/connect/scripts/{id}/run", post(connect::run_script))
         .route("/api/connect/scripts/{id}/run/stream", post(connect::run_script_stream))
+        .route("/api/connect/scripts/{id}/runs", get(connect::get_script_runs))
+        .route("/api/connect/scripts/{id}/runs/{run_id}", get(connect::get_script_run))
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))
@@ -13700,6 +13742,7 @@ mod tests {
         connect::ConnectService::load(
             dir.join("justconnect.json"),
             dir.join("justconnect-secrets.json"),
+            dir.join("justconnect-runs.json"),
             justdns_secret::Sealer::ephemeral(),
         )
     }

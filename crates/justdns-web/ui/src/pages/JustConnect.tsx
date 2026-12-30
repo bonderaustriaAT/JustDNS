@@ -567,8 +567,8 @@ export function JustConnect() {
           hostname: r.hostname,
           status: r.status,
           exitCode: r.exitCode,
-          stdout: r.stdout,
-          stderr: r.stderr,
+          stdout: r.stdoutExcerpt,
+          stderr: r.stderrExcerpt,
           durationMs: r.durationMs,
         }]));
         return (

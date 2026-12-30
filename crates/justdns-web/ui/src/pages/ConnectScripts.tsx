@@ -15,6 +15,7 @@ import {
   type ConnectScriptShell,
   type ConnectCronSchedule,
   type ConnectStreamEvent,
+  type ConnectScriptRun,
 } from "../lib/api";
 import styles from "./ConnectScripts.module.css";
 
@@ -579,6 +580,120 @@ interface CronSchedule {
   targetHosts: string[];
 }
 
+/* ------------------------------------------------------------------ */
+/*  ScriptHistory                                                      */
+/* ------------------------------------------------------------------ */
+
+function statusBadge(status: string) {
+  const colors: Record<string, string> = {
+    success: "var(--ok, #2a7)",
+    error: "var(--danger, #d33)",
+    timeout: "var(--warn, #e90)",
+    unreachable: "var(--muted, #888)",
+  };
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        padding: "2px 8px",
+        borderRadius: 9999,
+        fontSize: "0.75rem",
+        fontWeight: 600,
+        background: `color-mix(in srgb, ${colors[status] ?? "#888"} 18%, transparent)`,
+        color: colors[status] ?? "#888",
+      }}
+    >
+      {status}
+    </span>
+  );
+}
+
+function ScriptHistory({ scriptId }: { scriptId: string }) {
+  const [runs, setRuns] = useState<ConnectScriptRun[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getConnectScriptRuns(scriptId).then((r) => {
+      if (!cancelled) { setRuns(r); setLoading(false); }
+    }).catch(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [scriptId]);
+
+  if (loading) return <div style={{ padding: "8px 0", opacity: 0.6 }}>Laden...</div>;
+  if (runs.length === 0) return <div style={{ padding: "8px 0", opacity: 0.6 }}>Kein Verlauf</div>;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {runs.map((run) => {
+        const allOk = run.results.every((r) => r.status === "success");
+        const isOpen = expanded === run.runId;
+        return (
+          <div key={run.runId}>
+            <div
+              onClick={() => setExpanded(isOpen ? null : run.runId)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "6px 8px",
+                borderRadius: 6,
+                cursor: "pointer",
+                background: isOpen ? "var(--bg-hover, rgba(128,128,128,0.08))" : "transparent",
+              }}
+            >
+              <span style={{ fontSize: "0.8rem", opacity: 0.65, minWidth: 130 }}>
+                {new Date(run.startedAt).toLocaleString()}
+              </span>
+              {statusBadge(allOk ? "success" : "error")}
+              {run.trigger === "scheduled" ? (
+                <span style={{ fontSize: "0.7rem", opacity: 0.5, fontStyle: "italic" }}>Zeitplan</span>
+              ) : null}
+              <span style={{ fontSize: "0.75rem", opacity: 0.5, marginLeft: "auto" }}>
+                {run.results.length} Host{run.results.length !== 1 ? "s" : ""}
+              </span>
+            </div>
+            {isOpen ? (
+              <div style={{ marginLeft: 16, marginTop: 4, display: "flex", flexDirection: "column", gap: 6 }}>
+                {run.results.map((r) => (
+                  <div
+                    key={r.hostId}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      background: "var(--bg-hover, rgba(128,128,128,0.06))",
+                      fontSize: "0.85rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <strong>{r.hostname}</strong>
+                      {statusBadge(r.status)}
+                      <span style={{ opacity: 0.5 }}>
+                        {r.exitCode != null ? `Exit ${r.exitCode}` : ""} &middot; {r.durationMs}ms
+                      </span>
+                    </div>
+                    {r.stdoutExcerpt ? (
+                      <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", fontSize: "0.78rem", opacity: 0.8, maxHeight: 120, overflow: "auto" }}>
+                        {r.stdoutExcerpt}
+                      </pre>
+                    ) : null}
+                    {r.stderrExcerpt ? (
+                      <pre style={{ margin: "2px 0 0", whiteSpace: "pre-wrap", fontSize: "0.78rem", color: "var(--danger, #d33)", maxHeight: 80, overflow: "auto" }}>
+                        {r.stderrExcerpt}
+                      </pre>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export interface ConnectScriptsProps {
   hosts: ConnectHost[];
   isAdmin: boolean;
@@ -591,6 +706,8 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
   const [editor, setEditor] = useState<ConnectScript | "new" | null>(null);
   const [runDialog, setRunDialog] = useState<ConnectScript | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+
+  const [historyId, setHistoryId] = useState<string | null>(null);
 
   const [streamStates, setStreamStates] = useState<Map<string, HostStreamState>>(new Map());
   const [streamScript, setStreamScript] = useState<string | null>(null);
@@ -703,49 +820,69 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
 
       <div className={styles.list}>
         {scripts.map((s) => (
-          <div key={s.id} className={styles.item} onClick={() => setRunDialog(s)}>
-            <div className={styles.itemIcon}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <polyline points="4 17 10 11 4 5" />
-                <line x1="12" y1="19" x2="20" y2="19" />
-              </svg>
-            </div>
-            <div className={styles.itemBody}>
-              <div className={styles.itemName}>{s.name}</div>
-              {s.description ? <div className={styles.itemDesc}>{s.description}</div> : null}
-            </div>
-            <div className={styles.itemMeta}>
-              {s.schedule ? <span className={`${styles.badge} ${styles.badgeCron}`}>Zeitplan</span> : null}
-              {(s.parameters?.length ?? 0) > 0 ? (
-                <span className={`${styles.badge} ${styles.badgeParams}`}>{s.parameters.length} Param.</span>
-              ) : null}
-            </div>
-            <div className={styles.itemActions} onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                onClick={() => setEditor(s)}
-                aria-label="Bearbeiten"
-              >
+          <div key={s.id}>
+            <div className={styles.item} onClick={() => setRunDialog(s)}>
+              <div className={styles.itemIcon}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+                  <polyline points="4 17 10 11 4 5" />
+                  <line x1="12" y1="19" x2="20" y2="19" />
                 </svg>
-              </button>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                onClick={() => void handleDelete(s.id)}
-                disabled={deleting === s.id}
-                aria-label="Loeschen"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6l-2 14H7L5 6" />
-                  <path d="M10 11v6" />
-                  <path d="M14 11v6" />
-                </svg>
-              </button>
+              </div>
+              <div className={styles.itemBody}>
+                <div className={styles.itemName}>{s.name}</div>
+                {s.description ? <div className={styles.itemDesc}>{s.description}</div> : null}
+              </div>
+              <div className={styles.itemMeta}>
+                {s.schedule ? <span className={`${styles.badge} ${styles.badgeCron}`}>Zeitplan</span> : null}
+                {(s.parameters?.length ?? 0) > 0 ? (
+                  <span className={`${styles.badge} ${styles.badgeParams}`}>{s.parameters.length} Param.</span>
+                ) : null}
+              </div>
+              <div className={styles.itemActions} onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  onClick={() => setHistoryId(historyId === s.id ? null : s.id)}
+                  aria-label="Verlauf"
+                  title="Verlauf"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <polyline points="12 6 12 12 16 14" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  onClick={() => setEditor(s)}
+                  aria-label="Bearbeiten"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  onClick={() => void handleDelete(s.id)}
+                  disabled={deleting === s.id}
+                  aria-label="Loeschen"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-2 14H7L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                  </svg>
+                </button>
+              </div>
             </div>
+            {historyId === s.id ? (
+              <div style={{ padding: "8px 12px 12px 48px" }}>
+                <h4 style={{ margin: "0 0 6px", fontSize: "0.85rem", opacity: 0.7 }}>Verlauf</h4>
+                <ScriptHistory scriptId={s.id} />
+              </div>
+            ) : null}
           </div>
         ))}
       </div>

@@ -895,9 +895,11 @@ async fn run() -> ExitCode {
         zone_table.clone(),
     );
     // JustConnect: SSH hosts and sealed credentials.
+    let justconnect_runs_path = config.justconnect_path.with_file_name("justconnect-runs.json");
     let connect = justdns_web::connect::ConnectService::load(
         &config.justconnect_path,
         &config.justconnect_secrets_path,
+        &justconnect_runs_path,
         sealer.clone(),
     );
     // JustACME: sealed providers, orders and account keys.
