@@ -1403,6 +1403,20 @@ fn save_host_key(state: &AppState, identity: &Identity, host: &Host, key: &str) 
     }
 }
 
+fn save_script_host_key(state: &AppState, host_id: &str, key: &str) {
+    let res = state.connect.store.update(|d| {
+        if let Some(h) = d.hosts.iter_mut().find(|h| h.id == host_id) {
+            if h.host_key.is_none() {
+                h.host_key = Some(key.to_owned());
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = res {
+        warn!(%error, "JustConnect: TOFU host key not saved");
+    }
+}
+
 // --- Scripts ---
 
 #[derive(Deserialize)]
@@ -1542,6 +1556,56 @@ pub(crate) struct RunScriptBody {
     parameters: HashMap<String, String>,
 }
 
+fn build_script_targets(
+    state: &AppState,
+    data: &Data,
+    host_ids: &[String],
+) -> Result<Vec<justdns_connect::script_runner::ScriptTarget>, Response> {
+    let mut targets = Vec::new();
+    for host_id in host_ids {
+        let Some(host) = data.hosts.iter().find(|h| h.id == *host_id) else {
+            return Err((StatusCode::BAD_REQUEST, format!("unknown host {host_id}")).into_response());
+        };
+        let auth = match &host.credential {
+            Some(cred_id) => {
+                match credentials::secret_for(&state.connect.store, &state.connect.secrets, cred_id) {
+                    Ok(Secret::Key { ref openssh }) => {
+                        match justdns_connect::keys::load(openssh) {
+                            Ok(key) => justdns_connect::script_runner::ScriptAuth::Key(Box::new(key)),
+                            Err(e) => {
+                                return Err((StatusCode::BAD_REQUEST, format!("bad key for host {}: {e}", host.name)).into_response());
+                            }
+                        }
+                    }
+                    Ok(Secret::Password { ref password }) => {
+                        justdns_connect::script_runner::ScriptAuth::Password(Zeroizing::new(password.clone()))
+                    }
+                    Err(e) => {
+                        return Err((StatusCode::BAD_REQUEST, format!("no credential for host {}: {e}", host.name)).into_response());
+                    }
+                }
+            }
+            None => {
+                return Err((StatusCode::BAD_REQUEST, format!("host {} has no credential", host.name)).into_response());
+            }
+        };
+        let target = Target {
+            address: host.address.clone(),
+            port: host.port,
+            username: host.username.clone(),
+        };
+        targets.push(justdns_connect::script_runner::ScriptTarget {
+            host_id: host.id.clone(),
+            hostname: host.name.clone(),
+            target,
+            auth,
+            host_key: host.host_key.clone(),
+            allow: session::is_private_target,
+        });
+    }
+    Ok(targets)
+}
+
 pub(crate) async fn run_script(
     State(state): State<AppState>,
     identity: Identity,
@@ -1563,48 +1627,10 @@ pub(crate) async fn run_script(
         return (StatusCode::BAD_REQUEST, "1..50 hosts").into_response();
     }
 
-    let mut targets = Vec::new();
-    for host_id in &body.hosts {
-        let Some(host) = data.hosts.iter().find(|h| h.id == *host_id) else {
-            return (StatusCode::BAD_REQUEST, format!("unknown host {host_id}")).into_response();
-        };
-        let auth = match &host.credential {
-            Some(cred_id) => {
-                match credentials::secret_for(&state.connect.store, &state.connect.secrets, cred_id) {
-                    Ok(Secret::Key { ref openssh }) => {
-                        match justdns_connect::keys::load(openssh) {
-                            Ok(key) => justdns_connect::script_runner::ScriptAuth::Key(Box::new(key)),
-                            Err(e) => {
-                                return (StatusCode::BAD_REQUEST, format!("bad key for host {}: {e}", host.name)).into_response();
-                            }
-                        }
-                    }
-                    Ok(Secret::Password { ref password }) => {
-                        justdns_connect::script_runner::ScriptAuth::Password(Zeroizing::new(password.clone()))
-                    }
-                    Err(e) => {
-                        return (StatusCode::BAD_REQUEST, format!("no credential for host {}: {e}", host.name)).into_response();
-                    }
-                }
-            }
-            None => {
-                return (StatusCode::BAD_REQUEST, format!("host {} has no credential", host.name)).into_response();
-            }
-        };
-        let target = Target {
-            address: host.address.clone(),
-            port: host.port,
-            username: host.username.clone(),
-        };
-        targets.push(justdns_connect::script_runner::ScriptTarget {
-            host_id: host.id.clone(),
-            hostname: host.name.clone(),
-            target,
-            auth,
-            host_key: host.host_key.clone(),
-            allow: session::is_private_target,
-        });
-    }
+    let targets = match build_script_targets(&state, &data, &body.hosts) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
 
     let script_name = script.name.clone();
     let script_id = script.id.clone();
@@ -1612,6 +1638,12 @@ pub(crate) async fn run_script(
     drop(data);
 
     let results = justdns_connect::script_runner::run_script(&script_clone, targets, &body.parameters).await;
+
+    for r in &results {
+        if let Some(key) = &r.learned_host_key {
+            save_script_host_key(&state, &r.host_id, key);
+        }
+    }
 
     let run_id = justdns_connect::store::new_id();
     let run = serde_json::json!({
@@ -1648,48 +1680,10 @@ pub(crate) async fn run_script_stream(
         return (StatusCode::BAD_REQUEST, "1..50 hosts").into_response();
     }
 
-    let mut targets = Vec::new();
-    for host_id in &body.hosts {
-        let Some(host) = data.hosts.iter().find(|h| h.id == *host_id) else {
-            return (StatusCode::BAD_REQUEST, format!("unknown host {host_id}")).into_response();
-        };
-        let auth = match &host.credential {
-            Some(cred_id) => {
-                match credentials::secret_for(&state.connect.store, &state.connect.secrets, cred_id) {
-                    Ok(Secret::Key { ref openssh }) => {
-                        match justdns_connect::keys::load(openssh) {
-                            Ok(key) => justdns_connect::script_runner::ScriptAuth::Key(Box::new(key)),
-                            Err(e) => {
-                                return (StatusCode::BAD_REQUEST, format!("bad key for host {}: {e}", host.name)).into_response();
-                            }
-                        }
-                    }
-                    Ok(Secret::Password { ref password }) => {
-                        justdns_connect::script_runner::ScriptAuth::Password(Zeroizing::new(password.clone()))
-                    }
-                    Err(e) => {
-                        return (StatusCode::BAD_REQUEST, format!("no credential for host {}: {e}", host.name)).into_response();
-                    }
-                }
-            }
-            None => {
-                return (StatusCode::BAD_REQUEST, format!("host {} has no credential", host.name)).into_response();
-            }
-        };
-        let target = Target {
-            address: host.address.clone(),
-            port: host.port,
-            username: host.username.clone(),
-        };
-        targets.push(justdns_connect::script_runner::ScriptTarget {
-            host_id: host.id.clone(),
-            hostname: host.name.clone(),
-            target,
-            auth,
-            host_key: host.host_key.clone(),
-            allow: session::is_private_target,
-        });
-    }
+    let targets = match build_script_targets(&state, &data, &body.hosts) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
 
     let script_name = script.name.clone();
     let script_clone = script.clone();

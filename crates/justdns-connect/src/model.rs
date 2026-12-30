@@ -155,6 +155,52 @@ pub struct CronSchedule {
     pub target_hosts: Vec<String>,
 }
 
+/// 5-field cron: minute hour dom month dow. Ranges, lists, steps, wildcards.
+fn validate_cron(expr: &str) -> Result<(), String> {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    if fields.len() != 5 {
+        return Err(format!("cron: expected 5 fields, got {}", fields.len()));
+    }
+    let limits: [(u32, u32); 5] = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
+    let names: [&str; 5] = ["minute", "hour", "day-of-month", "month", "day-of-week"];
+    for (i, field) in fields.iter().enumerate() {
+        let (lo, hi) = limits[i];
+        for part in field.split(',') {
+            let (range, step) = match part.split_once('/') {
+                Some((r, s)) => {
+                    let sv: u32 = s.parse().map_err(|_| format!("cron {}: invalid step {s:?}", names[i]))?;
+                    if sv == 0 || sv > hi {
+                        return Err(format!("cron {}: step {sv} out of range", names[i]));
+                    }
+                    (r, Some(sv))
+                }
+                None => (part, None),
+            };
+            if range == "*" {
+                continue;
+            }
+            let (a, b) = match range.split_once('-') {
+                Some((a, b)) => (a, Some(b)),
+                None => (range, None),
+            };
+            let av: u32 = a.parse().map_err(|_| format!("cron {}: invalid value {a:?}", names[i]))?;
+            if av < lo || av > hi {
+                return Err(format!("cron {}: {av} out of range {lo}-{hi}", names[i]));
+            }
+            if let Some(b) = b {
+                let bv: u32 = b.parse().map_err(|_| format!("cron {}: invalid value {b:?}", names[i]))?;
+                if bv < lo || bv > hi {
+                    return Err(format!("cron {}: {bv} out of range {lo}-{hi}", names[i]));
+                }
+            }
+            if step.is_some() && range == "*" {
+                // already handled
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_name(what: &str, name: &str) -> Result<(), String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -369,6 +415,8 @@ impl Data {
                 if schedule.expression.is_empty() || schedule.expression.len() > MAX_CRON_EXPRESSION {
                     return Err(format!("script {:?}: invalid cron expression", script.name));
                 }
+                validate_cron(&schedule.expression)
+                    .map_err(|e| format!("script {:?}: {e}", script.name))?;
                 for host_id in &schedule.target_hosts {
                     if self.host(host_id).is_none() {
                         return Err(format!(
