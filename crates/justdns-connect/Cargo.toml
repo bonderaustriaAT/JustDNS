@@ -20,5 +20,12 @@ thiserror = "2"
 tracing = "0.1"
 tokio = { version = "1.55.1", features = ["macros", "net", "rt", "sync", "time"] }
 
+# RDP
+ironrdp = { version = "0.19", default-features = false, features = ["connector", "session", "graphics", "pdu"] }
+ironrdp-tokio = "0.14"
+ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
+ironrdp-async = "0.14"
+png = "0.17"
+
 [dev-dependencies]
 tempfile = "3.27.0"

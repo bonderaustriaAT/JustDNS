@@ -53,6 +53,8 @@ pub struct Host {
     pub address: String,
     pub port: u16,
     pub username: String,
+    #[serde(default)]
+    pub protocol: HostProtocol,
     pub folder: Option<String>,
     pub owner: Option<String>,
     /// Credential id; `None` asks at every connect.
@@ -87,6 +89,14 @@ pub enum CredentialKind {
     #[default]
     Key,
     Password,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostProtocol {
+    #[default]
+    Ssh,
+    Rdp,
 }
 
 /// Metadata of a stored key or password. The secret itself is sealed elsewhere.
