@@ -25,12 +25,15 @@ type Login = "stored" | "ask";
 export function ConnectHostDialog({
   view,
   host,
+  prefill,
   onClose,
   onSaved,
 }: {
   view: ConnectView;
   /** Absent: new host. */
   host?: ConnectHost;
+  /** Pre-filled values for a new host (duplicate). */
+  prefill?: ConnectHost;
   onClose: () => void;
   onSaved: (id: string, connect: boolean) => void;
 }) {
@@ -45,20 +48,21 @@ export function ConnectHostDialog({
   const canFolder = folders.length > 0;
   const canPrivate = view.me.canOwnPrivate;
 
-  const [address, setAddress] = useState(host?.address ?? "");
-  const [name, setName] = useState(host && host.name !== host.address ? host.name : "");
+  const src = host ?? prefill;
+  const [address, setAddress] = useState(src?.address ?? "");
+  const [name, setName] = useState(src && src.name !== src.address ? src.name : "");
   // New host: empty until the user gives a port (SSH may sit elsewhere).
-  const [port, setPort] = useState(host ? String(host.port) : "");
-  const [username, setUsername] = useState(host?.username ?? "root");
+  const [port, setPort] = useState(src ? String(src.port) : "");
+  const [username, setUsername] = useState(src?.username ?? "root");
   const [place, setPlace] = useState<Place>(
-    host ? (host.private ? "private" : "folder") : canFolder ? "folder" : "private",
+    src ? (src.private ? "private" : "folder") : canFolder ? "folder" : "private",
   );
-  const [folder, setFolder] = useState(host?.folder ?? folders[0]?.id ?? "");
+  const [folder, setFolder] = useState(src?.folder ?? folders[0]?.id ?? "");
   // Nothing stored yet: asking is the only way that works.
   const [login, setLogin] = useState<Login>(
-    host ? (host.credential ? "stored" : "ask") : view.credentials.length > 0 ? "stored" : "ask",
+    src ? (src.credential ? "stored" : "ask") : view.credentials.length > 0 ? "stored" : "ask",
   );
-  const [credential, setCredential] = useState(host?.credential?.id ?? "");
+  const [credential, setCredential] = useState(src?.credential?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);

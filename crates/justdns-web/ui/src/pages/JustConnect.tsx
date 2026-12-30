@@ -26,7 +26,7 @@ interface Tab {
   name: string;
 }
 
-type Dialog = { kind: "host"; host?: ConnectHost } | { kind: "folder"; folder?: ConnectFolder } | null;
+type Dialog = { kind: "host"; host?: ConnectHost; duplicate?: boolean } | { kind: "folder"; folder?: ConnectFolder } | null;
 
 const PRIVATE_GROUP = "__private";
 /** Tree reachability refresh. */
@@ -358,6 +358,14 @@ export function JustConnect() {
                         event.preventDefault();
                         setMenu({ host, x: event.clientX, y: event.clientY });
                       }}
+                      onKeyDown={(event) => {
+                        if (!moduleOn || !view?.me.isAdmin) return;
+                        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                          event.preventDefault();
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          setMenu({ host, x: rect.left + rect.width / 2, y: rect.bottom });
+                        }
+                      }}
                     >
                       <button
                         type="button"
@@ -488,7 +496,8 @@ export function JustConnect() {
       {dialog?.kind === "host" && view ? (
         <ConnectHostDialog
           view={view}
-          host={dialog.host}
+          host={dialog.duplicate ? undefined : dialog.host}
+          prefill={dialog.duplicate ? dialog.host : undefined}
           onClose={() => {
             setDialog(null);
             // Forgetting the host key saves at once.
@@ -529,6 +538,15 @@ export function JustConnect() {
               onClick={() => { const host = menu.host; setMenu(null); setDialog({ kind: "host", host }); }}
             >
               {t("connect.menu.edit")}
+            </button>
+          ) : null}
+          {canCreate ? (
+            <button
+              type="button"
+              className={scriptStyles.contextMenuItem}
+              onClick={() => { const host = menu.host; setMenu(null); setDialog({ kind: "host", host: { ...host, name: `${host.name} (2)` }, duplicate: true }); }}
+            >
+              {t("connect.menu.duplicate")}
             </button>
           ) : null}
           <div className={scriptStyles.contextMenuSub}>{t("connect.menu.scripts")}</div>
