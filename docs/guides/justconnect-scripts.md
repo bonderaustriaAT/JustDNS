@@ -29,6 +29,11 @@ Each target host must have a stored credential (key or password).
    - `{{user}}` SSH username
    - `{{port}}` port
    - Custom parameters appear as `{{key}}` and are prompted before execution.
+     Each parameter has a **key** and a **label** for display.
+     Optionally set a **default value** and the **required** flag.
+     When a parameter has a default value, the input field is pre-filled on execution;
+     the user can override it. If the input stays empty, the default value is used.
+     When **required** is on, the user must enter a value before running the script.
 5. Optionally enable a schedule and select target hosts.
 6. Click **Save**.
 

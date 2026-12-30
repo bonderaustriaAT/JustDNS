@@ -29,6 +29,11 @@ Jeder Zielhost muss einen gespeicherten Zugang (Schluessel oder Passwort) haben.
    - `{{user}}` SSH-Benutzername
    - `{{port}}` Port
    - Eigene Parameter erscheinen als `{{key}}` und werden vor der Ausfuehrung abgefragt.
+     Jeder Parameter hat einen **Schluessel** (Key) und ein **Label** fuer die Anzeige.
+     Optional lassen sich ein **Standardwert** und das Flag **Pflichtfeld** setzen.
+     Hat ein Parameter einen Standardwert, ist das Eingabefeld beim Ausfuehren bereits gefuellt;
+     der Benutzer kann ihn ueberschreiben. Bleibt die Eingabe leer, wird der Standardwert verwendet.
+     Ist **Pflichtfeld** aktiv, muss der Benutzer vor dem Ausfuehren einen Wert eintragen.
 5. Optional: Aktiviere einen Zeitplan und waehle die Ziel-Hosts.
 6. Klicke **Speichern**.
 
