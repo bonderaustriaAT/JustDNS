@@ -63,9 +63,8 @@ export function ConnectHostDialog({
     src ? (src.credential ? "stored" : "ask") : view.credentials.length > 0 ? "stored" : "ask",
   );
   const [credential, setCredential] = useState(src?.credential?.id ?? "");
-  const [credential, setCredential] = useState(host?.credential?.id ?? "");
-  const [agentForwarding, setAgentForwarding] = useState(host?.agentForwarding ?? false);
-  const [recordSession, setRecordSession] = useState(host?.recordSession ?? false);
+  const [agentForwarding, setAgentForwarding] = useState(src?.agentForwarding ?? false);
+  const [recordSession, setRecordSession] = useState(src?.recordSession ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -409,6 +408,7 @@ export function ConnectHostDialog({
             placeholder="web, production, monitoring"
             autoComplete="off"
           />
+        </label>
         <label className={`${styles.checkRow} ${styles.full}`}>
           <input
             type="checkbox"
