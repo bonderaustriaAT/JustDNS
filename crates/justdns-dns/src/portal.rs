@@ -96,7 +96,8 @@ pub trait PortalHandler: Send + Sync {
     }
     /// Reverse-proxy target for an HTTPS request to `host` (JustPort own domain).
     /// `client` is used for load-balancing strategies like IP-hash.
-    fn proxy_target(&self, _host: &str, _client: IpAddr) -> Option<ProxyTarget> {
+    /// `path` enables path-based routing (prefix/exact match).
+    fn proxy_target(&self, _host: &str, _path: &str, _client: IpAddr) -> Option<ProxyTarget> {
         None
     }
     /// Access check before a request is proxied to `host`. Paths under
@@ -202,9 +203,9 @@ impl PortalHandler for PortalChain {
             .and_then(|handler| handler.tls_config(sni))
     }
 
-    fn proxy_target(&self, host: &str, client: IpAddr) -> Option<ProxyTarget> {
+    fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {
         self.claimant(host)
-            .and_then(|handler| handler.proxy_target(host, client))
+            .and_then(|handler| handler.proxy_target(host, path, client))
     }
 
     fn proxy_gate(
@@ -355,7 +356,8 @@ async fn handle_https(
         let trusted = trust.load(Ordering::Relaxed);
         let host = bare_host(&effective_host(req.headers(), req.uri(), trusted));
         let client = proxy_client_ip(req.headers(), peer, trusted);
-        if let Some(target) = portal.proxy_target(&host, client) {
+        let req_path = req.uri().path();
+        if let Some(target) = portal.proxy_target(&host, req_path, client) {
             if req.uri().path().starts_with(PROXY_OWN_PATH) {
                 return handle_portal(req, portal.as_ref(), host, trusted, peer, true, Some(peer.ip()))
                     .await
@@ -754,7 +756,7 @@ mod tests {
         fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
             (sni == "kino.justdns").then(|| self.tls.clone())
         }
-        fn proxy_target(&self, host: &str, _client: IpAddr) -> Option<ProxyTarget> {
+        fn proxy_target(&self, host: &str, _path: &str, _client: IpAddr) -> Option<ProxyTarget> {
             (host == "kino.justdns").then(|| ProxyTarget {
                 https: false,
                 host: "127.0.0.1".into(),

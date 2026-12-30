@@ -22,6 +22,7 @@ export const DEFAULT_PROXY: ProxySettings = {
   lbStrategy: "round_robin",
   rateLimitPerIp: 0,
   rateLimitTotal: 0,
+  pathRoutes: [],
 };
 
 const PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
@@ -44,7 +45,7 @@ export function withDefaults(proxy: ProxySettings | null | undefined): ProxySett
   };
 }
 
-type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit";
+type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit" | "pathroutes";
 
 export function ProxyEditor({
   value,
@@ -181,6 +182,15 @@ export function ProxyEditor({
           ? t("port.px.ratelimit.on")
           : t("port.px.ratelimit.off"),
       body: <RateLimitEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "pathroutes",
+      title: t("port.px.pathroutes"),
+      summary:
+        (value.pathRoutes ?? []).length > 0
+          ? t("port.px.pathroutes.count", { n: (value.pathRoutes ?? []).length })
+          : t("port.px.pathroutes.none"),
+      body: <PathRoutesEditor value={value} set={set} editable={editable} />,
     },
   ];
 
@@ -732,6 +742,71 @@ function RateLimitEditor({
         />
         <span className={styles.kindHint}>{t("port.px.ratelimit.totalHint")}</span>
       </div>
+    </div>
+  );
+}
+
+type PathRoute = { matchType: "prefix" | "exact"; path: string; target: string };
+
+function PathRoutesEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: Set;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  const routes: PathRoute[] = value.pathRoutes ?? [];
+  const update = (idx: number, patch: Partial<PathRoute>) => {
+    const next = routes.map((r, i) => (i === idx ? { ...r, ...patch } : r));
+    set({ pathRoutes: next });
+  };
+  const add = () => set({ pathRoutes: [...routes, { matchType: "prefix", path: "/", target: "" }] });
+  const remove = (idx: number) => set({ pathRoutes: routes.filter((_, i) => i !== idx) });
+
+  return (
+    <div className={styles.stack}>
+      <p className={styles.kindHint}>{t("port.px.pathroutes.hint")}</p>
+      {routes.map((route, idx) => (
+        <div key={idx} className={styles.ruleRow}>
+          <Seg
+            options={[
+              { value: "prefix", label: t("port.px.pathroutes.prefix") },
+              { value: "exact", label: t("port.px.pathroutes.exact") },
+            ]}
+            value={route.matchType}
+            onChange={(matchType) => update(idx, { matchType: matchType as "prefix" | "exact" })}
+            ariaLabel={t("port.px.pathroutes.matchType")}
+          />
+          <input
+            className={styles.ruleInput}
+            value={route.path}
+            onChange={(e) => update(idx, { path: e.target.value })}
+            placeholder="/api"
+            disabled={!editable}
+          />
+          <span className={styles.ruleArrow}>→</span>
+          <input
+            className={styles.ruleInput}
+            value={route.target}
+            onChange={(e) => update(idx, { target: e.target.value })}
+            placeholder="http://10.0.0.5:8080"
+            disabled={!editable}
+          />
+          {editable && (
+            <button type="button" className={styles.ruleRemove} onClick={() => remove(idx)}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+      {editable && (
+        <button type="button" className={styles.addRule} onClick={add}>
+          + {t("port.px.pathroutes.add")}
+        </button>
+      )}
     </div>
   );
 }

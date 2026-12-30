@@ -979,6 +979,8 @@ export interface ProxySettings {
   rateLimitPerIp?: number;
   /** Max requests/min total (0 = no limit). */
   rateLimitTotal?: number;
+  /** Path-based routing rules. */
+  pathRoutes?: { matchType: "prefix" | "exact"; path: string; target: string }[];
 }
 
 /** `GET /api/justport`. */

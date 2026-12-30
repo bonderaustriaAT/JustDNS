@@ -73,6 +73,23 @@ impl Default for Backend {
     }
 }
 
+/// A path-based routing rule: prefix or exact match to a target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRoute {
+    /// "prefix" or "exact".
+    #[serde(default = "path_route_match_default")]
+    pub match_type: String,
+    /// Path pattern, e.g. "/api" for prefix, "/health" for exact.
+    pub path: String,
+    /// Target address (same format as entry target).
+    pub target: String,
+}
+
+fn path_route_match_default() -> String {
+    "prefix".to_owned()
+}
+
 /// Proxy settings of an entry with an own domain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -103,6 +120,9 @@ pub struct ProxySettings {
     /// Rate limit: max requests per minute total (0 = no limit).
     #[serde(default)]
     pub rate_limit_total: u32,
+    /// Path-based routing rules (prefix/exact match).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path_routes: Vec<PathRoute>,
 }
 
 impl Default for ProxySettings {
@@ -123,6 +143,7 @@ impl Default for ProxySettings {
             lb_strategy: LbStrategy::default(),
             rate_limit_per_ip: 0,
             rate_limit_total: 0,
+            path_routes: Vec::new(),
         }
     }
 }
@@ -389,6 +410,7 @@ pub fn normalise(settings: &ProxySettings) -> Result<Option<ProxySettings>, Stri
         lb_strategy: settings.lb_strategy.clone(),
         rate_limit_per_ip: settings.rate_limit_per_ip,
         rate_limit_total: settings.rate_limit_total,
+        path_routes: settings.path_routes.clone(),
     };
     Ok((out != ProxySettings::default()).then_some(out))
 }

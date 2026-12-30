@@ -394,6 +394,21 @@ struct Table {
     to_public: HashMap<String, String>,
     /// `.justdns` names with local HTTPS.
     local: Vec<String>,
+    /// Host → path-based routing rules (sorted: exact before prefix, longest first).
+    path_routes: HashMap<String, Vec<CompiledPathRoute>>,
+}
+
+struct CompiledPathRoute {
+    match_type: PathMatchType,
+    path: String,
+    /// Key into `balancers` for the route's target.
+    balancer_key: String,
+}
+
+#[derive(PartialEq, Eq)]
+enum PathMatchType {
+    Exact,
+    Prefix,
 }
 
 /// Where the certificate of a host comes from.
@@ -733,6 +748,7 @@ impl PortService {
         let mut guard = HashMap::new();
         let mut to_public = HashMap::new();
         let mut local = Vec::new();
+        let mut path_routes: HashMap<String, Vec<CompiledPathRoute>> = HashMap::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
                 let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
@@ -797,6 +813,54 @@ impl PortService {
                             }
                             local.push(host.clone());
                         }
+                        // Build path-based routes.
+                        if let Some(ps) = entry.proxy.as_ref() {
+                            let routing_host = to_public.get(&host).cloned().unwrap_or_else(|| host.clone());
+                            let mut routes = Vec::new();
+                            for (i, route) in ps.path_routes.iter().enumerate() {
+                                let bkey = format!("{}::route::{}", routing_host, i);
+                                if let Ok((
+                                    _,
+                                    Target::Web {
+                                        base: rb,
+                                        path: rp,
+                                        host: rh,
+                                        port: rport,
+                                    },
+                                )) = parse_target(entry.kind, &route.target)
+                                {
+                                    let rt = ProxyTarget {
+                                        https: rb.starts_with("https://"),
+                                        host: rh,
+                                        port: rport,
+                                        path: rp,
+                                        addrs: Vec::new(),
+                                        options: justport_proxy::options(entry.proxy.as_ref()),
+                                    };
+                                    balancers.insert(bkey.clone(), Arc::new(proxy::LoadBalancer::single(rt)));
+                                    routes.push(CompiledPathRoute {
+                                        match_type: if route.match_type == "exact" {
+                                            PathMatchType::Exact
+                                        } else {
+                                            PathMatchType::Prefix
+                                        },
+                                        path: route.path.clone(),
+                                        balancer_key: bkey,
+                                    });
+                                }
+                            }
+                            if !routes.is_empty() {
+                                // Sort: exact first, then longest prefix first.
+                                routes.sort_by(|a, b| {
+                                    match (&a.match_type, &b.match_type) {
+                                        (PathMatchType::Exact, PathMatchType::Prefix) => std::cmp::Ordering::Less,
+                                        (PathMatchType::Prefix, PathMatchType::Exact) => std::cmp::Ordering::Greater,
+                                        _ => b.path.len().cmp(&a.path.len()),
+                                    }
+                                });
+                                path_routes.insert(routing_host, routes);
+                            }
+                        }
                         web.insert(host, (base, path));
                     }
                     (PortKind::Minecraft, Target::Addr { ip, port }) => {
@@ -830,6 +894,7 @@ impl PortService {
             guard,
             to_public,
             local: local.clone(),
+            path_routes,
         });
         self.reload_certs();
         if let Some(ca) = self.local_ca.get() {
@@ -1146,12 +1211,19 @@ impl PortalHandler for PortService {
         self.claims(sni)
     }
 
-    fn proxy_target(&self, host: &str, client: IpAddr) -> Option<ProxyTarget> {
+    fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {
         let table = self.table();
         if !table.active {
             return None;
         }
-        let lb = table.balancers.get(host)?;
+        // Path-based routing: check path routes first, fall back to default.
+        let lb = if let Some(routes) = table.path_routes.get(host) {
+            match_path_route(routes, path)
+                .and_then(|r| table.balancers.get(&r.balancer_key))
+                .or_else(|| table.balancers.get(host))?
+        } else {
+            table.balancers.get(host)?
+        };
         let mut target = lb.pick(client)?.clone();
         if target.host.parse::<IpAddr>().is_err() {
             target.addrs = self.rewriter.lookup(&target.host).unwrap_or_default();
@@ -1824,6 +1896,24 @@ pub(crate) struct AccessLogView {
     status: u16,
     latency_ms: u64,
     bytes_sent: u64,
+}
+
+fn match_path_route<'a>(routes: &'a [CompiledPathRoute], path: &str) -> Option<&'a CompiledPathRoute> {
+    for route in routes {
+        match route.match_type {
+            PathMatchType::Exact => {
+                if path == route.path {
+                    return Some(route);
+                }
+            }
+            PathMatchType::Prefix => {
+                if path.starts_with(&route.path) {
+                    return Some(route);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn build_load_balancer(
