@@ -95,7 +95,8 @@ pub trait PortalHandler: Send + Sync {
         None
     }
     /// Reverse-proxy target for an HTTPS request to `host` (JustPort own domain).
-    fn proxy_target(&self, _host: &str) -> Option<ProxyTarget> {
+    /// `client` is used for load-balancing strategies like IP-hash.
+    fn proxy_target(&self, _host: &str, _client: IpAddr) -> Option<ProxyTarget> {
         None
     }
     /// Access check before a request is proxied to `host`. Paths under
@@ -107,6 +108,20 @@ pub trait PortalHandler: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Gate> + Send + '_>> {
         Box::pin(std::future::ready(Gate::Pass(Admit::default())))
     }
+    /// Log a completed proxy request (access log).
+    fn proxy_access_log(&self, _entry: AccessLogEntry) {}
+}
+
+/// One completed proxy request for the access log.
+pub struct AccessLogEntry {
+    pub timestamp: std::time::SystemTime,
+    pub client: IpAddr,
+    pub host: String,
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub latency_ms: u64,
+    pub bytes_sent: u64,
 }
 
 /// Paths on a proxied domain that the portal serves itself (login, logout).
@@ -187,9 +202,9 @@ impl PortalHandler for PortalChain {
             .and_then(|handler| handler.tls_config(sni))
     }
 
-    fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
+    fn proxy_target(&self, host: &str, client: IpAddr) -> Option<ProxyTarget> {
         self.claimant(host)
-            .and_then(|handler| handler.proxy_target(host))
+            .and_then(|handler| handler.proxy_target(host, client))
     }
 
     fn proxy_gate(
@@ -339,8 +354,8 @@ async fn handle_https(
     if let (Some(portal), Some(long)) = (portal, long) {
         let trusted = trust.load(Ordering::Relaxed);
         let host = bare_host(&effective_host(req.headers(), req.uri(), trusted));
-        if let Some(target) = portal.proxy_target(&host) {
-            let client = proxy_client_ip(req.headers(), peer, trusted);
+        let client = proxy_client_ip(req.headers(), peer, trusted);
+        if let Some(target) = portal.proxy_target(&host, client) {
             if req.uri().path().starts_with(PROXY_OWN_PATH) {
                 return handle_portal(req, portal.as_ref(), host, trusted, peer, true, Some(peer.ip()))
                     .await
@@ -381,7 +396,24 @@ async fn handle_https(
                         target.options.idle_timeout.as_secs().max(1),
                         Ordering::Relaxed,
                     );
-                    proxy::forward(req, &host, &target, client, &admit).await
+                    let method = req.method().to_string();
+                    let path = req
+                        .uri()
+                        .path_and_query()
+                        .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned());
+                    let t0 = std::time::Instant::now();
+                    let resp = proxy::forward(req, &host, &target, client, &admit).await;
+                    portal.proxy_access_log(AccessLogEntry {
+                        timestamp: std::time::SystemTime::now(),
+                        client,
+                        host: host.clone(),
+                        method,
+                        path,
+                        status: resp.status().as_u16(),
+                        latency_ms: t0.elapsed().as_millis() as u64,
+                        bytes_sent: 0,
+                    });
+                    resp
                 }
                 Gate::Answer(answer) => portal_response(answer)
                     .map(|body| body.map_err(|never| match never {}).boxed()),
@@ -722,7 +754,7 @@ mod tests {
         fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
             (sni == "kino.justdns").then(|| self.tls.clone())
         }
-        fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
+        fn proxy_target(&self, host: &str, _client: IpAddr) -> Option<ProxyTarget> {
             (host == "kino.justdns").then(|| ProxyTarget {
                 https: false,
                 host: "127.0.0.1".into(),

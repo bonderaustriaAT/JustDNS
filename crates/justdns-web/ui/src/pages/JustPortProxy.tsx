@@ -18,6 +18,10 @@ export const DEFAULT_PROXY: ProxySettings = {
   maxBodyMb: 0,
   access: { networks: [], groups: [] },
   auth: { mode: "off" },
+  backends: [],
+  lbStrategy: "round_robin",
+  rateLimitPerIp: 0,
+  rateLimitTotal: 0,
 };
 
 const PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
@@ -40,7 +44,7 @@ export function withDefaults(proxy: ProxySettings | null | undefined): ProxySett
   };
 }
 
-type Row = "access" | "login" | "request" | "response" | "conn";
+type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit";
 
 export function ProxyEditor({
   value,
@@ -168,6 +172,15 @@ export function ProxyEditor({
           : t("port.px.sumLimitsOwn"),
       ),
       body: <ConnEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "ratelimit",
+      title: t("port.px.ratelimit"),
+      summary:
+        (value.rateLimitPerIp ?? 0) > 0 || (value.rateLimitTotal ?? 0) > 0
+          ? t("port.px.ratelimit.on")
+          : t("port.px.ratelimit.off"),
+      body: <RateLimitEditor value={value} set={set} editable={editable} />,
     },
   ];
 
@@ -680,5 +693,45 @@ function NumField({
       }}
       readOnly={!editable}
     />
+  );
+}
+
+function RateLimitEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: Set;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.stack}>
+      <div className={styles.field}>
+        <span className={styles.label}>{t("port.px.ratelimit.perIp")}</span>
+        <NumField
+          id="rl-ip"
+          value={value.rateLimitPerIp ?? 0}
+          onChange={(rateLimitPerIp: number) => set({ rateLimitPerIp })}
+          min={0}
+          max={100000}
+          editable={editable}
+        />
+        <span className={styles.kindHint}>{t("port.px.ratelimit.perIpHint")}</span>
+      </div>
+      <div className={styles.field}>
+        <span className={styles.label}>{t("port.px.ratelimit.total")}</span>
+        <NumField
+          id="rl-total"
+          value={value.rateLimitTotal ?? 0}
+          onChange={(rateLimitTotal: number) => set({ rateLimitTotal })}
+          min={0}
+          max={1000000}
+          editable={editable}
+        />
+        <span className={styles.kindHint}>{t("port.px.ratelimit.totalHint")}</span>
+      </div>
+    </div>
   );
 }

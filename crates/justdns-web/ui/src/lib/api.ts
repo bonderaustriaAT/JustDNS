@@ -971,6 +971,14 @@ export interface ProxySettings {
     /** Read-only: a Basic-Auth password is stored. */
     basicPasswordSet?: boolean;
   };
+  /** Additional backends for load balancing. */
+  backends?: { target: string; weight: number }[];
+  /** Load-balancing strategy. */
+  lbStrategy?: "round_robin" | "weighted" | "least_connections" | "ip_hash";
+  /** Max requests/min per client IP (0 = no limit). */
+  rateLimitPerIp?: number;
+  /** Max requests/min total (0 = no limit). */
+  rateLimitTotal?: number;
 }
 
 /** `GET /api/justport`. */
