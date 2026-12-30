@@ -262,6 +262,9 @@ optional, without changes the proxy behaves as before.
 
 **Connection**
 
+- **HTTP/2** (default on for HTTPS targets). JustPort negotiates via ALPN whether the
+  target speaks HTTP/2, falling back to HTTP/1.1 otherwise. WebSocket requests always
+  use HTTP/1.1.
 - **WebSocket** (default on). Off refuses upgrade requests with `403`.
 - **Check the target's certificate** (default off). On checks the certificate of an HTTPS
   target against the public root certificates. The switch also sits right under the target
@@ -269,6 +272,79 @@ optional, without changes the proxy behaves as before.
 - **Response timeout** (5 to 3600 s, default 120), **Idle** of an open connection or WebSocket
   (15 to 86400 s, default 300) and **Max upload** in MB (0 = no limit, larger uploads get
   `413`).
+
+## Path-Based Routing
+
+A proxy entry can route requests to different targets based on the path. Under
+**Proxy settings → Path routing** you create rules:
+
+- **Exact path**: `/health` matches only `/health`.
+- **Prefix**: `/api` matches `/api`, `/api/users`, `/api/v2/status` etc.
+
+Exact matches take priority, then the longest prefix wins. Requests without a matching
+rule go to the entry's default target.
+
+Each rule has its own target (`address:port`) and optionally its own host header.
+
+## Load Balancing
+
+Instead of a single target, an entry can have multiple backends. Under
+**Proxy settings → Load balancing** you choose the strategy:
+
+| Strategy | Behaviour |
+|---|---|
+| **Round-robin** | Each backend takes a turn |
+| **Weighted** | Backends with higher weight get more requests |
+| **Least connections** | The backend with the fewest open connections wins |
+| **IP hash** | The same client IP always reaches the same backend |
+
+If a backend drops out, JustPort distributes to the remaining ones. Weight only applies
+to the weighted strategy, the others ignore it.
+
+## Rate Limiting
+
+Under **Proxy settings → Rate limiting** you limit requests per entry:
+
+- **Per IP**: maximum requests per minute from one client IP. Exceeding the limit returns
+  `429 Too Many Requests` until the window expires.
+- **Global** (optional): maximum requests per minute across all clients for this entry.
+
+Default is no limit. Counters live in memory, a restart resets them.
+
+## Redirects
+
+Under **Proxy settings → Redirects** there are two mechanisms:
+
+**HTTP to HTTPS**: When enabled, all HTTP requests to the domain receive a `301` redirect
+to `https://`. On by default when using a custom domain or a local certificate.
+
+**Domain redirects**: Enter old domains that should redirect to this entry's target domain.
+Each old domain automatically gets a DNS record pointing to this node and replies with
+`301` to the new domain (path and query are preserved). Useful when migrating from an old
+address to a new one.
+
+## Response Cache
+
+Under **Proxy settings → Cache** JustPort stores responses in memory.
+
+- **Cache enabled**: toggle per entry. Only GET requests with `2xx` responses are cached.
+- Respects the target's `Cache-Control` (`max-age`, `s-maxage`). Responses with
+  `no-store`, `no-cache` or `private` are never cached.
+- **Max TTL** (optional): overrides the `Cache-Control` duration. `0` = use target value.
+- **Max body** (optional): maximum size of a cached response in KiB. Default 512 KiB,
+  larger responses pass through directly.
+- A cache hit carries the header `x-justport-cache: hit`.
+- Up to 2000 entries in cache, expired ones are evicted first.
+
+## Access Log
+
+Under **JustPort → Log** (link on the JustPort page) you see recent proxy requests in a
+dedicated view, separate from the DNS query log:
+
+- Table with time, client IP, host, method, path, status and latency.
+- Colour-coded status: green (2xx), blue (3xx), amber (4xx), red (5xx).
+- Filter by host, auto-refresh every 5 seconds.
+- Last 10,000 entries in memory, a restart clears the log.
 
 ## Minecraft
 

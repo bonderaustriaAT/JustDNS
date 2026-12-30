@@ -267,6 +267,9 @@ Zeilen, jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderun
 
 **Verbindung**
 
+- **HTTP/2** (Standard an bei HTTPS-Zielen). JustPort handelt per ALPN aus, ob das Ziel
+  HTTP/2 spricht, und faellt sonst auf HTTP/1.1 zurueck. WebSocket-Anfragen laufen immer
+  ueber HTTP/1.1.
 - **WebSocket** (Standard an). Aus lehnt Upgrade-Anfragen mit `403` ab.
 - **Zertifikat des Ziels prüfen** (Standard aus). An prüft das Zertifikat eines HTTPS-Ziels
   gegen die öffentlichen Stammzertifikate. Der Schalter steht auch direkt unter dem Ziel,
@@ -274,6 +277,81 @@ Zeilen, jede mit einer kurzen Zusammenfassung. Alles ist optional, ohne Änderun
 - **Antwortfrist** (5 bis 3600 s, Standard 120), **Leerlauf** einer offenen Verbindung oder
   eines WebSockets (15 bis 86400 s, Standard 300) und **Max. Upload** in MB (0 = ohne Grenze,
   zu große Uploads bekommen `413`).
+
+## Pfad-basiertes Routing
+
+Ein Proxy-Eintrag kann Anfragen je nach Pfad an verschiedene Ziele leiten. Unter
+**Proxy-Einstellungen → Pfad-Routing** legst du Regeln an:
+
+- **Exakter Pfad**: `/health` trifft nur genau `/health`.
+- **Prefix**: `/api` trifft `/api`, `/api/users`, `/api/v2/status` usw.
+
+Exakte Treffer haben Vorrang, danach gewinnt der laengste Prefix. Anfragen ohne passende
+Regel gehen an das Standard-Ziel des Eintrags.
+
+Jede Regel hat ein eigenes Ziel (`Adresse:Port`) und optional einen eigenen Host-Header.
+
+## Load Balancing
+
+Statt eines einzelnen Ziels traegt ein Eintrag mehrere Backends. Unter
+**Proxy-Einstellungen → Load Balancing** waehlst du die Strategie:
+
+| Strategie | Verhalten |
+|---|---|
+| **Round-Robin** | Jedes Backend kommt der Reihe nach dran |
+| **Weighted** | Backends mit hoeherem Gewicht bekommen mehr Anfragen |
+| **Least-Connections** | Das Backend mit den wenigsten offenen Verbindungen gewinnt |
+| **IP-Hash** | Dieselbe Client-IP landet immer beim selben Backend |
+
+Faellt ein Backend weg, verteilt JustPort auf die uebrigen. Die Gewichtung gilt nur bei
+Weighted, bei den anderen Strategien zaehlt sie nicht.
+
+## Rate Limiting
+
+Unter **Proxy-Einstellungen → Rate Limiting** begrenzt du Anfragen je Eintrag:
+
+- **Pro IP**: maximale Anfragen pro Minute von einer Client-IP. Ueberschreitet eine IP das
+  Limit, bekommt sie `429 Too Many Requests` bis das Fenster ablaeuft.
+- **Global** (optional): maximale Anfragen pro Minute insgesamt fuer diesen Eintrag,
+  unabhaengig von der IP.
+
+Standard ist kein Limit. Die Zaehler laufen im Arbeitsspeicher, ein Neustart setzt sie
+zurueck.
+
+## Redirects
+
+Unter **Proxy-Einstellungen → Redirects** stehen zwei Mechanismen:
+
+**HTTP auf HTTPS**: Ist der Schalter an, bekommen alle HTTP-Anfragen an die Domain eine
+`301`-Weiterleitung auf `https://`. Standard bei eigener Domain oder lokalem Zertifikat.
+
+**Domain-Redirects**: Trage alte Domains ein, die auf die Zieldomain dieses Eintrags
+weiterleiten sollen. Jede alte Domain bekommt automatisch einen DNS-Eintrag auf diese Node
+und antwortet mit `301` auf die neue Domain (Pfad und Query bleiben erhalten). Nützlich
+beim Umzug von einer alten Adresse auf eine neue.
+
+## Response-Cache
+
+Unter **Proxy-Einstellungen → Cache** speichert JustPort Antworten im Arbeitsspeicher.
+
+- **Cache aktiv**: Schalter je Eintrag. Nur GET-Anfragen mit `2xx`-Antwort werden gecacht.
+- Respektiert `Cache-Control` des Ziels (`max-age`, `s-maxage`). Antworten mit
+  `no-store`, `no-cache` oder `private` werden nie gecacht.
+- **Max TTL** (optional): uebersteuert die `Cache-Control`-Dauer. `0` = Wert des Ziels.
+- **Max Body** (optional): maximale Groesse einer gecachten Antwort in KiB. Standard
+  512 KiB, groessere Antworten gehen direkt durch.
+- Ein Cache-Treffer traegt den Header `x-justport-cache: hit`.
+- Maximal 2000 Eintraege im Cache, abgelaufene werden zuerst entfernt.
+
+## Zugriffs-Protokoll
+
+Unter **JustPort → Protokoll** (Link auf der JustPort-Seite) siehst du die letzten
+Proxy-Anfragen in einer eigenen Ansicht, getrennt vom DNS-Protokoll:
+
+- Tabelle mit Zeit, Client-IP, Host, Methode, Pfad, Status und Latenz.
+- Farbige Status-Codes: gruen (2xx), blau (3xx), gelb (4xx), rot (5xx).
+- Filter nach Host, automatische Aktualisierung alle 5 Sekunden.
+- Die letzten 10.000 Eintraege im Arbeitsspeicher, ein Neustart leert das Log.
 
 ## Minecraft
 
