@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 JustDNS contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type DragEvent } from "react";
 import { NavLink } from "react-router-dom";
 
 import { InfoHint } from "../components/InfoHint";
@@ -31,6 +31,18 @@ type Dialog = { kind: "host"; host?: ConnectHost; duplicate?: boolean } | { kind
 const PRIVATE_GROUP = "__private";
 /** Tree reachability refresh. */
 const PROBE_EVERY_MS = 60_000;
+const FAV_KEY = "justconnect-favorites";
+
+function loadFavorites(): Set<string> {
+  try {
+    const raw = localStorage.getItem(FAV_KEY);
+    return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+  } catch { return new Set(); }
+}
+
+function saveFavorites(favs: Set<string>) {
+  localStorage.setItem(FAV_KEY, JSON.stringify([...favs]));
+}
 
 export function JustConnect() {
   const { t } = useI18n();
@@ -52,6 +64,39 @@ export function JustConnect() {
   const [scripts, setScripts] = useState<ConnectScript[]>([]);
   const [menuRun, setMenuRun] = useState<{ script: ConnectScript; host: ConnectHost } | null>(null);
   const [menuResult, setMenuResult] = useState<ConnectScriptRun | null>(null);
+
+  // Favorites (localStorage)
+  const [favorites, setFavorites] = useState<Set<string>>(loadFavorites);
+  const toggleFav = useCallback((id: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      saveFavorites(next);
+      return next;
+    });
+  }, []);
+
+  // Tag filter
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+
+  // Bulk selection
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggleSelect = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // Drag-and-drop host between folders
+  const [dragHostId, setDragHostId] = useState<string | null>(null);
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+
+  // Drag-and-drop tabs
+  const [dragTabKey, setDragTabKey] = useState<string | null>(null);
+  const [dragOverTabKey, setDragOverTabKey] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -139,6 +184,65 @@ export function JustConnect() {
     };
   }, [menu]);
 
+  // All tags across hosts
+  const allTags = useMemo(() => {
+    if (!view) return [];
+    const set = new Set<string>();
+    for (const h of view.hosts) for (const tag of h.tags ?? []) set.add(tag);
+    return [...set].sort();
+  }, [view]);
+
+  // DnD: host in neuen Ordner verschieben
+  async function moveHostToFolder(hostId: string, folderId: string) {
+    const host = view?.hosts.find((h) => h.id === hostId);
+    if (!host || host.folder === folderId) return;
+    try {
+      await api.updateConnectHost(hostId, {
+        name: host.name,
+        address: host.address,
+        port: host.port,
+        username: host.username,
+        folder: folderId,
+        credential: host.credential?.id ?? null,
+        tags: host.tags,
+      });
+      void reload();
+    } catch (e) {
+      setLoadError(apiErrorText(e) ?? String(e));
+    }
+  }
+
+  // Bulk-Aktionen
+  async function bulkDelete() {
+    for (const id of selected) {
+      try { await api.deleteConnectHost(id); } catch {}
+    }
+    setSelected(new Set());
+    setBulkMode(false);
+    void reload();
+  }
+
+  async function bulkMove(folderId: string) {
+    for (const id of selected) {
+      const host = view?.hosts.find((h) => h.id === id);
+      if (!host || host.folder === folderId) continue;
+      try {
+        await api.updateConnectHost(id, {
+          name: host.name,
+          address: host.address,
+          port: host.port,
+          username: host.username,
+          folder: folderId,
+          credential: host.credential?.id ?? null,
+          tags: host.tags,
+        });
+      } catch {}
+    }
+    setSelected(new Set());
+    setBulkMode(false);
+    void reload();
+  }
+
   async function runFromMenu(script: ConnectScript, hostIds: string[], params: Record<string, string>) {
     setMenuRun(null);
     try {
@@ -156,34 +260,51 @@ export function JustConnect() {
   const groups = useMemo(() => {
     if (!view) return [];
     const needle = query.trim().toLowerCase();
-    const match = (h: ConnectHost) =>
-      !needle ||
-      h.name.toLowerCase().includes(needle) ||
-      h.address.toLowerCase().includes(needle) ||
-      h.username.toLowerCase().includes(needle);
-    const byName = (a: ConnectHost, b: ConnectHost) => a.name.localeCompare(b.name);
+    const match = (h: ConnectHost) => {
+      if (needle && !h.name.toLowerCase().includes(needle) && !h.address.toLowerCase().includes(needle) && !h.username.toLowerCase().includes(needle)) return false;
+      if (tagFilter && !(h.tags ?? []).includes(tagFilter)) return false;
+      return true;
+    };
+    const byFavThenName = (a: ConnectHost, b: ConnectHost) => {
+      const fa = favorites.has(a.id) ? 0 : 1;
+      const fb = favorites.has(b.id) ? 0 : 1;
+      return fa !== fb ? fa - fb : a.name.localeCompare(b.name);
+    };
     const out = [...view.folders]
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((f) => ({
         id: f.id,
         name: f.name,
         folder: f as ConnectFolder | undefined,
-        hosts: view.hosts.filter((h) => h.folder === f.id && match(h)).sort(byName),
+        hosts: view.hosts.filter((h) => h.folder === f.id && match(h)).sort(byFavThenName),
       }));
     if (view.hosts.some((h) => h.private)) {
       out.push({
         id: PRIVATE_GROUP,
         name: t("connect.private"),
         folder: undefined,
-        hosts: view.hosts.filter((h) => h.private && match(h)).sort(byName),
+        hosts: view.hosts.filter((h) => h.private && match(h)).sort(byFavThenName),
       });
     }
-    return needle ? out.filter((g) => g.hosts.length > 0) : out;
-  }, [view, query, t]);
+    return (needle || tagFilter) ? out.filter((g) => g.hosts.length > 0) : out;
+  }, [view, query, t, tagFilter, favorites]);
 
   const locked = moduleOn && !!view && view.requireTotp && !view.unlocked;
   const canCreate = !!view && (view.me.canOwnPrivate || view.folders.some((f) => f.rights.manage));
   const canManage = !!view && (view.me.isAdmin || view.me.canOwnPrivate);
+
+  // Ctrl+N: neue Verbindung
+  useEffect(() => {
+    if (!moduleOn || !canCreate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "n" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setDialog({ kind: "host" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [moduleOn, canCreate]);
 
   function open(host: ConnectHost) {
     if (!host.rights.connect) return;
@@ -315,6 +436,49 @@ export function JustConnect() {
             aria-label={t("connect.search")}
           />
 
+          {allTags.length > 0 ? (
+            <div className={styles.tagBar}>
+              {allTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className={styles.tagChip}
+                  data-on={tagFilter === tag || undefined}
+                  onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {view?.me.isAdmin && moduleOn ? (
+            <div className={styles.bulkBar}>
+              <label className={styles.bulkToggle}>
+                <input type="checkbox" checked={bulkMode} onChange={(e) => { setBulkMode(e.target.checked); if (!e.target.checked) setSelected(new Set()); }} />
+                Bulk
+              </label>
+              {bulkMode && selected.size > 0 ? (
+                <>
+                  <span className={styles.bulkCount}>{selected.size}</span>
+                  <select
+                    className={styles.bulkSelect}
+                    value=""
+                    onChange={(e) => { if (e.target.value) void bulkMove(e.target.value); }}
+                  >
+                    <option value="">Verschieben...</option>
+                    {(view?.folders ?? []).map((f) => (
+                      <option key={f.id} value={f.id}>{f.name}</option>
+                    ))}
+                  </select>
+                  <button type="button" className={styles.bulkDel} onClick={() => void bulkDelete()}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-2 14H7L5 6" /></svg>
+                  </button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className={styles.groups}>
             {empty ? (
               <p className={styles.treeNote}>
@@ -326,7 +490,22 @@ export function JustConnect() {
             ) : null}
             {groups.map((group) => (
               <div key={group.id} className={styles.group}>
-                <div className={styles.groupHead}>
+                <div
+                  className={styles.groupHead}
+                  data-dragover={dragOverFolder === group.id || undefined}
+                  onDragOver={(e: DragEvent) => {
+                    if (!dragHostId || !group.folder) return;
+                    e.preventDefault();
+                    setDragOverFolder(group.id);
+                  }}
+                  onDragLeave={() => { if (dragOverFolder === group.id) setDragOverFolder(null); }}
+                  onDrop={(e: DragEvent) => {
+                    e.preventDefault();
+                    setDragOverFolder(null);
+                    if (dragHostId && group.folder) void moveHostToFolder(dragHostId, group.id);
+                    setDragHostId(null);
+                  }}
+                >
                   <h2 className={styles.groupTitle}>
                     <span className={styles.groupName}>{group.name}</span>
                     <span className={styles.count}>{group.hosts.length}</span>
@@ -353,6 +532,12 @@ export function JustConnect() {
                       key={host.id}
                       className={styles.node}
                       data-on={on || undefined}
+                      draggable
+                      onDragStart={(e: DragEvent) => {
+                        setDragHostId(host.id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => { setDragHostId(null); setDragOverFolder(null); }}
                       onContextMenu={(event) => {
                         if (!moduleOn || !view?.me.isAdmin) return;
                         event.preventDefault();
@@ -367,6 +552,23 @@ export function JustConnect() {
                         }
                       }}
                     >
+                      {bulkMode ? (
+                        <input
+                          type="checkbox"
+                          className={styles.bulkSelect}
+                          checked={selected.has(host.id)}
+                          onChange={() => toggleSelect(host.id)}
+                        />
+                      ) : null}
+                      <button
+                        type="button"
+                        className={styles.favStar}
+                        data-active={favorites.has(host.id) || undefined}
+                        onClick={() => toggleFav(host.id)}
+                        aria-label={favorites.has(host.id) ? "Unpin" : "Pin"}
+                      >
+                        {favorites.has(host.id) ? "★" : "☆"}
+                      </button>
                       <button
                         type="button"
                         className={styles.nodeMain}
@@ -433,7 +635,39 @@ export function JustConnect() {
             {tabs.map((tab) => {
               const name = hostsById.get(tab.hostId)?.name ?? tab.name;
               return (
-                <div key={tab.key} className={styles.tab} data-on={tab.key === activeKey || undefined}>
+                <div
+                  key={tab.key}
+                  className={styles.tab}
+                  data-on={tab.key === activeKey || undefined}
+                  data-dragover={dragOverTabKey === tab.key || undefined}
+                  draggable
+                  onDragStart={(e: DragEvent) => {
+                    setDragTabKey(tab.key);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e: DragEvent) => {
+                    if (!dragTabKey || dragTabKey === tab.key) return;
+                    e.preventDefault();
+                    setDragOverTabKey(tab.key);
+                  }}
+                  onDragLeave={() => { if (dragOverTabKey === tab.key) setDragOverTabKey(null); }}
+                  onDrop={(e: DragEvent) => {
+                    e.preventDefault();
+                    setDragOverTabKey(null);
+                    if (!dragTabKey || dragTabKey === tab.key) return;
+                    setTabs((prev) => {
+                      const fromIdx = prev.findIndex((t) => t.key === dragTabKey);
+                      if (fromIdx < 0) return prev;
+                      const next = [...prev];
+                      const [moved] = next.splice(fromIdx, 1);
+                      const toIdx = next.findIndex((t) => t.key === tab.key);
+                      next.splice(toIdx < 0 ? next.length : toIdx, 0, moved);
+                      return next;
+                    });
+                    setDragTabKey(null);
+                  }}
+                  onDragEnd={() => { setDragTabKey(null); setDragOverTabKey(null); }}
+                >
                   <button
                     type="button"
                     role="tab"

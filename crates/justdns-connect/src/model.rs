@@ -61,6 +61,8 @@ pub struct Host {
     pub host_key: Option<String>,
     /// Replaces the folder grants for this host when set.
     pub grants: Option<Vec<Grant>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl Host {
