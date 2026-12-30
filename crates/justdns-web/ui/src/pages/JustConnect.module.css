@@ -1339,3 +1339,115 @@ button.lvl:focus-visible {
     animation: none;
   }
 }
+
+/* Tag filter bar */
+.tagBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+
+.tagChip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.tagChip[data-active] {
+  background: var(--signal-soft);
+  color: var(--signal);
+  border-color: var(--signal);
+}
+
+/* Bulk controls */
+.bulkBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.bulkToggle {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.bulkToggle[data-active] {
+  background: var(--signal-soft);
+  color: var(--signal);
+  border-color: var(--signal);
+}
+
+.bulkCount {
+  font-size: 0.75rem;
+  color: var(--text-soft);
+}
+
+.bulkSelect {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0 0 0 8px;
+  accent-color: var(--signal);
+  cursor: pointer;
+}
+
+.bulkDel {
+  padding: 2px 8px;
+  border: 1px solid var(--signal-fail);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--signal-fail);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+/* Favorites star */
+.favStar {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.node:hover .favStar,
+.favStar[data-active],
+.favStar:focus-visible {
+  opacity: 1;
+}
+
+.favStar[data-active] {
+  color: var(--signal-warn);
+}
+
+/* DnD folder drop indicator */
+.groupHead[data-dragover] {
+  outline: 2px dashed var(--signal);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+
+/* Tab drag indicator */
+.tab[data-dragover] {
+  box-shadow: inset 2px 0 0 var(--signal);
+}

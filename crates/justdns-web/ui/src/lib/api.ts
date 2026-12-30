@@ -682,6 +682,7 @@ export interface ConnectHost {
   hostKey: string | null;
   rights: ConnectRights;
   grants?: ConnectGrant[] | null;
+  tags?: string[];
 }
 
 export interface ConnectCredential {
@@ -725,6 +726,7 @@ export interface ConnectHostInput {
   private?: boolean;
   credential?: string | null;
   grants?: ConnectGrant[] | null;
+  tags?: string[];
 }
 
 /** A new secret: import, generate or password. Never sent back. */

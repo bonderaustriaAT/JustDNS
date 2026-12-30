@@ -337,6 +337,8 @@ struct HostView {
     rights: Rights,
     #[serde(skip_serializing_if = "Option::is_none")]
     grants: Option<Vec<Grant>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -397,6 +399,7 @@ fn build_view(state: &AppState, identity: &Identity, session: Option<String>) ->
                 host_key: h.host_key.clone(),
                 rights,
                 grants: if admin && !h.is_private() { h.grants.clone() } else { None },
+                tags: h.tags.clone(),
             })
         })
         .collect();
@@ -617,6 +620,8 @@ pub(crate) struct HostBody {
     /// Admins only. Missing: keep; `null`: inherit the folder; list: own rights.
     #[serde(default, deserialize_with = "present")]
     grants: Option<Option<Vec<Grant>>>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 /// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -672,6 +677,7 @@ pub(crate) async fn create_host(
         credential: body.credential,
         host_key: None,
         grants: if admin && owner.is_none() { body.grants.flatten() } else { None },
+        tags: body.tags,
     };
     let res = state.connect.store.update(|d| {
         d.hosts.push(host.clone());
@@ -740,6 +746,7 @@ pub(crate) async fn update_host(
     next.port = body.port;
     next.username = body.username;
     next.credential = if shared_by_other && moved { None } else { body.credential };
+    next.tags = body.tags;
     let res = state.connect.store.update(|d| {
         let slot = d.hosts.iter_mut().find(|h| h.id == id).ok_or(ConnectError::NotFound)?;
         *slot = next.clone();

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Modal } from "../components/Modal";
+import { ShellEditor } from "../components/ShellEditor";
 import {
   api,
   apiErrorText,
@@ -270,15 +271,10 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
             <input type="number" min={1} max={3600} value={timeout} onChange={(e) => setTimeout(Number(e.target.value))} />
           </label>
         </div>
-        <label className={styles.codeWrap}>
-          Script
-          <textarea
-            className={styles.codeArea}
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            spellCheck={false}
-          />
-        </label>
+        <div className={styles.codeWrap}>
+          <span style={{ color: "var(--text-muted)", fontSize: "0.867rem", fontWeight: 600 }}>Script</span>
+          <ShellEditor value={content} onChange={setContent} />
+        </div>
 
         <div className={styles.full}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>

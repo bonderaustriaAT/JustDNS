@@ -63,6 +63,7 @@ export function ConnectHostDialog({
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [hostKey, setHostKey] = useState(host?.hostKey ?? null);
+  const [tagsText, setTagsText] = useState((host?.tags ?? []).join(", "));
 
   // Shared credentials: admins attach them, others keep the one already set.
   const credentials = view.credentials.filter(
@@ -157,6 +158,7 @@ export function ConnectHostDialog({
       folder: place === "folder" ? folder : null,
       private: place === "private",
       credential: login === "stored" ? chosenCredential : null,
+      tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
     };
     try {
       if (host) {
@@ -388,6 +390,17 @@ export function ConnectHostDialog({
             <p className={`${styles.hint} ${styles.full}`}>{t("connect.host.noCredential")}</p>
           )
         ) : null}
+
+        <label className={`${styles.field} ${styles.full}`}>
+          <span className={styles.label}>Tags</span>
+          <input
+            className={styles.input}
+            value={tagsText}
+            onChange={(e) => setTagsText(e.target.value)}
+            placeholder="web, production, monitoring"
+            autoComplete="off"
+          />
+        </label>
 
         {host ? (
           <div className={`${styles.keyRow} ${styles.full}`}>
