@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
 import {
   api,
@@ -16,6 +17,7 @@ import {
   type ConnectCronSchedule,
   type ConnectStreamEvent,
 } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import styles from "./ConnectScripts.module.css";
 
 /* ------------------------------------------------------------------ */
@@ -24,7 +26,6 @@ import styles from "./ConnectScripts.module.css";
 
 type CronFrequency = "daily" | "weekly" | "monthly" | "hourly";
 
-const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] as const;
 const CRON_DAYS = [1, 2, 3, 4, 5, 6, 0];
 
 function parseCron(expr: string): { freq: CronFrequency; minute: number; hour: number; days: number[]; monthDay: number } {
@@ -56,6 +57,11 @@ function CronBuilder({
   value: CronSchedule | null;
   onChange: (v: CronSchedule | null) => void;
 }) {
+  const { t } = useI18n();
+  const DAY_KEYS = [
+    "connect.script.cron.mo", "connect.script.cron.tu", "connect.script.cron.we",
+    "connect.script.cron.th", "connect.script.cron.fr", "connect.script.cron.sa", "connect.script.cron.su",
+  ] as const;
   const enabled = !!value;
   const parsed = value ? parseCron(value.expression) : { freq: "daily" as CronFrequency, minute: 0, hour: 0, days: [] as number[], monthDay: 1 };
   const [freq, setFreq] = useState<CronFrequency>(parsed.freq);
@@ -81,27 +87,27 @@ function CronBuilder({
               else onChange(null);
             }}
           />
-          {" "}Zeitplan aktiv
+          {" "}{t("connect.script.cron.active")}
         </label>
       </div>
       {enabled ? (
         <>
           <div className={styles.cronRow}>
-            <span className={styles.cronLabel}>Frequenz</span>
+            <span className={styles.cronLabel}>{t("connect.script.cron.frequency")}</span>
             <select
               className={styles.cronSelect}
               value={freq}
               onChange={(e) => { const f = e.target.value as CronFrequency; setFreq(f); emit(f); }}
             >
-              <option value="hourly">Stuendlich</option>
-              <option value="daily">Taeglich</option>
-              <option value="weekly">Woechentlich</option>
-              <option value="monthly">Monatlich</option>
+              <option value="hourly">{t("connect.script.cron.hourly")}</option>
+              <option value="daily">{t("connect.script.cron.daily")}</option>
+              <option value="weekly">{t("connect.script.cron.weekly")}</option>
+              <option value="monthly">{t("connect.script.cron.monthly")}</option>
             </select>
           </div>
           {freq !== "hourly" ? (
             <div className={styles.cronRow}>
-              <span className={styles.cronLabel}>Uhrzeit</span>
+              <span className={styles.cronLabel}>{t("connect.script.cron.time")}</span>
               <select
                 className={styles.cronSelect}
                 value={hour}
@@ -124,7 +130,7 @@ function CronBuilder({
             </div>
           ) : (
             <div className={styles.cronRow}>
-              <span className={styles.cronLabel}>Minute</span>
+              <span className={styles.cronLabel}>{t("connect.script.cron.minute")}</span>
               <select
                 className={styles.cronSelect}
                 value={minute}
@@ -138,9 +144,9 @@ function CronBuilder({
           )}
           {freq === "weekly" ? (
             <div className={styles.cronRow}>
-              <span className={styles.cronLabel}>Tage</span>
+              <span className={styles.cronLabel}>{t("connect.script.cron.days")}</span>
               <div className={styles.cronDays}>
-                {DAYS.map((label, i) => {
+                {DAY_KEYS.map((dayKey, i) => {
                   const d = CRON_DAYS[i];
                   const on = days.includes(d);
                   return (
@@ -155,7 +161,7 @@ function CronBuilder({
                         emit(undefined, undefined, undefined, next);
                       }}
                     >
-                      {label}
+                      {t(dayKey as any)}
                     </button>
                   );
                 })}
@@ -164,7 +170,7 @@ function CronBuilder({
           ) : null}
           {freq === "monthly" ? (
             <div className={styles.cronRow}>
-              <span className={styles.cronLabel}>Tag</span>
+              <span className={styles.cronLabel}>{t("connect.script.cron.dayOfMonth")}</span>
               <select
                 className={styles.cronSelect}
                 value={monthDay}
@@ -197,6 +203,7 @@ interface ScriptEditorProps {
 }
 
 function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
+  const { t } = useI18n();
   const [name, setName] = useState(script?.name ?? "");
   const [description, setDescription] = useState(script?.description ?? "");
   const [content, setContent] = useState(script?.content ?? "#!/bin/bash\n\n");
@@ -247,31 +254,31 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
   }
 
   return (
-    <Modal open title={script ? "Script bearbeiten" : "Neues Script"} onClose={onClose} variant="full">
+    <Modal open title={script ? t("connect.script.editTitle") : t("connect.script.newTitle")} onClose={onClose} variant="full">
       <div className={styles.editorForm}>
         <div className={styles.editorFields}>
           <label className={styles.full}>
-            Name
+            {t("connect.script.name")}
             <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
           </label>
           <label className={styles.full}>
-            Beschreibung
+            {t("connect.script.description")}
             <input value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
           <label>
-            Shell
+            {t("connect.script.shell")}
             <select value={shell} onChange={(e) => setShell(e.target.value as ConnectScriptShell)}>
               <option value="bash">Bash</option>
               <option value="sh">sh</option>
             </select>
           </label>
           <label>
-            Timeout (Sek.)
+            {t("connect.script.timeout")}
             <input type="number" min={1} max={3600} value={timeout} onChange={(e) => setTimeout(Number(e.target.value))} />
           </label>
         </div>
         <label className={styles.codeWrap}>
-          Script
+          {t("connect.script.script")}
           <textarea
             className={styles.codeArea}
             value={content}
@@ -282,8 +289,8 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
 
         <div className={styles.full}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <b>Parameter</b>
-            <button type="button" className={styles.iconBtn} onClick={addParam} aria-label="Parameter hinzufuegen">
+            <b>{t("connect.script.parameters")}</b>
+            <button type="button" className={styles.iconBtn} onClick={addParam} aria-label={t("connect.script.addParam")}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 5v14M5 12h14" /></svg>
             </button>
           </div>
@@ -292,12 +299,12 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
               <div key={i} className={styles.paramRow}>
                 <input placeholder="key" value={p.key} onChange={(e) => updateParam(i, { key: e.target.value })} />
                 <input placeholder="Label" value={p.label} onChange={(e) => updateParam(i, { label: e.target.value })} />
-                <input placeholder="Standard" value={p.defaultValue} onChange={(e) => updateParam(i, { defaultValue: e.target.value })} />
+                <input placeholder={t("connect.script.paramDefault")} value={p.defaultValue} onChange={(e) => updateParam(i, { defaultValue: e.target.value })} />
                 <label style={{ fontSize: "0.8rem" }}>
                   <input type="checkbox" checked={p.required ?? false} onChange={(e) => updateParam(i, { required: e.target.checked })} />
-                  {" "}Pflicht
+                  {" "}{t("connect.script.paramRequired")}
                 </label>
-                <button type="button" className={styles.iconBtn} onClick={() => removeParam(i)} aria-label="Entfernen">
+                <button type="button" className={styles.iconBtn} onClick={() => removeParam(i)} aria-label={t("connect.script.removeParam")}>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
                 </button>
               </div>
@@ -309,7 +316,7 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
         </div>
 
         <div className={styles.full}>
-          <b>Zeitplan</b>
+          <b>{t("connect.script.schedule")}</b>
           <CronBuilder
             value={schedule}
             onChange={(v) => {
@@ -319,7 +326,7 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
           />
           {schedule ? (
             <div style={{ marginTop: 10 }}>
-              <b style={{ fontSize: "0.85rem" }}>Ziel-Hosts</b>
+              <b style={{ fontSize: "0.85rem" }}>{t("connect.script.targetHosts")}</b>
               <div className={styles.hostPicker}>
                 {hosts.map((h) => (
                   <label key={h.id} className={styles.hostPickerItem}>
@@ -347,7 +354,7 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
 
         <div className={styles.full} style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
           <button type="button" className={styles.iconBtn} style={{ width: "auto", height: "auto", padding: "8px 20px", borderRadius: "var(--radius-pill)" }} onClick={onClose}>
-            Abbrechen
+            {t("connect.cancel")}
           </button>
           <button
             type="button"
@@ -356,7 +363,7 @@ function ScriptEditor({ script, hosts, onClose, onSaved }: ScriptEditorProps) {
             onClick={() => void save()}
             disabled={saving || !name.trim() || !content.trim()}
           >
-            {saving ? "Speichern..." : "Speichern"}
+            {saving ? t("connect.script.saving") : t("connect.script.save")}
           </button>
         </div>
       </div>
@@ -386,6 +393,7 @@ interface ScriptRunPanelProps {
 }
 
 export function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: ScriptRunPanelProps) {
+  const { t } = useI18n();
   const hosts = Array.from(hostStates.values());
   const [selectedId, setSelectedId] = useState<string | null>(hosts[0]?.hostId ?? null);
   const [tab, setTab] = useState<"stdout" | "stderr">("stdout");
@@ -415,28 +423,31 @@ export function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: Sc
             <span className={styles.liveTag}>LIVE</span>
           ) : null}
         </div>
-        <button type="button" className={styles.iconBtn} onClick={onClose} aria-label="Schliessen">
+        <button type="button" className={styles.iconBtn} onClick={onClose} aria-label={t("connect.script.close")}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
         </button>
       </div>
       <div className={styles.runSummary}>
         <div><b>{ok}</b> OK</div>
-        {err > 0 ? <div style={{ color: "var(--danger)" }}><b>{err}</b> Fehler</div> : null}
-        {running > 0 ? <div style={{ color: "var(--warn)" }}><b>{running}</b> Laeuft</div> : null}
+        {err > 0 ? <div style={{ color: "var(--danger)" }}><b>{err}</b> {t("connect.script.run.error")}</div> : null}
+        {running > 0 ? <div style={{ color: "var(--warn)" }}><b>{running}</b> {t("connect.script.run.running")}</div> : null}
       </div>
       <div className={styles.runPanel}>
         <div className={styles.runLeft}>
           <div className={styles.runHead}>
-            <span>Host</span>
-            <span>Status</span>
-            <span>Dauer</span>
+            <span>{t("connect.script.run.host")}</span>
+            <span>{t("connect.script.run.status")}</span>
+            <span>{t("connect.script.run.duration")}</span>
           </div>
           {hosts.map((r) => (
             <div
               key={r.hostId}
               className={styles.runRow}
+              role="button"
+              tabIndex={0}
               data-on={r.hostId === selectedId || undefined}
               onClick={() => { setSelectedId(r.hostId); setTab("stdout"); }}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedId(r.hostId); setTab("stdout"); } }}
             >
               <div>
                 <div className={styles.runHostName}>{r.hostname}</div>
@@ -444,7 +455,7 @@ export function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: Sc
               <div>
                 <span className={styles.runDot} data-status={r.status} />
                 {r.status === "running" ? (
-                  <span className={styles.runningPulse}>Laeuft</span>
+                  <span className={styles.runningPulse}>{t("connect.script.run.running")}</span>
                 ) : r.status === "success" ? "OK" : r.status === "error" ? `Exit ${r.exitCode}` : r.status}
               </div>
               <div className={styles.runDur}>
@@ -459,7 +470,7 @@ export function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: Sc
               <div className={styles.runDetailHead}>
                 <span className={styles.runDetailHost}>{selected.hostname}</span>
                 <span className={styles.runDetailBadge} data-status={selected.status}>
-                  {selected.status === "running" ? "Laeuft..." : selected.status === "success" ? "OK" : selected.status === "error" ? `Exit ${selected.exitCode}` : selected.status}
+                  {selected.status === "running" ? `${t("connect.script.run.running")}...` : selected.status === "success" ? "OK" : selected.status === "error" ? `Exit ${selected.exitCode}` : selected.status}
                 </span>
               </div>
               <div className={styles.runTabs}>
@@ -471,12 +482,12 @@ export function ScriptRunPanel({ scriptName, hostStates, finished, onClose }: Sc
                 </button>
               </div>
               <pre ref={outputRef} className={`${styles.runOutput} ${tab === "stderr" ? styles.runOutputErr : ""}`}>
-                {tab === "stdout" ? (selected.stdout || (selected.status === "running" ? "" : "(leer)")) : (selected.stderr || (selected.status === "running" ? "" : "(leer)"))}
+                {tab === "stdout" ? (selected.stdout || (selected.status === "running" ? "" : t("connect.script.run.empty"))) : (selected.stderr || (selected.status === "running" ? "" : t("connect.script.run.empty")))}
                 {selected.status === "running" ? <span className={styles.cursor}>_</span> : null}
               </pre>
             </>
           ) : (
-            <div className={styles.runEmpty}>Host auswaehlen</div>
+            <div className={styles.runEmpty}>{t("connect.script.run.pickHost")}</div>
           )}
         </div>
       </div>
@@ -498,6 +509,7 @@ interface HostRunDialogProps {
 }
 
 export function HostRunDialog({ script, hosts, preselect, onClose, onRun }: HostRunDialogProps) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<string[]>(preselect ?? []);
   const [paramValues, setParamValues] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
@@ -508,7 +520,7 @@ export function HostRunDialog({ script, hosts, preselect, onClose, onRun }: Host
   const allSelected = hosts.length > 0 && selected.length === hosts.length;
 
   return (
-    <Modal open title={`"${script.name}" ausfuehren`} onClose={onClose}>
+    <Modal open title={t("connect.script.runTitle", { name: script.name })} onClose={onClose}>
       <div>
         <div style={{ marginBottom: 12 }}>
           <label style={{ fontSize: "0.85rem", fontWeight: 600 }}>
@@ -517,7 +529,7 @@ export function HostRunDialog({ script, hosts, preselect, onClose, onRun }: Host
               checked={allSelected}
               onChange={() => setSelected(allSelected ? [] : hosts.map((h) => h.id))}
             />
-            {" "}Alle Hosts
+            {" "}{t("connect.script.allHosts")}
           </label>
         </div>
         <div className={styles.hostPicker}>
@@ -553,7 +565,7 @@ export function HostRunDialog({ script, hosts, preselect, onClose, onRun }: Host
         ) : null}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
           <button type="button" onClick={onClose} style={{ padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "transparent", border: "1px solid var(--line-strong)", color: "var(--text)", cursor: "pointer" }}>
-            Abbrechen
+            {t("connect.cancel")}
           </button>
           <button
             type="button"
@@ -561,7 +573,7 @@ export function HostRunDialog({ script, hosts, preselect, onClose, onRun }: Host
             onClick={() => onRun(selected, paramValues)}
             style={{ padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "var(--signal)", color: "#fff", border: 0, cursor: "pointer", opacity: selected.length === 0 ? 0.5 : 1 }}
           >
-            Ausfuehren ({selected.length})
+            {t("connect.script.execute", { count: selected.length })}
           </button>
         </div>
       </div>
@@ -585,12 +597,14 @@ export interface ConnectScriptsProps {
 }
 
 export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
+  const { t } = useI18n();
   const [scripts, setScripts] = useState<ConnectScript[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<ConnectScript | "new" | null>(null);
   const [runDialog, setRunDialog] = useState<ConnectScript | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [streamStates, setStreamStates] = useState<Map<string, HostStreamState>>(new Map());
   const [streamScript, setStreamScript] = useState<string | null>(null);
@@ -614,6 +628,7 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
   }, [reload]);
 
   async function handleDelete(id: string) {
+    setConfirmDeleteId(null);
     setDeleting(id);
     try {
       await api.deleteConnectScript(id);
@@ -687,7 +702,7 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
             onClick={() => setEditor("new")}
             style={{ padding: "8px 20px", borderRadius: "var(--radius-pill)", background: "var(--signal)", color: "#fff", border: 0, fontWeight: 600, cursor: "pointer" }}
           >
-            + Neues Script
+            + {t("connect.script.new")}
           </button>
         </div>
       </div>
@@ -696,14 +711,14 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
 
       {!loading && scripts.length === 0 ? (
         <div className={styles.empty}>
-          <p className={styles.emptyTitle}>Noch keine Scripts</p>
-          <p>Scripts erstellen, um Befehle auf mehreren Servern gleichzeitig auszufuehren.</p>
+          <p className={styles.emptyTitle}>{t("connect.script.empty")}</p>
+          <p>{t("connect.script.emptyHint")}</p>
         </div>
       ) : null}
 
       <div className={styles.list}>
         {scripts.map((s) => (
-          <div key={s.id} className={styles.item} onClick={() => setRunDialog(s)}>
+          <div key={s.id} className={styles.item} role="button" tabIndex={0} onClick={() => setRunDialog(s)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setRunDialog(s); } }}>
             <div className={styles.itemIcon}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <polyline points="4 17 10 11 4 5" />
@@ -715,9 +730,9 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
               {s.description ? <div className={styles.itemDesc}>{s.description}</div> : null}
             </div>
             <div className={styles.itemMeta}>
-              {s.schedule ? <span className={`${styles.badge} ${styles.badgeCron}`}>Zeitplan</span> : null}
+              {s.schedule ? <span className={`${styles.badge} ${styles.badgeCron}`}>{t("connect.script.schedule")}</span> : null}
               {(s.parameters?.length ?? 0) > 0 ? (
-                <span className={`${styles.badge} ${styles.badgeParams}`}>{s.parameters.length} Param.</span>
+                <span className={`${styles.badge} ${styles.badgeParams}`}>{s.parameters.length} {t("connect.script.paramShort")}</span>
               ) : null}
             </div>
             <div className={styles.itemActions} onClick={(e) => e.stopPropagation()}>
@@ -725,7 +740,7 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
                 type="button"
                 className={styles.iconBtn}
                 onClick={() => setEditor(s)}
-                aria-label="Bearbeiten"
+                aria-label={t("connect.menu.edit")}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                   <path d="M4 20h4L19 9l-4-4L4 16v4z" />
@@ -734,9 +749,9 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
               <button
                 type="button"
                 className={styles.iconBtn}
-                onClick={() => void handleDelete(s.id)}
+                onClick={() => setConfirmDeleteId(s.id)}
                 disabled={deleting === s.id}
-                aria-label="Loeschen"
+                aria-label={t("connect.script.delete")}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                   <polyline points="3 6 5 6 21 6" />
@@ -780,6 +795,21 @@ export function ConnectScripts({ hosts, isAdmin }: ConnectScriptsProps) {
           onRun={(hostIds, params) => void handleRun(runDialog, hostIds, params)}
         />
       ) : null}
+
+      {confirmDeleteId ? (() => {
+        const s = scripts.find((x) => x.id === confirmDeleteId);
+        return s ? (
+          <ConfirmDialog
+            title={t("connect.script.deleteTitle")}
+            body={t("connect.script.deleteBody", { name: s.name })}
+            confirmLabel={t("connect.script.delete")}
+            cancelLabel={t("connect.cancel")}
+            busy={deleting === confirmDeleteId}
+            onConfirm={() => void handleDelete(confirmDeleteId)}
+            onCancel={() => setConfirmDeleteId(null)}
+          />
+        ) : null;
+      })() : null}
     </div>
   );
 }
