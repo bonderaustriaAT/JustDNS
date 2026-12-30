@@ -18,12 +18,14 @@ import styles from "./JustConnect.module.css";
 
 // xterm.js only loads once a session opens.
 const ConnectTerminal = lazy(() => import("./ConnectTerminal"));
+const ConnectFiles = lazy(() => import("./ConnectFiles").then((m) => ({ default: m.ConnectFiles })));
 
 interface Tab {
   key: string;
   hostId: string;
   /** Kept for a host deleted while open. */
   name: string;
+  type: "terminal" | "files";
 }
 
 type Dialog = { kind: "host"; host?: ConnectHost } | { kind: "folder"; folder?: ConnectFolder } | null;
@@ -193,7 +195,14 @@ export function JustConnect() {
       return;
     }
     const key = `${host.id}-${Date.now()}`;
-    setTabs((list) => [...list, { key, hostId: host.id, name: host.name }]);
+    setTabs((list) => [...list, { key, hostId: host.id, name: host.name, type: "terminal" }]);
+    setActiveKey(key);
+  }
+
+  function openFiles(host: ConnectHost) {
+    if (!host.rights.connect) return;
+    const key = `${host.id}-files-${Date.now()}`;
+    setTabs((list) => [...list, { key, hostId: host.id, name: host.name, type: "files" }]);
     setActiveKey(key);
   }
 
@@ -433,8 +442,10 @@ export function JustConnect() {
                     className={styles.tabMain}
                     onClick={() => setActiveKey(tab.key)}
                   >
-                    <span className={styles.dot} data-status={status[tab.key] ?? "connecting"} aria-hidden="true" />
-                    {name}
+                    {tab.type === "files"
+                      ? <span aria-hidden="true" style={{ fontSize: "0.8rem" }}>📁</span>
+                      : <span className={styles.dot} data-status={status[tab.key] ?? "connecting"} aria-hidden="true" />}
+                    {tab.type === "files" ? `${name} · ${t("connect.files.tab")}` : name}
                   </button>
                   <button
                     type="button"
@@ -455,6 +466,15 @@ export function JustConnect() {
               {tabs.map((tab) => {
                 const host = hostsById.get(tab.hostId);
                 if (!host) return null;
+                if (tab.type === "files") {
+                  return (
+                    <ConnectFiles
+                      key={tab.key}
+                      host={host}
+                      active={tab.key === activeKey}
+                    />
+                  );
+                }
                 return (
                   <ConnectTerminal
                     key={tab.key}
@@ -471,7 +491,7 @@ export function JustConnect() {
           {activeHost ? (
             <div className={styles.foot}>
               <span>
-                <b>SSH</b> · {activeHost.username}@{activeHost.address}
+                <b>{activeTab?.type === "files" ? "SFTP" : "SSH"}</b> · {activeHost.username}@{activeHost.address}
                 {activeHost.port === 22 ? "" : `:${activeHost.port}`}
               </span>
               <span>
@@ -521,6 +541,15 @@ export function JustConnect() {
             disabled={!menu.host.rights.connect}
           >
             {t("connect.menu.connect")}
+          </button>
+          <button
+            type="button"
+            className={scriptStyles.contextMenuItem}
+            onClick={() => { const host = menu.host; setMenu(null); openFiles(host); }}
+            disabled={!menu.host.rights.connect || !menu.host.hostKey || !menu.host.credential}
+            title={!menu.host.hostKey ? t("connect.files.needKey") : !menu.host.credential ? t("connect.files.needCredential") : undefined}
+          >
+            {t("connect.menu.files")}
           </button>
           {menu.host.rights.manage ? (
             <button

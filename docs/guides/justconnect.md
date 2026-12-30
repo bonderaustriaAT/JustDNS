@@ -14,8 +14,9 @@ who may open which device is decided per JustDNS user.
 | **Host key check** | the fingerprint is confirmed on first connect, a changed key blocks |
 | **Second factor** | optional TOTP once when opening JustConnect |
 | **Scripts** | commands on several devices at once, on a schedule if wanted (admins only) |
+| **Files (SFTP)** | browse directories, upload/download files, rename, delete |
 
-For now JustConnect speaks SSH only.
+JustConnect speaks SSH (terminal and SFTP file transfer).
 
 ## Turning it on
 
@@ -121,6 +122,26 @@ Admins can run shell commands on several devices at once. The **Scripts** button
 the management view; the output follows along live per host. Right-clicking a device in the list
 offers the scripts you created for that device. Everything else is in
 [JustConnect Scripts](justconnect-scripts.md).
+
+## Files (SFTP)
+
+Besides the terminal JustConnect offers a file manager via SFTP. Right-click a device and choose
+**Files** to open a new tab with the directory view. A confirmed host key and a stored credential
+(not password-on-connect) are required.
+
+| Action | How |
+|---|---|
+| **Change directory** | double-click a folder or use the breadcrumb path |
+| **Download a file** | double-click a file or right-click → Download |
+| **Upload** | *Upload* button or drag-and-drop into the list |
+| **New folder** | *New folder* button, type a name |
+| **Rename** | right-click → Rename |
+| **Delete** | right-click → Delete |
+
+The file size limit defaults to 100 MB per file. The `sftp_max_file_size` setting in the module
+configuration changes this value.
+
+Every SFTP access is recorded in the audit log.
 
 ## Limits
 

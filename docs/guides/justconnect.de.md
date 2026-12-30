@@ -14,8 +14,9 @@ Logins: Wer welches Gerät öffnen darf, legst du pro JustDNS-Benutzer fest.
 | **Host-Key-Prüfung** | der Fingerabdruck wird beim ersten Verbinden bestätigt, ein geänderter Key blockt |
 | **Zwei-Faktor-Anmeldung** | optional einmal TOTP beim Öffnen von JustConnect |
 | **Scripts** | Befehle auf mehreren Geräten gleichzeitig, auf Wunsch nach Zeitplan (nur Admins) |
+| **Dateien (SFTP)** | Verzeichnisse durchsuchen, Dateien hoch-/herunterladen, umbenennen, löschen |
 
-JustConnect spricht vorerst nur SSH.
+JustConnect spricht SSH (Terminal und SFTP-Dateiübertragung).
 
 ## Einschalten
 
@@ -129,6 +130,26 @@ Admins können Shell-Befehle auf mehreren Geräten gleichzeitig ausführen. Die 
 in der Kopfzeile öffnet die Verwaltung; die Ausgabe läuft je Host live mit. Ein Rechtsklick auf ein
 Gerät in der Liste bietet die angelegten Scripts für genau dieses Gerät an. Alles Weitere steht in
 [JustConnect Scripts](justconnect-scripts.de.md).
+
+## Dateien (SFTP)
+
+Neben dem Terminal bietet JustConnect einen Dateimanager per SFTP. Rechtsklick auf ein Gerät
+und **Dateien** öffnet einen neuen Tab mit der Verzeichnisansicht. Voraussetzung ist ein
+bestätigter Host-Key und ein gespeicherter Zugang (kein Passwort bei jedem Verbinden).
+
+| Aktion | Wie |
+|---|---|
+| **Verzeichnis wechseln** | Doppelklick auf einen Ordner oder Brotkrumen-Pfad oben |
+| **Datei herunterladen** | Doppelklick auf eine Datei oder Rechtsklick → Herunterladen |
+| **Hochladen** | Button *Hochladen* oder Drag-and-Drop in die Liste |
+| **Neuer Ordner** | Button *Neuer Ordner*, Name eingeben |
+| **Umbenennen** | Rechtsklick → Umbenennen |
+| **Löschen** | Rechtsklick → Löschen |
+
+Das Dateilimit liegt standardmässig bei 100 MB pro Datei. Die Einstellung `sftp_max_file_size`
+in der Modulkonfiguration ändert diesen Wert.
+
+Jeder SFTP-Zugriff wird im Audit-Log vermerkt.
 
 ## Grenzen
 

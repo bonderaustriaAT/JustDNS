@@ -1,0 +1,270 @@
+/* ConnectFiles: SFTP file manager inside JustConnect. */
+.files {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.files[hidden] {
+  display: none;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.sep {
+  color: var(--text-faint);
+  margin: 0 2px;
+}
+
+.crumb {
+  border: 0;
+  background: transparent;
+  color: var(--signal-strong);
+  font-weight: 550;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.crumb:disabled {
+  color: var(--text);
+  cursor: default;
+}
+
+.crumb:not(:disabled):hover {
+  background: var(--line);
+}
+
+.toolbarActions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.toolBtn {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.833rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.toolBtn:hover {
+  border-color: var(--signal-strong);
+  background: var(--signal-soft);
+}
+
+.toolBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.error {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.867rem;
+}
+
+.progress {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+  font-size: 0.867rem;
+}
+
+.mkdirForm {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mkdirInput {
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.mkdirInput:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--signal-strong);
+  box-shadow: var(--focus-ring);
+}
+
+.tableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.dropOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--signal-soft) 85%, transparent);
+  border: 2px dashed var(--signal-strong);
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 1.1rem;
+  color: var(--signal-strong);
+  pointer-events: none;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.867rem;
+}
+
+.table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+
+.table th {
+  text-align: left;
+  padding: 8px 14px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  white-space: nowrap;
+}
+
+.row {
+  cursor: default;
+}
+
+.row:hover {
+  background: var(--line);
+}
+
+.nameCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.icon {
+  flex: none;
+  font-size: 1rem;
+}
+
+.entryName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.renameInput {
+  flex: 1;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--signal-strong);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 0.867rem;
+}
+
+.colSize {
+  width: 100px;
+  text-align: right;
+}
+
+.colDate {
+  width: 170px;
+}
+
+.colPerm {
+  width: 100px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.center {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 24px 14px;
+}
+
+.ctxMenu {
+  min-width: 160px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow-lg);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+
+.ctxItem {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.867rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ctxItem:hover {
+  background: var(--signal-soft);
+}
+
+.ctxItem[data-danger] {
+  color: var(--danger);
+}
+
+.ctxItem[data-danger]:hover {
+  background: var(--danger-soft);
+}
