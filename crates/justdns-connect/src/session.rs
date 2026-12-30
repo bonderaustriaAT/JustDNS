@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use russh::ChannelMsg;
-use russh::client::{self, Handle};
+use russh::client::{self, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep_until, timeout};
 use zeroize::Zeroizing;
@@ -60,6 +60,10 @@ pub struct Params {
     pub rows: u16,
     /// Allowed target addresses.
     pub allow: fn(IpAddr) -> bool,
+    /// Request SSH agent forwarding.
+    pub agent_forwarding: bool,
+    /// Record terminal I/O (asciicast v2 JSONL).
+    pub record_session: bool,
 }
 
 /// Browser to session.
@@ -68,6 +72,8 @@ pub enum ClientMsg {
     Resize { cols: u16, rows: u16 },
     TrustHostKey(bool),
     Password(Zeroizing<String>),
+    /// Answers to a keyboard-interactive challenge.
+    ChallengeResponse(Vec<String>),
     Close,
 }
 
@@ -84,6 +90,13 @@ pub enum ErrorCode {
     Failed,
 }
 
+/// One prompt in a keyboard-interactive challenge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengePrompt {
+    pub prompt: String,
+    pub echo: bool,
+}
+
 /// Session to browser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerMsg {
@@ -93,6 +106,12 @@ pub enum ServerMsg {
     HostKeyTrusted { key: String },
     /// Answer with [`ClientMsg::Password`].
     AskPassword { retry: bool },
+    /// Keyboard-interactive challenge, answer with [`ClientMsg::ChallengeResponse`].
+    Challenge {
+        name: String,
+        instructions: String,
+        prompts: Vec<ChallengePrompt>,
+    },
     Ready,
     Data(Vec<u8>),
     Error { code: ErrorCode, message: String },
@@ -243,6 +262,62 @@ async fn ask_password(
     }
 }
 
+async fn ask_challenge(
+    tx: &mpsc::Sender<ServerMsg>,
+    rx: &mut mpsc::Receiver<ClientMsg>,
+    name: String,
+    instructions: String,
+    prompts: Vec<ChallengePrompt>,
+) -> Result<Vec<String>, Option<ServerMsg>> {
+    tx.send(ServerMsg::Challenge { name, instructions, prompts })
+        .await
+        .map_err(|_| None)?;
+    let deadline = Instant::now() + ANSWER_TIMEOUT;
+    loop {
+        tokio::select! {
+            msg = next_client(rx) => match msg {
+                Some(ClientMsg::ChallengeResponse(r)) => return Ok(r),
+                Some(_) => {}
+                None => return Err(None),
+            },
+            _ = sleep_until(deadline) => return Err(Some(error(ErrorCode::Timeout, "no challenge response"))),
+        }
+    }
+}
+
+async fn try_keyboard_interactive(
+    handle: &mut Handle<Handler>,
+    user: &str,
+    tx: &mpsc::Sender<ServerMsg>,
+    rx: &mut mpsc::Receiver<ClientMsg>,
+) -> Result<bool, Option<ServerMsg>> {
+    let broken = |e: russh::Error| Some(error(ErrorCode::Failed, e.to_string()));
+    let mut res = handle
+        .authenticate_keyboard_interactive_start(user, None)
+        .await
+        .map_err(broken)?;
+    loop {
+        match res {
+            KeyboardInteractiveAuthResponse::Success => return Ok(true),
+            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            KeyboardInteractiveAuthResponse::InfoRequest { name, instructions, prompts } => {
+                let challenge_prompts: Vec<ChallengePrompt> = prompts
+                    .iter()
+                    .map(|p| ChallengePrompt {
+                        prompt: p.prompt.clone(),
+                        echo: p.echo,
+                    })
+                    .collect();
+                let responses = ask_challenge(tx, rx, name, instructions, challenge_prompts).await?;
+                res = handle
+                    .authenticate_keyboard_interactive_respond(responses)
+                    .await
+                    .map_err(broken)?;
+            }
+        }
+    }
+}
+
 async fn authenticate(
     handle: &mut Handle<Handler>,
     user: &str,
@@ -270,7 +345,14 @@ async fn authenticate(
                 .authenticate_password(user, password.as_str())
                 .await
                 .map_err(broken)?;
-            if res.success() { Ok(()) } else { Err(failed()) }
+            if res.success() {
+                return Ok(());
+            }
+            // Fallback: keyboard-interactive (2FA after password)
+            if try_keyboard_interactive(handle, user, tx, rx).await? {
+                return Ok(());
+            }
+            Err(failed())
         }
         Auth::Ask => {
             for attempt in 0..PASSWORD_TRIES {
@@ -283,40 +365,104 @@ async fn authenticate(
                     return Ok(());
                 }
             }
+            // Fallback: keyboard-interactive
+            if try_keyboard_interactive(handle, user, tx, rx).await? {
+                return Ok(());
+            }
             Err(failed())
         }
     }
 }
 
+/// One recorded event (asciicast v2 JSONL).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RecordEvent {
+    Header {
+        version: u8,
+        width: u32,
+        height: u32,
+        timestamp: u64,
+    },
+    Output(f64, String, String),
+}
+
+/// Collects asciicast v2 events.
+pub struct Recorder {
+    events: Vec<String>,
+    start: std::time::Instant,
+}
+
+impl Recorder {
+    fn new(cols: u32, rows: u32) -> Self {
+        let header = serde_json::json!({
+            "version": 2,
+            "width": cols,
+            "height": rows,
+            "timestamp": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        });
+        let events = vec![serde_json::to_string(&header).unwrap_or_default()];
+        Self { events, start: std::time::Instant::now() }
+    }
+
+    fn record_output(&mut self, data: &[u8]) {
+        let elapsed = self.start.elapsed().as_secs_f64();
+        let text = String::from_utf8_lossy(data);
+        let line = serde_json::to_string(&(elapsed, "o", &*text)).unwrap_or_default();
+        self.events.push(line);
+    }
+
+    fn record_input(&mut self, data: &[u8]) {
+        let elapsed = self.start.elapsed().as_secs_f64();
+        let text = String::from_utf8_lossy(data);
+        let line = serde_json::to_string(&(elapsed, "i", &*text)).unwrap_or_default();
+        self.events.push(line);
+    }
+
+    /// Finish and return JSONL content.
+    pub fn finish(self) -> String {
+        self.events.join("\n")
+    }
+}
+
 /// Run until the shell ends or the browser leaves. Always ends with
 /// [`ServerMsg::Error`] or [`ServerMsg::Closed`] (unless the browser is gone).
-pub async fn run(params: Params, mut rx: mpsc::Receiver<ClientMsg>, tx: mpsc::Sender<ServerMsg>) {
+/// Returns `(exit_status, recording)`.
+pub async fn run(
+    params: Params,
+    mut rx: mpsc::Receiver<ClientMsg>,
+    tx: mpsc::Sender<ServerMsg>,
+) -> Option<String> {
     let setup = timeout(SETUP_TIMEOUT, open(params, &mut rx, &tx)).await;
-    let (handle, channel) = match setup {
+    let (handle, channel, recorder) = match setup {
         Ok(Ok(open)) => open,
         Ok(Err(Some(msg))) => {
             let _ = tx.send(msg).await;
-            return;
+            return None;
         }
-        Ok(Err(None)) => return,
+        Ok(Err(None)) => return None,
         Err(_) => {
             let _ = tx.send(error(ErrorCode::Timeout, "connection setup took too long")).await;
-            return;
+            return None;
         }
     };
-    let exit_status = pump(channel, &mut rx, &tx).await;
+    let (exit_status, recorder) = pump(channel, &mut rx, &tx, recorder).await;
     let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
     let _ = tx.send(ServerMsg::Closed { exit_status }).await;
+    recorder.map(|r| r.finish())
 }
 
-type Opened = (Handle<Handler>, russh::Channel<client::Msg>);
+type Opened = (Handle<Handler>, russh::Channel<client::Msg>, Option<Recorder>);
 
 async fn open(
     params: Params,
     rx: &mut mpsc::Receiver<ClientMsg>,
     tx: &mpsc::Sender<ServerMsg>,
 ) -> Result<Opened, Option<ServerMsg>> {
-    let Params { target, auth, host_key, cols, rows, allow } = params;
+    let Params { target, auth, host_key, cols, rows, allow, agent_forwarding, record_session } = params;
     let addr = resolve(&target, allow).await.map_err(Some)?;
 
     let config = Arc::new(client::Config {
@@ -380,13 +526,20 @@ async fn open(
     let broken = |e: russh::Error| Some(error(ErrorCode::Failed, e.to_string()));
     let channel = handle.channel_open_session().await.map_err(broken)?;
     let (cols, rows) = clamp(cols, rows);
+
+    if agent_forwarding {
+        let _ = channel.agent_forward(false).await;
+    }
+
     channel
         .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
         .await
         .map_err(broken)?;
     channel.request_shell(false).await.map_err(broken)?;
     tx.send(ServerMsg::Ready).await.map_err(|_| None)?;
-    Ok((handle, channel))
+
+    let recorder = if record_session { Some(Recorder::new(cols, rows)) } else { None };
+    Ok((handle, channel, recorder))
 }
 
 /// Input waiting for the remote window, in chunks. Full = client too fast.
@@ -403,7 +556,8 @@ async fn pump(
     channel: russh::Channel<client::Msg>,
     rx: &mut mpsc::Receiver<ClientMsg>,
     tx: &mpsc::Sender<ServerMsg>,
-) -> Option<u32> {
+    mut recorder: Option<Recorder>,
+) -> (Option<u32>, Option<Recorder>) {
     let (mut read, write) = channel.split();
     let (queue, mut writes) = mpsc::channel::<Write>(WRITE_QUEUE);
     let writer = tokio::spawn(async move {
@@ -425,7 +579,11 @@ async fn pump(
         tokio::select! {
             msg = read.wait() => match msg {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
-                    if tx.send(ServerMsg::Data(data.to_vec())).await.is_err() {
+                    let bytes = data.to_vec();
+                    if let Some(ref mut rec) = recorder {
+                        rec.record_output(&bytes);
+                    }
+                    if tx.send(ServerMsg::Data(bytes)).await.is_err() {
                         break;
                     }
                 }
@@ -436,12 +594,17 @@ async fn pump(
             msg = rx.recv() => {
                 idle_until = Instant::now() + IDLE_TIMEOUT;
                 let job = match msg {
-                    Some(ClientMsg::Data(bytes)) => Write::Data(bytes),
+                    Some(ClientMsg::Data(bytes)) => {
+                        if let Some(ref mut rec) = recorder {
+                            rec.record_input(&bytes);
+                        }
+                        Write::Data(bytes)
+                    }
                     Some(ClientMsg::Resize { cols, rows }) => {
                         let (cols, rows) = clamp(cols, rows);
                         Write::Resize(cols, rows)
                     }
-                    Some(ClientMsg::TrustHostKey(_) | ClientMsg::Password(_)) => continue,
+                    Some(ClientMsg::TrustHostKey(_) | ClientMsg::Password(_) | ClientMsg::ChallengeResponse(_)) => continue,
                     Some(ClientMsg::Close) | None => break,
                 };
                 if queue.try_send(job).is_err() {
@@ -470,7 +633,7 @@ async fn pump(
         }
     })
     .await;
-    exit_status
+    (exit_status, recorder)
 }
 
 #[cfg(test)]

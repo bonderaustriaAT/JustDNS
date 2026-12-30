@@ -90,10 +90,13 @@ pub struct ConnectService {
     probes: Mutex<HashMap<String, (Instant, u32)>>,
     /// TOTP unlock per sign-in session: session hash -> (user, until).
     unlocks: Mutex<HashMap<String, (String, Instant)>>,
+    recordings_dir: PathBuf,
 }
 
 impl ConnectService {
     pub fn load(path: impl Into<PathBuf>, secrets_path: impl Into<PathBuf>, sealer: justdns_secret::Sealer) -> Arc<Self> {
+        let path: PathBuf = path.into();
+        let recordings_dir = path.parent().unwrap_or(std::path::Path::new(".")).join("connect-recordings");
         let this = Self {
             store: ConnectStore::load(path),
             secrets: SecretStore::new(secrets_path, sealer),
@@ -101,6 +104,7 @@ impl ConnectService {
             active: Mutex::new(HashMap::new()),
             probes: Mutex::new(HashMap::new()),
             unlocks: Mutex::new(HashMap::new()),
+            recordings_dir,
         };
         // After a fallback load the secrets stay, the data may come back.
         if !this.store.loaded_cleanly() {
@@ -334,6 +338,8 @@ struct HostView {
     private: bool,
     credential: Option<CredentialRef>,
     host_key: Option<String>,
+    agent_forwarding: bool,
+    record_session: bool,
     rights: Rights,
     #[serde(skip_serializing_if = "Option::is_none")]
     grants: Option<Vec<Grant>>,
@@ -395,6 +401,8 @@ fn build_view(state: &AppState, identity: &Identity, session: Option<String>) ->
                     kind: c.kind,
                 }),
                 host_key: h.host_key.clone(),
+                agent_forwarding: h.agent_forwarding,
+                record_session: h.record_session,
                 rights,
                 grants: if admin && !h.is_private() { h.grants.clone() } else { None },
             })
@@ -614,6 +622,10 @@ pub(crate) struct HostBody {
     private: bool,
     #[serde(default)]
     credential: Option<String>,
+    #[serde(default)]
+    agent_forwarding: bool,
+    #[serde(default)]
+    record_session: bool,
     /// Admins only. Missing: keep; `null`: inherit the folder; list: own rights.
     #[serde(default, deserialize_with = "present")]
     grants: Option<Option<Vec<Grant>>>,
@@ -672,6 +684,8 @@ pub(crate) async fn create_host(
         credential: body.credential,
         host_key: None,
         grants: if admin && owner.is_none() { body.grants.flatten() } else { None },
+        agent_forwarding: body.agent_forwarding,
+        record_session: body.record_session,
     };
     let res = state.connect.store.update(|d| {
         d.hosts.push(host.clone());
@@ -740,6 +754,8 @@ pub(crate) async fn update_host(
     next.port = body.port;
     next.username = body.username;
     next.credential = if shared_by_other && moved { None } else { body.credential };
+    next.agent_forwarding = body.agent_forwarding;
+    next.record_session = body.record_session;
     let res = state.connect.store.update(|d| {
         let slot = d.hosts.iter_mut().find(|h| h.id == id).ok_or(ConnectError::NotFound)?;
         *slot = next.clone();
@@ -1232,6 +1248,8 @@ pub(crate) async fn websocket(
         cols: ticket.cols,
         rows: ticket.rows,
         allow: session::is_private_target,
+        agent_forwarding: host.agent_forwarding,
+        record_session: host.record_session,
     };
     let guard = ActiveGuard::new(state.connect.clone(), &identity.username);
     ws.max_message_size(MAX_WS_MESSAGE)
@@ -1245,6 +1263,7 @@ enum Control {
     Resize { cols: u16, rows: u16 },
     Trust { accept: bool },
     Password { password: String },
+    ChallengeResponse { responses: Vec<String> },
     Close,
 }
 
@@ -1254,6 +1273,12 @@ fn control_json(msg: &ServerMsg) -> Option<serde_json::Value> {
         ServerMsg::HostKey { key } => json!({ "type": "hostKey", "key": key }),
         ServerMsg::HostKeyTrusted { key } => json!({ "type": "hostKeyTrusted", "key": key }),
         ServerMsg::AskPassword { retry } => json!({ "type": "askPassword", "retry": retry }),
+        ServerMsg::Challenge { name, instructions, prompts } => json!({
+            "type": "challenge",
+            "name": name,
+            "instructions": instructions,
+            "prompts": prompts,
+        }),
         ServerMsg::Ready => json!({ "type": "ready" }),
         ServerMsg::Error { code, message } => json!({ "type": "error", "code": code, "message": message }),
         ServerMsg::Closed { exit_status } => json!({ "type": "closed", "exitStatus": exit_status }),
@@ -1331,6 +1356,7 @@ async fn bridge(
                         Ok(Control::Resize { cols, rows }) => ClientMsg::Resize { cols, rows },
                         Ok(Control::Trust { accept }) => ClientMsg::TrustHostKey(accept),
                         Ok(Control::Password { password }) => ClientMsg::Password(Zeroizing::new(password)),
+                        Ok(Control::ChallengeResponse { responses }) => ClientMsg::ChallengeResponse(responses),
                         Ok(Control::Close) => ClientMsg::Close,
                         Err(_) => continue,
                     },
@@ -1356,10 +1382,14 @@ async fn bridge(
         }
     }
     drop(to_session);
-    if tokio::time::timeout(Duration::from_secs(2), &mut task).await.is_err() {
-        task.abort();
-    }
+    let recording = match tokio::time::timeout(Duration::from_secs(2), &mut task).await {
+        Ok(Ok(rec)) => rec,
+        _ => { task.abort(); None }
+    };
     let _ = socket.send(Message::Close(None)).await;
+    if let Some(jsonl) = recording {
+        save_recording(&state, &identity.username, &host.id, &jsonl);
+    }
     if opened {
         let minutes = started.elapsed().as_secs() / 60;
         record(
@@ -1400,6 +1430,131 @@ fn save_host_key(state: &AppState, identity: &Identity, host: &Host, key: &str) 
             AuditEntry::success(&identity.username, "connect.hostkey.trust").target(&host.name).detail(key),
         ),
         Err(error) => warn!(%error, "JustConnect: host key not saved"),
+    }
+}
+
+// --- Recordings ---
+
+fn save_recording(state: &AppState, username: &str, host_id: &str, jsonl: &str) {
+    let dir = &state.connect.recordings_dir;
+    if std::fs::create_dir_all(dir).is_err() {
+        warn!("JustConnect: could not create recordings directory");
+        return;
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let filename = format!("{ts}_{username}_{host_id}.cast");
+    let path = dir.join(&filename);
+    if let Err(e) = std::fs::write(&path, jsonl) {
+        warn!(%e, "JustConnect: recording not saved");
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordingEntry {
+    filename: String,
+    username: String,
+    host_id: String,
+    timestamp: u64,
+    size: u64,
+}
+
+fn parse_recording_name(name: &str) -> Option<RecordingEntry> {
+    let stem = name.strip_suffix(".cast")?;
+    let mut parts = stem.splitn(3, '_');
+    let ts: u64 = parts.next()?.parse().ok()?;
+    let user = parts.next()?;
+    let host = parts.next()?;
+    Some(RecordingEntry {
+        filename: name.to_owned(),
+        username: user.to_owned(),
+        host_id: host.to_owned(),
+        timestamp: ts,
+        size: 0,
+    })
+}
+
+pub(crate) async fn list_recordings(State(state): State<AppState>, identity: Identity) -> Response {
+    if !module_on(&state) {
+        return forbidden();
+    }
+    let admin = identity.role == Role::Admin;
+    let dir = &state.connect.recordings_dir;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return Json(serde_json::json!([])).into_response(),
+    };
+    let mut result = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(mut rec) = parse_recording_name(&name) {
+            if !admin && rec.username != identity.username {
+                continue;
+            }
+            rec.size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            result.push(rec);
+        }
+    }
+    result.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+    Json(serde_json::json!(result)).into_response()
+}
+
+pub(crate) async fn get_recording(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(filename): Path<String>,
+) -> Response {
+    if !module_on(&state) {
+        return forbidden();
+    }
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return error(StatusCode::NOT_FOUND, "not found");
+    }
+    let admin = identity.role == Role::Admin;
+    if let Some(rec) = parse_recording_name(&filename) {
+        if !admin && rec.username != identity.username {
+            return forbidden();
+        }
+    } else {
+        return error(StatusCode::NOT_FOUND, "not found");
+    }
+    let path = state.connect.recordings_dir.join(&filename);
+    match std::fs::read_to_string(&path) {
+        Ok(content) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+            content,
+        ).into_response(),
+        Err(_) => error(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+pub(crate) async fn delete_recording(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(filename): Path<String>,
+) -> Response {
+    if !module_on(&state) {
+        return forbidden();
+    }
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return error(StatusCode::NOT_FOUND, "not found");
+    }
+    let admin = identity.role == Role::Admin;
+    if let Some(rec) = parse_recording_name(&filename) {
+        if !admin && rec.username != identity.username {
+            return forbidden();
+        }
+    } else {
+        return error(StatusCode::NOT_FOUND, "not found");
+    }
+    let path = state.connect.recordings_dir.join(&filename);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(_) => error(StatusCode::NOT_FOUND, "not found"),
     }
 }
 

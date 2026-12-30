@@ -59,6 +59,8 @@ export function ConnectHostDialog({
     host ? (host.credential ? "stored" : "ask") : view.credentials.length > 0 ? "stored" : "ask",
   );
   const [credential, setCredential] = useState(host?.credential?.id ?? "");
+  const [agentForwarding, setAgentForwarding] = useState(host?.agentForwarding ?? false);
+  const [recordSession, setRecordSession] = useState(host?.recordSession ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -157,6 +159,8 @@ export function ConnectHostDialog({
       folder: place === "folder" ? folder : null,
       private: place === "private",
       credential: login === "stored" ? chosenCredential : null,
+      agentForwarding,
+      recordSession,
     };
     try {
       if (host) {
@@ -388,6 +392,24 @@ export function ConnectHostDialog({
             <p className={`${styles.hint} ${styles.full}`}>{t("connect.host.noCredential")}</p>
           )
         ) : null}
+
+        <label className={`${styles.checkRow} ${styles.full}`}>
+          <input
+            type="checkbox"
+            checked={agentForwarding}
+            onChange={(e) => setAgentForwarding(e.target.checked)}
+          />
+          {t("connect.host.agentForwarding")}
+        </label>
+
+        <label className={`${styles.checkRow} ${styles.full}`}>
+          <input
+            type="checkbox"
+            checked={recordSession}
+            onChange={(e) => setRecordSession(e.target.checked)}
+          />
+          {t("connect.host.recordSession")}
+        </label>
 
         {host ? (
           <div className={`${styles.keyRow} ${styles.full}`}>

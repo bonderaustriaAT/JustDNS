@@ -19,6 +19,7 @@ type Phase =
   | { kind: "totp"; failed: boolean }
   | { kind: "hostKey"; key: string }
   | { kind: "password"; retry: boolean }
+  | { kind: "challenge"; name: string; instructions: string; prompts: { prompt: string; echo: boolean }[] }
   | { kind: "ready" }
   | { kind: "closed"; exitStatus: number | null }
   | { kind: "error"; message: string };
@@ -27,6 +28,7 @@ type ServerMsg =
   | { type: "hostKey"; key: string }
   | { type: "hostKeyTrusted"; key: string }
   | { type: "askPassword"; retry: boolean }
+  | { type: "challenge"; name: string; instructions: string; prompts: { prompt: string; echo: boolean }[] }
   | { type: "ready" }
   | { type: "error"; code: string; message: string }
   | { type: "closed"; exitStatus: number | null };
@@ -73,6 +75,7 @@ function statusOf(phase: Phase): SessionStatus {
     case "totp":
     case "hostKey":
     case "password":
+    case "challenge":
       return "prompt";
     case "ready":
       return "ready";
@@ -245,6 +248,10 @@ export default function ConnectTerminal({
               setSecret("");
               setPhase({ kind: "password", retry: msg.retry });
               break;
+            case "challenge":
+              setSecret("");
+              setPhase({ kind: "challenge", name: msg.name, instructions: msg.instructions, prompts: msg.prompts });
+              break;
             case "ready":
               setPhase({ kind: "ready" });
               fit();
@@ -327,6 +334,14 @@ export default function ConnectTerminal({
     event.preventDefault();
     if (!secret) return;
     send({ type: "password", password: secret });
+    setSecret("");
+    setPhase({ kind: "connecting" });
+  }
+
+  function submitChallenge(event: FormEvent) {
+    event.preventDefault();
+    if (!secret) return;
+    send({ type: "challengeResponse", responses: [secret] });
     setSecret("");
     setPhase({ kind: "connecting" });
   }
@@ -431,6 +446,42 @@ export default function ConnectTerminal({
               </button>
               <button type="submit" className={styles.primaryButton} disabled={!secret}>
                 {phase.kind === "password" ? t("connect.password.submit") : t("connect.totp.submit")}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {phase.kind === "challenge" ? (
+        <div className={styles.scrim}>
+          <form
+            className={styles.card}
+            onSubmit={submitChallenge}
+            aria-labelledby={`ch-${host.id}`}
+          >
+            <h3 id={`ch-${host.id}`} className={styles.cardTitle}>
+              {phase.name || t("connect.challenge.title")}
+            </h3>
+            {phase.instructions ? <p className={styles.cardText}>{phase.instructions}</p> : null}
+            {phase.prompts.map((p, i) => (
+              <label key={i} className={styles.field}>
+                <span className={styles.label}>{p.prompt}</span>
+                <input
+                  className={styles.input}
+                  type={p.echo ? "text" : "password"}
+                  autoComplete="off"
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                  autoFocus={i === 0}
+                />
+              </label>
+            ))}
+            <div className={styles.cardActions}>
+              <button type="button" className={styles.ghostButton} onClick={cancelPrompt}>
+                {t("connect.cancel")}
+              </button>
+              <button type="submit" className={styles.primaryButton} disabled={!secret}>
+                {t("connect.challenge.submit")}
               </button>
             </div>
           </form>

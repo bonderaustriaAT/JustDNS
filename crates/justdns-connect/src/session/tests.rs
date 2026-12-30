@@ -92,6 +92,8 @@ fn params(port: u16, auth: Auth, host_key: HostKeyPolicy) -> Params {
         cols: 80,
         rows: 24,
         allow: |_| true,
+        agent_forwarding: false,
+        record_session: false,
     }
 }
 

@@ -736,6 +736,15 @@ select.input {
   margin-top: 0;
 }
 
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 0.88rem var(--font-sans);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
 .keyRow {
   display: flex;
   flex-wrap: wrap;
