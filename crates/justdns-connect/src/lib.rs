@@ -13,6 +13,7 @@
 pub mod credentials;
 pub mod keys;
 pub mod model;
+pub mod rdp_session;
 pub mod rights;
 pub mod script_runner;
 pub mod secrets;
@@ -20,7 +21,7 @@ pub mod session;
 pub mod store;
 
 pub use credentials::NewSecret;
-pub use model::{Credential, CredentialKind, CronSchedule, Data, Folder, Grant, Host, Script, ScriptParam, ScriptShell};
+pub use model::{Credential, CredentialKind, CronSchedule, Data, Folder, Grant, Host, HostProtocol, Script, ScriptParam, ScriptShell};
 pub use rights::{Rights, can_own_private, folder_rights, host_rights};
 pub use secrets::{Secret, SecretStore};
 pub use store::{ConnectError, ConnectStore};
