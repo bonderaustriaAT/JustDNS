@@ -6,6 +6,7 @@ import { ICONS } from "../lib/icons";
 import { useI18n } from "../lib/i18n";
 import type { MessageKey } from "../lib/messages";
 import { useSettings } from "../state/settings";
+import { macVendor } from "../lib/macVendor";
 import styles from "./JustDhcp.module.css";
 
 // ── Types (new multi-pool API) ──────────────────────────────────────
@@ -183,13 +184,46 @@ async function makeStatic(mac: string): Promise<void> {
   if (!r.ok) throw new Error(await r.text());
 }
 
-async function fetchEvents(limit: number, offset: number, poolId?: string): Promise<DhcpEvent[]> {
+async function fetchEvents(limit: number, offset: number, poolId?: string, from?: number, to?: number, eventType?: string): Promise<DhcpEvent[]> {
   const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (poolId) p.set("pool", poolId);
+  if (from) p.set("from", String(from));
+  if (to) p.set("to", String(to));
+  if (eventType) p.set("eventType", eventType);
   const r = await fetch(`/api/dhcp/events?${p}`);
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 }
+
+async function createStatic(body: { mac: string; ip: string; hostname?: string; poolId?: string }): Promise<void> {
+  const r = await fetch("/api/dhcp/static", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(await r.text());
+}
+
+async function updateStaticLease(mac: string, body: { mac: string; ip: string; hostname?: string; poolId?: string }): Promise<void> {
+  const r = await fetch(`/api/dhcp/static/${encodeURIComponent(mac)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(await r.text());
+}
+
+async function deleteStaticLease(mac: string): Promise<void> {
+  const r = await fetch(`/api/dhcp/static/${encodeURIComponent(mac)}`, { method: "DELETE" });
+  if (!r.ok) throw new Error(await r.text());
+}
+
+function exportLeases(): void {
+  window.open("/api/dhcp/leases/export", "_blank");
+}
+
+const MAC_RE = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
+function validMac(v: string): boolean { return MAC_RE.test(v); }
 
 
 // ── Sub-components ──────────────────────────────────────────────────
@@ -461,9 +495,22 @@ export function JustDhcp() {
   const [eventTypeFilter, setEventTypeFilter] = useState("");
   const [eventOffset, setEventOffset] = useState(0);
   const [hasMoreEvents, setHasMoreEvents] = useState(true);
+  const [eventFrom, setEventFrom] = useState("");
+  const [eventTo, setEventTo] = useState("");
 
   // Static lease add (pool default)
   const [newPoolId, setNewPoolId] = useState("");
+  const [addingStatic, setAddingStatic] = useState(false);
+  const [editingStaticMac, setEditingStaticMac] = useState<string | null>(null);
+  const [staticDraft, setStaticDraft] = useState({ mac: "", ip: "", hostname: "", poolId: "" });
+
+  // Lease sort
+  type SortKey = "ip" | "mac" | "hostname" | "poolId" | "grantedAt" | "expiresAt";
+  const [sortKey, setSortKey] = useState<SortKey>("ip");
+  const [sortAsc, setSortAsc] = useState(true);
+
+  // Auto-refresh
+  const [autoRefresh, setAutoRefresh] = useState(false);
 
   // Confirm dialog
   const [confirm, setConfirm] = useState<{ title: string; body: string; action: () => Promise<void> } | null>(null);
@@ -490,6 +537,13 @@ export function JustDhcp() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Auto-refresh alle 5 Sekunden
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [autoRefresh, load]);
 
   // ── Config handlers ────────────────────────────────────────────
 
@@ -559,6 +613,56 @@ export function JustDhcp() {
     catch (e) { setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e)); }
   };
 
+  // ── Static CRUD ────────────────────────────────────────────────
+
+  const handleCreateStatic = async () => {
+    setError("");
+    try {
+      await createStatic({
+        mac: staticDraft.mac,
+        ip: staticDraft.ip,
+        hostname: staticDraft.hostname || undefined,
+        poolId: staticDraft.poolId || undefined,
+      });
+      setAddingStatic(false);
+      setStaticDraft({ mac: "", ip: "", hostname: "", poolId: "" });
+      await load();
+    } catch (e) {
+      setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e));
+    }
+  };
+
+  const handleUpdateStatic = async () => {
+    if (!editingStaticMac) return;
+    setError("");
+    try {
+      await updateStaticLease(editingStaticMac, {
+        mac: editingStaticMac,
+        ip: staticDraft.ip,
+        hostname: staticDraft.hostname || undefined,
+        poolId: staticDraft.poolId || undefined,
+      });
+      setEditingStaticMac(null);
+      setStaticDraft({ mac: "", ip: "", hostname: "", poolId: "" });
+      await load();
+    } catch (e) {
+      setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e));
+    }
+  };
+
+  const handleDeleteStatic = (mac: string) => {
+    setConfirm({
+      title: t("dhcp.deleteStatic"),
+      body: t("dhcp.deleteStaticConfirm", { mac }),
+      action: async () => { await deleteStaticLease(mac); await load(); },
+    });
+  };
+
+  const startEditStatic = (l: Lease) => {
+    setEditingStaticMac(l.mac);
+    setStaticDraft({ mac: l.mac, ip: l.ip, hostname: l.hostname ?? "", poolId: l.poolId });
+  };
+
   // ── Event loading ──────────────────────────────────────────────
 
   const loadMoreEvents = async () => {
@@ -575,6 +679,12 @@ export function JustDhcp() {
 
   // ── Filtered views ─────────────────────────────────────────────
 
+  const poolNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    pools.forEach(p => m.set(p.id, p.name));
+    return m;
+  }, [pools]);
+
   const staticLeases = useMemo(() => leases.filter(l => l.isStatic), [leases]);
   const activeLeases = useMemo(() => {
     let list = leases.filter(l => !l.isStatic);
@@ -587,23 +697,46 @@ export function JustDhcp() {
         (l.hostname ?? "").toLowerCase().includes(q)
       );
     }
+    list.sort((a, b) => {
+      let va: string | number, vb: string | number;
+      switch (sortKey) {
+        case "ip": va = a.ip.split(".").map(o => o.padStart(3, "0")).join(""); vb = b.ip.split(".").map(o => o.padStart(3, "0")).join(""); break;
+        case "mac": va = a.mac; vb = b.mac; break;
+        case "hostname": va = (a.hostname ?? "").toLowerCase(); vb = (b.hostname ?? "").toLowerCase(); break;
+        case "poolId": va = poolNameMap.get(a.poolId) ?? a.poolId; vb = poolNameMap.get(b.poolId) ?? b.poolId; break;
+        case "grantedAt": va = a.grantedAt; vb = b.grantedAt; break;
+        case "expiresAt": va = a.expiresAt; vb = b.expiresAt; break;
+        default: va = a.ip; vb = b.ip;
+      }
+      if (va < vb) return sortAsc ? -1 : 1;
+      if (va > vb) return sortAsc ? 1 : -1;
+      return 0;
+    });
     return list;
-  }, [leases, leasePoolFilter, leaseSearch]);
+  }, [leases, leasePoolFilter, leaseSearch, sortKey, sortAsc, poolNameMap]);
 
   const filteredEvents = useMemo(() => {
     let list = events;
     if (eventPoolFilter) list = list.filter(e => e.poolId === eventPoolFilter);
     if (eventTypeFilter) list = list.filter(e => e.eventType === eventTypeFilter);
+    if (eventFrom) {
+      const fromTs = new Date(eventFrom).getTime() / 1000;
+      list = list.filter(e => e.timestamp >= fromTs);
+    }
+    if (eventTo) {
+      const toTs = new Date(eventTo).getTime() / 1000;
+      list = list.filter(e => e.timestamp <= toTs);
+    }
     return list;
-  }, [events, eventPoolFilter, eventTypeFilter]);
-
-  const poolNameMap = useMemo(() => {
-    const m = new Map<string, string>();
-    pools.forEach(p => m.set(p.id, p.name));
-    return m;
-  }, [pools]);
+  }, [events, eventPoolFilter, eventTypeFilter, eventFrom, eventTo]);
 
   // ── Stats ──────────────────────────────────────────────────────
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) setSortAsc(a => !a);
+    else { setSortKey(key); setSortAsc(true); }
+  };
+  const sortArrow = (key: SortKey) => sortKey === key ? (sortAsc ? " \u25B2" : " \u25BC") : "";
 
   const totalUsed = view ? view.poolStats.reduce((s, p) => s + p.used, 0) : 0;
   const totalFree = view ? view.poolStats.reduce((s, p) => s + p.available, 0) : 0;
@@ -773,14 +906,32 @@ export function JustDhcp() {
       <div className={styles.section}>
         <div className={styles.sectionHead}>
           <h3 className={styles.sectionTitle}>{t("dhcp.staticLeases")}</h3>
+          <div className={styles.sectionActions}>
+            <button type="button" className={`${styles.btnPrimary} ${styles.btnSmall}`} onClick={() => { setAddingStatic(true); setStaticDraft({ mac: "", ip: "", hostname: "", poolId: pools[0]?.id ?? "" }); }}>
+              <PlusIcon /> {t("dhcp.addStaticManual")}
+            </button>
+          </div>
         </div>
         <div className={styles.card}>
-          {staticLeases.length === 0 ? (
+          {addingStatic && (
+            <div className={styles.filterBar} style={{ gap: 8, padding: "12px 16px", flexWrap: "wrap" }}>
+              <input className={styles.input} style={{ maxWidth: 180 }} value={staticDraft.mac} onChange={e => setStaticDraft(d => ({ ...d, mac: e.target.value }))} placeholder={t("dhcp.staticMacPlaceholder")} data-invalid={staticDraft.mac !== "" && !validMac(staticDraft.mac)} />
+              <input className={styles.input} style={{ maxWidth: 150 }} value={staticDraft.ip} onChange={e => setStaticDraft(d => ({ ...d, ip: e.target.value }))} placeholder={t("dhcp.staticIpPlaceholder")} data-invalid={staticDraft.ip !== "" && !validIp(staticDraft.ip)} />
+              <input className={styles.input} style={{ maxWidth: 150 }} value={staticDraft.hostname} onChange={e => setStaticDraft(d => ({ ...d, hostname: e.target.value }))} placeholder={t("dhcp.staticHostnamePlaceholder")} />
+              <select className={styles.filterSelect} value={staticDraft.poolId} onChange={e => setStaticDraft(d => ({ ...d, poolId: e.target.value }))}>
+                <option value="">{t("dhcp.allPools")}</option>
+                {pools.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <button type="button" className={styles.btnPrimary} onClick={handleCreateStatic} disabled={!validMac(staticDraft.mac) || !validIp(staticDraft.ip)}>{t("dhcp.save")}</button>
+              <button type="button" className={styles.btnSecondary} onClick={() => setAddingStatic(false)}>{t("dhcp.cancel")}</button>
+            </div>
+          )}
+          {staticLeases.length === 0 && !addingStatic ? (
             <div className={styles.empty}>
               <div className={styles.emptyTitle}>{t("dhcp.noStaticTitle")}</div>
               <div className={styles.emptySub}>{t("dhcp.noStaticSub")}</div>
             </div>
-          ) : (
+          ) : staticLeases.length > 0 && (
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>
@@ -794,17 +945,38 @@ export function JustDhcp() {
                 </thead>
                 <tbody>
                   {staticLeases.map(l => (
-                    <tr key={l.mac}>
-                      <td className={styles.mono}>{l.mac}</td>
-                      <td className={styles.mono}>{l.ip}</td>
-                      <td>{l.hostname ?? ""}</td>
-                      <td>{poolNameMap.get(l.poolId) ?? l.poolId}</td>
-                      <td>
-                        <button type="button" className={`${styles.btnIcon} ${styles.btnIconDanger}`} onClick={() => handleDeleteLease(l.mac)} title={t("dhcp.leasesDelete")}>
-                          <TrashIcon />
-                        </button>
-                      </td>
-                    </tr>
+                    editingStaticMac === l.mac ? (
+                      <tr key={l.mac}>
+                        <td className={styles.mono}>{l.mac}</td>
+                        <td><input className={styles.input} style={{ width: 130 }} value={staticDraft.ip} onChange={e => setStaticDraft(d => ({ ...d, ip: e.target.value }))} data-invalid={staticDraft.ip !== "" && !validIp(staticDraft.ip)} /></td>
+                        <td><input className={styles.input} style={{ width: 120 }} value={staticDraft.hostname} onChange={e => setStaticDraft(d => ({ ...d, hostname: e.target.value }))} /></td>
+                        <td>
+                          <select className={styles.filterSelect} value={staticDraft.poolId} onChange={e => setStaticDraft(d => ({ ...d, poolId: e.target.value }))}>
+                            <option value="">{t("dhcp.allPools")}</option>
+                            {pools.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        </td>
+                        <td style={{ display: "flex", gap: 6 }}>
+                          <button type="button" className={`${styles.btnPrimary} ${styles.btnSmall}`} onClick={handleUpdateStatic} disabled={!validIp(staticDraft.ip)}>{t("dhcp.save")}</button>
+                          <button type="button" className={`${styles.btnSecondary} ${styles.btnSmall}`} onClick={() => setEditingStaticMac(null)}>{t("dhcp.cancel")}</button>
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={l.mac}>
+                        <td className={styles.mono}>{l.mac}</td>
+                        <td className={styles.mono}>{l.ip}</td>
+                        <td>{l.hostname ?? ""}</td>
+                        <td>{poolNameMap.get(l.poolId) ?? l.poolId}</td>
+                        <td style={{ display: "flex", gap: 6 }}>
+                          <button type="button" className={`${styles.btnSecondary} ${styles.btnSmall}`} onClick={() => startEditStatic(l)} title={t("dhcp.editStatic")}>
+                            {t("dhcp.editStatic")}
+                          </button>
+                          <button type="button" className={`${styles.btnIcon} ${styles.btnIconDanger}`} onClick={() => handleDeleteStatic(l.mac)} title={t("dhcp.deleteStatic")}>
+                            <TrashIcon />
+                          </button>
+                        </td>
+                      </tr>
+                    )
                   ))}
                 </tbody>
               </table>
@@ -817,6 +989,15 @@ export function JustDhcp() {
       <div className={styles.section}>
         <div className={styles.sectionHead}>
           <h3 className={styles.sectionTitle}>{t("dhcp.leases")}</h3>
+          <div className={styles.sectionActions}>
+            <label className={styles.toggleRow} style={{ fontSize: "0.8rem", gap: 4 }}>
+              {t("dhcp.autoRefresh")}
+              <Toggle checked={autoRefresh} onChange={setAutoRefresh} label={t("dhcp.autoRefresh")} />
+            </label>
+            <button type="button" className={`${styles.btnSecondary} ${styles.btnSmall}`} onClick={() => exportLeases()}>
+              {t("dhcp.export")}
+            </button>
+          </div>
         </div>
         <div className={styles.card}>
           <div className={styles.filterBar}>
@@ -842,12 +1023,13 @@ export function JustDhcp() {
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th>{t("dhcp.leasesIp")}</th>
-                    <th>{t("dhcp.leasesMac")}</th>
-                    <th>{t("dhcp.leasesHostname")}</th>
-                    <th>{t("dhcp.pool")}</th>
-                    <th>{t("dhcp.leasesGranted")}</th>
-                    <th>{t("dhcp.leasesExpires")}</th>
+                    <th style={{ cursor: "pointer" }} onClick={() => toggleSort("ip")}>{t("dhcp.leasesIp")}{sortArrow("ip")}</th>
+                    <th style={{ cursor: "pointer" }} onClick={() => toggleSort("mac")}>{t("dhcp.leasesMac")}{sortArrow("mac")}</th>
+                    <th>Vendor</th>
+                    <th style={{ cursor: "pointer" }} onClick={() => toggleSort("hostname")}>{t("dhcp.leasesHostname")}{sortArrow("hostname")}</th>
+                    <th style={{ cursor: "pointer" }} onClick={() => toggleSort("poolId")}>{t("dhcp.pool")}{sortArrow("poolId")}</th>
+                    <th style={{ cursor: "pointer" }} onClick={() => toggleSort("grantedAt")}>{t("dhcp.leasesGranted")}{sortArrow("grantedAt")}</th>
+                    <th style={{ cursor: "pointer" }} onClick={() => toggleSort("expiresAt")}>{t("dhcp.leasesExpires")}{sortArrow("expiresAt")}</th>
                     <th />
                   </tr>
                 </thead>
@@ -856,6 +1038,7 @@ export function JustDhcp() {
                     <tr key={l.mac} className={leaseRemainingPct(l) < 0.1 ? styles.leaseExpiring : undefined}>
                       <td className={styles.mono}>{l.ip}</td>
                       <td className={styles.mono}>{l.mac}</td>
+                      <td style={{ opacity: 0.7, fontSize: "0.85em" }}>{macVendor(l.mac) ?? ""}</td>
                       <td>{l.hostname ?? ""}</td>
                       <td>{poolNameMap.get(l.poolId) ?? l.poolId}</td>
                       <td>{formatTs(l.grantedAt, locale)}</td>
@@ -894,6 +1077,14 @@ export function JustDhcp() {
                 <option key={et} value={et}>{eventLabel(et)}</option>
               ))}
             </select>
+            <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.8rem" }}>
+              {t("dhcp.eventFrom")}
+              <input type="datetime-local" className={styles.input} style={{ width: 170 }} value={eventFrom} onChange={e => setEventFrom(e.target.value)} />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.8rem" }}>
+              {t("dhcp.eventTo")}
+              <input type="datetime-local" className={styles.input} style={{ width: 170 }} value={eventTo} onChange={e => setEventTo(e.target.value)} />
+            </label>
           </div>
 
           {filteredEvents.length === 0 ? (

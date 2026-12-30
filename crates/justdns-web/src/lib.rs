@@ -1059,8 +1059,11 @@ fn router(state: AppState) -> Router {
         .route("/api/dhcp/pools", post(justdhcp::create_pool))
         .route("/api/dhcp/pools/{id}", put(justdhcp::update_pool).delete(justdhcp::delete_pool))
         .route("/api/dhcp/leases", get(justdhcp::get_leases))
+        .route("/api/dhcp/leases/export", get(justdhcp::export_leases))
         .route("/api/dhcp/leases/{mac}", delete(justdhcp::delete_lease))
         .route("/api/dhcp/leases/{mac}/static", post(justdhcp::convert_to_static))
+        .route("/api/dhcp/static", post(justdhcp::create_static))
+        .route("/api/dhcp/static/{mac}", put(justdhcp::update_static).delete(justdhcp::delete_static))
         .route("/api/dhcp/events", get(justdhcp::get_events))
         .route("/api/speed/config", get(justspeed::get_config).put(justspeed::put_config))
         .route("/api/speed/run", post(justspeed::run_test))
@@ -10804,6 +10807,7 @@ async fn put_settings(
     // knows part of the settings (an older UI, a script) can then never switch
     // off a protection it did not send. The auto-backup config and the main node
     // designation have their own endpoints and are never changed here.
+    let dhcp_was_enabled = state.config.get().modules.just_dhcp.enabled;
     let mut failure = None;
     let mut changed = Vec::new();
     state
@@ -10855,6 +10859,26 @@ async fn put_settings(
         entry = entry.detail(audit_fields(&changed));
     }
     record(&state, entry);
+
+    // DHCP-Server stoppen/starten wenn der Modul-Schalter sich aendert.
+    let dhcp_now_enabled = state.config.get().modules.just_dhcp.enabled;
+    if dhcp_now_enabled != dhcp_was_enabled {
+        let mut cfg: justdns_dhcp::DhcpConfig = (**state.dhcp.config()).clone();
+        cfg.enabled = dhcp_now_enabled;
+        state.dhcp.save_config(&cfg);
+        state.dhcp.server().reload_config();
+        if dhcp_now_enabled && !state.dhcp.is_running() {
+            let dhcp = state.dhcp.clone();
+            tokio::spawn(async move {
+                if dhcp.start().await {
+                    dhcp.run_loop().await;
+                }
+            });
+        } else if !dhcp_now_enabled {
+            state.dhcp.stop();
+        }
+    }
+
     // A module server without a server IP: fill it from this node's own cluster
     // address, so module names resolve to the right node.
     autofill_portal_ips(&state);

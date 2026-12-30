@@ -84,13 +84,20 @@ Exclude:  192.168.10.180 - 192.168.10.185   (Management-Geraete)
 
 Eine statische Zuweisung bindet eine MAC-Adresse an eine feste IP. Das Geraet bekommt bei jeder Anfrage dieselbe Adresse, unabhaengig vom Pool. Statische Leases eignen sich fuer Server, NAS, Drucker und andere Geraete, die immer unter derselben IP erreichbar sein sollen.
 
-Der Abschnitt **Statische Zuweisungen** listet jede feste Bindung mit **MAC**, **IP**, **Hostname** und **Pool**. Angelegt wird eine Zuweisung aus einem laufenden Lease heraus (siehe unten), geloescht ueber das Papierkorb-Symbol in der Zeile.
+Der Abschnitt **Statische Zuweisungen** listet jede feste Bindung mit **MAC**, **IP**, **Hostname** und **Pool**.
+
+### Zuweisung anlegen
+
+Es gibt zwei Wege, eine statische Zuweisung zu erstellen:
+
+1. **Aus einem laufenden Lease**: Im Abschnitt **Aktive Leases** die Schaltflaeche **Statisch machen** in der Zeile. MAC, IP und Pool werden uebernommen, der Hostname wenn vorhanden ebenfalls.
+2. **Manuell**: Im Abschnitt **Statische Zuweisungen** die Schaltflaeche **Zuweisung anlegen**. MAC-Adresse, IP, optional Hostname und Pool eintragen und speichern. Das Geraet muss dafuer nicht im Netz sein.
+
+### Zuweisung bearbeiten
+
+Jede Zeile hat eine **Bearbeiten**-Schaltflaeche, die IP, Hostname und Pool direkt in der Tabelle aenderbar macht. Die MAC-Adresse ist fest und laesst sich nicht aendern. Geloescht wird ueber das Papierkorb-Symbol.
 
 Statische Leases haben Vorrang vor dynamischen. Fragt ein Geraet mit einer bekannten MAC-Adresse an, bekommt es die zugewiesene IP, auch wenn der Pool eine andere vergeben wuerde.
-
-### Lease in statisch umwandeln
-
-Im Abschnitt **Aktive Leases** macht die Schaltflaeche **Statisch machen** in der Zeile aus einem dynamischen Lease eine statische Zuweisung. MAC, IP und Pool werden uebernommen, der Hostname wenn vorhanden ebenfalls.
 
 ## Lease-Verwaltung
 
@@ -100,12 +107,23 @@ Der Abschnitt **Aktive Leases** zeigt alle laufenden Zuweisungen:
 |---|---|
 | **IP** | Die vergebene Adresse |
 | **MAC** | Die MAC-Adresse des Clients |
+| **Vendor** | Hersteller-Erkennung anhand des MAC-Prefix (z.B. Apple, Samsung, Shelly, AVM) |
 | **Hostname** | Vom Client gemeldeter Name |
 | **Pool** | Welchem Pool der Lease zugeordnet ist |
 | **Vergeben** | Wann der Lease vergeben wurde |
 | **Laeuft ab** | Verbleibende Zeit bis zum Ablauf |
 
+Jede Spalte ist **sortierbar**: ein Klick auf den Spaltenkopf sortiert aufsteigend, ein weiterer absteigend.
+
 Gefiltert wird ueber die Suche nach MAC, IP oder Hostname und ueber die Pool-Auswahl. Statische Zuweisungen stehen im eigenen Abschnitt darueber, nicht in dieser Liste. Dynamische Leases koennen manuell geloescht werden, die Adresse ist danach sofort wieder frei.
+
+### Export
+
+Die Schaltflaeche **Export (CSV)** im Abschnittskopf laedt alle aktiven Leases als CSV-Datei herunter, geeignet fuer Inventur, Netzwerkdokumentation oder Import in andere Werkzeuge.
+
+### Live-Aktualisierung
+
+Der Schalter **Live** im Abschnittskopf aktiviert eine automatische Aktualisierung alle fuenf Sekunden. Damit sieht man neue Leases und Aenderungen ohne manuelles Neuladen.
 
 Leases werden im Fuenf-Sekunden-Takt gespeichert, sobald sich etwas geaendert hat, das Event-Log alle fuenf Minuten. Beim Herunterfahren wird beides geschrieben.
 
@@ -126,7 +144,7 @@ Der Abschnitt **Event-Log** protokolliert alle DHCP-Vorgaenge:
 | **Fest vergeben** (Static) | Adresse kam aus einer statischen Zuweisung |
 | **Konflikt** (Conflict) | Adresskonflikt erkannt (siehe unten) |
 
-Jeder Eintrag zeigt Zeitstempel, beteiligte MAC/IP, Pool und Details. Gefiltert wird nach Pool und Ereignistyp, einen Filter auf einen Zeitraum gibt es nicht. Das Log haelt die letzten 10.000 Eintraege, aeltere fallen heraus.
+Jeder Eintrag zeigt Zeitstempel, beteiligte MAC/IP, Pool und Details. Gefiltert wird nach Pool, Ereignistyp und Zeitraum (Von/Bis). Das Log haelt die letzten 10.000 Eintraege, aeltere fallen heraus.
 
 ## Conflict Detection
 
@@ -261,6 +279,18 @@ Conflict Detection im Event-Log pruefen. Typische Ursachen:
 1. **Schalter an?** Die DNS-Registrierung auf der Seite JustDHCP pruefen.
 2. **Hostname vorhanden?** Clients ohne gemeldeten Hostnamen bekommen keinen Eintrag.
 3. **Zone `dhcp` vorhanden?** Unter JustZone nachsehen, ob die Zone da und aktiv ist.
+
+## Benachrichtigungen
+
+JustDHCP nutzt das vorhandene Benachrichtigungssystem (E-Mail, Webhook, etc.) fuer drei Ereignisse:
+
+| Ereignis | Ausloeser |
+|---|---|
+| **Pool fast voll** | Mehr als 90 % der Adressen in einem Pool vergeben |
+| **IP-Konflikt** | Conflict Detection erkennt eine doppelte Adresse |
+| **Neues Geraet** | Ein bisher unbekanntes Geraet bezieht erstmals eine Adresse |
+
+Die Benachrichtigungen werden automatisch verschickt, sobald unter **Einstellungen > Benachrichtigungen** mindestens ein Kanal eingerichtet und aktiv ist. Pro Ereignis wird nur einmal benachrichtigt, bis sich der Zustand aendert (z.B. Pool faellt unter 90 %).
 
 ## Hinweise
 

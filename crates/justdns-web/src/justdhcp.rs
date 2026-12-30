@@ -4,7 +4,8 @@
 use std::net::Ipv4Addr;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -285,6 +286,7 @@ pub(crate) fn spawn_role_watch(state: AppState) {
 
 /// GET /api/dhcp
 pub(crate) async fn get_view(State(state): State<AppState>) -> Json<DhcpView> {
+    check_dhcp_notifications(&state);
     Json(build_view(&state.dhcp))
 }
 
@@ -734,6 +736,136 @@ pub(crate) async fn convert_to_static(
     }))
 }
 
+// --- Static Leases (manuell) ---
+
+/// POST /api/dhcp/static
+pub(crate) async fn create_static(
+    State(state): State<AppState>,
+    identity: Identity,
+    Json(body): Json<StaticLeaseInput>,
+) -> Result<(StatusCode, Json<StaticLeaseView>), DhcpApiError> {
+    let mac: MacAddr = body
+        .mac
+        .parse()
+        .map_err(|e: String| (StatusCode::BAD_REQUEST, e))?;
+    let ip: Ipv4Addr = body
+        .ip
+        .parse()
+        .map_err(|_| bad(&format!("ungueltige IP: {}", body.ip)))?;
+
+    let mut cfg = (**state.dhcp.config()).clone();
+    if cfg.static_leases.iter().any(|s| s.mac == mac) {
+        return Err(bad("MAC ist bereits als statisch hinterlegt"));
+    }
+    let sl = StaticLease {
+        mac: mac.clone(),
+        ip,
+        hostname: body.hostname.clone(),
+        pool_id: body.pool_id.clone(),
+    };
+    cfg.static_leases.push(sl.clone());
+    state.dhcp.save_config(&cfg);
+    state.dhcp.server().reload_config();
+
+    info!(user = %identity.username, mac = %mac, ip = %ip, "Statisches Lease angelegt");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.static.create")
+            .detail(format!("{mac} -> {ip}")),
+    );
+
+    Ok((
+        StatusCode::CREATED,
+        Json(StaticLeaseView {
+            mac: sl.mac.to_string(),
+            ip: sl.ip.to_string(),
+            hostname: sl.hostname,
+            pool_id: sl.pool_id,
+        }),
+    ))
+}
+
+/// PUT /api/dhcp/static/:mac
+pub(crate) async fn update_static(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(mac_str): Path<String>,
+    Json(body): Json<StaticLeaseInput>,
+) -> Result<Json<StaticLeaseView>, DhcpApiError> {
+    let mac: MacAddr = mac_str
+        .parse()
+        .map_err(|e: String| (StatusCode::BAD_REQUEST, e))?;
+    let new_ip: Ipv4Addr = body
+        .ip
+        .parse()
+        .map_err(|_| bad(&format!("ungueltige IP: {}", body.ip)))?;
+
+    let mut cfg = (**state.dhcp.config()).clone();
+    let entry = cfg
+        .static_leases
+        .iter_mut()
+        .find(|s| s.mac == mac)
+        .ok_or_else(|| not_found("Statisches Lease nicht gefunden"))?;
+    entry.ip = new_ip;
+    entry.hostname = body.hostname.clone();
+    entry.pool_id = body.pool_id.clone();
+
+    state.dhcp.save_config(&cfg);
+    state.dhcp.server().reload_config();
+
+    info!(user = %identity.username, mac = %mac, ip = %new_ip, "Statisches Lease aktualisiert");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.static.update")
+            .detail(format!("{mac} -> {new_ip}")),
+    );
+
+    Ok(Json(StaticLeaseView {
+        mac: mac.to_string(),
+        ip: new_ip.to_string(),
+        hostname: body.hostname,
+        pool_id: body.pool_id,
+    }))
+}
+
+/// DELETE /api/dhcp/static/:mac
+pub(crate) async fn delete_static(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(mac_str): Path<String>,
+) -> Result<StatusCode, DhcpApiError> {
+    let mac: MacAddr = mac_str
+        .parse()
+        .map_err(|e: String| (StatusCode::BAD_REQUEST, e))?;
+
+    let mut cfg = (**state.dhcp.config()).clone();
+    let idx = cfg
+        .static_leases
+        .iter()
+        .position(|s| s.mac == mac)
+        .ok_or_else(|| not_found("Statisches Lease nicht gefunden"))?;
+    let removed = cfg.static_leases.remove(idx);
+
+    // Aktives Lease ebenfalls entfernen
+    if let Some(lease) = state.dhcp.leases().remove(&mac) {
+        if let Some(ref hostname) = lease.hostname {
+            state.dhcp.unregister_dns(hostname, lease.ip);
+        }
+    }
+
+    state.dhcp.save_config(&cfg);
+    state.dhcp.server().reload_config();
+
+    info!(user = %identity.username, mac = %mac, ip = %removed.ip, "Statisches Lease entfernt");
+    record(
+        &state,
+        AuditEntry::success(&identity.username, "dhcp.static.delete")
+            .detail(format!("{mac} ({})", removed.ip)),
+    );
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // --- Events ---
 
 #[derive(Deserialize)]
@@ -742,6 +874,9 @@ pub struct EventQuery {
     pub limit: Option<usize>,
     pub offset: Option<usize>,
     pub pool: Option<String>,
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+    pub event_type: Option<String>,
 }
 
 /// GET /api/dhcp/events
@@ -751,10 +886,156 @@ pub(crate) async fn get_events(
 ) -> Json<Vec<DhcpEvent>> {
     let limit = q.limit.unwrap_or(100).min(1000);
     let offset = q.offset.unwrap_or(0);
-    let events = state
+    let mut events = state
         .dhcp
         .leases()
         .events
-        .query(q.pool.as_deref(), limit, offset);
-    Json(events)
+        .query(q.pool.as_deref(), limit + offset, 0);
+    if let Some(from) = q.from {
+        events.retain(|e| e.timestamp >= from);
+    }
+    if let Some(to) = q.to {
+        events.retain(|e| e.timestamp <= to);
+    }
+    if let Some(ref et) = q.event_type {
+        events.retain(|e| e.event_type.to_string() == *et);
+    }
+    let start = offset.min(events.len());
+    let end = (start + limit).min(events.len());
+    Json(events[start..end].to_vec())
+}
+
+// --- Lease Export ---
+
+/// GET /api/dhcp/leases/export
+pub(crate) async fn export_leases(
+    State(state): State<AppState>,
+    Query(q): Query<LeaseQuery>,
+) -> impl IntoResponse {
+    let all = state.dhcp.leases().all_active();
+    let cfg = state.dhcp.config();
+    let pool_name = |id: &str| -> String {
+        cfg.pools.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default()
+    };
+
+    let filtered: Vec<&Lease> = all
+        .iter()
+        .filter(|l| {
+            if let Some(ref pid) = q.pool {
+                if l.pool_id != *pid {
+                    return false;
+                }
+            }
+            if let Some(ref search) = q.search {
+                let s = search.to_lowercase();
+                let mac_match = l.mac.to_string().contains(&s);
+                let ip_match = l.ip.to_string().contains(&s);
+                let host_match = l.hostname.as_ref().is_some_and(|h| h.to_lowercase().contains(&s));
+                if !mac_match && !ip_match && !host_match {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let mut csv = String::from("MAC,IP,Hostname,Pool,Static,Granted,Expires\n");
+    for l in &filtered {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{}\n",
+            l.mac,
+            l.ip,
+            l.hostname.as_deref().unwrap_or(""),
+            pool_name(&l.pool_id),
+            l.is_static,
+            l.granted_at,
+            l.expires_at(),
+        ));
+    }
+
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"dhcp-leases.csv\""),
+        ],
+        csv,
+    )
+}
+
+// ── Notifications ───────────────────────────────────────────────────
+
+use std::sync::Mutex;
+use std::collections::HashSet;
+
+static NOTIFIED_POOLS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static NOTIFIED_CONFLICTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static NOTIFIED_NEW_MACS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+pub(crate) fn check_dhcp_notifications(state: &AppState) {
+    let dhcp_cfg = state.dhcp.config();
+    if !dhcp_cfg.enabled {
+        return;
+    }
+    let settings = state.config.get();
+    let notifications = &settings.notifications;
+    if notifications.active_methods().next().is_none() {
+        return;
+    }
+
+    let leases = state.dhcp.leases().all_active();
+
+    // Pool-Auslastung
+    let mut notified_pools = NOTIFIED_POOLS.lock().unwrap();
+    let pset = notified_pools.get_or_insert_with(HashSet::new);
+    for p in &dhcp_cfg.pools {
+        let used = leases.iter().filter(|l| l.pool_id == p.id).count() as u32;
+        let total = p.size();
+        if total > 0 && used * 100 / total >= 90 {
+            if pset.insert(p.id.clone()) {
+                let title = format!("DHCP: Pool fast voll ({}%)", used * 100 / total);
+                let body = format!(
+                    "Pool {} hat {} von {} Adressen vergeben.",
+                    p.name, used, total
+                );
+                super::notify::dispatch(notifications, "dhcp_pool_full", &title, &body);
+            }
+        } else {
+            pset.remove(&p.id);
+        }
+    }
+    drop(notified_pools);
+
+    // Konflikte
+    let events = state.dhcp.leases().events.query(None, 50, 0);
+    let mut notified_c = NOTIFIED_CONFLICTS.lock().unwrap();
+    let cset = notified_c.get_or_insert_with(HashSet::new);
+    for ev in &events {
+        if ev.event_type == justdns_dhcp::lease::DhcpEventType::Conflict {
+            let key = format!("{}_{}", ev.ip, ev.timestamp);
+            if cset.insert(key) {
+                let title = "DHCP: IP-Konflikt erkannt".to_string();
+                let body = format!("Konflikt fuer {} (MAC {})", ev.ip, ev.mac);
+                super::notify::dispatch(notifications, "dhcp_conflict", &title, &body);
+            }
+        }
+    }
+    if cset.len() > 500 { cset.clear(); }
+    drop(notified_c);
+
+    // Neue MACs
+    let mut notified_m = NOTIFIED_NEW_MACS.lock().unwrap();
+    let mset = notified_m.get_or_insert_with(HashSet::new);
+    for l in &leases {
+        if !l.is_static && mset.insert(l.mac.to_string()) {
+            let title = "DHCP: Neues Geraet".to_string();
+            let body = format!(
+                "{} ({}) hat {} erhalten",
+                l.hostname.as_deref().unwrap_or("unbekannt"),
+                l.mac,
+                l.ip
+            );
+            super::notify::dispatch(notifications, "dhcp_new_device", &title, &body);
+        }
+    }
+    if mset.len() > 2000 { mset.clear(); }
 }

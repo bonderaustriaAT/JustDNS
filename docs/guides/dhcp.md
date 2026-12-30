@@ -84,13 +84,20 @@ Exclude:  192.168.10.180 - 192.168.10.185   (management devices)
 
 A static assignment binds a MAC address to a fixed IP. The device receives the same address on every request regardless of the pool. Static leases are ideal for servers, NAS devices, printers and other devices that should always be reachable at the same IP.
 
-The **Static Assignments** section lists every fixed binding with **MAC**, **IP**, **Hostname** and **Pool**. An assignment is created from a running lease (see below) and removed with the bin icon in its row.
+The **Static Assignments** section lists every fixed binding with **MAC**, **IP**, **Hostname** and **Pool**.
+
+### Creating an assignment
+
+There are two ways to create a static assignment:
+
+1. **From a running lease**: In the **Active Leases** section use the **Make Static** button in the row. MAC, IP and pool are carried over, the hostname as well if present.
+2. **Manually**: In the **Static Assignments** section use the **Add Static Lease** button. Enter MAC address, IP, optionally hostname and pool, then save. The device does not need to be on the network.
+
+### Editing an assignment
+
+Each row has an **Edit** button that makes IP, hostname and pool editable inline. The MAC address is fixed and cannot be changed. Use the bin icon to delete an assignment.
 
 Static leases take priority over dynamic ones. When a device with a known MAC address sends a request it receives the assigned IP even if the pool would assign a different one.
-
-### Converting a lease to static
-
-In the **Active Leases** section the **Make Static** button in a row turns a dynamic lease into a static assignment. MAC, IP and pool are carried over, the hostname as well if present.
 
 ## Lease management
 
@@ -100,12 +107,23 @@ The **Active Leases** section shows all running assignments:
 |---|---|
 | **IP** | The assigned address |
 | **MAC** | The client's MAC address |
+| **Vendor** | Manufacturer detected from the MAC prefix (e.g. Apple, Samsung, Shelly, AVM) |
 | **Hostname** | Name reported by the client |
 | **Pool** | Which pool the lease belongs to |
 | **Granted** | When the lease was handed out |
 | **Expires** | Time remaining until the lease expires |
 
+Every column is **sortable**: click a column header to sort ascending, click again for descending.
+
 Filtering works through the search for MAC, IP or hostname and through the pool selector. Static assignments live in their own section above and are not part of this list. Dynamic leases can be deleted manually, the address is then immediately available again.
+
+### Export
+
+The **Export (CSV)** button in the section header downloads all active leases as a CSV file, suitable for inventory, network documentation or import into other tools.
+
+### Live update
+
+The **Live** toggle in the section header enables automatic refresh every five seconds, so new leases and changes appear without manual reloading.
 
 Leases are written every five seconds whenever something changed, the event log every five minutes. On shutdown both are written.
 
@@ -126,7 +144,7 @@ The **Event Log** section logs all DHCP activity:
 | **Static** | The address came from a static assignment |
 | **Conflict** | Address conflict detected (see below) |
 
-Each entry shows timestamp, involved MAC/IP, pool and details. Filtering works by pool and event type, there is no filter for a time range. The log keeps the last 10,000 entries, older ones drop out.
+Each entry shows timestamp, involved MAC/IP, pool and details. Filtering works by pool, event type and time range (From/To). The log keeps the last 10,000 entries, older ones drop out.
 
 ## Conflict detection
 
@@ -261,6 +279,18 @@ Check conflict detection in the event log. Typical causes:
 1. **Switch on?** Check DNS registration on the JustDHCP page.
 2. **Hostname present?** Clients that report no hostname do not get a record.
 3. **Zone `dhcp` present?** Check under JustZone whether the zone exists and is enabled.
+
+## Notifications
+
+JustDHCP uses the existing notification system (email, webhook, etc.) for three events:
+
+| Event | Trigger |
+|---|---|
+| **Pool almost full** | More than 90 % of addresses in a pool are assigned |
+| **IP conflict** | Conflict detection finds a duplicate address |
+| **New device** | A previously unknown device obtains an address for the first time |
+
+Notifications are sent automatically as long as at least one channel is configured and active under **Settings > Notifications**. Each event triggers only one notification until the condition changes (e.g. the pool drops below 90 %).
 
 ## Notes
 
