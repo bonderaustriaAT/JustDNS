@@ -6,7 +6,7 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
-## [1.3.1-rc5] - 2026-12-30 (Beta)
+## [1.3.1-rc6] - 2026-12-30 (Beta)
 
 ### JustDHCP
 - Deaktivieren ueber Module-Seite stoppt den DHCP-Server jetzt korrekt

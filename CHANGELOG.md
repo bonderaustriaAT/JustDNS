@@ -5,7 +5,7 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
-## [1.3.1-rc5] - 2026-12-30 (Beta)
+## [1.3.1-rc6] - 2026-12-30 (Beta)
 
 ### JustDHCP
 - Disabling via module page now correctly stops the DHCP server
