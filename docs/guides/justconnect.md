@@ -124,9 +124,21 @@ offers the scripts you created for that device. Everything else is in
 
 ## Limits
 
+| Object | Maximum |
+|---|---|
+| Folders | 100 |
+| Hosts | 1 000 |
+| Credentials | 500 |
+| Grants | 200 |
+| Scripts | 100 |
+| Script content | 64 000 characters |
+| Parameters per script | 20 |
+| Open sessions per user | 8 |
+| Open sessions total | 32 |
+| Script output per host | 512 KB |
+
 - Only addresses in the local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10` and IPv6 `fc00::/7`. A name must resolve to such an address.
-- At most 8 open sessions per user and 32 in total.
 - A session without input for an hour is closed.
 - Nothing is recorded. The [audit log](users-roles-mfa.md#the-audit-log-administrators) notes who opened or closed a session, changed
   devices, folders or access, and trusted or forgot a host key.

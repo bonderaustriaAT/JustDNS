@@ -132,9 +132,21 @@ Gerät in der Liste bietet die angelegten Scripts für genau dieses Gerät an. A
 
 ## Grenzen
 
+| Objekt | Obergrenze |
+|---|---|
+| Ordner | 100 |
+| Hosts | 1 000 |
+| Zugänge (Credentials) | 500 |
+| Rechte-Einträge (Grants) | 200 |
+| Scripts | 100 |
+| Script-Inhalt | 64 000 Zeichen |
+| Parameter pro Script | 20 |
+| Offene Sitzungen pro Benutzer | 8 |
+| Offene Sitzungen insgesamt | 32 |
+| Script-Ausgabe pro Host | 512 KB |
+
 - Nur Adressen im lokalen Netz: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`
   und IPv6 `fc00::/7`. Ein Name muss auf eine solche Adresse auflösen.
-- Höchstens 8 offene Sitzungen pro Benutzer und 32 insgesamt.
 - Eine Sitzung ohne Eingabe wird nach einer Stunde geschlossen.
 - Es wird nichts aufgezeichnet. Das [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren)
   vermerkt, wer eine Sitzung geöffnet oder beendet, Geräte, Ordner oder Zugänge geändert und einen
