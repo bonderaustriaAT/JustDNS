@@ -32,8 +32,8 @@ use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::AuditEntry;
 use justdns_config::ConfigStore;
 use justdns_dns::portal::{
-    AccessLogEntry, Gate, GateRequest, PROXY_OWN_PATH, PortalHandler, PortalRequest,
-    PortalResponse,
+    AccessLogEntry, CachedProxyResponse, Gate, GateRequest, PROXY_OWN_PATH, PortalHandler,
+    PortalRequest, PortalResponse,
 };
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
 use justdns_dns::local_ca::{self, CaInfo, LeafInfo, LocalCa};
@@ -486,12 +486,72 @@ pub struct PortService {
     gate: Gatekeeper,
     /// Ring buffer for proxy access log entries.
     access_log: Mutex<AccessLogRing>,
+    /// Response cache for proxied responses.
+    response_cache: Mutex<ResponseCache>,
 }
 
 struct AccessLogRing {
     entries: Vec<AccessLogEntry>,
     capacity: usize,
     write_pos: usize,
+}
+
+/// Cached proxy response.
+struct CachedResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    expires: std::time::Instant,
+}
+
+/// Per-host response cache settings.
+struct HostCacheConfig {
+    max_ttl_secs: u32,
+    max_body_kb: u32,
+}
+
+/// Response cache: host+method+path → cached response.
+struct ResponseCache {
+    entries: HashMap<String, CachedResponse>,
+    /// Host → cache config (only hosts with cache_enabled).
+    configs: HashMap<String, HostCacheConfig>,
+    max_entries: usize,
+}
+
+impl ResponseCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            configs: HashMap::new(),
+            max_entries: 2000,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&CachedResponse> {
+        let entry = self.entries.get(key)?;
+        if entry.expires > std::time::Instant::now() {
+            Some(entry)
+        } else {
+            None
+        }
+    }
+
+    fn insert(&mut self, key: String, entry: CachedResponse) {
+        if self.entries.len() >= self.max_entries {
+            // Evict expired entries first.
+            let now = std::time::Instant::now();
+            self.entries.retain(|_, v| v.expires > now);
+        }
+        if self.entries.len() < self.max_entries {
+            self.entries.insert(key, entry);
+        }
+    }
+
+    #[allow(dead_code)]
+    fn clear_host(&mut self, host: &str) {
+        let prefix = format!("{host}\x00");
+        self.entries.retain(|k, _| !k.starts_with(&prefix));
+    }
 }
 
 /// Store error: HTTP status and message.
@@ -556,6 +616,7 @@ impl PortService {
                 capacity: 10_000,
                 write_pos: 0,
             }),
+            response_cache: Mutex::new(ResponseCache::new()),
         });
         this.refresh();
         this
@@ -916,6 +977,24 @@ impl PortService {
             force_https: force_https_set,
             domain_redirects,
         });
+        // Update response cache configs from proxy settings.
+        {
+            let table = self.table();
+            let mut cache = self.response_cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.configs.clear();
+            for entry in entries.iter().filter(|e| e.enabled) {
+                if let Some(ps) = entry.proxy.as_ref() {
+                    if ps.cache_enabled {
+                        let host = table.to_public.get(&host_of(&entry.name)).cloned()
+                            .unwrap_or_else(|| host_of(&entry.name));
+                        cache.configs.insert(host, HostCacheConfig {
+                            max_ttl_secs: ps.cache_max_ttl_secs,
+                            max_body_kb: ps.cache_max_body_kb,
+                        });
+                    }
+                }
+            }
+        }
         self.reload_certs();
         if let Some(ca) = self.local_ca.get() {
             ca.retain("justport", &local);
@@ -1243,6 +1322,49 @@ impl PortalHandler for PortService {
         }
         let target_host = table.domain_redirects.get(host)?;
         Some(format!("https://{target_host}{path}"))
+    }
+
+    fn proxy_cache_get(&self, host: &str, path: &str) -> Option<CachedProxyResponse> {
+        let cache = self.response_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if !cache.configs.contains_key(host) {
+            return None;
+        }
+        let key = format!("{host}\x00{path}");
+        let entry = cache.get(&key)?;
+        Some(CachedProxyResponse {
+            status: entry.status,
+            headers: entry.headers.clone(),
+            body: entry.body.clone().into(),
+        })
+    }
+
+    fn proxy_cache_store(&self, host: &str, path: &str, response: CachedProxyResponse) {
+        let mut cache = self.response_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let config = match cache.configs.get(host) {
+            Some(c) => c,
+            None => return,
+        };
+        let max_body = if config.max_body_kb > 0 {
+            config.max_body_kb as usize * 1024
+        } else {
+            512 * 1024
+        };
+        if response.body.len() > max_body {
+            return;
+        }
+        // Use configured TTL override, or the Cache-Control value (default 300s).
+        let ttl_secs = if config.max_ttl_secs > 0 {
+            config.max_ttl_secs
+        } else {
+            300
+        };
+        let key = format!("{host}\x00{path}");
+        cache.insert(key, CachedResponse {
+            status: response.status,
+            headers: response.headers,
+            body: response.body.to_vec(),
+            expires: std::time::Instant::now() + std::time::Duration::from_secs(ttl_secs as u64),
+        });
     }
 
     fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {

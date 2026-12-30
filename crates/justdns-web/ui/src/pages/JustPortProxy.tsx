@@ -25,6 +25,9 @@ export const DEFAULT_PROXY: ProxySettings = {
   pathRoutes: [],
   forceHttps: false,
   redirectDomains: [],
+  cacheEnabled: false,
+  cacheMaxTtlSecs: 0,
+  cacheMaxBodyKb: 0,
 };
 
 const PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
@@ -47,7 +50,7 @@ export function withDefaults(proxy: ProxySettings | null | undefined): ProxySett
   };
 }
 
-type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit" | "pathroutes" | "redirects";
+type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit" | "pathroutes" | "redirects" | "cache";
 
 export function ProxyEditor({
   value,
@@ -204,6 +207,12 @@ export function ProxyEditor({
           : "",
       ),
       body: <RedirectsEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "cache",
+      title: t("port.px.cache"),
+      summary: value.cacheEnabled ? t("port.px.cache.on") : t("port.px.cache.off"),
+      body: <CacheEditor value={value} set={set} editable={editable} />,
     },
   ];
 
@@ -878,6 +887,59 @@ function RedirectsEditor({
         <button type="button" className={styles.addRule} onClick={addDomain}>
           + {t("port.px.redirects.addDomain")}
         </button>
+      )}
+    </div>
+  );
+}
+
+function CacheEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: (patch: Partial<ProxySettings>) => void;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.section}>
+      <div className={styles.field}>
+        <Toggle
+          checked={value.cacheEnabled ?? false}
+          onChange={(cacheEnabled) => set({ cacheEnabled })}
+          disabled={!editable}
+          label={t("port.px.cache.enabled")}
+        />
+        <span className={styles.kindHint}>{t("port.px.cache.enabledHint")}</span>
+      </div>
+      {value.cacheEnabled && (
+        <>
+          <div className={styles.field}>
+            <span className={styles.label}>{t("port.px.cache.maxTtl")}</span>
+            <input
+              type="number"
+              min={0}
+              className={styles.numInput}
+              value={value.cacheMaxTtlSecs ?? 0}
+              onChange={(e) => set({ cacheMaxTtlSecs: Math.max(0, Number(e.target.value) || 0) })}
+              disabled={!editable}
+            />
+            <span className={styles.kindHint}>{t("port.px.cache.maxTtlHint")}</span>
+          </div>
+          <div className={styles.field}>
+            <span className={styles.label}>{t("port.px.cache.maxBody")}</span>
+            <input
+              type="number"
+              min={0}
+              className={styles.numInput}
+              value={value.cacheMaxBodyKb ?? 0}
+              onChange={(e) => set({ cacheMaxBodyKb: Math.max(0, Number(e.target.value) || 0) })}
+              disabled={!editable}
+            />
+            <span className={styles.kindHint}>{t("port.px.cache.maxBodyHint")}</span>
+          </div>
+        </>
       )}
     </div>
   );

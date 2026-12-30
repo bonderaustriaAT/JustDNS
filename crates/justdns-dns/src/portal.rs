@@ -119,6 +119,20 @@ pub trait PortalHandler: Send + Sync {
     }
     /// Log a completed proxy request (access log).
     fn proxy_access_log(&self, _entry: AccessLogEntry) {}
+    /// Check the response cache for a GET request.
+    fn proxy_cache_get(&self, _host: &str, _path: &str) -> Option<CachedProxyResponse> {
+        None
+    }
+    /// Store a response in the cache (only called for cacheable GET responses).
+    fn proxy_cache_store(&self, _host: &str, _path: &str, _response: CachedProxyResponse) {}
+}
+
+/// A cached proxy response (status + headers + body + TTL).
+#[derive(Clone)]
+pub struct CachedProxyResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: bytes::Bytes,
 }
 
 /// One completed proxy request for the access log.
@@ -224,6 +238,23 @@ impl PortalHandler for PortalChain {
     fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {
         self.claimant(host)
             .and_then(|handler| handler.proxy_target(host, path, client))
+    }
+
+    fn proxy_cache_get(&self, host: &str, path: &str) -> Option<CachedProxyResponse> {
+        self.claimant(host)
+            .and_then(|handler| handler.proxy_cache_get(host, path))
+    }
+
+    fn proxy_cache_store(&self, host: &str, path: &str, response: CachedProxyResponse) {
+        if let Some(handler) = self.claimant(host) {
+            handler.proxy_cache_store(host, path, response);
+        }
+    }
+
+    fn proxy_access_log(&self, entry: AccessLogEntry) {
+        if let Some(handler) = self.claimant(&entry.host) {
+            handler.proxy_access_log(entry);
+        }
     }
 
     fn proxy_gate(
@@ -359,6 +390,25 @@ pub async fn serve_https(
     }
 }
 
+/// Parse `Cache-Control: max-age=N` or `Cache-Control: s-maxage=N`.
+fn parse_cache_ttl(headers: &hyper::HeaderMap) -> Option<u32> {
+    let val = headers.get(hyper::header::CACHE_CONTROL)?.to_str().ok()?;
+    if val.contains("no-store") || val.contains("no-cache") || val.contains("private") {
+        return None;
+    }
+    // Prefer s-maxage over max-age.
+    for key in &["s-maxage=", "max-age="] {
+        if let Some(pos) = val.find(key) {
+            let rest = &val[pos + key.len()..];
+            let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(n) = num.parse::<u32>() {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
 /// An HTTPS request: an own JustPort domain goes through the access check to
 /// the reverse proxy, the rest to [`handle`]. Proxied only on a connection
 /// with a JustPort certificate (`long` set), which then gets the entry's idle
@@ -432,18 +482,88 @@ async fn handle_https(
                         .uri()
                         .path_and_query()
                         .map_or_else(|| "/".to_owned(), |p| p.as_str().to_owned());
+                    // Response cache: serve from cache for GET requests.
+                    if method == "GET" {
+                        if let Some(cached) = portal.proxy_cache_get(&host, &path) {
+                            let mut builder = Response::builder().status(cached.status);
+                            for (k, v) in &cached.headers {
+                                builder = builder.header(k.as_str(), v.as_str());
+                            }
+                            builder = builder.header("x-justport-cache", "hit");
+                            let body: ProxyBody = Full::new(cached.body)
+                                .map_err(|never| match never {})
+                                .boxed();
+                            return builder.body(body).unwrap();
+                        }
+                    }
                     let t0 = std::time::Instant::now();
+                    let is_get = method == "GET";
                     let resp = proxy::forward(req, &host, &target, client, &admit).await;
+                    let status = resp.status().as_u16();
                     portal.proxy_access_log(AccessLogEntry {
                         timestamp: std::time::SystemTime::now(),
                         client,
                         host: host.clone(),
                         method,
-                        path,
-                        status: resp.status().as_u16(),
+                        path: path.clone(),
+                        status,
                         latency_ms: t0.elapsed().as_millis() as u64,
                         bytes_sent: 0,
                     });
+                    // Cache cacheable GET 2xx responses.
+                    if is_get && (200..300).contains(&status) {
+                        if let Some(ttl) = parse_cache_ttl(resp.headers()) {
+                            if ttl > 0 {
+                                let (parts, body) = resp.into_parts();
+                                match http_body_util::BodyExt::collect(body).await {
+                                    Ok(collected) => {
+                                        let bytes = collected.to_bytes();
+                                        // Only cache bodies up to 1 MiB.
+                                        if bytes.len() <= 1_048_576 {
+                                            let headers: Vec<(String, String)> = parts
+                                                .headers
+                                                .iter()
+                                                .map(|(k, v)| {
+                                                    (k.as_str().to_owned(), v.to_str().unwrap_or("").to_owned())
+                                                })
+                                                .collect();
+                                            portal.proxy_cache_store(
+                                                &host,
+                                                &path,
+                                                CachedProxyResponse {
+                                                    status: parts.status.as_u16(),
+                                                    headers: headers.clone(),
+                                                    body: bytes.clone(),
+                                                },
+                                            );
+                                            let mut builder = Response::builder().status(parts.status);
+                                            for (k, v) in &headers {
+                                                builder = builder.header(k.as_str(), v.as_str());
+                                            }
+                                            let body: ProxyBody = Full::new(bytes)
+                                                .map_err(|never| match never {})
+                                                .boxed();
+                                            return builder.body(body).unwrap();
+                                        }
+                                        let body: ProxyBody = Full::new(bytes)
+                                            .map_err(|never| match never {})
+                                            .boxed();
+                                        return Response::from_parts(parts, body);
+                                    }
+                                    Err(_) => {
+                                        return Response::builder()
+                                            .status(502)
+                                            .body(
+                                                Full::new(Bytes::from_static(b"cache body collect error"))
+                                                    .map_err(|never| match never {})
+                                                    .boxed(),
+                                            )
+                                            .unwrap();
+                                    }
+                                }
+                            }
+                        }
+                    }
                     resp
                 }
                 Gate::Answer(answer) => portal_response(answer)

@@ -129,6 +129,15 @@ pub struct ProxySettings {
     /// Domain redirects: old domain → this entry's public domain (301).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redirect_domains: Vec<String>,
+    /// Response cache: respect Cache-Control headers from the target.
+    #[serde(default)]
+    pub cache_enabled: bool,
+    /// Override: max TTL in seconds for cached responses (0 = use Cache-Control).
+    #[serde(default)]
+    pub cache_max_ttl_secs: u32,
+    /// Max cached response body size in KiB (0 = default 512 KiB).
+    #[serde(default)]
+    pub cache_max_body_kb: u32,
 }
 
 impl Default for ProxySettings {
@@ -152,6 +161,9 @@ impl Default for ProxySettings {
             path_routes: Vec::new(),
             force_https: false,
             redirect_domains: Vec::new(),
+            cache_enabled: false,
+            cache_max_ttl_secs: 0,
+            cache_max_body_kb: 0,
         }
     }
 }
@@ -421,6 +433,9 @@ pub fn normalise(settings: &ProxySettings) -> Result<Option<ProxySettings>, Stri
         path_routes: settings.path_routes.clone(),
         force_https: settings.force_https,
         redirect_domains: settings.redirect_domains.clone(),
+        cache_enabled: settings.cache_enabled,
+        cache_max_ttl_secs: settings.cache_max_ttl_secs,
+        cache_max_body_kb: settings.cache_max_body_kb,
     };
     Ok((out != ProxySettings::default()).then_some(out))
 }

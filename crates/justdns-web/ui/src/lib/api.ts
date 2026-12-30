@@ -985,6 +985,12 @@ export interface ProxySettings {
   forceHttps?: boolean;
   /** Domain redirects: old domains that 301 to this entry's public domain. */
   redirectDomains?: string[];
+  /** Response cache enabled. */
+  cacheEnabled?: boolean;
+  /** Cache max TTL override in seconds (0 = use Cache-Control). */
+  cacheMaxTtlSecs?: number;
+  /** Max cached body size in KiB (0 = default 512 KiB). */
+  cacheMaxBodyKb?: number;
 }
 
 /** `GET /api/justport`. */
