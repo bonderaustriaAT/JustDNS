@@ -8,6 +8,16 @@ Format Jahr-Monat-Tag.
 
 ## [1.3.1-rc5] - 2026-12-30 (Beta)
 
+### JustDHCP
+- Deaktivieren ueber Module-Seite stoppt den DHCP-Server jetzt korrekt
+- Statische Leases manuell anlegen, bearbeiten, loeschen
+- Lease-Tabelle sortierbar (IP, MAC, Hostname, Pool, Vergeben, Ablauf)
+- Event-Log Zeitfilter (Von/Bis)
+- MAC-Vendor-Erkennung (250+ Hersteller)
+- Auto-Refresh / Live-Toggle (5s Intervall)
+- Benachrichtigungen: Pool >90%, IP-Konflikt, neues Geraet
+- Lease-Export als CSV
+
 ### JustConnect
 - Terminal-Farbschema passt sich an alle 4 Welten (Horizont/Nacht/Bernstein/Kontrast) + Hell/Dunkel an
 - Script-Editor mit Syntax-Highlighting (CodeMirror, Shell/Bash)

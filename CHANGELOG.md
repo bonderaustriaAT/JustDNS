@@ -7,6 +7,16 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [1.3.1-rc5] - 2026-12-30 (Beta)
 
+### JustDHCP
+- Disabling via module page now correctly stops the DHCP server
+- Static leases: manually create, edit, delete
+- Lease table sortable (IP, MAC, hostname, pool, assigned, expiry)
+- Event log time filter (from/to)
+- MAC vendor detection (250+ manufacturers)
+- Auto-refresh / live toggle (5s interval)
+- Notifications: pool >90%, IP conflict, new device
+- Lease export as CSV
+
 ### JustConnect
 - Terminal color scheme adapts to all 4 skins (Horizont/Nacht/Bernstein/Kontrast) + light/dark
 - Script editor with syntax highlighting (CodeMirror, Shell/Bash)
