@@ -69,7 +69,24 @@ A cron expression is generated in the background.
 Below the schedule, select which hosts the script should run on automatically.
 The schedule can be enabled or disabled at any time.
 
+## Run history
+
+The last 25 runs of each script are saved automatically.
+In the script list, the clock icon opens the history with timestamp, status badge and per-host result for each run.
+Clicking an entry shows the output (stdout/stderr, truncated to 2048 characters) per host.
+
+Both manual and scheduled runs appear in the history.
+When a script is deleted its history is removed as well.
+The data is stored in `justconnect-runs.json` and included in backups.
+
+## Automatic execution
+
+When a script has an active schedule and at least one target host, the scheduler runs it automatically.
+The scheduler checks for due scripts every 30 seconds. Failed runs appear in the audit log
+under the actor **scheduler**.
+
 ## Backup
 
 Scripts are stored in `justconnect.json` and included in backups.
+Run history is stored in `justconnect-runs.json`.
 In an HA cluster they sync like connections and credentials.

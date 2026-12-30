@@ -81,8 +81,9 @@ struct Ticket {
 }
 
 pub struct ConnectService {
-    store: ConnectStore,
-    secrets: SecretStore,
+    pub(crate) store: ConnectStore,
+    pub(crate) secrets: SecretStore,
+    pub(crate) run_history: Arc<justdns_connect::RunHistory>,
     tickets: Mutex<HashMap<String, Ticket>>,
     /// Open sessions per user.
     active: Mutex<HashMap<String, usize>>,
@@ -93,10 +94,11 @@ pub struct ConnectService {
 }
 
 impl ConnectService {
-    pub fn load(path: impl Into<PathBuf>, secrets_path: impl Into<PathBuf>, sealer: justdns_secret::Sealer) -> Arc<Self> {
+    pub fn load(path: impl Into<PathBuf>, secrets_path: impl Into<PathBuf>, runs_path: impl Into<PathBuf>, sealer: justdns_secret::Sealer) -> Arc<Self> {
         let this = Self {
             store: ConnectStore::load(path),
             secrets: SecretStore::new(secrets_path, sealer),
+            run_history: Arc::new(justdns_connect::RunHistory::load(runs_path)),
             tickets: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
             probes: Mutex::new(HashMap::new()),
@@ -1548,6 +1550,7 @@ pub(crate) async fn delete_script(
     });
     match res {
         Ok(()) => {
+            let _ = state.connect.run_history.remove_script(&id);
             audit(&state, &identity, "connect.script.delete", name.as_deref().unwrap_or(&id));
             StatusCode::NO_CONTENT.into_response()
         }
@@ -1652,14 +1655,13 @@ pub(crate) async fn run_script(
         }
     }
 
-    let run_id = justdns_connect::store::new_id();
-    let run = serde_json::json!({
-        "runId": run_id,
-        "scriptId": script_id,
-        "scriptName": script_name,
-        "startedAt": chrono::Utc::now().to_rfc3339(),
-        "results": results,
-    });
+    let run = justdns_connect::RunHistory::new_run(
+        &script_id,
+        &script_name,
+        justdns_connect::run_history::RunTrigger::Manual,
+        &results,
+    );
+    let _ = state.connect.run_history.record(run.clone());
 
     audit(&state, &identity, "connect.script.run", &script_name);
     Json(run).into_response()
@@ -2011,6 +2013,46 @@ pub(crate) async fn sftp_mkdir(
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => error(StatusCode::BAD_GATEWAY, e.message),
+    }
+}
+
+// --- Run history endpoints ---
+
+pub(crate) async fn get_script_runs(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(id): Path<String>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    let runs = state.connect.run_history.runs_for(&id);
+    Json(runs).into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RunIdPath {
+    pub id: String,
+    pub run_id: String,
+}
+
+pub(crate) async fn get_script_run(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(p): Path<RunIdPath>,
+) -> Response {
+    if identity.role != Role::Admin {
+        return forbidden();
+    }
+    if !module_on(&state) {
+        return module_off();
+    }
+    match state.connect.run_history.run_by_id(&p.id, &p.run_id) {
+        Some(run) => Json(run).into_response(),
+        None => store_error(ConnectError::NotFound),
     }
 }
 

@@ -70,7 +70,24 @@ Im Hintergrund wird daraus ein Cron-Ausdruck erzeugt.
 Waehle unter dem Zeitplan die Hosts, auf denen das Script automatisch laufen soll.
 Der Zeitplan laesst sich jederzeit aktivieren oder deaktivieren.
 
+## Verlauf
+
+Die letzten 25 Ausfuehrungen jedes Scripts werden automatisch gespeichert.
+In der Script-Liste oeffnet das Uhr-Symbol den Verlauf mit Zeitstempel, Status-Badge und Host-Ergebnis je Lauf.
+Ein Klick auf einen Eintrag zeigt die Ausgabe (stdout/stderr, gekuerzt auf 2048 Zeichen) pro Host.
+
+Sowohl manuelle als auch geplante Laeufe erscheinen im Verlauf.
+Beim Loeschen eines Scripts wird auch sein Verlauf entfernt.
+Die Daten liegen in `justconnect-runs.json` und sind im Backup enthalten.
+
+## Automatische Ausfuehrung
+
+Wenn ein Script einen aktiven Zeitplan und mindestens einen Ziel-Host hat, wird es vom Scheduler automatisch gestartet.
+Der Scheduler prueft alle 30 Sekunden auf faellige Scripts. Fehlgeschlagene Laeufe erscheinen im Audit-Protokoll
+unter dem Akteur **scheduler**.
+
 ## Backup
 
 Scripts werden in `justconnect.json` gespeichert und sind im Backup enthalten.
+Der Verlauf liegt in `justconnect-runs.json`.
 Im HA-Cluster synchronisieren sie sich wie Verbindungen und Zugaenge.

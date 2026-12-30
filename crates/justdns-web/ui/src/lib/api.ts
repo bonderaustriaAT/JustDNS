@@ -796,13 +796,25 @@ export interface ConnectScriptHostResult {
 }
 
 /** A completed or running script execution. */
+export interface ConnectRunHostResult {
+  hostId: string;
+  hostname: string;
+  address: string;
+  status: ConnectRunStatus;
+  exitCode: number | null;
+  stdoutExcerpt: string;
+  stderrExcerpt: string;
+  durationMs: number;
+}
+
 export interface ConnectScriptRun {
   runId: string;
   scriptId: string;
   scriptName: string;
   startedAt: string;
   finishedAt?: string | null;
-  results: ConnectScriptHostResult[];
+  trigger: "manual" | "scheduled";
+  results: ConnectRunHostResult[];
 }
 
 /** The JustConnect module switch. Matches the Rust `JustConnectModule`. */
@@ -3261,7 +3273,7 @@ export const api = {
     });
   },
   getConnectScriptRuns: (id: string) =>
-    getJson<{ runs: ConnectScriptRun[] }>(`/api/connect/scripts/${encodeURIComponent(id)}/runs`),
+    getJson<ConnectScriptRun[]>(`/api/connect/scripts/${encodeURIComponent(id)}/runs`),
   getConnectScriptRun: (scriptId: string, runId: string) =>
     getJson<ConnectScriptRun>(
       `/api/connect/scripts/${encodeURIComponent(scriptId)}/runs/${encodeURIComponent(runId)}`,
