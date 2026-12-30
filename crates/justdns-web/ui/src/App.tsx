@@ -58,6 +58,7 @@ const JustHome = page(() => import("./pages/JustHome"), "JustHome");
 const JustHomeSettings = page(() => import("./pages/JustHomeSettings"), "JustHomeSettings");
 const JustConnect = page(() => import("./pages/JustConnect"), "JustConnect");
 const JustPort = page(() => import("./pages/JustPort"), "JustPort");
+const JustPortLog = page(() => import("./pages/JustPortLog"), "JustPortLog");
 const JustZone = page(() => import("./pages/JustZone"), "JustZone");
 const JustAcme = page(() => import("./pages/JustAcme"), "JustAcme");
 const JustDhcp = page(() => import("./pages/JustDhcp"), "JustDhcp");
@@ -124,6 +125,7 @@ export function App() {
           <Route path="/justhome" element={<JustHome />} />
           <Route path="/justhome/:id" element={<JustHomeSettings />} />
           <Route path="/justport" element={<JustPort />} />
+          <Route path="/justport/log" element={<JustPortLog />} />
           <Route path="/justzone" element={<JustZone />} />
           <Route path="/justacme" element={<JustAcme />} />
           <Route path="/justdhcp" element={<JustDhcp />} />

@@ -18,6 +18,16 @@ export const DEFAULT_PROXY: ProxySettings = {
   maxBodyMb: 0,
   access: { networks: [], groups: [] },
   auth: { mode: "off" },
+  backends: [],
+  lbStrategy: "round_robin",
+  rateLimitPerIp: 0,
+  rateLimitTotal: 0,
+  pathRoutes: [],
+  forceHttps: false,
+  redirectDomains: [],
+  cacheEnabled: false,
+  cacheMaxTtlSecs: 0,
+  cacheMaxBodyKb: 0,
 };
 
 const PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
@@ -40,7 +50,7 @@ export function withDefaults(proxy: ProxySettings | null | undefined): ProxySett
   };
 }
 
-type Row = "access" | "login" | "request" | "response" | "conn";
+type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit" | "pathroutes" | "redirects" | "cache";
 
 export function ProxyEditor({
   value,
@@ -168,6 +178,41 @@ export function ProxyEditor({
           : t("port.px.sumLimitsOwn"),
       ),
       body: <ConnEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "ratelimit",
+      title: t("port.px.ratelimit"),
+      summary:
+        (value.rateLimitPerIp ?? 0) > 0 || (value.rateLimitTotal ?? 0) > 0
+          ? t("port.px.ratelimit.on")
+          : t("port.px.ratelimit.off"),
+      body: <RateLimitEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "pathroutes",
+      title: t("port.px.pathroutes"),
+      summary:
+        (value.pathRoutes ?? []).length > 0
+          ? t("port.px.pathroutes.count", { n: (value.pathRoutes ?? []).length })
+          : t("port.px.pathroutes.none"),
+      body: <PathRoutesEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "redirects",
+      title: t("port.px.redirects"),
+      summary: join(
+        value.forceHttps ? t("port.px.redirects.httpsOn") : t("port.px.redirects.httpsOff"),
+        (value.redirectDomains ?? []).length > 0
+          ? t("port.px.redirects.domains", { n: (value.redirectDomains ?? []).length })
+          : "",
+      ),
+      body: <RedirectsEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "cache",
+      title: t("port.px.cache"),
+      summary: value.cacheEnabled ? t("port.px.cache.on") : t("port.px.cache.off"),
+      body: <CacheEditor value={value} set={set} editable={editable} />,
     },
   ];
 
@@ -680,5 +725,222 @@ function NumField({
       }}
       readOnly={!editable}
     />
+  );
+}
+
+function RateLimitEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: Set;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.stack}>
+      <div className={styles.field}>
+        <span className={styles.label}>{t("port.px.ratelimit.perIp")}</span>
+        <NumField
+          id="rl-ip"
+          value={value.rateLimitPerIp ?? 0}
+          onChange={(rateLimitPerIp: number) => set({ rateLimitPerIp })}
+          min={0}
+          max={100000}
+          editable={editable}
+        />
+        <span className={styles.kindHint}>{t("port.px.ratelimit.perIpHint")}</span>
+      </div>
+      <div className={styles.field}>
+        <span className={styles.label}>{t("port.px.ratelimit.total")}</span>
+        <NumField
+          id="rl-total"
+          value={value.rateLimitTotal ?? 0}
+          onChange={(rateLimitTotal: number) => set({ rateLimitTotal })}
+          min={0}
+          max={1000000}
+          editable={editable}
+        />
+        <span className={styles.kindHint}>{t("port.px.ratelimit.totalHint")}</span>
+      </div>
+    </div>
+  );
+}
+
+type PathRoute = { matchType: "prefix" | "exact"; path: string; target: string };
+
+function PathRoutesEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: Set;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  const routes: PathRoute[] = value.pathRoutes ?? [];
+  const update = (idx: number, patch: Partial<PathRoute>) => {
+    const next = routes.map((r, i) => (i === idx ? { ...r, ...patch } : r));
+    set({ pathRoutes: next });
+  };
+  const add = () => set({ pathRoutes: [...routes, { matchType: "prefix", path: "/", target: "" }] });
+  const remove = (idx: number) => set({ pathRoutes: routes.filter((_, i) => i !== idx) });
+
+  return (
+    <div className={styles.stack}>
+      <p className={styles.kindHint}>{t("port.px.pathroutes.hint")}</p>
+      {routes.map((route, idx) => (
+        <div key={idx} className={styles.ruleRow}>
+          <Seg
+            options={[
+              { value: "prefix", label: t("port.px.pathroutes.prefix") },
+              { value: "exact", label: t("port.px.pathroutes.exact") },
+            ]}
+            value={route.matchType}
+            onChange={(matchType) => update(idx, { matchType: matchType as "prefix" | "exact" })}
+            ariaLabel={t("port.px.pathroutes.matchType")}
+          />
+          <input
+            className={styles.ruleInput}
+            value={route.path}
+            onChange={(e) => update(idx, { path: e.target.value })}
+            placeholder="/api"
+            disabled={!editable}
+          />
+          <span className={styles.ruleArrow}>→</span>
+          <input
+            className={styles.ruleInput}
+            value={route.target}
+            onChange={(e) => update(idx, { target: e.target.value })}
+            placeholder="http://10.0.0.5:8080"
+            disabled={!editable}
+          />
+          {editable && (
+            <button type="button" className={styles.ruleRemove} onClick={() => remove(idx)}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+      {editable && (
+        <button type="button" className={styles.addRule} onClick={add}>
+          + {t("port.px.pathroutes.add")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RedirectsEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: Set;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  const domains: string[] = value.redirectDomains ?? [];
+  const updateDomain = (idx: number, v: string) => {
+    const next = domains.map((d, i) => (i === idx ? v : d));
+    set({ redirectDomains: next });
+  };
+  const addDomain = () => set({ redirectDomains: [...domains, ""] });
+  const removeDomain = (idx: number) => set({ redirectDomains: domains.filter((_, i) => i !== idx) });
+
+  return (
+    <div className={styles.stack}>
+      <div className={styles.field}>
+        <Toggle
+          checked={value.forceHttps ?? false}
+          onChange={(forceHttps) => set({ forceHttps })}
+          disabled={!editable}
+          label={t("port.px.redirects.forceHttps")}
+        />
+        <span className={styles.kindHint}>{t("port.px.redirects.forceHttpsHint")}</span>
+      </div>
+      <div className={styles.field}>
+        <span className={styles.label}>{t("port.px.redirects.domainLabel")}</span>
+        <span className={styles.kindHint}>{t("port.px.redirects.domainHint")}</span>
+      </div>
+      {domains.map((domain, idx) => (
+        <div key={idx} className={styles.ruleRow}>
+          <input
+            className={styles.ruleInput}
+            value={domain}
+            onChange={(e) => updateDomain(idx, e.target.value)}
+            placeholder="alte-domain.de"
+            disabled={!editable}
+          />
+          <span className={styles.ruleArrow}>→ 301</span>
+          {editable && (
+            <button type="button" className={styles.ruleRemove} onClick={() => removeDomain(idx)}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+      {editable && (
+        <button type="button" className={styles.addRule} onClick={addDomain}>
+          + {t("port.px.redirects.addDomain")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function CacheEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: (patch: Partial<ProxySettings>) => void;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className={styles.section}>
+      <div className={styles.field}>
+        <Toggle
+          checked={value.cacheEnabled ?? false}
+          onChange={(cacheEnabled) => set({ cacheEnabled })}
+          disabled={!editable}
+          label={t("port.px.cache.enabled")}
+        />
+        <span className={styles.kindHint}>{t("port.px.cache.enabledHint")}</span>
+      </div>
+      {value.cacheEnabled && (
+        <>
+          <div className={styles.field}>
+            <span className={styles.label}>{t("port.px.cache.maxTtl")}</span>
+            <input
+              type="number"
+              min={0}
+              className={styles.numInput}
+              value={value.cacheMaxTtlSecs ?? 0}
+              onChange={(e) => set({ cacheMaxTtlSecs: Math.max(0, Number(e.target.value) || 0) })}
+              disabled={!editable}
+            />
+            <span className={styles.kindHint}>{t("port.px.cache.maxTtlHint")}</span>
+          </div>
+          <div className={styles.field}>
+            <span className={styles.label}>{t("port.px.cache.maxBody")}</span>
+            <input
+              type="number"
+              min={0}
+              className={styles.numInput}
+              value={value.cacheMaxBodyKb ?? 0}
+              onChange={(e) => set({ cacheMaxBodyKb: Math.max(0, Number(e.target.value) || 0) })}
+              disabled={!editable}
+            />
+            <span className={styles.kindHint}>{t("port.px.cache.maxBodyHint")}</span>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

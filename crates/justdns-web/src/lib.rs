@@ -1093,6 +1093,7 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/justport", get(justport::get_port))
         .route("/api/justport/status", get(justport::get_status))
+        .route("/api/justport/access-log", get(justport::get_access_log))
         .route("/api/justport/local-ca", get(justport::get_local_ca))
         .route("/api/justport/local-ca/rotate", post(justport::rotate_local_ca))
         .route(

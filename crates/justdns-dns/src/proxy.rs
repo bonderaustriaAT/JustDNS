@@ -22,7 +22,6 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, Semaphore};
 use tokio_rustls::TlsConnector;
@@ -41,6 +40,147 @@ static TUNNELS: Semaphore = Semaphore::const_new(256);
 
 /// Body of a proxied or local answer.
 pub type ProxyBody = BoxBody<Bytes, hyper::Error>;
+
+/// Load-balancing strategy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LbStrategy {
+    #[default]
+    RoundRobin,
+    Weighted,
+    LeastConnections,
+    IpHash,
+}
+
+/// One backend with its weight and active connection count.
+struct LbBackend {
+    target: ProxyTarget,
+    weight: u32,
+    active: std::sync::atomic::AtomicU32,
+}
+
+/// Selects a backend from multiple targets.
+pub struct LoadBalancer {
+    backends: Vec<LbBackend>,
+    strategy: LbStrategy,
+    counter: std::sync::atomic::AtomicUsize,
+}
+
+impl LoadBalancer {
+    pub fn new(targets: Vec<(ProxyTarget, u32)>, strategy: LbStrategy) -> Self {
+        Self {
+            backends: targets
+                .into_iter()
+                .map(|(target, weight)| LbBackend {
+                    target,
+                    weight: weight.max(1),
+                    active: std::sync::atomic::AtomicU32::new(0),
+                })
+                .collect(),
+            strategy,
+            counter: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    pub fn single(target: ProxyTarget) -> Self {
+        Self::new(vec![(target, 1)], LbStrategy::RoundRobin)
+    }
+
+    pub fn pick(&self, client: IpAddr) -> Option<&ProxyTarget> {
+        if self.backends.is_empty() {
+            return None;
+        }
+        if self.backends.len() == 1 {
+            return Some(&self.backends[0].target);
+        }
+        let idx = match self.strategy {
+            LbStrategy::RoundRobin => {
+                let n = self.counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                n % self.backends.len()
+            }
+            LbStrategy::Weighted => self.pick_weighted(),
+            LbStrategy::LeastConnections => self.pick_least_conn(),
+            LbStrategy::IpHash => {
+                let hash = ip_hash(client);
+                hash % self.backends.len()
+            }
+        };
+        Some(&self.backends[idx].target)
+    }
+
+    /// Track connection start, returns a guard that decrements on drop.
+    pub fn track(&self, client: IpAddr) -> Option<LbGuard<'_>> {
+        let idx = self.index_of(client)?;
+        self.backends[idx]
+            .active
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some(LbGuard {
+            backend: &self.backends[idx],
+        })
+    }
+
+    fn index_of(&self, client: IpAddr) -> Option<usize> {
+        if self.backends.is_empty() {
+            return None;
+        }
+        if self.backends.len() == 1 {
+            return Some(0);
+        }
+        Some(match self.strategy {
+            LbStrategy::RoundRobin => {
+                // peek, don't advance
+                self.counter.load(std::sync::atomic::Ordering::Relaxed) % self.backends.len()
+            }
+            LbStrategy::Weighted => self.pick_weighted(),
+            LbStrategy::LeastConnections => self.pick_least_conn(),
+            LbStrategy::IpHash => ip_hash(client) % self.backends.len(),
+        })
+    }
+
+    fn pick_weighted(&self) -> usize {
+        let total: u64 = self.backends.iter().map(|b| b.weight as u64).sum();
+        if total == 0 {
+            return 0;
+        }
+        let n = self.counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u64;
+        let mut target = n % total;
+        for (i, b) in self.backends.iter().enumerate() {
+            if target < b.weight as u64 {
+                return i;
+            }
+            target -= b.weight as u64;
+        }
+        0
+    }
+
+    fn pick_least_conn(&self) -> usize {
+        self.backends
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, b)| b.active.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+}
+
+fn ip_hash(ip: IpAddr) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ip.hash(&mut hasher);
+    hasher.finish() as usize
+}
+
+/// Decrements active count on drop.
+pub struct LbGuard<'a> {
+    backend: &'a LbBackend,
+}
+
+impl Drop for LbGuard<'_> {
+    fn drop(&mut self) {
+        self.backend
+            .active
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
 
 /// Where an own domain is proxied to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,7 +330,7 @@ pub async fn forward(
         Some(built) => built,
         None => return simple(StatusCode::BAD_REQUEST, None, "bad request"),
     };
-    let mut sender = match connect(target).await {
+    let mut sender = match connect(target, upgrade.is_some()).await {
         Ok(sender) => sender,
         Err(error) => {
             warn!(target = %target.host, %error, "JustPort proxy connect failed");
@@ -541,9 +681,6 @@ fn rewrite_location(headers: &mut HeaderMap, target: &ProxyTarget, host: &str) {
     }
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
-
 pub fn is_internal_target(target: &ProxyTarget) -> bool {
     if let Ok(ip) = target.host.parse::<std::net::IpAddr>() {
         return match ip {
@@ -557,9 +694,29 @@ pub fn is_internal_target(target: &ProxyTarget) -> bool {
     })
 }
 
+/// Abstraction over HTTP/1.1 and HTTP/2 upstream senders.
+enum Upstream {
+    H1(hyper::client::conn::http1::SendRequest<Tracked>),
+    H2(hyper::client::conn::http2::SendRequest<Tracked>),
+}
+
+impl Upstream {
+    async fn send_request(
+        &mut self,
+        req: Request<Tracked>,
+    ) -> hyper::Result<Response<Incoming>> {
+        match self {
+            Self::H1(sender) => sender.send_request(req).await,
+            Self::H2(sender) => sender.send_request(req).await,
+        }
+    }
+
+}
+
 async fn connect(
     target: &ProxyTarget,
-) -> std::io::Result<hyper::client::conn::http1::SendRequest<Tracked>> {
+    force_h1: bool,
+) -> std::io::Result<Upstream> {
     let timed_out = |what: &str| std::io::Error::new(std::io::ErrorKind::TimedOut, what.to_owned());
     let slot = tokio::time::timeout(CONNECT_TIMEOUT, UPSTREAM.acquire())
         .await
@@ -580,7 +737,7 @@ async fn connect(
     .await
     .map_err(|_| timed_out("connect timed out"))??;
     let _ = tcp.set_nodelay(true);
-    let io: Box<dyn Io> = if target.https {
+    if target.https {
         let name = ServerName::try_from(target.host.clone())
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
         if !target.options.verify_tls {
@@ -592,21 +749,47 @@ async fn connect(
         )
         .await
         .map_err(|_| timed_out("TLS timed out"))??;
-        Box::new(tls)
-    } else {
-        Box::new(tcp)
-    };
-    let (sender, connection) = hyper::client::conn::http1::Builder::new()
-        .handshake(TokioIo::new(io))
-        .await
-        .map_err(std::io::Error::other)?;
-    tokio::spawn(async move {
-        let _slot = slot;
-        if let Err(error) = connection.with_upgrades().await {
-            debug!(%error, "JustPort proxy upstream connection ended");
+        let negotiated_h2 = !force_h1
+            && tls.get_ref().1.alpn_protocol() == Some(b"h2");
+        if negotiated_h2 {
+            let (sender, connection) = hyper::client::conn::http2::Builder::new(
+                hyper_util::rt::TokioExecutor::new(),
+            )
+            .handshake(TokioIo::new(tls))
+            .await
+            .map_err(std::io::Error::other)?;
+            tokio::spawn(async move {
+                let _slot = slot;
+                if let Err(error) = connection.await {
+                    debug!(%error, "JustPort proxy h2 upstream ended");
+                }
+            });
+            return Ok(Upstream::H2(sender));
         }
-    });
-    Ok(sender)
+        let (sender, connection) = hyper::client::conn::http1::Builder::new()
+            .handshake(TokioIo::new(tls))
+            .await
+            .map_err(std::io::Error::other)?;
+        tokio::spawn(async move {
+            let _slot = slot;
+            if let Err(error) = connection.with_upgrades().await {
+                debug!(%error, "JustPort proxy h1+tls upstream ended");
+            }
+        });
+        Ok(Upstream::H1(sender))
+    } else {
+        let (sender, connection) = hyper::client::conn::http1::Builder::new()
+            .handshake(TokioIo::new(tcp))
+            .await
+            .map_err(std::io::Error::other)?;
+        tokio::spawn(async move {
+            let _slot = slot;
+            if let Err(error) = connection.with_upgrades().await {
+                debug!(%error, "JustPort proxy upstream connection ended");
+            }
+        });
+        Ok(Upstream::H1(sender))
+    }
 }
 
 /// TLS to the target: any certificate (home network services, self-signed),
@@ -627,7 +810,7 @@ fn client_config(verify: bool) -> Arc<ClientConfig> {
                     .expect("ring supports the default protocol versions")
                     .with_root_certificates(roots)
                     .with_no_client_auth();
-                config.alpn_protocols = vec![b"http/1.1".to_vec()];
+                config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
                 Arc::new(config)
             })
             .clone();
@@ -642,7 +825,7 @@ fn client_config(verify: bool) -> Arc<ClientConfig> {
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
                 .with_no_client_auth();
-            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
             Arc::new(config)
         })
         .clone()

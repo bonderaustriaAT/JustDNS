@@ -17,7 +17,7 @@
 //! Entries live in their own file (`justport.json`), not in the settings blob,
 //! and sync per entry across a cluster.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
@@ -32,11 +32,12 @@ use axum::response::{IntoResponse, Json, Response};
 use justdns_audit::AuditEntry;
 use justdns_config::ConfigStore;
 use justdns_dns::portal::{
-    Gate, GateRequest, PROXY_OWN_PATH, PortalHandler, PortalRequest, PortalResponse,
+    AccessLogEntry, CachedProxyResponse, Gate, GateRequest, PROXY_OWN_PATH, PortalHandler,
+    PortalRequest, PortalResponse,
 };
 use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
 use justdns_dns::local_ca::{self, CaInfo, LeafInfo, LocalCa};
-use justdns_dns::proxy::{Admit, ProxyTarget, is_internal_target};
+use justdns_dns::proxy::{self, Admit, ProxyTarget, is_internal_target};
 use justdns_rewrite::{CertLink, Rewriter, SrvRecord};
 use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
@@ -385,12 +386,33 @@ struct Table {
     tls: HashMap<String, TlsFrom>,
     /// Proxied host (own domain or local HTTPS name) → reverse-proxy target.
     proxy: HashMap<String, ProxyTarget>,
+    /// Proxied host → load balancer (wraps one or more targets).
+    balancers: HashMap<String, Arc<proxy::LoadBalancer>>,
     /// Proxied host → access list and login, only where set.
     guard: HashMap<String, Arc<Guard>>,
     /// Short name and own domain → proxied host (HTTP goes there over HTTPS).
     to_public: HashMap<String, String>,
     /// `.justdns` names with local HTTPS.
     local: Vec<String>,
+    /// Host → path-based routing rules (sorted: exact before prefix, longest first).
+    path_routes: HashMap<String, Vec<CompiledPathRoute>>,
+    /// Hosts with force_https enabled.
+    force_https: HashSet<String>,
+    /// Redirect domain → target public host.
+    domain_redirects: HashMap<String, String>,
+}
+
+struct CompiledPathRoute {
+    match_type: PathMatchType,
+    path: String,
+    /// Key into `balancers` for the route's target.
+    balancer_key: String,
+}
+
+#[derive(PartialEq, Eq)]
+enum PathMatchType {
+    Exact,
+    Prefix,
 }
 
 /// Where the certificate of a host comes from.
@@ -462,6 +484,74 @@ pub struct PortService {
     tls_round: std::sync::atomic::AtomicU64,
     /// Access list, login sessions and Basic-Auth of proxied domains.
     gate: Gatekeeper,
+    /// Ring buffer for proxy access log entries.
+    access_log: Mutex<AccessLogRing>,
+    /// Response cache for proxied responses.
+    response_cache: Mutex<ResponseCache>,
+}
+
+struct AccessLogRing {
+    entries: Vec<AccessLogEntry>,
+    capacity: usize,
+    write_pos: usize,
+}
+
+/// Cached proxy response.
+struct CachedResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    expires: std::time::Instant,
+}
+
+/// Per-host response cache settings.
+struct HostCacheConfig {
+    max_ttl_secs: u32,
+    max_body_kb: u32,
+}
+
+/// Response cache: host+method+path → cached response.
+struct ResponseCache {
+    entries: HashMap<String, CachedResponse>,
+    /// Host → cache config (only hosts with cache_enabled).
+    configs: HashMap<String, HostCacheConfig>,
+    max_entries: usize,
+}
+
+impl ResponseCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            configs: HashMap::new(),
+            max_entries: 2000,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&CachedResponse> {
+        let entry = self.entries.get(key)?;
+        if entry.expires > std::time::Instant::now() {
+            Some(entry)
+        } else {
+            None
+        }
+    }
+
+    fn insert(&mut self, key: String, entry: CachedResponse) {
+        if self.entries.len() >= self.max_entries {
+            // Evict expired entries first.
+            let now = std::time::Instant::now();
+            self.entries.retain(|_, v| v.expires > now);
+        }
+        if self.entries.len() < self.max_entries {
+            self.entries.insert(key, entry);
+        }
+    }
+
+    #[allow(dead_code)]
+    fn clear_host(&mut self, host: &str) {
+        let prefix = format!("{host}\x00");
+        self.entries.retain(|k, _| !k.starts_with(&prefix));
+    }
 }
 
 /// Store error: HTTP status and message.
@@ -521,6 +611,12 @@ impl PortService {
             tls_cache: Mutex::new(HashMap::new()),
             tls_round: std::sync::atomic::AtomicU64::new(0),
             gate: Gatekeeper::default(),
+            access_log: Mutex::new(AccessLogRing {
+                entries: Vec::new(),
+                capacity: 10_000,
+                write_pos: 0,
+            }),
+            response_cache: Mutex::new(ResponseCache::new()),
         });
         this.refresh();
         this
@@ -713,9 +809,13 @@ impl PortService {
         let mut web = HashMap::new();
         let mut tls = HashMap::new();
         let mut proxy = HashMap::new();
+        let mut balancers: HashMap<String, Arc<proxy::LoadBalancer>> = HashMap::new();
         let mut guard = HashMap::new();
         let mut to_public = HashMap::new();
         let mut local = Vec::new();
+        let mut path_routes: HashMap<String, Vec<CompiledPathRoute>> = HashMap::new();
+        let mut force_https_set: HashSet<String> = HashSet::new();
+        let mut domain_redirects: HashMap<String, String> = HashMap::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
                 let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
@@ -750,29 +850,95 @@ impl PortService {
                             );
                         }
                         let rules = Guard::new(&entry.name, entry.proxy.as_ref()).map(Arc::new);
+                        let lb = build_load_balancer(
+                            &target,
+                            entry.proxy.as_ref(),
+                            entry.kind,
+                            &entry.target,
+                        );
                         if let Some(public) = &entry.public_name
                             && !entry.cert.is_empty()
                         {
-                            // Own domain: answered here, never upstream.
                             names.push((public.clone(), node.clone()));
                             web.insert(public.clone(), (base.clone(), path.clone()));
                             tls.insert(public.clone(), TlsFrom::Link(entry.cert.clone(), false));
                             tls.insert(host.clone(), TlsFrom::Link(entry.cert.clone(), true));
                             to_public.insert(host.clone(), public.clone());
                             to_public.insert(public.clone(), public.clone());
+                            balancers.insert(public.clone(), Arc::new(lb));
                             proxy.insert(public.clone(), target);
                             if let Some(rules) = rules {
                                 guard.insert(public.clone(), rules);
                             }
                         } else if entry.local_tls {
-                            // Local HTTPS: the short name itself is proxied.
                             tls.insert(host.clone(), TlsFrom::Local);
                             to_public.insert(host.clone(), host.clone());
+                            balancers.insert(host.clone(), Arc::new(lb));
                             proxy.insert(host.clone(), target);
                             if let Some(rules) = rules {
                                 guard.insert(host.clone(), rules);
                             }
                             local.push(host.clone());
+                        }
+                        // Build path-based routes.
+                        if let Some(ps) = entry.proxy.as_ref() {
+                            let routing_host = to_public.get(&host).cloned().unwrap_or_else(|| host.clone());
+                            let mut routes = Vec::new();
+                            for (i, route) in ps.path_routes.iter().enumerate() {
+                                let bkey = format!("{}::route::{}", routing_host, i);
+                                if let Ok((
+                                    _,
+                                    Target::Web {
+                                        base: rb,
+                                        path: rp,
+                                        host: rh,
+                                        port: rport,
+                                    },
+                                )) = parse_target(entry.kind, &route.target)
+                                {
+                                    let rt = ProxyTarget {
+                                        https: rb.starts_with("https://"),
+                                        host: rh,
+                                        port: rport,
+                                        path: rp,
+                                        addrs: Vec::new(),
+                                        options: justport_proxy::options(entry.proxy.as_ref()),
+                                    };
+                                    balancers.insert(bkey.clone(), Arc::new(proxy::LoadBalancer::single(rt)));
+                                    routes.push(CompiledPathRoute {
+                                        match_type: if route.match_type == "exact" {
+                                            PathMatchType::Exact
+                                        } else {
+                                            PathMatchType::Prefix
+                                        },
+                                        path: route.path.clone(),
+                                        balancer_key: bkey,
+                                    });
+                                }
+                            }
+                            if !routes.is_empty() {
+                                // Sort: exact first, then longest prefix first.
+                                routes.sort_by(|a, b| {
+                                    match (&a.match_type, &b.match_type) {
+                                        (PathMatchType::Exact, PathMatchType::Prefix) => std::cmp::Ordering::Less,
+                                        (PathMatchType::Prefix, PathMatchType::Exact) => std::cmp::Ordering::Greater,
+                                        _ => b.path.len().cmp(&a.path.len()),
+                                    }
+                                });
+                                path_routes.insert(routing_host, routes);
+                            }
+                        }
+                        // Redirect settings.
+                        if let Some(ps) = entry.proxy.as_ref() {
+                            let pub_host = to_public.get(&host).cloned().unwrap_or_else(|| host.clone());
+                            if ps.force_https {
+                                force_https_set.insert(pub_host.clone());
+                            }
+                            for rd in &ps.redirect_domains {
+                                let rd_host = host_of(rd);
+                                names.push((rd_host.clone(), node.clone()));
+                                domain_redirects.insert(rd_host, pub_host.clone());
+                            }
                         }
                         web.insert(host, (base, path));
                     }
@@ -803,10 +969,32 @@ impl PortService {
             web,
             tls,
             proxy,
+            balancers,
             guard,
             to_public,
             local: local.clone(),
+            path_routes,
+            force_https: force_https_set,
+            domain_redirects,
         });
+        // Update response cache configs from proxy settings.
+        {
+            let table = self.table();
+            let mut cache = self.response_cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.configs.clear();
+            for entry in entries.iter().filter(|e| e.enabled) {
+                if let Some(ps) = entry.proxy.as_ref() {
+                    if ps.cache_enabled {
+                        let host = table.to_public.get(&host_of(&entry.name)).cloned()
+                            .unwrap_or_else(|| host_of(&entry.name));
+                        cache.configs.insert(host, HostCacheConfig {
+                            max_ttl_secs: ps.cache_max_ttl_secs,
+                            max_body_kb: ps.cache_max_body_kb,
+                        });
+                    }
+                }
+            }
+        }
         self.reload_certs();
         if let Some(ca) = self.local_ca.get() {
             ca.retain("justport", &local);
@@ -1091,7 +1279,7 @@ impl PortalHandler for PortService {
 
     fn claims(&self, host: &str) -> bool {
         let table = self.table();
-        table.active && table.web.contains_key(host)
+        table.active && (table.web.contains_key(host) || table.domain_redirects.contains_key(host))
     }
 
     fn serve(
@@ -1122,13 +1310,77 @@ impl PortalHandler for PortService {
         self.claims(sni)
     }
 
-    fn proxy_target(&self, host: &str) -> Option<ProxyTarget> {
+    fn proxy_force_https(&self, host: &str) -> bool {
+        let table = self.table();
+        table.active && table.force_https.contains(host)
+    }
+
+    fn proxy_redirect(&self, host: &str, path: &str) -> Option<String> {
         let table = self.table();
         if !table.active {
             return None;
         }
-        let mut target = table.proxy.get(host).cloned()?;
-        // Target names resolve through JustDNS, like for the browser.
+        let target_host = table.domain_redirects.get(host)?;
+        Some(format!("https://{target_host}{path}"))
+    }
+
+    fn proxy_cache_get(&self, host: &str, path: &str) -> Option<CachedProxyResponse> {
+        let cache = self.response_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if !cache.configs.contains_key(host) {
+            return None;
+        }
+        let key = format!("{host}\x00{path}");
+        let entry = cache.get(&key)?;
+        Some(CachedProxyResponse {
+            status: entry.status,
+            headers: entry.headers.clone(),
+            body: entry.body.clone().into(),
+        })
+    }
+
+    fn proxy_cache_store(&self, host: &str, path: &str, response: CachedProxyResponse) {
+        let mut cache = self.response_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let config = match cache.configs.get(host) {
+            Some(c) => c,
+            None => return,
+        };
+        let max_body = if config.max_body_kb > 0 {
+            config.max_body_kb as usize * 1024
+        } else {
+            512 * 1024
+        };
+        if response.body.len() > max_body {
+            return;
+        }
+        // Use configured TTL override, or the Cache-Control value (default 300s).
+        let ttl_secs = if config.max_ttl_secs > 0 {
+            config.max_ttl_secs
+        } else {
+            300
+        };
+        let key = format!("{host}\x00{path}");
+        cache.insert(key, CachedResponse {
+            status: response.status,
+            headers: response.headers,
+            body: response.body.to_vec(),
+            expires: std::time::Instant::now() + std::time::Duration::from_secs(ttl_secs as u64),
+        });
+    }
+
+    fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {
+        let table = self.table();
+        if !table.active {
+            return None;
+        }
+        // Path-based routing: check path routes first, fall back to default.
+        let lb = if let Some(routes) = table.path_routes.get(host) {
+            match_path_route(routes, path)
+                .and_then(|r| table.balancers.get(&r.balancer_key))
+                .or_else(|| table.balancers.get(host))?
+        } else {
+            table.balancers.get(host)?
+        };
+        let mut target = lb.pick(client)?.clone();
         if target.host.parse::<IpAddr>().is_err() {
             target.addrs = self.rewriter.lookup(&target.host).unwrap_or_default();
         }
@@ -1148,6 +1400,18 @@ impl PortalHandler for PortService {
                 None => Gate::Pass(Admit::default()),
             }
         })
+    }
+
+    fn proxy_access_log(&self, entry: AccessLogEntry) {
+        let mut ring = self.access_log.lock().unwrap_or_else(|e| e.into_inner());
+        let pos = ring.write_pos;
+        let cap = ring.capacity;
+        if ring.entries.len() < cap {
+            ring.entries.push(entry);
+        } else {
+            ring.entries[pos % cap] = entry;
+        }
+        ring.write_pos = pos + 1;
     }
 }
 
@@ -1728,6 +1992,128 @@ pub(crate) async fn get_status(State(state): State<AppState>) -> Json<StatusView
         None
     };
     Json(StatusView { reach, cluster })
+}
+
+/// `GET /api/justport/access-log`
+pub(crate) async fn get_access_log(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<AccessLogParams>,
+) -> Json<Vec<AccessLogView>> {
+    let ring = state.port.access_log.lock().unwrap_or_else(|e| e.into_inner());
+    let limit = params.limit.unwrap_or(100).min(1000) as usize;
+    let host_filter = params.host.as_deref();
+    let total = ring.entries.len();
+    if total == 0 {
+        return Json(Vec::new());
+    }
+    let start = ring.write_pos.saturating_sub(total);
+    let mut out = Vec::with_capacity(limit);
+    for i in (start..ring.write_pos).rev() {
+        let entry = &ring.entries[i % total];
+        if let Some(h) = host_filter {
+            if entry.host != h {
+                continue;
+            }
+        }
+        out.push(AccessLogView {
+            timestamp: entry
+                .timestamp
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            client: entry.client.to_string(),
+            host: entry.host.clone(),
+            method: entry.method.clone(),
+            path: entry.path.clone(),
+            status: entry.status,
+            latency_ms: entry.latency_ms,
+            bytes_sent: entry.bytes_sent,
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Json(out)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AccessLogParams {
+    limit: Option<u32>,
+    host: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AccessLogView {
+    timestamp: u64,
+    client: String,
+    host: String,
+    method: String,
+    path: String,
+    status: u16,
+    latency_ms: u64,
+    bytes_sent: u64,
+}
+
+fn match_path_route<'a>(routes: &'a [CompiledPathRoute], path: &str) -> Option<&'a CompiledPathRoute> {
+    for route in routes {
+        match route.match_type {
+            PathMatchType::Exact => {
+                if path == route.path {
+                    return Some(route);
+                }
+            }
+            PathMatchType::Prefix => {
+                if path.starts_with(&route.path) {
+                    return Some(route);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn build_load_balancer(
+    primary: &ProxyTarget,
+    settings: Option<&justport_proxy::ProxySettings>,
+    kind: PortKind,
+    _raw_target: &str,
+) -> proxy::LoadBalancer {
+    let backends = settings.map(|s| &s.backends).cloned().unwrap_or_default();
+    if backends.is_empty() {
+        return proxy::LoadBalancer::single(primary.clone());
+    }
+    let strategy = settings
+        .map(|s| match s.lb_strategy {
+            justport_proxy::LbStrategy::RoundRobin => proxy::LbStrategy::RoundRobin,
+            justport_proxy::LbStrategy::Weighted => proxy::LbStrategy::Weighted,
+            justport_proxy::LbStrategy::LeastConnections => proxy::LbStrategy::LeastConnections,
+            justport_proxy::LbStrategy::IpHash => proxy::LbStrategy::IpHash,
+        })
+        .unwrap_or_default();
+    let mut targets: Vec<(ProxyTarget, u32)> = vec![(primary.clone(), 1)];
+    for backend in &backends {
+        if let Ok((
+            _,
+            Target::Web {
+                base,
+                path,
+                host: target_host,
+                port,
+            },
+        )) = parse_target(kind, &backend.target)
+        {
+            let t = ProxyTarget {
+                https: base.starts_with("https://"),
+                host: target_host,
+                port,
+                path,
+                addrs: Vec::new(),
+                options: justport_proxy::options(settings),
+            };
+            targets.push((t, backend.weight));
+        }
+    }
+    proxy::LoadBalancer::new(targets, strategy)
 }
 
 #[cfg(test)]

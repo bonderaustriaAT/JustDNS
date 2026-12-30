@@ -40,6 +40,56 @@ const BASIC_CACHE_MAX: usize = 1024;
 const RESOLVER_TTL: Duration = Duration::from_secs(10);
 const MAX_NEXT: usize = 2048;
 
+/// Load-balancing strategy.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LbStrategy {
+    #[default]
+    RoundRobin,
+    Weighted,
+    LeastConnections,
+    IpHash,
+}
+
+/// One backend target for load balancing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Backend {
+    pub target: String,
+    #[serde(default = "backend_weight_default")]
+    pub weight: u32,
+}
+
+fn backend_weight_default() -> u32 {
+    1
+}
+
+impl Default for Backend {
+    fn default() -> Self {
+        Self {
+            target: String::new(),
+            weight: 1,
+        }
+    }
+}
+
+/// A path-based routing rule: prefix or exact match to a target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRoute {
+    /// "prefix" or "exact".
+    #[serde(default = "path_route_match_default")]
+    pub match_type: String,
+    /// Path pattern, e.g. "/api" for prefix, "/health" for exact.
+    pub path: String,
+    /// Target address (same format as entry target).
+    pub target: String,
+}
+
+fn path_route_match_default() -> String {
+    "prefix".to_owned()
+}
+
 /// Proxy settings of an entry with an own domain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -58,6 +108,36 @@ pub struct ProxySettings {
     pub max_body_mb: u32,
     pub access: AccessSettings,
     pub auth: AuthSettings,
+    /// Additional backends for load balancing (empty = single target from entry).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<Backend>,
+    /// Load-balancing strategy (only relevant with backends).
+    #[serde(default, skip_serializing_if = "is_default_lb")]
+    pub lb_strategy: LbStrategy,
+    /// Rate limit: max requests per minute per client IP (0 = no limit).
+    #[serde(default)]
+    pub rate_limit_per_ip: u32,
+    /// Rate limit: max requests per minute total (0 = no limit).
+    #[serde(default)]
+    pub rate_limit_total: u32,
+    /// Path-based routing rules (prefix/exact match).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path_routes: Vec<PathRoute>,
+    /// HTTP→HTTPS redirect (301).
+    #[serde(default)]
+    pub force_https: bool,
+    /// Domain redirects: old domain → this entry's public domain (301).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_domains: Vec<String>,
+    /// Response cache: respect Cache-Control headers from the target.
+    #[serde(default)]
+    pub cache_enabled: bool,
+    /// Override: max TTL in seconds for cached responses (0 = use Cache-Control).
+    #[serde(default)]
+    pub cache_max_ttl_secs: u32,
+    /// Max cached response body size in KiB (0 = default 512 KiB).
+    #[serde(default)]
+    pub cache_max_body_kb: u32,
 }
 
 impl Default for ProxySettings {
@@ -74,8 +154,22 @@ impl Default for ProxySettings {
             max_body_mb: 0,
             access: AccessSettings::default(),
             auth: AuthSettings::default(),
+            backends: Vec::new(),
+            lb_strategy: LbStrategy::default(),
+            rate_limit_per_ip: 0,
+            rate_limit_total: 0,
+            path_routes: Vec::new(),
+            force_https: false,
+            redirect_domains: Vec::new(),
+            cache_enabled: false,
+            cache_max_ttl_secs: 0,
+            cache_max_body_kb: 0,
         }
     }
+}
+
+fn is_default_lb(s: &LbStrategy) -> bool {
+    *s == LbStrategy::RoundRobin
 }
 
 /// Set or remove one header.
@@ -332,6 +426,16 @@ pub fn normalise(settings: &ProxySettings) -> Result<Option<ProxySettings>, Stri
         max_body_mb: settings.max_body_mb,
         access: AccessSettings { networks, groups },
         auth,
+        backends: settings.backends.clone(),
+        lb_strategy: settings.lb_strategy.clone(),
+        rate_limit_per_ip: settings.rate_limit_per_ip,
+        rate_limit_total: settings.rate_limit_total,
+        path_routes: settings.path_routes.clone(),
+        force_https: settings.force_https,
+        redirect_domains: settings.redirect_domains.clone(),
+        cache_enabled: settings.cache_enabled,
+        cache_max_ttl_secs: settings.cache_max_ttl_secs,
+        cache_max_body_kb: settings.cache_max_body_kb,
     };
     Ok((out != ProxySettings::default()).then_some(out))
 }
@@ -390,19 +494,117 @@ pub fn is_gated(settings: Option<&ProxySettings>) -> bool {
 
 /// Access rules of one own domain, ready to check.
 #[derive(Debug)]
+/// Sliding-window rate limiter per key.
+struct RateWindow {
+    /// (count_current, count_prev, window_start)
+    buckets: Mutex<HashMap<IpAddr, (u32, u32, Instant)>>,
+    limit: u32,
+    window: Duration,
+}
+
+impl RateWindow {
+    fn new(limit: u32) -> Self {
+        Self {
+            buckets: Mutex::new(HashMap::new()),
+            limit,
+            window: Duration::from_secs(60),
+        }
+    }
+
+    fn check(&self, key: IpAddr) -> bool {
+        if self.limit == 0 {
+            return true;
+        }
+        let now = Instant::now();
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = buckets.entry(key).or_insert((0, 0, now));
+        let elapsed = now.duration_since(entry.2);
+        if elapsed >= self.window * 2 {
+            *entry = (1, 0, now);
+            return true;
+        }
+        if elapsed >= self.window {
+            entry.1 = entry.0;
+            entry.0 = 0;
+            entry.2 = now;
+        }
+        let weight = 1.0 - (elapsed.as_secs_f64() % self.window.as_secs_f64())
+            / self.window.as_secs_f64();
+        let estimate = (entry.1 as f64 * weight) + entry.0 as f64;
+        if estimate >= self.limit as f64 {
+            return false;
+        }
+        entry.0 += 1;
+        // Evict old entries periodically
+        if buckets.len() > 10_000 {
+            let cutoff = now - self.window * 3;
+            buckets.retain(|_, (_, _, start)| *start > cutoff);
+        }
+        true
+    }
+}
+
+/// Global rate limiter (total requests across all clients).
+struct GlobalRateWindow {
+    count: std::sync::atomic::AtomicU32,
+    prev: std::sync::atomic::AtomicU32,
+    start: Mutex<Instant>,
+    limit: u32,
+    window: Duration,
+}
+
+impl GlobalRateWindow {
+    fn new(limit: u32) -> Self {
+        Self {
+            count: std::sync::atomic::AtomicU32::new(0),
+            prev: std::sync::atomic::AtomicU32::new(0),
+            start: Mutex::new(Instant::now()),
+            limit,
+            window: Duration::from_secs(60),
+        }
+    }
+
+    fn check(&self) -> bool {
+        if self.limit == 0 {
+            return true;
+        }
+        let now = Instant::now();
+        let mut start = self.start.lock().unwrap_or_else(PoisonError::into_inner);
+        let elapsed = now.duration_since(*start);
+        if elapsed >= self.window {
+            self.prev.store(
+                self.count.load(std::sync::atomic::Ordering::Relaxed),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            self.count.store(0, std::sync::atomic::Ordering::Relaxed);
+            *start = now;
+        }
+        drop(start);
+        let cur = self.count.load(std::sync::atomic::Ordering::Relaxed);
+        if cur >= self.limit {
+            return false;
+        }
+        self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+}
+
 pub struct Guard {
     /// Entry name (audit).
     pub name: String,
     networks: Vec<ClientMatch>,
     groups: Vec<String>,
     auth: AuthSettings,
+    rate_per_ip: Option<RateWindow>,
+    rate_total: Option<GlobalRateWindow>,
 }
 
 impl Guard {
-    /// `None` when the domain is open and needs no login.
+    /// `None` when the domain is open, needs no login, and has no rate limit.
     pub fn new(name: &str, settings: Option<&ProxySettings>) -> Option<Self> {
         let settings = settings?;
-        if settings.access.is_open() && settings.auth.mode == AuthMode::Off {
+        let has_rate_limit = settings.rate_limit_per_ip > 0 || settings.rate_limit_total > 0;
+        if settings.access.is_open() && settings.auth.mode == AuthMode::Off && !has_rate_limit {
             return None;
         }
         Some(Self {
@@ -415,6 +617,10 @@ impl Guard {
                 .collect(),
             groups: settings.access.groups.clone(),
             auth: settings.auth.clone(),
+            rate_per_ip: (settings.rate_limit_per_ip > 0)
+                .then(|| RateWindow::new(settings.rate_limit_per_ip)),
+            rate_total: (settings.rate_limit_total > 0)
+                .then(|| GlobalRateWindow::new(settings.rate_limit_total)),
         })
     }
 }
@@ -602,6 +808,16 @@ impl Gatekeeper {
         let labels = home::labels(request.accept_language.as_deref());
         if !self.allowed(guard, request.client) {
             return Gate::Answer(denied(labels));
+        }
+        if let Some(limiter) = &guard.rate_total {
+            if !limiter.check() {
+                return Gate::Answer(home::plain(429, "rate limit exceeded"));
+            }
+        }
+        if let Some(limiter) = &guard.rate_per_ip {
+            if !limiter.check(request.client) {
+                return Gate::Answer(home::plain(429, "rate limit exceeded"));
+            }
         }
         match guard.auth.mode {
             AuthMode::Off => Gate::Pass(Admit::default()),

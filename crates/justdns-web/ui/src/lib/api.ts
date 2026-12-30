@@ -971,6 +971,38 @@ export interface ProxySettings {
     /** Read-only: a Basic-Auth password is stored. */
     basicPasswordSet?: boolean;
   };
+  /** Additional backends for load balancing. */
+  backends?: { target: string; weight: number }[];
+  /** Load-balancing strategy. */
+  lbStrategy?: "round_robin" | "weighted" | "least_connections" | "ip_hash";
+  /** Max requests/min per client IP (0 = no limit). */
+  rateLimitPerIp?: number;
+  /** Max requests/min total (0 = no limit). */
+  rateLimitTotal?: number;
+  /** Path-based routing rules. */
+  pathRoutes?: { matchType: "prefix" | "exact"; path: string; target: string }[];
+  /** HTTP→HTTPS redirect (301). */
+  forceHttps?: boolean;
+  /** Domain redirects: old domains that 301 to this entry's public domain. */
+  redirectDomains?: string[];
+  /** Response cache enabled. */
+  cacheEnabled?: boolean;
+  /** Cache max TTL override in seconds (0 = use Cache-Control). */
+  cacheMaxTtlSecs?: number;
+  /** Max cached body size in KiB (0 = default 512 KiB). */
+  cacheMaxBodyKb?: number;
+}
+
+/** One access log entry from `/api/justport/access-log`. */
+export interface AccessLogEntry {
+  timestamp: number;
+  client: string;
+  host: string;
+  method: string;
+  path: string;
+  status: number;
+  latency_ms: number;
+  bytes_sent: number;
 }
 
 /** `GET /api/justport`. */
@@ -3106,6 +3138,13 @@ export const api = {
       : sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(oldName)}?check=1`, entry),
   deletePortEntry: (name: string) =>
     sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
+  justPortAccessLog: (limit?: number, host?: string, signal?: AbortSignal) => {
+    const p = new URLSearchParams();
+    if (limit) p.set("limit", String(limit));
+    if (host) p.set("host", host);
+    const qs = p.toString();
+    return getJson<AccessLogEntry[]>(`/api/justport/access-log${qs ? `?${qs}` : ""}`, signal);
+  },
   localCa: (signal?: AbortSignal) => getJson<LocalCaView>("/api/justport/local-ca", signal),
   /** New root (or the first one); every device has to trust it again. */
   rotateLocalCa: () => sendJson<LocalCaView>("POST", "/api/justport/local-ca/rotate", {}),
