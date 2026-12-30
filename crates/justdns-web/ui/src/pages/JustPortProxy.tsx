@@ -23,6 +23,8 @@ export const DEFAULT_PROXY: ProxySettings = {
   rateLimitPerIp: 0,
   rateLimitTotal: 0,
   pathRoutes: [],
+  forceHttps: false,
+  redirectDomains: [],
 };
 
 const PRIVATE_NETS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"];
@@ -45,7 +47,7 @@ export function withDefaults(proxy: ProxySettings | null | undefined): ProxySett
   };
 }
 
-type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit" | "pathroutes";
+type Row = "access" | "login" | "request" | "response" | "conn" | "ratelimit" | "pathroutes" | "redirects";
 
 export function ProxyEditor({
   value,
@@ -191,6 +193,17 @@ export function ProxyEditor({
           ? t("port.px.pathroutes.count", { n: (value.pathRoutes ?? []).length })
           : t("port.px.pathroutes.none"),
       body: <PathRoutesEditor value={value} set={set} editable={editable} />,
+    },
+    {
+      id: "redirects",
+      title: t("port.px.redirects"),
+      summary: join(
+        value.forceHttps ? t("port.px.redirects.httpsOn") : t("port.px.redirects.httpsOff"),
+        (value.redirectDomains ?? []).length > 0
+          ? t("port.px.redirects.domains", { n: (value.redirectDomains ?? []).length })
+          : "",
+      ),
+      body: <RedirectsEditor value={value} set={set} editable={editable} />,
     },
   ];
 
@@ -805,6 +818,65 @@ function PathRoutesEditor({
       {editable && (
         <button type="button" className={styles.addRule} onClick={add}>
           + {t("port.px.pathroutes.add")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RedirectsEditor({
+  value,
+  set,
+  editable,
+}: {
+  value: ProxySettings;
+  set: Set;
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  const domains: string[] = value.redirectDomains ?? [];
+  const updateDomain = (idx: number, v: string) => {
+    const next = domains.map((d, i) => (i === idx ? v : d));
+    set({ redirectDomains: next });
+  };
+  const addDomain = () => set({ redirectDomains: [...domains, ""] });
+  const removeDomain = (idx: number) => set({ redirectDomains: domains.filter((_, i) => i !== idx) });
+
+  return (
+    <div className={styles.stack}>
+      <div className={styles.field}>
+        <Toggle
+          checked={value.forceHttps ?? false}
+          onChange={(forceHttps) => set({ forceHttps })}
+          disabled={!editable}
+          label={t("port.px.redirects.forceHttps")}
+        />
+        <span className={styles.kindHint}>{t("port.px.redirects.forceHttpsHint")}</span>
+      </div>
+      <div className={styles.field}>
+        <span className={styles.label}>{t("port.px.redirects.domainLabel")}</span>
+        <span className={styles.kindHint}>{t("port.px.redirects.domainHint")}</span>
+      </div>
+      {domains.map((domain, idx) => (
+        <div key={idx} className={styles.ruleRow}>
+          <input
+            className={styles.ruleInput}
+            value={domain}
+            onChange={(e) => updateDomain(idx, e.target.value)}
+            placeholder="alte-domain.de"
+            disabled={!editable}
+          />
+          <span className={styles.ruleArrow}>→ 301</span>
+          {editable && (
+            <button type="button" className={styles.ruleRemove} onClick={() => removeDomain(idx)}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+      {editable && (
+        <button type="button" className={styles.addRule} onClick={addDomain}>
+          + {t("port.px.redirects.addDomain")}
         </button>
       )}
     </div>

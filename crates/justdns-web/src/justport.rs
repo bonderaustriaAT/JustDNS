@@ -17,7 +17,7 @@
 //! Entries live in their own file (`justport.json`), not in the settings blob,
 //! and sync per entry across a cluster.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
@@ -396,6 +396,10 @@ struct Table {
     local: Vec<String>,
     /// Host → path-based routing rules (sorted: exact before prefix, longest first).
     path_routes: HashMap<String, Vec<CompiledPathRoute>>,
+    /// Hosts with force_https enabled.
+    force_https: HashSet<String>,
+    /// Redirect domain → target public host.
+    domain_redirects: HashMap<String, String>,
 }
 
 struct CompiledPathRoute {
@@ -749,6 +753,8 @@ impl PortService {
         let mut to_public = HashMap::new();
         let mut local = Vec::new();
         let mut path_routes: HashMap<String, Vec<CompiledPathRoute>> = HashMap::new();
+        let mut force_https_set: HashSet<String> = HashSet::new();
+        let mut domain_redirects: HashMap<String, String> = HashMap::new();
         if enabled {
             for entry in entries.iter().filter(|e| e.enabled) {
                 let Ok((_, target)) = parse_target(entry.kind, &entry.target) else {
@@ -861,6 +867,18 @@ impl PortService {
                                 path_routes.insert(routing_host, routes);
                             }
                         }
+                        // Redirect settings.
+                        if let Some(ps) = entry.proxy.as_ref() {
+                            let pub_host = to_public.get(&host).cloned().unwrap_or_else(|| host.clone());
+                            if ps.force_https {
+                                force_https_set.insert(pub_host.clone());
+                            }
+                            for rd in &ps.redirect_domains {
+                                let rd_host = host_of(rd);
+                                names.push((rd_host.clone(), node.clone()));
+                                domain_redirects.insert(rd_host, pub_host.clone());
+                            }
+                        }
                         web.insert(host, (base, path));
                     }
                     (PortKind::Minecraft, Target::Addr { ip, port }) => {
@@ -895,6 +913,8 @@ impl PortService {
             to_public,
             local: local.clone(),
             path_routes,
+            force_https: force_https_set,
+            domain_redirects,
         });
         self.reload_certs();
         if let Some(ca) = self.local_ca.get() {
@@ -1180,7 +1200,7 @@ impl PortalHandler for PortService {
 
     fn claims(&self, host: &str) -> bool {
         let table = self.table();
-        table.active && table.web.contains_key(host)
+        table.active && (table.web.contains_key(host) || table.domain_redirects.contains_key(host))
     }
 
     fn serve(
@@ -1209,6 +1229,20 @@ impl PortalHandler for PortService {
 
     fn refuse_tls(&self, sni: &str) -> bool {
         self.claims(sni)
+    }
+
+    fn proxy_force_https(&self, host: &str) -> bool {
+        let table = self.table();
+        table.active && table.force_https.contains(host)
+    }
+
+    fn proxy_redirect(&self, host: &str, path: &str) -> Option<String> {
+        let table = self.table();
+        if !table.active {
+            return None;
+        }
+        let target_host = table.domain_redirects.get(host)?;
+        Some(format!("https://{target_host}{path}"))
     }
 
     fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {

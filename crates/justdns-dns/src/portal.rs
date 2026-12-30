@@ -94,6 +94,14 @@ pub trait PortalHandler: Send + Sync {
     fn tls_config(&self, _sni: &str) -> Option<Arc<ServerConfig>> {
         None
     }
+    /// Whether the host should redirect HTTP→HTTPS (force_https setting).
+    fn proxy_force_https(&self, _host: &str) -> bool {
+        false
+    }
+    /// Domain redirect: returns the target URL for a 301 redirect, if any.
+    fn proxy_redirect(&self, _host: &str, _path: &str) -> Option<String> {
+        None
+    }
     /// Reverse-proxy target for an HTTPS request to `host` (JustPort own domain).
     /// `client` is used for load-balancing strategies like IP-hash.
     /// `path` enables path-based routing (prefix/exact match).
@@ -201,6 +209,16 @@ impl PortalHandler for PortalChain {
     fn tls_config(&self, sni: &str) -> Option<Arc<ServerConfig>> {
         self.claimant(sni)
             .and_then(|handler| handler.tls_config(sni))
+    }
+
+    fn proxy_force_https(&self, host: &str) -> bool {
+        self.claimant(host)
+            .is_some_and(|handler| handler.proxy_force_https(host))
+    }
+
+    fn proxy_redirect(&self, host: &str, path: &str) -> Option<String> {
+        self.claimant(host)
+            .and_then(|handler| handler.proxy_redirect(host, path))
     }
 
     fn proxy_target(&self, host: &str, path: &str, client: IpAddr) -> Option<ProxyTarget> {
@@ -357,6 +375,17 @@ async fn handle_https(
         let host = bare_host(&effective_host(req.headers(), req.uri(), trusted));
         let client = proxy_client_ip(req.headers(), peer, trusted);
         let req_path = req.uri().path();
+        if let Some(location) = portal.proxy_redirect(&host, req_path) {
+            return Response::builder()
+                .status(301)
+                .header(hyper::header::LOCATION, location)
+                .body(
+                    http_body_util::Empty::new()
+                        .map_err(|never| match never {})
+                        .boxed(),
+                )
+                .unwrap();
+        }
         if let Some(target) = portal.proxy_target(&host, req_path, client) {
             if req.uri().path().starts_with(PROXY_OWN_PATH) {
                 return handle_portal(req, portal.as_ref(), host, trusted, peer, true, Some(peer.ip()))
@@ -457,6 +486,15 @@ async fn handle(
     if let Some(portal) = portal {
         let host = bare_host(&effective_host(req.headers(), req.uri(), trusted));
         if portal.claims(&host) {
+            if !https && portal.proxy_force_https(&host) {
+                let path = req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
+                let location = format!("https://{host}{path}");
+                return Response::builder()
+                    .status(StatusCode::MOVED_PERMANENTLY)
+                    .header(hyper::header::LOCATION, location)
+                    .body(Full::new(Bytes::from_static(b"redirecting to HTTPS")))
+                    .unwrap_or_else(|_| error_response());
+            }
             return handle_portal(req, portal.as_ref(), host, trusted, peer, https, None).await;
         }
     }

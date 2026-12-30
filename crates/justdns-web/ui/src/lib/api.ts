@@ -981,6 +981,10 @@ export interface ProxySettings {
   rateLimitTotal?: number;
   /** Path-based routing rules. */
   pathRoutes?: { matchType: "prefix" | "exact"; path: string; target: string }[];
+  /** HTTP→HTTPS redirect (301). */
+  forceHttps?: boolean;
+  /** Domain redirects: old domains that 301 to this entry's public domain. */
+  redirectDomains?: string[];
 }
 
 /** `GET /api/justport`. */

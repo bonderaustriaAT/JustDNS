@@ -123,6 +123,12 @@ pub struct ProxySettings {
     /// Path-based routing rules (prefix/exact match).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path_routes: Vec<PathRoute>,
+    /// HTTP→HTTPS redirect (301).
+    #[serde(default)]
+    pub force_https: bool,
+    /// Domain redirects: old domain → this entry's public domain (301).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_domains: Vec<String>,
 }
 
 impl Default for ProxySettings {
@@ -144,6 +150,8 @@ impl Default for ProxySettings {
             rate_limit_per_ip: 0,
             rate_limit_total: 0,
             path_routes: Vec::new(),
+            force_https: false,
+            redirect_domains: Vec::new(),
         }
     }
 }
@@ -411,6 +419,8 @@ pub fn normalise(settings: &ProxySettings) -> Result<Option<ProxySettings>, Stri
         rate_limit_per_ip: settings.rate_limit_per_ip,
         rate_limit_total: settings.rate_limit_total,
         path_routes: settings.path_routes.clone(),
+        force_https: settings.force_https,
+        redirect_domains: settings.redirect_domains.clone(),
     };
     Ok((out != ProxySettings::default()).then_some(out))
 }
