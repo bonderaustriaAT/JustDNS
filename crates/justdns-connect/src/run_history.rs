@@ -161,6 +161,7 @@ mod tests {
             stdout: "ok\n".into(),
             stderr: String::new(),
             duration_ms: 123,
+            learned_host_key: None,
         }
     }
 

@@ -96,7 +96,6 @@ pub struct ConnectService {
 
 impl ConnectService {
     pub fn load(path: impl Into<PathBuf>, secrets_path: impl Into<PathBuf>, runs_path: impl Into<PathBuf>, sealer: justdns_secret::Sealer) -> Arc<Self> {
-    pub fn load(path: impl Into<PathBuf>, secrets_path: impl Into<PathBuf>, sealer: justdns_secret::Sealer) -> Arc<Self> {
         let path: PathBuf = path.into();
         let recordings_dir = path.parent().unwrap_or(std::path::Path::new(".")).join("connect-recordings");
         let this = Self {
@@ -687,6 +686,7 @@ pub(crate) async fn create_host(
         address: body.address.trim().to_owned(),
         port: body.port,
         username: body.username,
+        protocol: Default::default(),
         folder,
         owner: owner.clone(),
         credential: body.credential,
@@ -1454,6 +1454,9 @@ fn save_script_host_key(state: &AppState, host_id: &str, key: &str) {
     });
     if let Err(error) = res {
         warn!(%error, "JustConnect: TOFU host key not saved");
+    }
+}
+
 // --- Recordings ---
 
 fn save_recording(state: &AppState, username: &str, host_id: &str, jsonl: &str) {

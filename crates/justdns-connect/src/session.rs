@@ -586,7 +586,6 @@ async fn pump(
                         let _ = tx.send(error(ErrorCode::Failed, "output limit reached (10 MB)")).await;
                         break;
                     }
-                    if tx.send(ServerMsg::Data(data.to_vec())).await.is_err() {
                     let bytes = data.to_vec();
                     if let Some(ref mut rec) = recorder {
                         rec.record_output(&bytes);

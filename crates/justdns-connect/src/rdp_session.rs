@@ -98,8 +98,8 @@ fn resolve(address: &str, port: u16) -> std::io::Result<SocketAddr> {
 }
 
 fn encode_region_png(image: &DecodedImage, x: u16, y: u16, w: u16, h: u16) -> Option<Vec<u8>> {
-    let img_w = image.width() as u16;
-    let img_h = image.height() as u16;
+    let img_w = image.width();
+    let img_h = image.height();
     let x = x.min(img_w);
     let y = y.min(img_h);
     let w = w.min(img_w.saturating_sub(x));
