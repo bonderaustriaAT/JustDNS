@@ -1188,6 +1188,11 @@ fn router(state: AppState) -> Router {
         .route("/api/connect/hosts/{id}/files/mkdir", post(connect::sftp_mkdir))
         .route("/api/connect/scripts/{id}/runs", get(connect::get_script_runs))
         .route("/api/connect/scripts/{id}/runs/{run_id}", get(connect::get_script_run))
+        .route("/api/connect/recordings", get(connect::list_recordings))
+        .route(
+            "/api/connect/recordings/{filename}",
+            get(connect::get_recording).delete(connect::delete_recording),
+        )
         .route("/api/home", get(home::get_home))
         .route("/api/home/server", put(home::put_server))
         .route("/api/home/portals", post(home::create_portal))

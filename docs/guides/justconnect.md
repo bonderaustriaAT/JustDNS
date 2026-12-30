@@ -142,6 +142,24 @@ The file size limit defaults to 100 MB per file. The `sftp_max_file_size` settin
 configuration changes this value.
 
 Every SFTP access is recorded in the audit log.
+## SSH agent forwarding
+
+If your local machine has an SSH agent (e.g. ssh-agent, Pageant), JustConnect can forward it to
+the remote host. This lets you connect from there to further hosts using your local keys without
+storing private keys on the remote. Enable **Forward SSH agent** in the host dialog.
+
+## Keyboard-interactive auth
+
+JustConnect supports keyboard-interactive authentication. When the SSH server sends a challenge
+(e.g. a 2FA prompt), a dialog appears in the terminal with the server's questions. This works
+automatically as a fallback after password authentication.
+
+## Session recording
+
+You can enable recording per host. Activate **Record session** in the host dialog. The recording
+captures input and output with timestamps in asciicast v2 format (JSONL). Recordings are available
+under **Settings > JustConnect > Recordings** and can be downloaded or deleted. Only administrators
+can see recordings of other users.
 
 ## Limits
 
@@ -161,8 +179,9 @@ Every SFTP access is recorded in the audit log.
 - Only addresses in the local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
   `100.64.0.0/10` and IPv6 `fc00::/7`. A name must resolve to such an address.
 - A session without input for an hour is closed.
-- Nothing is recorded. The [audit log](users-roles-mfa.md#the-audit-log-administrators) notes who opened or closed a session, changed
-  devices, folders or access, and trusted or forgot a host key.
+- Recordings are only saved when **Record session** is enabled for the host. The
+  [audit log](users-roles-mfa.md#the-audit-log-administrators) still notes who opened or closed a
+  session, changed devices, folders or access, and trusted or forgot a host key.
 
 ## Backup and high availability
 

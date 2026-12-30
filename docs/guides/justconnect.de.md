@@ -150,6 +150,26 @@ Das Dateilimit liegt standardmässig bei 100 MB pro Datei. Die Einstellung `sftp
 in der Modulkonfiguration ändert diesen Wert.
 
 Jeder SFTP-Zugriff wird im Audit-Log vermerkt.
+## SSH-Agent-Forwarding
+
+Wenn dein lokaler Rechner einen SSH-Agent hat (z.B. ssh-agent, Pageant), kann JustConnect diesen an
+den Zielhost weiterleiten. So kannst du dich von dort aus mit deinen lokalen Schlüsseln auf weitere
+Hosts verbinden, ohne private Schlüssel auf dem Zielhost zu speichern. Aktiviere die Option
+**SSH-Agent weiterleiten** im Host-Dialog.
+
+## Keyboard-Interactive-Auth
+
+JustConnect unterstützt Keyboard-Interactive-Authentifizierung. Wenn der SSH-Server z.B.
+eine 2FA-Abfrage schickt, erscheint im Terminal ein Dialog mit den Fragen des Servers.
+Das funktioniert automatisch als Fallback nach Passwort-Authentifizierung.
+
+## Sitzungsaufzeichnung
+
+Du kannst pro Verbindung festlegen, ob die Sitzung aufgezeichnet wird. Aktiviere dazu
+**Sitzung aufzeichnen** im Host-Dialog. Die Aufnahme speichert Ein- und Ausgabe mit
+Zeitstempeln im asciicast-v2-Format (JSONL). Aufnahmen sind unter
+**Einstellungen > JustConnect > Aufnahmen** abrufbar und können heruntergeladen oder
+gelöscht werden. Nur Administratoren sehen die Aufnahmen anderer Benutzer.
 
 ## Grenzen
 
@@ -169,9 +189,10 @@ Jeder SFTP-Zugriff wird im Audit-Log vermerkt.
 - Nur Adressen im lokalen Netz: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`
   und IPv6 `fc00::/7`. Ein Name muss auf eine solche Adresse auflösen.
 - Eine Sitzung ohne Eingabe wird nach einer Stunde geschlossen.
-- Es wird nichts aufgezeichnet. Das [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren)
-  vermerkt, wer eine Sitzung geöffnet oder beendet, Geräte, Ordner oder Zugänge geändert und einen
-  Host-Key bestätigt oder entfernt hat.
+- Aufnahmen werden nur gespeichert, wenn **Sitzung aufzeichnen** für den Host aktiv ist. Das
+  [Audit-Log](users-roles-mfa.de.md#das-audit-log-administratoren) vermerkt weiterhin, wer eine
+  Sitzung geöffnet oder beendet, Geräte, Ordner oder Zugänge geändert und einen Host-Key bestätigt
+  oder entfernt hat.
 
 ## Backup und Hochverfügbarkeit
 

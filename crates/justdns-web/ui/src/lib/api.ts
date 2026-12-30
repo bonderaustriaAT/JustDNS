@@ -680,6 +680,8 @@ export interface ConnectHost {
   credential: { id: string; name: string; kind: ConnectCredentialKind } | null;
   /** `"<alg> SHA256:<fp>"` once trusted. */
   hostKey: string | null;
+  agentForwarding: boolean;
+  recordSession: boolean;
   rights: ConnectRights;
   grants?: ConnectGrant[] | null;
   tags?: string[];
@@ -725,6 +727,8 @@ export interface ConnectHostInput {
   folder?: string | null;
   private?: boolean;
   credential?: string | null;
+  agentForwarding?: boolean;
+  recordSession?: boolean;
   grants?: ConnectGrant[] | null;
   tags?: string[];
 }

@@ -21,6 +21,10 @@ const MAX_HOST_KEY: usize = 512;
 const MAX_CRON_EXPRESSION: usize = 128;
 const MAX_PARAM_KEY: usize = 32;
 
+fn is_false(v: &bool) -> bool {
+    !v
+}
+
 /// Everything in `justconnect.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -65,6 +69,12 @@ pub struct Host {
     pub grants: Option<Vec<Grant>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Forward the host SSH agent to the remote.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub agent_forwarding: bool,
+    /// Record terminal I/O (asciicast v2 JSONL).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub record_session: bool,
 }
 
 impl Host {
