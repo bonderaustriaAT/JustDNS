@@ -6,6 +6,17 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.1-rc4] - 2026-12-30 (Beta)
+
+### JustPort (Reverse-Proxy)
+- HTTP/2 zum Target: Auto-Negotiation per ALPN, Fallback auf HTTP/1.1
+- Load Balancing: Round-Robin, Weighted, Least-Connections, IP-Hash
+- Pfad-basiertes Routing: Prefix- und Exakt-Match, laengster Prefix gewinnt
+- Rate Limiting: pro IP und optional global je Eintrag, Limits frei einstellbar
+- Redirects: automatisch HTTP auf HTTPS, Domain-Redirects (alte Domain auf neue)
+- Response-Cache: respektiert Cache-Control, manuelles Override je Eintrag (TTL, Max-Body)
+- Access-Log: eigene Protokollansicht unter /justport/log (Host-Filter, Status-Farben, Latenz)
+
 ## [1.3.1-rc3] - 2026-12-29 (Beta)
 
 ### JustZone

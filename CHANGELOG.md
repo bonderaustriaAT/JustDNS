@@ -5,6 +5,17 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.1-rc4] - 2026-12-30 (Beta)
+
+### JustPort (Reverse Proxy)
+- HTTP/2 upstream: auto-negotiation via ALPN, fallback to HTTP/1.1
+- Load balancing: round-robin, weighted, least-connections, IP-hash
+- Path-based routing: prefix and exact match, longest prefix wins
+- Rate limiting: per IP and optional global limit per entry, fully configurable
+- Redirects: automatic HTTP to HTTPS, domain redirects (old domain to new)
+- Response cache: respects Cache-Control, manual override per entry (TTL, max body)
+- Access log: dedicated log view at /justport/log (host filter, status colors, latency)
+
 ## [1.3.1-rc3] - 2026-12-29 (Beta)
 
 ### JustZone
