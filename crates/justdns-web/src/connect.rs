@@ -1724,6 +1724,296 @@ pub(crate) async fn run_script_stream(
         .unwrap()
 }
 
+// ---------------------------------------------------------------------------
+// SFTP file transfer
+// ---------------------------------------------------------------------------
+
+fn sftp_auth(state: &AppState, host: &Host, rights: &Rights) -> Result<session::Auth, Response> {
+    match (&host.credential, rights.use_credential) {
+        (Some(id), true) => match credentials::secret_for(&state.connect.store, &state.connect.secrets, id) {
+            Ok(Secret::Key { ref openssh }) => match justdns_connect::keys::load(openssh) {
+                Ok(key) => Ok(session::Auth::Key(Box::new(key))),
+                Err(e) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+            },
+            Ok(Secret::Password { ref password }) => Ok(session::Auth::Password(Zeroizing::new(password.clone()))),
+            Err(e) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        },
+        _ => Err(error(StatusCode::PRECONDITION_REQUIRED, "SFTP requires a stored credential")),
+    }
+}
+
+fn sftp_host(state: &AppState, identity: &Identity, host_id: &str) -> Result<(Host, session::Auth), Response> {
+    if !module_on(state) {
+        return Err(module_off());
+    }
+    let data = state.connect.snapshot();
+    let host = data.host(host_id).cloned().ok_or_else(|| error(StatusCode::NOT_FOUND, "not found"))?;
+    let rights = rights_for(&data, &host, identity);
+    if !rights.connect {
+        return Err(if rights.visible() { forbidden() } else { error(StatusCode::NOT_FOUND, "not found") });
+    }
+    if host.host_key.is_none() {
+        return Err(error(StatusCode::PRECONDITION_REQUIRED, "connect via terminal first to trust the host key"));
+    }
+    let auth = sftp_auth(state, &host, &rights)?;
+    Ok((host, auth))
+}
+
+async fn sftp_open(host: &Host, auth: &session::Auth) -> Result<justdns_connect::sftp::SftpHandle, Response> {
+    let target = session::Target {
+        address: host.address.clone(),
+        port: host.port,
+        username: host.username.clone(),
+    };
+    justdns_connect::sftp::open(&target, auth, host.host_key.as_deref().unwrap_or(""), session::is_private_target)
+        .await
+        .map_err(|e| error(StatusCode::BAD_GATEWAY, e.message))
+}
+
+fn validate_path(path: &str) -> Result<(), Response> {
+    if path.is_empty() {
+        return Err(error(StatusCode::BAD_REQUEST, "path is empty"));
+    }
+    if path.contains('\0') {
+        return Err(error(StatusCode::BAD_REQUEST, "path contains null byte"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SftpPathQuery {
+    path: String,
+}
+
+/// `GET /api/connect/hosts/{id}/files?path=/home/user`
+pub(crate) async fn sftp_list(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(host_id): Path<String>,
+    Query(query): Query<SftpPathQuery>,
+) -> Response {
+    let (host, auth) = match sftp_host(&state, &identity, &host_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if let Err(r) = validate_path(&query.path) {
+        return r;
+    }
+    let sftp = match sftp_open(&host, &auth).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match sftp.list_dir(&query.path).await {
+        Ok(entries) => Json(serde_json::json!({ "entries": entries, "path": query.path })).into_response(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.message),
+    }
+}
+
+/// `GET /api/connect/hosts/{id}/files/download?path=/home/user/file.txt`
+pub(crate) async fn sftp_download(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(host_id): Path<String>,
+    Query(query): Query<SftpPathQuery>,
+) -> Response {
+    let (host, auth) = match sftp_host(&state, &identity, &host_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if let Err(r) = validate_path(&query.path) {
+        return r;
+    }
+    let max_size = state.config.get().modules.just_connect.sftp_max_file_size;
+    let sftp = match sftp_open(&host, &auth).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let data = match sftp.read_file(&query.path, max_size).await {
+        Ok(d) => d,
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e.message),
+    };
+    let filename = query.path.rsplit('/').next().unwrap_or("download");
+    let content_type = if filename.ends_with(".txt") || filename.ends_with(".log") || filename.ends_with(".conf") || filename.ends_with(".cfg") || filename.ends_with(".sh") || filename.ends_with(".yml") || filename.ends_with(".yaml") || filename.ends_with(".json") || filename.ends_with(".toml") || filename.ends_with(".xml") || filename.ends_with(".csv") || filename.ends_with(".md") {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    audit(&state, &identity, "connect.sftp.download", &format!("{}:{}", host.name, query.path));
+    Response::builder()
+        .status(200)
+        .header("content-type", content_type)
+        .header("content-disposition", format!("attachment; filename=\"{filename}\""))
+        .header("content-length", data.len())
+        .body(axum::body::Body::from(data))
+        .unwrap()
+}
+
+/// `POST /api/connect/hosts/{id}/files/upload?path=/home/user`
+pub(crate) async fn sftp_upload(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(host_id): Path<String>,
+    Query(query): Query<SftpPathQuery>,
+    mut multipart: axum::extract::Multipart,
+) -> Response {
+    let (host, auth) = match sftp_host(&state, &identity, &host_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if let Err(r) = validate_path(&query.path) {
+        return r;
+    }
+    let max_size = state.config.get().modules.just_connect.sftp_max_file_size;
+    let sftp = match sftp_open(&host, &auth).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+
+    let mut uploaded = Vec::new();
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let filename = match field.file_name() {
+            Some(name) => name.to_owned(),
+            None => continue,
+        };
+        if filename.contains('/') || filename.contains('\\') || filename.contains('\0') {
+            return error(StatusCode::BAD_REQUEST, format!("invalid filename: {filename}"));
+        }
+        let data = match field.bytes().await {
+            Ok(b) => b,
+            Err(e) => return error(StatusCode::BAD_REQUEST, e.to_string()),
+        };
+        if data.len() as u64 > max_size {
+            return error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("{filename} exceeds the {} MB limit", max_size / (1024 * 1024)),
+            );
+        }
+        let remote_path = if query.path.ends_with('/') {
+            format!("{}{}", query.path, filename)
+        } else {
+            format!("{}/{}", query.path, filename)
+        };
+        if let Err(e) = sftp.write_file(&remote_path, &data).await {
+            return error(StatusCode::BAD_GATEWAY, format!("{filename}: {}", e.message));
+        }
+        audit(&state, &identity, "connect.sftp.upload", &format!("{}:{}", host.name, remote_path));
+        uploaded.push(filename);
+    }
+
+    Json(serde_json::json!({ "uploaded": uploaded })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SftpDeleteBody {
+    path: String,
+    #[serde(default)]
+    is_dir: bool,
+}
+
+/// `POST /api/connect/hosts/{id}/files/delete`
+pub(crate) async fn sftp_delete(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(host_id): Path<String>,
+    Json(body): Json<SftpDeleteBody>,
+) -> Response {
+    let (host, auth) = match sftp_host(&state, &identity, &host_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if let Err(r) = validate_path(&body.path) {
+        return r;
+    }
+    let sftp = match sftp_open(&host, &auth).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let result = if body.is_dir {
+        sftp.remove_dir(&body.path).await
+    } else {
+        sftp.remove_file(&body.path).await
+    };
+    match result {
+        Ok(()) => {
+            audit(&state, &identity, "connect.sftp.delete", &format!("{}:{}", host.name, body.path));
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.message),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SftpRenameBody {
+    from: String,
+    to: String,
+}
+
+/// `POST /api/connect/hosts/{id}/files/rename`
+pub(crate) async fn sftp_rename(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(host_id): Path<String>,
+    Json(body): Json<SftpRenameBody>,
+) -> Response {
+    let (host, auth) = match sftp_host(&state, &identity, &host_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if let Err(r) = validate_path(&body.from) {
+        return r;
+    }
+    if let Err(r) = validate_path(&body.to) {
+        return r;
+    }
+    let sftp = match sftp_open(&host, &auth).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match sftp.rename(&body.from, &body.to).await {
+        Ok(()) => {
+            audit(&state, &identity, "connect.sftp.rename", &format!("{}:{} → {}", host.name, body.from, body.to));
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.message),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SftpMkdirBody {
+    path: String,
+}
+
+/// `POST /api/connect/hosts/{id}/files/mkdir`
+pub(crate) async fn sftp_mkdir(
+    State(state): State<AppState>,
+    identity: Identity,
+    Path(host_id): Path<String>,
+    Json(body): Json<SftpMkdirBody>,
+) -> Response {
+    let (host, auth) = match sftp_host(&state, &identity, &host_id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if let Err(r) = validate_path(&body.path) {
+        return r;
+    }
+    let sftp = match sftp_open(&host, &auth).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match sftp.create_dir(&body.path).await {
+        Ok(()) => {
+            audit(&state, &identity, "connect.sftp.mkdir", &format!("{}:{}", host.name, body.path));
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.message),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

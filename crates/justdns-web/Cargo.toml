@@ -11,7 +11,7 @@ zeroize = "1"
 justdns-journal = { path = "../justdns-journal" }
 justdns-rewrite = { path = "../justdns-rewrite" }
 justdns-zone = { path = "../justdns-zone" }
-axum = { version = "0.8.9", features = ["ws"] }
+axum = { version = "0.8.9", features = ["ws", "multipart"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
 justdns-acme = { path = "../justdns-acme" }
 justdns-audit = { path = "../justdns-audit" }

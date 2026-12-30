@@ -18,6 +18,7 @@ pub mod rights;
 pub mod script_runner;
 pub mod secrets;
 pub mod session;
+pub mod sftp;
 pub mod store;
 
 pub use credentials::NewSecret;

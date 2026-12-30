@@ -12,6 +12,7 @@ license.workspace = true
 getrandom = "0.4"
 justdns-auth = { path = "../justdns-auth" }
 russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "3.0"
 zeroize = { version = "1", features = ["derive"] }
 justdns-secret = { path = "../justdns-secret" }
 serde = { version = "1.0.230", features = ["derive"] }

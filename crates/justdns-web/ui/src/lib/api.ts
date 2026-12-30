@@ -3198,6 +3198,35 @@ export const api = {
     sendJson<void>("DELETE", `/api/connect/scripts/${encodeURIComponent(id)}`),
   runConnectScript: (id: string, body: { hosts: string[]; parameters?: Record<string, string> }) =>
     sendJson<ConnectScriptRun>("POST", `/api/connect/scripts/${encodeURIComponent(id)}/run`, body),
+  sftpList: async (hostId: string, path: string): Promise<import("../pages/ConnectFiles").SftpEntry[]> => {
+    const url = `/api/connect/hosts/${encodeURIComponent(hostId)}/files?path=${encodeURIComponent(path)}`;
+    return getJson(url);
+  },
+  sftpDownload: async (hostId: string, path: string): Promise<Blob> => {
+    const url = `/api/connect/hosts/${encodeURIComponent(hostId)}/files/download?path=${encodeURIComponent(path)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw new ApiError(res.status, detail || `${url} antwortete mit ${res.status}`);
+    }
+    return res.blob();
+  },
+  sftpUpload: async (hostId: string, dir: string, file: File): Promise<void> => {
+    const url = `/api/connect/hosts/${encodeURIComponent(hostId)}/files/upload?path=${encodeURIComponent(dir)}`;
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(url, { method: "POST", body: form });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw new ApiError(res.status, detail || `${url} antwortete mit ${res.status}`);
+    }
+  },
+  sftpDelete: (hostId: string, path: string, isDir: boolean) =>
+    sendJson<void>("POST", `/api/connect/hosts/${encodeURIComponent(hostId)}/files/delete`, { path, is_dir: isDir }),
+  sftpRename: (hostId: string, from: string, to: string) =>
+    sendJson<void>("POST", `/api/connect/hosts/${encodeURIComponent(hostId)}/files/rename`, { from, to }),
+  sftpMkdir: (hostId: string, path: string) =>
+    sendJson<void>("POST", `/api/connect/hosts/${encodeURIComponent(hostId)}/files/mkdir`, { path }),
   /** Stream live output from a script run via SSE. */
   runConnectScriptStream(
     id: string,

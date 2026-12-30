@@ -894,6 +894,13 @@ pub struct JustConnectModule {
     pub enabled: bool,
     /// Second factor before every session. Off by default, admins switch it.
     pub require_totp: bool,
+    /// Maximum file size for SFTP transfers in bytes. Default 100 MB.
+    #[serde(default = "default_sftp_max_file_size")]
+    pub sftp_max_file_size: u64,
+}
+
+fn default_sftp_max_file_size() -> u64 {
+    100 * 1024 * 1024
 }
 
 /// The JustPort module switch. Off by default; while off no JustPort name
