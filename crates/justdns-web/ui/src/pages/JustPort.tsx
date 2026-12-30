@@ -238,7 +238,12 @@ export function JustPort() {
           {t("port.title")}
           <InfoHint label={t("port.title")} text={t("port.hint")} />
         </h1>
-        <p className={styles.lead}>{t("port.lead")}</p>
+        <p className={styles.lead}>
+          {t("port.lead")}{" "}
+          <NavLink to="/justport/log" className={styles.ghostButton}>
+            {t("port.log.link")}
+          </NavLink>
+        </p>
       </header>
 
       {loaded && !moduleOn ? (

@@ -993,6 +993,18 @@ export interface ProxySettings {
   cacheMaxBodyKb?: number;
 }
 
+/** One access log entry from `/api/justport/access-log`. */
+export interface AccessLogEntry {
+  timestamp: number;
+  client: string;
+  host: string;
+  method: string;
+  path: string;
+  status: number;
+  latency_ms: number;
+  bytes_sent: number;
+}
+
 /** `GET /api/justport`. */
 export interface PortView {
   enabled: boolean;
@@ -3126,6 +3138,13 @@ export const api = {
       : sendJson<PortEntry>("PUT", `/api/justport/entries/${encodeURIComponent(oldName)}?check=1`, entry),
   deletePortEntry: (name: string) =>
     sendJson<void>("DELETE", `/api/justport/entries/${encodeURIComponent(name)}`),
+  justPortAccessLog: (limit?: number, host?: string, signal?: AbortSignal) => {
+    const p = new URLSearchParams();
+    if (limit) p.set("limit", String(limit));
+    if (host) p.set("host", host);
+    const qs = p.toString();
+    return getJson<AccessLogEntry[]>(`/api/justport/access-log${qs ? `?${qs}` : ""}`, signal);
+  },
   localCa: (signal?: AbortSignal) => getJson<LocalCaView>("/api/justport/local-ca", signal),
   /** New root (or the first one); every device has to trust it again. */
   rotateLocalCa: () => sendJson<LocalCaView>("POST", "/api/justport/local-ca/rotate", {}),
