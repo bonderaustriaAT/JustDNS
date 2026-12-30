@@ -391,6 +391,7 @@ async fn open(
 
 /// Input waiting for the remote window, in chunks. Full = client too fast.
 const WRITE_QUEUE: usize = 256;
+const MAX_SESSION_OUTPUT: usize = 10 * 1024 * 1024;
 
 enum Write {
     Data(Vec<u8>),
@@ -421,10 +422,16 @@ async fn pump(
 
     let mut exit_status = None;
     let mut idle_until = Instant::now() + IDLE_TIMEOUT;
+    let mut output_bytes: usize = 0;
     loop {
         tokio::select! {
             msg = read.wait() => match msg {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                    output_bytes += data.len();
+                    if output_bytes > MAX_SESSION_OUTPUT {
+                        let _ = tx.send(error(ErrorCode::Failed, "output limit reached (10 MB)")).await;
+                        break;
+                    }
                     if tx.send(ServerMsg::Data(data.to_vec())).await.is_err() {
                         break;
                     }
