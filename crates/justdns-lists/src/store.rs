@@ -503,6 +503,8 @@ struct Inner {
     /// Deaktivierte Block-Feeds, die nur ein Scope einschaltet: eigene Menge je
     /// Feed, damit ein Scope-Wechsel den gemeinsamen Index nicht neu baut.
     scope_sets: Mutex<HashMap<String, (Stamp, Arc<DomainSet>)>>,
+    /// Geparste Regelsaetze je Abo, erneuert nur bei geaenderter Cache-Datei.
+    feed_rules: Mutex<HashMap<String, (Stamp, Arc<justdns_filter::RuleSet>)>>,
     /// Disabled block feeds a scope (group, device, open schedule) switches on.
     /// Only these stay parsed while off; other disabled feeds are dropped.
     wanted: Mutex<HashSet<String>>,
@@ -577,6 +579,9 @@ pub struct ListObject {
     pub label: String,
     /// The domains this object blocks, shared with every other consumer.
     pub set: Arc<DomainSet>,
+    /// Regeln mit Optionen ($dnstype, $important, @@) aus demselben Feed.
+    /// Leer bei eigenen Listen, die nur Klartextnamen halten.
+    pub rules: Arc<justdns_filter::RuleSet>,
     /// Whether it is on in the global default (the subscription's enabled flag).
     pub enabled: bool,
 }
@@ -767,6 +772,7 @@ impl ListStore {
                 lists: RwLock::new(lists),
                 feed_index: Mutex::new(None),
                 scope_sets: Mutex::new(HashMap::new()),
+                feed_rules: Mutex::new(HashMap::new()),
                 wanted: Mutex::new(HashSet::new()),
                 upstream_hosts: Mutex::new(Vec::new()),
                 merged_allow: Mutex::new(None),
@@ -856,6 +862,8 @@ impl ListStore {
         // then.
         let ip_allow = Arc::new(IpSet::from_rules(justdns_filter::BUILTIN_ANSWER_ALLOW));
         let feed_sets = self.block_feed_sets(&lists);
+        let feed_rules = self.block_feed_rules(&feed_sets);
+        let no_rules: Arc<justdns_filter::RuleSet> = Arc::new(justdns_filter::RuleSet::new());
         let mut block_feeds = Vec::new();
         for sub in &lists.subscriptions {
             // Allow/warn/IP feeds merge (cached above); each block feed stays its
@@ -869,6 +877,9 @@ impl ListStore {
                 id: sub.id.clone(),
                 label: sub.name.clone(),
                 set: set.unwrap_or_else(|| Arc::new(DomainSet::new())),
+                rules: feed_rules
+                    .get(&sub.id)
+                    .map_or_else(|| Arc::clone(&no_rules), Arc::clone),
                 enabled: sub.enabled,
             });
         }
@@ -887,6 +898,7 @@ impl ListStore {
                 id: cl.id.clone(),
                 label: cl.name.clone(),
                 set: Arc::new(set),
+                rules: Arc::clone(&no_rules),
                 enabled: cl.enabled,
             };
             match cl.kind {
@@ -921,6 +933,37 @@ impl ListStore {
 
     fn wanted(&self) -> HashSet<String> {
         self.inner.wanted.lock().expect("wanted poisoned").clone()
+    }
+
+    /// Regelsaetze der Block-Abos, deren Mengen `sets` enthaelt. Eine Datei wird
+    /// nur neu geparst, wenn sie sich geaendert hat; sonst teilen sich alle
+    /// Aufrufer den [`Arc`].
+    fn block_feed_rules(
+        &self,
+        sets: &HashMap<String, Arc<DomainSet>>,
+    ) -> HashMap<String, Arc<justdns_filter::RuleSet>> {
+        let mut cache = self.inner.feed_rules.lock().expect("feed rules poisoned");
+        cache.retain(|id, _| sets.contains_key(id));
+        let mut out = HashMap::new();
+        for id in sets.keys() {
+            let path = self.cache_file(id);
+            let Some(stamp) = Stamp::of(&path) else {
+                cache.remove(id);
+                continue;
+            };
+            let rules = match cache.get(id) {
+                Some((cached, rules)) if *cached == stamp => Arc::clone(rules),
+                _ => {
+                    let rules = Arc::new(stream_rule_set(&path));
+                    cache.insert(id.clone(), (stamp, Arc::clone(&rules)));
+                    rules
+                }
+            };
+            if !rules.is_empty() {
+                out.insert(id.clone(), rules);
+            }
+        }
+        out
     }
 
     /// Sichten aller geparsten Block-Feeds (aktiv oder von einem Scope gewuenscht),
@@ -2411,18 +2454,24 @@ impl ListStore {
         }
 
         let feed_sets = self.block_feed_sets(lists);
+        // Derselbe Zwischenspeicher wie in resolved(): die Cache-Datei wird je
+        // Rebuild einmal geparst, nicht je Aufrufer.
+        let feed_rules = self.block_feed_rules(&feed_sets);
+        let no_rules: Arc<justdns_filter::RuleSet> = Arc::new(justdns_filter::RuleSet::new());
         for sub in &lists.subscriptions {
             if !sub.enabled || sub.kind != ListKind::Block {
                 continue;
             }
             if let Some(set) = feed_sets.get(&sub.id).cloned() {
-                let rs = stream_rule_set(&self.cache_file(&sub.id));
+                let rs = feed_rules
+                    .get(&sub.id)
+                    .map_or_else(|| Arc::clone(&no_rules), Arc::clone);
                 sources.push(BlockSource {
                     category: BlockCategory::Custom,
                     label: sub.name.clone(),
                     key: sub.id.as_str().into(),
                     set,
-                    rules: Arc::new(rs),
+                    rules: rs,
                 });
             }
         }
@@ -2753,10 +2802,19 @@ fn stream_domain_set(path: &Path) -> Option<DomainSet> {
 }
 
 fn stream_rule_set(path: &Path) -> justdns_filter::RuleSet {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return justdns_filter::RuleSet::new();
+    // Zeilenweise wie stream_domain_set: die NRD-Feeds sind einige zehn MB,
+    // die ganze Datei am Stueck waere auf einer kleinen Box ein Ausschlag.
+    let mut set = justdns_filter::RuleSet::new();
+    let Ok(file) = std::fs::File::open(path) else {
+        return set;
     };
-    justdns_filter::RuleSet::from_rules(&text)
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        if let Some(rule) = justdns_filter::parse_line_extended(&line) {
+            set.push(rule);
+        }
+    }
+    set
 }
 
 /// Whether a feed line is a usable rule for `kind`: an IPv4 address or range
