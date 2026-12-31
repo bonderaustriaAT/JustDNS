@@ -5,6 +5,9 @@
 In addition to the three basic formats (bare domain, hosts file,
 `||domain^`), JustDNS supports extended adblock rules with options.
 
+These rules apply in **subscribed block lists**. Lists you keep by hand take
+plain names only; a line with options is refused when you enter it there.
+
 ## Supported Options
 
 ### `$important`

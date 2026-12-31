@@ -143,7 +143,7 @@ impl Catalog {
                     label: feed.label.clone(),
                     key: feed.id.as_str().into(),
                     set: Arc::clone(&feed.set),
-                    rules: Arc::new(justdns_filter::RuleSet::new()),
+                    rules: Arc::clone(&feed.rules),
                 });
             }
         }
@@ -574,6 +574,50 @@ mod tests {
             assert!(!engine.blocks(client, name), "{name} darf nicht blocken");
             assert!(engine.block_list(client, name).is_none(), "{name}");
         }
+    }
+
+    #[test]
+    fn feed_rules_with_options_take_effect_on_the_query_path() {
+        // Regeln mit Optionen lagen nur im Blocker, den die Oberflaeche nutzt.
+        // Jede aufgeloeste Policy bekam einen leeren Regelsatz, also wirkten sie
+        // auf dem DNS-Pfad fuer niemanden, auch nicht global.
+        let (_dir, lists, clients, settings) = harness();
+        let engine = PolicyEngine::new();
+        let client: IpAddr = "10.0.0.7".parse().unwrap();
+
+        let id = lists
+            .add_subscription(
+                "AdGuard",
+                "https://example.invalid/ag.txt",
+                justdns_lists::ListKind::Block,
+            )
+            .unwrap();
+        // Cache-Datei schreiben, wie es ein echter Abruf taete.
+        let cache = _dir.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(
+            cache.join(format!("{id}.txt")),
+            "||nur-v6.example^$dnstype=AAAA\nplain.example\n||frei.example^\n@@||frei.example^\n",
+        )
+        .unwrap();
+        rebuild(&engine, &lists, &clients, &settings, &[]);
+
+        // $dnstype greift nur beim genannten Record-Typ.
+        assert!(
+            engine.block_list_ext(client, "nur-v6.example", 28).is_some(),
+            "AAAA muss blocken"
+        );
+        assert!(
+            engine.block_list_ext(client, "nur-v6.example", 1).is_none(),
+            "A darf nicht blocken"
+        );
+        // Klartextnamen aus demselben Feed weiterhin.
+        assert!(engine.blocks(client, "plain.example"));
+        // Die @@-Ausnahme desselben Feeds nimmt den Namen aus.
+        assert!(
+            engine.block_list_ext(client, "frei.example", 1).is_none(),
+            "@@ muss die Sperre desselben Feeds aufheben"
+        );
     }
 
     #[test]
