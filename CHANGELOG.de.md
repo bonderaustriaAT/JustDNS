@@ -6,6 +6,56 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-31
+
+### Allgemein
+- Hagezi-Listen auf GitLab-Mirror umgestellt (GitHub-Account gesperrt, alle URLs 404)
+- 20 Abhaengigkeiten auf aktuelle Versionen aktualisiert (u.a. tokio, axum, hyper, rustls, serde, chrono, ring)
+
+### JustConnect
+- Terminal-Farbschema passt sich an alle 4 Welten (Horizont/Nacht/Bernstein/Kontrast) + Hell/Dunkel an
+- Script-Editor mit Syntax-Highlighting (CodeMirror, Shell/Bash)
+- Host duplizieren, Favoriten/Pinning, Host-Tags, Drag-and-Drop, Bulk-Aktionen
+- Tastatur-Shortcut Ctrl+N fuer neue Verbindung
+- Script loeschen mit Bestaetigungsdialog, Scrollback 10 000 Zeilen
+- Kontextmenue per Tastatur (Shift+F10), Screenreader-Zugang
+- Alle ConnectScripts-Texte uebersetzt (DE+EN, 54 Keys)
+- Script-Runner aufgeraeumt (Duplikation entfernt), Host-Key TOFU, Cron-Validierung, WS-Limit
+- Cron-Scheduler: Scripts laufen automatisch nach Zeitplan
+- Script-Verlauf: letzte 25 Laeufe je Script persistent
+- SSH-Agent-Forwarding: Toggle pro Host
+- Keyboard-Interactive-Auth: 2FA-Challenges im Terminal-Dialog
+- Sitzungsaufzeichnung: optionales Recording pro Host (asciicast v2), Wiedergabe/Download
+- SFTP-Dateimanager: Verzeichnisse durchsuchen, hoch-/runterladen, Umbenennen, Loeschen
+- RDP-Session Backend: ironrdp-Integration, TLS/NLA, Frame-Decode, FastPath-Input (UI folgt)
+
+### JustDHCP
+- Deaktivieren ueber Module-Seite stoppt den DHCP-Server jetzt korrekt
+- Statische Leases manuell anlegen, bearbeiten, loeschen
+- Lease-Tabelle sortierbar (IP, MAC, Hostname, Pool, Vergeben, Ablauf)
+- Event-Log Zeitfilter (Von/Bis), MAC-Vendor-Erkennung (250+ Hersteller)
+- Auto-Refresh / Live-Toggle (5s), Benachrichtigungen (Pool >90%, IP-Konflikt, neues Geraet)
+- Lease-Export als CSV
+
+### JustPort (Reverse-Proxy)
+- HTTP/2 zum Target: Auto-Negotiation per ALPN, Fallback auf HTTP/1.1
+- Load Balancing: Round-Robin, Weighted, Least-Connections, IP-Hash
+- Pfad-basiertes Routing: Prefix- und Exakt-Match
+- Rate Limiting: pro IP und optional global je Eintrag
+- Redirects: HTTP auf HTTPS, Domain-Redirects
+- Response-Cache: respektiert Cache-Control, manuelles Override je Eintrag
+- Access-Log: eigene Ansicht unter /justport/log
+
+### JustZone
+- Neue Spalte "Zuletzt verwendet": zeigt pro Eintrag, wann eine DNS-Anfrage ihn zuletzt getroffen hat
+- Zeitstempel ueberlebt Neustarts (Flush alle 5 Minuten und beim Herunterfahren)
+
+### Statistik
+- Erlaubt-Aufschluesselung zeigt Cache- und lokale Treffer getrennt
+
+### Reverse-Proxy
+- Warnung "Ziel ist eine interne Adresse" nur noch einmal beim Laden statt bei jedem Request
+
 ## [1.3.1-rc6] - 2026-12-30 (Beta)
 
 ### JustDHCP

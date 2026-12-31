@@ -5,6 +5,56 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-31
+
+### General
+- Hagezi lists switched to GitLab mirror (GitHub account suspended, all URLs 404)
+- Updated 20 dependencies to current versions (incl. tokio, axum, hyper, rustls, serde, chrono, ring)
+
+### JustConnect
+- Terminal color scheme adapts to all 4 skins (Horizont/Nacht/Bernstein/Kontrast) + light/dark
+- Script editor with syntax highlighting (CodeMirror, Shell/Bash)
+- Duplicate host, favorites/pinning, host tags, drag-and-drop, bulk actions
+- Keyboard shortcut Ctrl+N for new connection
+- Script deletion confirmation dialog, scrollback 10,000 lines
+- Context menu via keyboard (Shift+F10), screen reader access
+- All ConnectScripts strings translated (DE+EN, 54 keys)
+- Script runner cleanup (duplication removed), host key TOFU, cron validation, WS limit
+- Cron scheduler: scripts run automatically on schedule
+- Script run history: last 25 runs per script persisted
+- SSH agent forwarding: per-host toggle
+- Keyboard-interactive auth: 2FA challenges in terminal dialog
+- Session recording: optional per-host recording (asciicast v2), playback/download
+- SFTP file manager: browse directories, upload/download, rename, delete
+- RDP session backend: ironrdp integration, TLS/NLA, frame decode, FastPath input (UI follows)
+
+### JustDHCP
+- Disabling via module page now correctly stops the DHCP server
+- Static leases: manually create, edit, delete
+- Lease table sortable (IP, MAC, hostname, pool, assigned, expiry)
+- Event log time filter (from/to), MAC vendor detection (250+ manufacturers)
+- Auto-refresh / live toggle (5s), notifications (pool >90%, IP conflict, new device)
+- Lease export as CSV
+
+### JustPort (Reverse Proxy)
+- HTTP/2 upstream: auto-negotiation via ALPN, fallback to HTTP/1.1
+- Load balancing: round-robin, weighted, least-connections, IP-hash
+- Path-based routing: prefix and exact match
+- Rate limiting: per IP and optional global limit per entry
+- Redirects: HTTP to HTTPS, domain redirects
+- Response cache: respects Cache-Control, manual override per entry
+- Access log: dedicated view at /justport/log
+
+### JustZone
+- New column "Last used": shows when a DNS query last matched each entry
+- Timestamp survives restarts (flushed every 5 minutes and on shutdown)
+
+### Statistics
+- Allowed breakdown shows cache and local hits separately
+
+### Reverse Proxy
+- Warning "target is an internal address" now logged once on config load instead of on every request
+
 ## [1.3.1-rc6] - 2026-12-30 (Beta)
 
 ### JustDHCP
