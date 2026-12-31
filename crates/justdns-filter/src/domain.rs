@@ -603,7 +603,7 @@ fn strip_inline_comment(line: &str) -> &str {
 /// Accept `host` as a block rule if it is a plausible domain name, returning it
 /// normalised. Rejects anything with a path, port, wildcard or illegal label
 /// so a malformed line never becomes an over-broad rule.
-fn accept_host(host: &str) -> Option<String> {
+pub(crate) fn accept_host(host: &str) -> Option<String> {
     let host = normalise(host);
     // Queries are matched in ASCII (punycode), so a rule typed with umlauts is
     // stored the same way.
