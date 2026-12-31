@@ -20699,7 +20699,7 @@ mod tests {
             assert!(state.port.tls_config("kino.example.com").is_some());
             // HTTPS to the own domain goes through the reverse proxy.
             assert_eq!(
-                state.port.proxy_target("kino.example.com"),
+                state.port.proxy_target("kino.example.com", "/", std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 10))),
                 Some(justdns_dns::proxy::ProxyTarget {
                     https: false,
                     host: "1.2.3.4".into(),
@@ -20709,7 +20709,7 @@ mod tests {
                     options: justdns_dns::proxy::ProxyOptions::default(),
                 })
             );
-            assert_eq!(state.port.proxy_target("kino.justdns"), None);
+            assert_eq!(state.port.proxy_target("kino.justdns", "/", std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 10))), None);
             // HTTP of both names leads to the own domain over HTTPS.
             for host in ["kino.example.com", "kino.justdns"] {
                 let answer = state
@@ -21082,7 +21082,7 @@ mod tests {
             assert!(ca.info().is_some());
             assert_eq!(ca.leaves()[0].host, "kino.justdns");
             assert!(state.port.tls_config("kino.justdns").is_some());
-            assert!(state.port.proxy_target("kino.justdns").is_some());
+            assert!(state.port.proxy_target("kino.justdns", "/", std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 10))).is_some());
             // HTTP goes to HTTPS on the short name.
             let answer = state.port.serve(plain_get("kino.justdns", false)).await;
             assert_eq!(answer.status, 302);
@@ -21151,7 +21151,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::OK);
             assert!(state.port.tls_config("kino.justdns").is_none());
             assert!(state.port.refuse_tls("kino.justdns"));
-            assert!(state.port.proxy_target("kino.justdns").is_none());
+            assert!(state.port.proxy_target("kino.justdns", "/", std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 10))).is_none());
             assert!(ca.leaves().is_empty());
             let answer = state.port.serve(plain_get("kino.justdns", false)).await;
             assert!(answer
