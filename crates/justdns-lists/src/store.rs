@@ -635,6 +635,31 @@ pub struct ListStore {
     inner: Arc<Inner>,
 }
 
+/// Adressen der Preset-Abos dem eingebauten Katalog angleichen. Der Katalog ist
+/// einkompiliert und damit massgeblich: zieht eine Liste um, erreicht die
+/// Aenderung so auch Knoten, die das Abo laengst angelegt haben. Der Cache
+/// haengt an der Abo-Id und bleibt liegen, bis der naechste Abruf ihn ersetzt.
+/// Gibt zurueck, ob sich etwas geaendert hat.
+fn sync_preset_urls(lists: &mut UserLists) -> bool {
+    let mut changed = false;
+    for sub in &mut lists.subscriptions {
+        let Some(key) = sub.preset.as_deref() else {
+            continue;
+        };
+        let Some(catalogue) = preset(key) else {
+            continue;
+        };
+        if sub.url == catalogue.url {
+            continue;
+        }
+        sub.url = catalogue.url.to_owned();
+        // Der Fehler galt der alten Adresse und sagt ueber die neue nichts.
+        sub.last_error = None;
+        changed = true;
+    }
+    changed
+}
+
 /// One-time migration: move the flat `allow` and `block` entries into named
 /// custom lists so users can manage everything through the new list UI.
 /// Does nothing when `migrated` is already set or both buckets are empty.
@@ -725,6 +750,13 @@ impl ListStore {
         let was_migrated = lists.migrated;
         migrate_to_custom_lists(&mut lists, now_ms());
         if !was_migrated && lists.migrated {
+            write_atomic(&path, &lists)?;
+        }
+
+        // Preset-Abos auf die Adresse aus dem Katalog ziehen. Ein Abo haelt
+        // seine URL seit der Anlage fest; zieht die Quelle um, liefe es sonst
+        // bis in alle Zukunft gegen die alte Adresse.
+        if sync_preset_urls(&mut lists) {
             write_atomic(&path, &lists)?;
         }
 
@@ -2973,6 +3005,80 @@ mod tests {
     use super::*;
 
     /// A store backed by a fresh temp dir, with its own empty blocker.
+    /// Ein Abo, das vor dem Umzug der Quelle angelegt wurde, zeigt noch auf die
+    /// alte Adresse. Beim Laden muss es die Adresse aus dem Katalog bekommen,
+    /// sonst laeuft es dauerhaft ins Leere.
+    #[test]
+    fn a_preset_subscription_follows_the_catalogue_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lists.json");
+        let old = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt";
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"allow":[],"block":[],"migrated":true,"subscriptions":[{{"id":"preset-hagezi-light","name":"Hagezi Light","url":"{old}","kind":"block","enabled":true,"preset":"hagezi-light","lastError":"http status: 404 bei {old}"}}]}}"#
+            ),
+        )
+        .unwrap();
+
+        let store = ListStore::load(
+            path.clone(),
+            dir.path().join("cache"),
+            Arc::new(Blocker::new()),
+        )
+        .unwrap();
+
+        let lists = store.snapshot();
+        let sub = &lists.subscriptions[0];
+        assert_eq!(sub.url, preset("hagezi-light").unwrap().url);
+        // Der alte Fehler galt der alten Adresse.
+        assert_eq!(sub.last_error, None);
+
+        // Die Korrektur steht auch in der Datei, nicht nur im Speicher.
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(on_disk.contains(preset("hagezi-light").unwrap().url));
+        assert!(!on_disk.contains(old));
+    }
+
+    /// Ein selbst angelegtes Abo ohne Preset bleibt unangetastet.
+    #[test]
+    fn a_plain_subscription_keeps_its_url() {
+        let (_dir, store, _blocker) = store();
+        let id = store
+            .add_subscription(
+                "Eigenes Abo",
+                "https://example.invalid/liste.txt",
+                ListKind::Block,
+            )
+            .unwrap();
+        let lists = store.snapshot();
+        let sub = lists
+            .subscriptions
+            .iter()
+            .find(|s| s.id == id)
+            .expect("Abo da");
+        assert_eq!(sub.url, "https://example.invalid/liste.txt");
+        assert_eq!(sub.preset, None);
+    }
+
+    /// Ein Preset, das es im Katalog nicht mehr gibt, darf das Laden nicht
+    /// stoeren und behaelt seine Adresse.
+    #[test]
+    fn an_unknown_preset_key_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lists.json");
+        std::fs::write(
+            &path,
+            r#"{"allow":[],"block":[],"migrated":true,"subscriptions":[{"id":"preset-weg","name":"Weg","url":"https://example.invalid/weg.txt","kind":"block","enabled":true,"preset":"gibt-es-nicht"}]}"#,
+        )
+        .unwrap();
+
+        let store = ListStore::load(path, dir.path().join("cache"), Arc::new(Blocker::new()))
+            .unwrap();
+        let lists = store.snapshot();
+        assert_eq!(lists.subscriptions[0].url, "https://example.invalid/weg.txt");
+    }
+
     fn store() -> (tempfile::TempDir, ListStore, Arc<Blocker>) {
         let dir = tempfile::tempdir().unwrap();
         let blocker = Arc::new(Blocker::new());

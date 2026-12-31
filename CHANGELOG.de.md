@@ -6,6 +6,12 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-31
+
+### Allgemein
+- Fertige Listen aktualisieren wieder: bestehende Abos behielten nach dem Umzug auf den GitLab-Mirror ihre alte GitHub-Adresse und meldeten "HTTP 404"
+- Adresse eines fertigen Abos folgt ab jetzt immer dem Katalog, auch bei kuenftigen Umzuegen der Quelle
+
 ## [1.3.1] - 2026-12-31
 
 ### Allgemein

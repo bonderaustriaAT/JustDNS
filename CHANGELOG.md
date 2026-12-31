@@ -5,6 +5,12 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-31
+
+### General
+- Preset lists update again: existing subscriptions kept their old GitHub address after the move to the GitLab mirror and reported "HTTP 404"
+- A preset subscription's address now always follows the catalogue, including future moves of the source
+
 ## [1.3.1] - 2026-12-31
 
 ### General
