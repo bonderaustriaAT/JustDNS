@@ -49,7 +49,7 @@ leaves your box: no accounts, no cloud.
   ships a **DACH tracker list** (INFOnline/IVW, ÖWA) that international lists barely
   cover.
 - **Blocks ads, trackers and malware** with block lists you pick, such as the curated
-  [Hagezi](https://github.com/hagezi/dns-blocklists) lists from the catalogue. Nothing
+  [Hagezi](https://gitlab.com/hagezi/mirror) lists from the catalogue. Nothing
   is blocked until you turn a list on. Add your own allow/block entries or list
   subscriptions any time, and give any **device or group** its own rules on top.
 - **Blocks bad answers, not just bad names.** A response-IP list refuses any answer

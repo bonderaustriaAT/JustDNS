@@ -50,7 +50,7 @@ Maschine: keine Konten, keine Cloud.
   einzelnes Gerät. Dazu eine **DACH-Trackerliste** (INFOnline/IVW, ÖWA), die
   internationale Listen kaum abdecken.
 - **Blockt Werbung, Tracker und Malware** über Blocklisten deiner Wahl, etwa die
-  kuratierten [Hagezi](https://github.com/hagezi/dns-blocklists)-Listen aus dem
+  kuratierten [Hagezi](https://gitlab.com/hagezi/mirror)-Listen aus dem
   Katalog. Geblockt wird erst, wenn du eine Liste einschaltest. Ergänze jederzeit
   eigene Block- und Freigabe-Einträge oder Listen-Abos und gib jedem **Gerät oder
   jeder Gruppe** eigene Regeln obendrauf.
