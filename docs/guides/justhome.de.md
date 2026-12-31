@@ -100,6 +100,25 @@ Portal bekommt dann ein Zertifikat der JustDNS-CA, derselben CA wie bei
 - Im HA-Cluster gilt der Schalter auf allen Nodes, die CA ist dieselbe. Ältere Nodes
   reichen den Schalter weiter, liefern das Portal selbst aber über HTTP aus.
 
+## Eigene Domain mit öffentlichem Zertifikat
+
+Statt der `.justdns`-Adresse kann ein Portal auch unter einer eigenen Domain erreichbar
+sein, zum Beispiel `portal.example.com`. Das Zertifikat kommt dann nicht von der
+JustDNS-CA, sondern von JustACME (Let's Encrypt, ZeroSSL o. Ä.).
+
+1. Unter **Einstellungen** am Portal trägst du die Domain ein.
+2. Darunter wählst du ein vorhandenes Zertifikat oder bestellst ein neues über JustACME.
+3. Die Domain muss per DNS auf die IP des Nodes zeigen (A- oder CNAME-Eintrag beim
+   Domain-Anbieter). JustDNS legt keinen Eintrag an, weil die Domain nicht unter
+   `.justdns` liegt.
+
+- Eigene Domain und lokales Zertifikat schließen sich gegenseitig aus: wer eine
+  eigene Domain setzt, braucht kein lokales Zertifikat, und umgekehrt.
+- Alle Aufrufe über `http://` werden auf `https://` weitergeleitet.
+- Im HA-Cluster gilt die Domain auf allen Nodes. Jede Node löst die Zertifikatsbestellung
+  selbst ein; die Nodes müssen die Domain erreichen können.
+- JustACME muss eingeschaltet und ein DNS-01-Provider eingerichtet sein.
+
 ## Im HA-Cluster
 
 Die Portale werden auf alle Nodes synchronisiert, und **jede Node liefert sie selbst aus**.

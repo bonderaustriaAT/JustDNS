@@ -972,10 +972,15 @@ async fn run() -> ExitCode {
     port.set_clients(clients.clone());
     // JustPort HTTPS: certificate per own domain, JustACME order to its certificate.
     if let Some(store) = &certs {
-        let acme = acme.clone();
+        let acme_port = acme.clone();
+        let acme_home = acme.clone();
         port.set_tls_source(
             store.clone(),
-            Box::new(move |link| justdns_web::justacme::cert_id_of(&acme, link)),
+            Box::new(move |link| justdns_web::justacme::cert_id_of(&acme_port, link)),
+        );
+        home.set_tls_source(
+            store.clone(),
+            Box::new(move |link| justdns_web::justacme::cert_id_of(&acme_home, link)),
         );
     }
     // JustDNS CA, one per cluster: JustPort .justdns names and minted certificates.

@@ -96,6 +96,25 @@ reachable at `https://home.justdns`.
 - In an HA cluster the switch applies on every node and the CA is the same. Older nodes pass
   the switch on but serve the portal themselves over HTTP.
 
+## Custom domain with a public certificate
+
+Instead of the `.justdns` address a portal can also be reachable under your own domain,
+for example `portal.example.com`. The certificate then comes from JustACME (Let's Encrypt,
+ZeroSSL, etc.) instead of the JustDNS CA.
+
+1. Under **Settings** on a portal, enter the domain.
+2. Below it, pick an existing certificate or order a new one through JustACME.
+3. The domain must point to the node's IP via DNS (A or CNAME record at your domain
+   provider). JustDNS does not create this record because the domain is not under
+   `.justdns`.
+
+- A custom domain and a local certificate are mutually exclusive: setting a custom domain
+  removes the local certificate toggle, and vice versa.
+- All `http://` requests are redirected to `https://`.
+- In an HA cluster the domain applies on every node. Each node resolves the certificate
+  order on its own; the nodes must be able to reach the domain.
+- JustACME must be enabled and a DNS-01 provider must be configured.
+
 ## In an HA cluster
 
 Portals sync to every node, and **every node serves them itself**. Each node answers the

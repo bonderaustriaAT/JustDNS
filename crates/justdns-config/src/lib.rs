@@ -963,6 +963,12 @@ pub struct HomePortal {
     /// HTTPS with a leaf from the JustDNS CA; HTTP then redirects.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub local_tls: bool,
+    /// Own domain with a public certificate (JustACME); not with `local_tls`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_domain: Option<String>,
+    /// Certificate for HTTPS on `custom_domain`.
+    #[serde(flatten)]
+    pub cert: justdns_rewrite::CertLink,
 }
 
 /// Look of a portal page.

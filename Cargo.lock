@@ -2839,6 +2839,7 @@ dependencies = [
 name = "justdns-config"
 version = "0.1.0"
 dependencies = [
+ "justdns-rewrite",
  "justdns-secret",
  "serde",
  "serde_json",

@@ -1099,6 +1099,10 @@ export interface HomePortal {
   style?: HomeStyle;
   /** HTTPS with a certificate from the JustDNS CA. */
   localTls?: boolean;
+  /** Own domain with a public certificate (JustACME). */
+  customDomain?: string;
+  certId?: string;
+  acmeOrderId?: string;
 }
 
 export interface HomeStyle {
