@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.3-rc2] - 2026-12-31 (Beta)
+
+### Lists
+- Subscriptions in AdGuard format are no longer refused as empty: lines with options did not count as rules, so the check discarded such lists with "no rules recognised"
+- Rules with options from subscriptions now take effect when filtering. $important, $dnstype and @@ exceptions were read and displayed, but not consulted while resolving
+- Rules JustDNS cannot carry out in full are skipped entirely instead of applied in part: an unknown record type, mixed notation such as $dnstype=A|~AAAA and an invalid $denyallow value used to act more widely than the rule says
+- Large subscriptions need less memory while being read and are read only once per refresh
+
 ## [1.3.3-rc1] - 2026-12-31 (Beta)
 
 ### JustHome
