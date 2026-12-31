@@ -7,6 +7,7 @@ import { Login } from "./pages/Login";
 import { NoAccess } from "./pages/NoAccess";
 import { Overview } from "./pages/Overview";
 import { SetupWizard } from "./pages/SetupWizard";
+import { NewYearSurprise } from "./components/NewYearSurprise";
 import { useAuth } from "./state/auth";
 import { SettingsProvider } from "./state/settings";
 
@@ -101,6 +102,7 @@ export function App() {
   // never fires on the login screen.
   return (
     <SettingsProvider>
+      <NewYearSurprise />
       <Shell>
         <PageBoundary>
         <Suspense fallback={null}>

@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [Unreleased]
+
+### Allgemein
+- Kleine Neujahrs-Ueberraschung beim ersten Anmelden im neuen Jahr
+
 ## [1.3.3-rc3] - 2026-12-31 (Beta)
 
 ### Listen

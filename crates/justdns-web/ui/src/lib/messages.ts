@@ -2677,6 +2677,8 @@ const de = {
   "whatsnew.title": "Neu in {version}",
   "whatsnew.dismiss": "Für diese Version ausblenden",
   "whatsnew.explore": "In der Übersicht ansehen",
+  "newyear.heading": "Einen guten Rutsch\nins neue Jahr 2027!",
+  "newyear.sub": "JustDNS wünscht ein erfolgreiches 2027",
   "whatsnew.summary.0.49.1":
     "Feature-Übersicht: Alles durchsuchbar und direkt erreichbar, plus ein Hinweis, wenn nach einem Update Neues dazugekommen ist.",
 
@@ -7215,6 +7217,8 @@ const en: Catalog = {
   "whatsnew.title": "New in {version}",
   "whatsnew.dismiss": "Hide for this version",
   "whatsnew.explore": "See in the guide",
+  "newyear.heading": "Happy\nNew Year 2027!",
+  "newyear.sub": "JustDNS wishes you a successful 2027",
   "whatsnew.summary.0.49.1":
     "Feature guide: everything searchable and one jump away, plus a note whenever an update brought something new.",
 

@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [Unreleased]
+
+### General
+- Small New Year surprise on the first login of the new year
+
 ## [1.3.3-rc3] - 2026-12-31 (Beta)
 
 ### Lists
