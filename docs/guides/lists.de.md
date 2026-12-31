@@ -131,7 +131,7 @@ sie dort pro Gerät oder Gruppe ein-/ausschalten, genau wie Abos.
 
 Ein **Abo** ist eine externe Blockliste (ein „Feed“), die JustDNS herunterlädt und
 aktuell hält — zum Beispiel die kuratierten
-[Hagezi](https://github.com/hagezi/dns-blocklists)-Listen. Der **Katalog** bietet eine
+[Hagezi](https://gitlab.com/hagezi/mirror)-Listen. Der **Katalog** bietet eine
 Reihe fertiger Feeds (Hagezi, OISD, StevenBlack, Frogeye, URLhaus, Phishing Army und
 unsere eigenen Listen); schalte einen an und JustDNS holt ihn sofort. Keiner ist
 standardmäßig an. Eine Filterleiste grenzt den Katalog nach Kategorie ein: *Werbung*,

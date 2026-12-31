@@ -124,7 +124,7 @@ toggle them per device or group, just like subscriptions.
 
 A **subscription** is an external block list (a "feed") that JustDNS downloads and
 keeps updated — for example the curated
-[Hagezi](https://github.com/hagezi/dns-blocklists) lists. The **catalogue** offers a
+[Hagezi](https://gitlab.com/hagezi/mirror) lists. The **catalogue** offers a
 set of ready-to-use feeds (Hagezi, OISD, StevenBlack, Frogeye, URLhaus, Phishing
 Army and our own lists); switch one on and JustDNS fetches it at once. None is on
 by default. A filter bar narrows the catalogue by category: *Ads*, *Security*,
