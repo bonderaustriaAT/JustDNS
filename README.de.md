@@ -129,45 +129,48 @@ Maschine: keine Konten, keine Cloud.
 
 ## Im Vergleich
 
-JustDNS spielt in derselben Liga wie Pi-hole, AdGuard Home und Node64. Hier
-sind die Unterschiede. Node64 ist ein Mehrzweck-Homeserver; DNS64 ist eines
-von vielen Modulen und setzt eine eigene Node64-Installation voraus.
+JustDNS spielt in derselben Liga wie Pi-hole, AdGuard Home, Node64 und Numa.
+Hier sind die Unterschiede. Node64 ist ein Mehrzweck-Homeserver; DNS64 ist eines
+von vielen Modulen und setzt eine eigene Node64-Installation voraus. Numa ist
+ein Rust-basierter DNS-Resolver mit Caching, Werbeblocker und lokalem
+Service-Proxy (.numa-Domains).
 
-| | **JustDNS** | **Pi-hole** | **AdGuard Home** | **Node64 DNS64** |
-|---|---|---|---|---|
-| **Sichtbarkeit und Kontrolle** | | | | |
-| Firmen-Privacy-Dashboard + Weltkarte | ✅ | ❌ | ❌ | ❌ |
-| Firmen mit einem Klick sperren | ✅ global oder pro Geraet | ❌ | ❌ | ❌ |
-| Phishing-Erkennung + Seitenanalyse | ✅ Echtzeit | ❌ | ❌ | ❌ |
-| Response-IP-Blocklisten (IPv4 + CIDR) | ✅ + eigene Threat-IPs | ❌ | ❌ | ❌ |
-| **DNS-Filterung** | | | | |
-| Blocklisten-Katalog | ✅ | ✅ | ✅ | ✅ |
-| Pro-Geraet-/Gruppen-Regeln | ✅ | ⚠️ eingeschraenkt | ✅ | ✅ |
-| Zeitplaene (zeitgesteuerte Regeln) | ✅ | ❌ | ✅ | ❌ |
-| Verschluesselter Upstream (DoT/DoH) | ✅ Standard | ⚠️ Zusatz | ✅ | ✅ |
-| DNSSEC-Validierung | ✅ | ✅ | ✅ | ✅ |
-| Lokale DNS-Zonen (SOA, MX, SRV) | ✅ JustZone | ❌ | ❌ | ✅ |
-| DHCP-Server | ✅ | ✅ | ✅ | ✅ |
-| **Hochverfuegbarkeit** | | | | |
-| Natives Multi-Node HA | ✅ Mesh, bis zu 8 Nodes | ⚠️ Drittanbieter | ❌ | ⚠️ Sync ohne Failover |
-| Rolling Update ohne DNS-Ausfall | ✅ | ❌ | ✅ | ✅ |
-| **Sicherheit** | | | | |
-| Benutzer + Rollen + TOTP | ✅ | ⚠️ ein Passwort | ❌ | ✅ |
-| Secrets verschluesselt gespeichert | ✅ | ❌ | ❌ | ✅ |
-| **Eingebaute Module** | | | | |
-| Reverse Proxy + lokale CA | ✅ JustPort | ❌ | ❌ | ✅ |
-| SSH im Browser | ✅ JustConnect | ❌ | ❌ | ❌ |
-| ACME / Let's Encrypt | ✅ JustACME | ❌ | ❌ | ✅ |
-| Home Assistant Integration | ✅ | ❌ | ✅ | ✅ |
-| **Plattform** | | | | |
-| Komplett deutsche UI + Handbuch | ✅ | ⚠️ teilweise | ⚠️ teilweise | ✅ |
-| Ein-Klick-Update | ✅ | ⚠️ CLI | ✅ | ✅ |
-| Open Source | ✅ AGPL-3.0 | ✅ EUPL | ✅ GPL-3.0 | ✅ Apache-2.0 |
-| Cloud-frei, kein Account | ✅ | ✅ | ✅ | ⚠️ opt. ipv64-Key |
+| | **JustDNS** | **Pi-hole** | **AdGuard Home** | **Node64 DNS64** | **Numa** |
+|---|---|---|---|---|---|
+| **Sichtbarkeit und Kontrolle** | | | | | |
+| Firmen-Privacy-Dashboard + Weltkarte | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Firmen mit einem Klick sperren | ✅ global oder pro Geraet | ❌ | ❌ | ❌ | ❌ |
+| Phishing-Erkennung + Seitenanalyse | ✅ Echtzeit | ❌ | ❌ | ❌ | ❌ |
+| Response-IP-Blocklisten (IPv4 + CIDR) | ✅ + eigene Threat-IPs | ❌ | ❌ | ❌ | ❌ |
+| **DNS-Filterung** | | | | | |
+| Blocklisten-Katalog | ✅ | ✅ | ✅ | ✅ | ⚠️ Hagezi Pro fest |
+| Pro-Geraet-/Gruppen-Regeln | ✅ | ⚠️ eingeschraenkt | ✅ | ✅ | ⚠️ CIDR, nur Config |
+| Zeitplaene (zeitgesteuerte Regeln) | ✅ | ❌ | ✅ | ❌ | ❌ |
+| Verschluesselter Upstream (DoT/DoH) | ✅ Standard | ⚠️ Zusatz | ✅ | ✅ | ✅ DoT/DoH/ODoH |
+| DNSSEC-Validierung | ✅ | ✅ | ✅ | ✅ | ⚠️ nur rekursiv |
+| Lokale DNS-Zonen (SOA, MX, SRV) | ✅ JustZone | ❌ | ❌ | ✅ | ❌ |
+| DHCP-Server | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **Hochverfuegbarkeit** | | | | | |
+| Natives Multi-Node HA | ✅ Mesh, bis zu 8 Nodes | ⚠️ Drittanbieter | ❌ | ⚠️ Sync ohne Failover | ❌ |
+| Rolling Update ohne DNS-Ausfall | ✅ | ❌ | ✅ | ✅ | ❌ |
+| **Sicherheit** | | | | | |
+| Benutzer + Rollen + TOTP | ✅ | ⚠️ ein Passwort | ❌ | ✅ | ⚠️ Token, keine Rollen |
+| Secrets verschluesselt gespeichert | ✅ | ❌ | ❌ | ✅ | ❌ |
+| **Eingebaute Module** | | | | | |
+| Reverse Proxy + lokale CA | ✅ JustPort | ❌ | ❌ | ✅ | ⚠️ .numa-Proxy + lokale CA |
+| SSH im Browser | ✅ JustConnect | ❌ | ❌ | ❌ | ❌ |
+| ACME / Let's Encrypt | ✅ JustACME | ❌ | ❌ | ✅ | ❌ |
+| Home Assistant Integration | ✅ | ❌ | ✅ | ✅ | ❌ |
+| **Plattform** | | | | | |
+| Komplett deutsche UI + Handbuch | ✅ | ⚠️ teilweise | ⚠️ teilweise | ✅ | ❌ |
+| Ein-Klick-Update | ✅ | ⚠️ CLI | ✅ | ✅ | ❌ |
+| Open Source | ✅ AGPL-3.0 | ✅ EUPL | ✅ GPL-3.0 | ✅ Apache-2.0 | ✅ MIT |
+| Cloud-frei, kein Account | ✅ | ✅ | ✅ | ⚠️ opt. ipv64-Key | ✅ |
 
-Alle vier sind solide Projekte. Pi-hole und AdGuard Home haben die groessten
-Communities und die laengste Historie. Greif zu JustDNS, wenn du **natives HA
-mit Failover ueber bis zu acht Knoten** willst, echte Konten und
+Alle fuenf sind solide Projekte. Pi-hole und AdGuard Home haben die groessten
+Communities und die laengste Historie. Numa ist ein schlankes Rust-Einzelbinary
+fuer Entwickler und lokales Service-Routing. Greif zu JustDNS, wenn du **natives
+HA mit Failover ueber bis zu acht Knoten** willst, echte Konten und
 Zwei-Faktor-Anmeldung, verschluesselte Secrets und eine durchgaengig deutsche
 Oberflaeche.
 
