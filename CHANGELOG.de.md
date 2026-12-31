@@ -4,25 +4,17 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [Unreleased]
+## [1.3.3] - 2026-12-31
 
 ### Allgemein
 - Kleine Neujahrs-Ueberraschung beim ersten Anmelden im neuen Jahr
 
-## [1.3.3-rc3] - 2026-12-31 (Beta)
-
 ### Listen
 - Hagezi-Blocklisten laden bei Ausfall des Haupt-Mirrors automatisch vom naechsten: dnsbunker und GitHub stehen als Fallback bereit
-
-## [1.3.3-rc2] - 2026-12-31 (Beta)
-
-### Listen
 - Abos im AdGuard-Format werden nicht mehr als leer abgelehnt: Zeilen mit Optionen zaehlten bisher nicht als Regeln, deshalb verwarf die Pruefung solche Listen mit "keine Regeln erkannt"
 - Regeln mit Optionen aus Abos wirken jetzt beim Filtern. $important, $dnstype und @@-Ausnahmen wurden bisher gelesen und angezeigt, beim Aufloesen aber nicht beruecksichtigt
 - Regeln, die JustDNS nicht vollstaendig umsetzen kann, werden ganz uebersprungen statt teilweise angewendet: ein unbekannter Record-Typ, eine gemischte Schreibweise wie $dnstype=A|~AAAA und ein ungueltiger $denyallow-Wert wirkten bisher weiter als in der Regel steht
 - Grosse Abos brauchen beim Einlesen weniger Arbeitsspeicher und werden je Aktualisierung nur noch einmal gelesen
-
-## [1.3.3-rc1] - 2026-12-31 (Beta)
 
 ### JustHome
 - Portale koennen jetzt unter einer eigenen Domain mit oeffentlichem Zertifikat (JustACME) erreichbar sein, nicht nur unter .justdns mit lokaler CA
