@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
+import {
+  CertPicker,
+  dropCreatedOrder,
+  linkToChoice,
+  publicName as isPublicName,
+  requestError,
+  resolveCertChoice,
+  useCertOptions,
+  type CertChoice,
+} from "../components/CertPicker";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { InfoHint } from "../components/InfoHint";
 import { Toggle } from "../components/Toggle";
@@ -45,6 +55,9 @@ export function JustHomeSettings() {
   const [confirm, setConfirm] = useState<"delete" | null>(null);
   const [busy, setBusy] = useState(false);
   const [localCa, setLocalCa] = useState<LocalCaView | null>(null);
+  const { options: certOptions } = useCertOptions();
+  const [certChoice, setCertChoice] = useState<CertChoice | null>(null);
+  const [certProvider, setCertProvider] = useState<string | undefined>();
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -71,6 +84,13 @@ export function JustHomeSettings() {
       });
     return () => controller.abort();
   }, [id]);
+
+  // Sync cert choice when portal or cert options load.
+  useEffect(() => {
+    if (draft && certOptions) {
+      setCertChoice(linkToChoice(draft));
+    }
+  }, [draft?.id, certOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // CA state: once on load and after each save (leaf issued then).
   useEffect(() => {
@@ -117,8 +137,12 @@ export function JustHomeSettings() {
   }
 
   const portal = draft;
-  const savedTls = saved !== "" && (JSON.parse(saved) as HomePortal).localTls === true;
-  const address = portalUrl(portal.host, savedTls);
+  const savedPortal = saved !== "" ? (JSON.parse(saved) as HomePortal) : null;
+  const savedTls = savedPortal?.localTls === true;
+  const savedDomain = savedPortal?.customDomain;
+  const address = savedDomain
+    ? portalUrl(savedDomain, true)
+    : portalUrl(portal.host, savedTls);
   const leaf = localCa?.leaves.find((item) => item.host === portal.host);
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
   const conflict = view.hostConflicts.includes(portal.host);
@@ -136,14 +160,35 @@ export function JustHomeSettings() {
     }
     setSaving(true);
     setMessage(null);
+    let wire = toWire({ ...portal, name: portal.name.trim() });
+    let createdOrder: string | null = null;
+    if (portal.customDomain && certChoice && certChoice !== "") {
+      try {
+        const resolved = await resolveCertChoice(
+          certChoice,
+          [portal.customDomain],
+          certProvider || certOptions?.providers[0]?.id || "",
+        );
+        createdOrder = resolved.createdOrder;
+        wire = { ...wire, certId: resolved.link.certId, acmeOrderId: resolved.link.acmeOrderId };
+      } catch (err) {
+        setMessage({ ok: false, text: requestError(err) });
+        setSaving(false);
+        return;
+      }
+    } else if (!portal.customDomain) {
+      wire = { ...wire, certId: undefined, acmeOrderId: undefined };
+    }
     try {
-      const sent = await api.updateHomePortal(toWire({ ...portal, name: portal.name.trim() }));
+      const sent = await api.updateHomePortal(wire);
       const result = { ...sent, localTls: sent.localTls === true };
       setDraft(result);
       setSaved(JSON.stringify(result));
+      setCertChoice(linkToChoice(result));
       setShowProblems(false);
       setMessage({ ok: true, text: t("home.saved") });
     } catch (err) {
+      if (createdOrder) dropCreatedOrder(createdOrder);
       setMessage({ ok: false, text: apiErrorText(err) ?? t("common.saveFailed") });
     } finally {
       setSaving(false);
@@ -276,9 +321,9 @@ export function JustHomeSettings() {
               </span>
               <Toggle
                 checked={portal.localTls === true}
-                onChange={(localTls) => change({ localTls })}
+                onChange={(localTls) => change({ localTls, customDomain: undefined, certId: undefined, acmeOrderId: undefined })}
                 label={t("home.tls.toggle")}
-                disabled={!canWrite}
+                disabled={!canWrite || !!portal.customDomain}
                 describedBy={`${portal.id}-tls-hint`}
               />
             </span>
@@ -304,6 +349,40 @@ export function JustHomeSettings() {
                 <span className={styles.fieldHint}>{t("home.tls.trust")}</span>
               </span>
             ) : null}
+          </div>
+        ) : null}
+        {!portal.localTls ? (
+          <div className={styles.formField}>
+            <span className={styles.fieldLabel}>
+              {t("home.customDomain.label")}
+              <InfoHint label={t("home.customDomain.label")} text={t("home.customDomain.info")} />
+            </span>
+            <input
+              type="text"
+              className={styles.input}
+              value={portal.customDomain ?? ""}
+              placeholder="portal.example.com"
+              disabled={!canWrite}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                change({ customDomain: v || undefined });
+              }}
+            />
+            {portal.customDomain && isPublicName(portal.customDomain) ? (
+              <CertPicker
+                options={certOptions}
+                names={[portal.customDomain]}
+                value={certChoice ?? ""}
+                onChange={(choice) => setCertChoice(choice)}
+                providerId={certProvider ?? ""}
+                onProvider={setCertProvider}
+                busy={saving}
+              />
+            ) : portal.customDomain ? (
+              <span className={styles.fieldHint}>{t("home.customDomain.invalid")}</span>
+            ) : (
+              <span className={styles.fieldHint}>{t("home.customDomain.hint")}</span>
+            )}
           </div>
         ) : null}
         {portal.access === "login" ? (

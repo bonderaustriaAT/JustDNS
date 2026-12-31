@@ -26,7 +26,7 @@ use justdns_config::{
     ConfigStore, HomeAccess, HomeEntry, HomeIcon, HomeLayout, HomePortal, HomeSection, HomeStyle,
     Settings,
 };
-use justdns_dns::cert_store::ALPN_HTTPS;
+use justdns_dns::cert_store::{ALPN_HTTPS, CertStore};
 use justdns_dns::local_ca::LocalCa;
 use justdns_dns::portal::{PortalHandler, PortalRequest, PortalResponse};
 use justdns_rewrite::Rewriter;
@@ -592,6 +592,17 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
         }
     }
     let style = normalize_style(&portal.style)?;
+    let custom_domain = super::justport::normalise_public_name(portal.custom_domain.as_deref())
+        .map_err(|e| format!("custom domain: {e}"))?;
+    let cert = portal.cert.cleaned().unwrap_or_default();
+    if portal.local_tls && custom_domain.is_some() {
+        return Err("local HTTPS and a custom domain exclude each other".into());
+    }
+    match (&custom_domain, cert.is_empty()) {
+        (Some(_), true) => return Err("a custom domain needs a certificate".into()),
+        (None, false) => return Err("a certificate needs a custom domain".into()),
+        _ => {}
+    }
     Ok(HomePortal {
         id,
         name: name.to_owned(),
@@ -602,6 +613,8 @@ pub fn normalize_portal(portal: &HomePortal, others: &[HomePortal]) -> Result<Ho
         dock,
         style,
         local_tls: portal.local_tls,
+        custom_domain,
+        cert,
     })
 }
 
@@ -684,6 +697,15 @@ pub struct EntryStatus {
 struct Table {
     active: bool,
     by_host: HashMap<String, Arc<HomePortal>>,
+    /// custom_domain → portal host (for SNI dispatch).
+    by_custom: HashMap<String, String>,
+}
+
+use super::justport::CertResolver;
+
+struct HomeTlsSource {
+    store: Arc<CertStore>,
+    resolve: CertResolver,
 }
 
 /// Serves the portals and runs the reachability checks.
@@ -705,6 +727,8 @@ pub struct HomeService {
     detected: RwLock<Option<std::net::Ipv4Addr>>,
     /// JustDNS CA for portals with HTTPS (shared with JustPort).
     local_ca: OnceLock<Arc<LocalCa>>,
+    /// Public certificates (JustACME) for portals with custom domain.
+    tls_source: OnceLock<HomeTlsSource>,
 }
 
 impl HomeService {
@@ -728,6 +752,7 @@ impl HomeService {
             web_up: std::sync::atomic::AtomicBool::new(false),
             detected: RwLock::new(detect_lan_ipv4()),
             local_ca: OnceLock::new(),
+            tls_source: OnceLock::new(),
         });
         // Older betas used `home.lan`; addresses now live under `.justdns`.
         if this
@@ -769,6 +794,10 @@ impl HomeService {
         let _ = self.local_ca.set(ca);
     }
 
+    pub fn set_tls_source(&self, store: Arc<CertStore>, resolve: CertResolver) {
+        let _ = self.tls_source.set(HomeTlsSource { store, resolve });
+    }
+
     /// Served portal names with HTTPS from the JustDNS CA.
     pub fn local_hosts(&self) -> Vec<String> {
         let table = self.table();
@@ -795,9 +824,34 @@ impl HomeService {
         self.local_ca.get()?.config_for(&portal.host, ALPN_HTTPS)
     }
 
+    /// TLS config for a portal with a custom domain (JustACME cert).
+    fn custom_config(&self, sni: &str) -> Option<Arc<rustls::ServerConfig>> {
+        let table = self.table();
+        if !table.active {
+            return None;
+        }
+        let portal_host = table.by_custom.get(sni)?;
+        let portal = table.by_host.get(portal_host)?;
+        if portal.cert.is_empty() {
+            return None;
+        }
+        let source = self.tls_source.get()?;
+        let id = (source.resolve)(&portal.cert)?;
+        if !source.store.exists(&id) {
+            return None;
+        }
+        match source.store.build_config(Some(&id), ALPN_HTTPS) {
+            Ok(config) => Some(Arc::new(config)),
+            Err(error) => {
+                tracing::warn!(%sni, %error, "JustHome custom domain certificate unusable");
+                None
+            }
+        }
+    }
+
     /// Pre-issue the leaf of a portal with HTTPS.
     pub(crate) fn tls_config_for(&self, host: &str) -> Option<Arc<rustls::ServerConfig>> {
-        self.local_config(host)
+        self.local_config(host).or_else(|| self.custom_config(host))
     }
 
     fn retain_leaves(&self) {
@@ -827,14 +881,29 @@ impl HomeService {
         } else {
             HashMap::new()
         };
+        let by_custom: HashMap<String, String> = if active {
+            settings
+                .home
+                .portals
+                .iter()
+                .filter_map(|p| {
+                    p.custom_domain
+                        .as_ref()
+                        .map(|d| (d.clone(), p.host.clone()))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let ips = self.effective_ips(settings);
-        self.rewriter.set_managed(
-            "home",
-            by_host
-                .keys()
-                .map(|host| (host.clone(), ips.clone()))
-                .collect::<Vec<_>>(),
-        );
+        let mut managed: Vec<(String, Vec<IpAddr>)> = by_host
+            .keys()
+            .map(|host| (host.clone(), ips.clone()))
+            .collect();
+        for domain in by_custom.keys() {
+            managed.push((domain.clone(), ips.clone()));
+        }
+        self.rewriter.set_managed("home", managed);
         // Only checked entries keep status and open problems.
         let live: HashSet<&str> = by_host
             .values()
@@ -858,7 +927,7 @@ impl HomeService {
             "check removed",
         );
         *self.table.write().unwrap_or_else(PoisonError::into_inner) =
-            Arc::new(Table { active, by_host });
+            Arc::new(Table { active, by_host, by_custom });
         self.retain_leaves();
         if active {
             self.wake.notify_one();
@@ -1668,12 +1737,25 @@ impl HomeService {
         if !table.active {
             return plain(404, "not found");
         }
-        let Some(portal) = table.by_host.get(&request.host).cloned() else {
+        let portal = table
+            .by_host
+            .get(&request.host)
+            .or_else(|| {
+                table
+                    .by_custom
+                    .get(&request.host)
+                    .and_then(|h| table.by_host.get(h))
+            })
+            .cloned();
+        let Some(portal) = portal else {
             return plain(404, "not found");
         };
+        let is_custom = portal.custom_domain.as_deref() == Some(request.host.as_str());
         // HTTPS on: every plain HTTP request moves over (no login over HTTP),
         // once a certificate exists.
-        if !request.https && portal.local_tls && self.local_config(&request.host).is_some()
+        if !request.https
+            && (portal.local_tls && self.local_config(&request.host).is_some()
+                || is_custom && self.custom_config(&request.host).is_some())
         {
             let query = if request.query.is_empty() {
                 String::new()
@@ -1842,7 +1924,7 @@ impl PortalHandler for HomeService {
 
     fn claims(&self, host: &str) -> bool {
         let table = self.table();
-        table.active && table.by_host.contains_key(host)
+        table.active && (table.by_host.contains_key(host) || table.by_custom.contains_key(host))
     }
 
     fn serve(
@@ -1853,7 +1935,7 @@ impl PortalHandler for HomeService {
     }
 
     fn tls_config(&self, sni: &str) -> Option<Arc<rustls::ServerConfig>> {
-        self.local_config(sni)
+        self.local_config(sni).or_else(|| self.custom_config(sni))
     }
 }
 
@@ -2001,6 +2083,15 @@ fn justport_uses(state: &AppState, host: &str) -> bool {
         .any(|entry| super::justport::host_of(&entry.name) == host)
 }
 
+/// Whether a JustPort entry already uses `domain` as its own domain.
+fn justport_uses_domain(state: &AppState, domain: &str) -> bool {
+    state
+        .port
+        .snapshot()
+        .iter()
+        .any(|entry| entry.public_name.as_deref() == Some(domain))
+}
+
 fn save_portal(
     state: &AppState,
     id: Option<&str>,
@@ -2049,6 +2140,10 @@ fn save_portal(
                 }),
             };
         }
+        // Custom domain without cert: trigger JustACME order.
+        if body.custom_domain.is_some() && body.cert.is_empty() {
+            body.cert.acme_order_id = Some("check".to_owned());
+        }
         let portal = match normalize_portal(&body, &others) {
             Ok(portal) => portal,
             Err(message) => {
@@ -2063,6 +2158,32 @@ fn save_portal(
                 "this address is already used by JustPort".to_owned(),
             ));
             return;
+        }
+        if let Some(domain) = &portal.custom_domain {
+            let old_domain = index.and_then(|i| portals[i].custom_domain.as_deref());
+            if old_domain != Some(domain.as_str()) {
+                if others.iter().any(|p| p.custom_domain.as_deref() == Some(domain.as_str())) {
+                    outcome = Err((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "this custom domain is already used by another portal".to_owned(),
+                    ));
+                    return;
+                }
+                if justport_uses_domain(state, domain) {
+                    outcome = Err((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "this domain is already used by JustPort".to_owned(),
+                    ));
+                    return;
+                }
+                if state.home.rewriter.has_manual(domain) {
+                    outcome = Err((
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "this domain already has a manual rewrite".to_owned(),
+                    ));
+                    return;
+                }
+            }
         }
         let mut next = others.clone();
         next.push(portal.clone());
@@ -2148,6 +2269,7 @@ pub(crate) async fn update_portal(
         map.remove("localTls");
     }
     let sent_tls = value.get("localTls").is_some();
+    let sent_domain = value.get("customDomain").is_some();
     let mut body: HomePortal = match serde_json::from_value(value) {
         Ok(body) => body,
         Err(e) => return unprocessable(e.to_string()),
@@ -2161,6 +2283,13 @@ pub(crate) async fn update_portal(
             .portals
             .iter()
             .any(|p| p.id == id && p.local_tls);
+    }
+    // Older dashboards send no customDomain/cert: keep stored values.
+    if !sent_domain {
+        if let Some(stored) = state.config.get().home.portals.iter().find(|p| p.id == id) {
+            body.custom_domain.clone_from(&stored.custom_domain);
+            body.cert = stored.cert.clone();
+        }
     }
     match save_portal(&state, Some(&id), body) {
         Ok(portal) => {
