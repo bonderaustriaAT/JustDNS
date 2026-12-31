@@ -6,6 +6,14 @@ Format Jahr-Monat-Tag.
 
 ## [Unreleased]
 
+## [1.3.3-rc1] - 2026-12-31 (Beta)
+
+### JustHome
+- Portale koennen jetzt unter einer eigenen Domain mit oeffentlichem Zertifikat (JustACME) erreichbar sein, nicht nur unter .justdns mit lokaler CA
+- Domain-Eingabe und Zertifikats-Auswahl im Portal-Konfigurator
+- Eigene Domain und lokales Zertifikat schliessen sich gegenseitig aus
+- Kollisionspruefung gegen andere Portale, JustPort-Eintraege und manuelle Rewrites
+
 ## [1.3.2] - 2026-12-31
 
 ### Allgemein

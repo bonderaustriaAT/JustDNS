@@ -5,6 +5,14 @@ alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
 ## [Unreleased]
 
+## [1.3.3-rc1] - 2026-12-31 (Beta)
+
+### JustHome
+- Portals can now be reachable under a custom domain with a public certificate (JustACME), not just under .justdns with the local CA
+- Domain input and certificate picker in the portal settings
+- Custom domain and local certificate are mutually exclusive
+- Collision checks against other portals, JustPort entries and manual rewrites
+
 ## [1.3.2] - 2026-12-31
 
 ### General
