@@ -7,7 +7,7 @@
 
 use std::net::IpAddr;
 
-use crate::domain::normalise;
+use crate::domain::{accept_host, normalise};
 
 /// DNS record type filter, e.g. `$dnstype=A|AAAA` or `$dnstype=~MX`.
 #[derive(Clone, Debug)]
@@ -153,9 +153,60 @@ fn parse_dns_type(s: &str) -> Option<u16> {
     })
 }
 
+/// Options of one rule.
+#[derive(Default)]
+struct Options {
+    important: bool,
+    dns_types: Option<DnsTypeFilter>,
+    denyallow: Vec<String>,
+}
+
+/// Parse the `$...` part. `None` drops the whole line: an option we cannot
+/// apply would make the rule wider than written.
+fn parse_options(opts: &str) -> Option<Options> {
+    let mut parsed = Options::default();
+    for opt in opts.split(',') {
+        let opt = opt.trim();
+        match opt.split_once('=') {
+            Some(("dnstype", spec)) => parsed.dns_types = Some(parse_dns_types(spec)?),
+            Some(("denyallow", domains)) => {
+                for d in domains.split('|') {
+                    parsed.denyallow.push(accept_host(d)?);
+                }
+            }
+            None if opt == "important" => parsed.important = true,
+            None if opt == "all" => {}
+            // Everything else narrows the rule to clients, paths or apps.
+            // $client and $ctag land here until they are evaluated.
+            _ => return None,
+        }
+    }
+    Some(parsed)
+}
+
+/// `$dnstype=A|AAAA` or `$dnstype=~MX`. An unknown type, an empty list or a
+/// mix of both forms drops the rule.
+fn parse_dns_types(spec: &str) -> Option<DnsTypeFilter> {
+    let mut types = Vec::new();
+    let mut exclude: Option<bool> = None;
+    for token in spec.split('|') {
+        let token = token.trim();
+        let (negated, name) = match token.strip_prefix('~') {
+            Some(rest) => (true, rest),
+            None => (false, token),
+        };
+        if *exclude.get_or_insert(negated) != negated {
+            return None;
+        }
+        types.push(parse_dns_type(name)?);
+    }
+    let exclude = exclude?;
+    (!types.is_empty()).then_some(DnsTypeFilter { types, exclude })
+}
+
 /// Parse one rule line into a `Rule` if it carries options, or `None` if it's
 /// a plain domain (those stay in `DomainSet`).
-pub fn parse_extended_rule(line: &str) -> Option<Rule> {
+fn parse_extended_rule(line: &str) -> Option<Rule> {
     let line = line.trim().trim_start_matches('\u{FEFF}');
     if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
         return None;
@@ -188,48 +239,17 @@ pub fn parse_extended_rule(line: &str) -> Option<Rule> {
         return None;
     }
 
-    let mut important = false;
-    let mut dns_types = None;
-    let mut denyallow = Vec::new();
-
-    if let Some(opts) = options_str {
-        for opt in opts.split(',') {
-            let opt = opt.trim();
-            if opt == "important" {
-                important = true;
-            } else if opt == "all" {
-                // $all = match all types, no filter needed
-            } else if let Some(types_str) = opt.strip_prefix("dnstype=") {
-                let exclude = types_str.starts_with('~');
-                let types: Vec<u16> = types_str
-                    .split('|')
-                    .filter_map(|t| {
-                        let t = t.trim_start_matches('~');
-                        parse_dns_type(t)
-                    })
-                    .collect();
-                if !types.is_empty() {
-                    dns_types = Some(DnsTypeFilter { types, exclude });
-                }
-            } else {
-                // Unknown option: skip entire rule for safety
-                let domains = opt.strip_prefix("denyallow=")?;
-                for d in domains.split('|') {
-                    let d = normalise(d);
-                    if !d.is_empty() {
-                        denyallow.push(d);
-                    }
-                }
-            }
-        }
-    }
+    let options = match options_str {
+        Some(opts) => parse_options(opts)?,
+        None => Options::default(),
+    };
 
     Some(Rule {
         domain,
         exception,
-        important,
-        dns_types,
-        denyallow,
+        important: options.important,
+        dns_types: options.dns_types,
+        denyallow: options.denyallow,
     })
 }
 
@@ -255,44 +275,17 @@ pub fn parse_line_extended(line: &str) -> Option<Rule> {
             return None;
         }
 
-        let mut important = false;
-        let mut dns_types = None;
-        let mut denyallow = Vec::new();
-
-        if let Some(opts) = options_str {
-            for opt in opts.split(',') {
-                let opt = opt.trim();
-                if opt == "important" {
-                    important = true;
-                } else if opt == "all" {
-                    // no-op
-                } else if let Some(types_str) = opt.strip_prefix("dnstype=") {
-                    let exclude = types_str.starts_with('~');
-                    let types: Vec<u16> = types_str
-                        .split('|')
-                        .filter_map(|t| parse_dns_type(t.trim_start_matches('~')))
-                        .collect();
-                    if !types.is_empty() {
-                        dns_types = Some(DnsTypeFilter { types, exclude });
-                    }
-                } else {
-                    let domains = opt.strip_prefix("denyallow=")?;
-                    for d in domains.split('|') {
-                        let d = normalise(d);
-                        if !d.is_empty() {
-                            denyallow.push(d);
-                        }
-                    }
-                }
-            }
-        }
+        let options = match options_str {
+            Some(opts) => parse_options(opts)?,
+            None => Options::default(),
+        };
 
         return Some(Rule {
             domain,
             exception: true,
-            important,
-            dns_types,
-            denyallow,
+            important: options.important,
+            dns_types: options.dns_types,
+            denyallow: options.denyallow,
         });
     }
 
@@ -376,5 +369,42 @@ mod tests {
         assert!(r.important);
         assert!(r.matches("tracker.com", 28, None));
         assert!(!r.matches("tracker.com", 1, None));
+    }
+    #[test]
+    fn dnstype_mixes_are_dropped() {
+        // Negation gilt fuer die ganze Liste; gemischt ist die Absicht unklar.
+        assert!(parse_line_extended("||example.com^$dnstype=A|~AAAA").is_none());
+        assert!(parse_line_extended("@@||example.com^$dnstype=~A|AAAA").is_none());
+    }
+
+    #[test]
+    fn an_unknown_dnstype_drops_the_rule() {
+        assert!(parse_line_extended("||example.com^$dnstype=~A|BOGUS").is_none());
+        assert!(parse_line_extended("||example.com^$dnstype=").is_none());
+    }
+
+    #[test]
+    fn dnstype_negation_applies_to_every_token() {
+        let r = parse_line_extended("||example.com^$dnstype=~A|~AAAA").unwrap();
+        assert!(!r.matches("example.com", 1, None));
+        assert!(!r.matches("example.com", 28, None));
+        assert!(r.matches("example.com", 15, None));
+    }
+
+    #[test]
+    fn denyallow_values_are_checked() {
+        assert!(parse_line_extended("||example.com^$denyallow=/pfad").is_none());
+        assert!(parse_line_extended("||example.com^$denyallow=").is_none());
+        let r = parse_line_extended("||example.com^$denyallow=safe.example.com").unwrap();
+        assert!(r.matches("ads.example.com", 1, None));
+        assert!(!r.matches("safe.example.com", 1, None));
+    }
+
+    #[test]
+    fn client_scoped_rules_are_dropped_for_now() {
+        // Ohne Auswertung je Geraet waere die Regel breiter als geschrieben.
+        assert!(parse_line_extended("||example.com^$client=192.168.1.5").is_none());
+        assert!(parse_line_extended("||example.com^$client=~laptop").is_none());
+        assert!(parse_line_extended("@@||example.com^$ctag=kinder").is_none());
     }
 }

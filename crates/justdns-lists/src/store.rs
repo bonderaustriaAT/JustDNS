@@ -2765,6 +2765,14 @@ fn is_feed_rule(line: &str, kind: ListKind) -> bool {
     if kind == ListKind::Allow {
         return justdns_filter::parse_allow_rule(line).is_some();
     }
+    if kind == ListKind::Block {
+        // Zeilen mit Optionen wertet der RuleSet des Abos aus. Ungezaehlt haelt
+        // die Pruefung eine Liste im AdGuard-Format fuer leer und verwirft sie.
+        // Nur echte Sperren: eine reine Allowliste darf als Blockliste weiter
+        // als leer gelten, sonst faellt diese Schutzpruefung weg.
+        return parse_rule(line).is_some()
+            || justdns_filter::parse_line_extended(line).is_some_and(|r| !r.exception);
+    }
     if kind != ListKind::BlockIp {
         return parse_rule(line).is_some();
     }
@@ -3978,6 +3986,22 @@ mod tests {
     }
 
     #[test]
+    fn a_block_feed_in_adguard_syntax_is_not_taken_for_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("block.tmp");
+        let text = b"! AdGuard DNS filter
+||ads.example^$dnstype=A
+||track.example^$important
+||pixel.example^$denyallow=safe.pixel.example
+";
+        let fr = write_feed(&text[..], &tmp, ListKind::Block).unwrap();
+        assert_eq!(
+            fr.rules, 3,
+            "Zeilen mit Optionen zaehlen, sonst verwirft die Pruefung die Liste"
+        );
+    }
+
+    #[test]
     fn exception_syntax_allow_feed_is_counted_and_cached() {
         let dir = tempfile::tempdir().unwrap();
         let tmp = dir.path().join("allow.tmp");
@@ -3993,8 +4017,8 @@ mod tests {
         );
         assert_eq!(
             write_feed(&text[..], &tmp, ListKind::Block).unwrap().rules,
-            0,
-            "@@ nie als Sperre"
+            1,
+            "@@ nie als Sperre, ||x^$important dagegen schon"
         );
     }
 

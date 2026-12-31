@@ -68,8 +68,16 @@ Options can be combined:
 
 ## Not Supported (Browser-Level)
 
-The following options do not apply at DNS level and are ignored:
+Lines carrying the following options are skipped entirely, not just the option
+itself. A rule JustDNS cannot carry out in full would otherwise act more widely
+than it is written:
 
 - Cosmetic filters (`##`, `#@#`)
 - `$script`, `$image`, `$third-party` (HTTP level)
 - Path-based rules (DNS resolves domains only)
+- `$client`, `$ctag`: narrowing to single devices or groups
+- Free-form regex (`/pattern/`)
+
+Also skipped: rules with an unknown record type (`$dnstype=BOGUS`), with mixed
+notation (`$dnstype=A|~AAAA`), and with a `$denyallow` value that is not a
+domain name.
