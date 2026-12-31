@@ -36,6 +36,10 @@ use crate::ListKind;
 const TRUSTED_PREFIXES: &[&str] = &[
     "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/",
     "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/domains/",
+    "https://hagezi-mirror.dnsbunker.org/wildcard/",
+    "https://hagezi-mirror.dnsbunker.org/domains/",
+    "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/",
+    "https://raw.githubusercontent.com/hagezi/nrd/main/domains/",
     "https://raw.githubusercontent.com/bonderaustriaAT/justdns-blocklist/main/",
     "https://raw.githubusercontent.com/bonderaustriaAT/justdns-threat-ips/main/",
     "https://raw.githubusercontent.com/StevenBlack/hosts/master/",
@@ -55,8 +59,11 @@ pub struct Preset {
     pub key: &'static str,
     /// Short display name.
     pub name: &'static str,
-    /// Where the list is fetched from.
+    /// Where the list is fetched from (primary URL).
     pub url: &'static str,
+    /// Fallback URLs tried in order when the primary fails.
+    #[serde(skip)]
+    pub mirrors: &'static [&'static str],
     /// Whether the list allows or blocks the names on it.
     pub kind: ListKind,
     /// What the list is for, in plain language.
@@ -77,6 +84,25 @@ pub struct Preset {
     pub recommended: bool,
 }
 
+/// Mirror URL builder: given a filename, returns [dnsbunker, github] for wildcard lists.
+macro_rules! hagezi_wc_mirrors {
+    ($file:expr) => {
+        &[
+            concat!("https://hagezi-mirror.dnsbunker.org/wildcard/", $file),
+            concat!("https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/", $file),
+        ]
+    };
+}
+
+macro_rules! hagezi_nrd_mirrors {
+    ($file:expr) => {
+        &[
+            concat!("https://hagezi-mirror.dnsbunker.org/domains/", $file),
+            concat!("https://raw.githubusercontent.com/hagezi/nrd/main/domains/", $file),
+        ]
+    };
+}
+
 /// The whole catalogue, ordered from the gentlest list to the most aggressive.
 pub fn presets() -> &'static [Preset] {
     PRESETS
@@ -94,6 +120,7 @@ static PRESETS: &[Preset] = &[
         recommended: false,
         name: "Hagezi Light",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/light-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("light-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Die schlanke Einsteigerliste: blockt die verbreitetsten Werbe- und \
 Tracking-Domains, bewusst zurückhaltend gehalten. Guter Start, wenn bisher gar nichts geblockt \
@@ -108,6 +135,7 @@ nie etwas Gewünschtes verloren.",
         recommended: true,
         name: "Hagezi Normal",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/multi-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("multi-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Die empfohlene Standardliste: Werbung, Tracker, Telemetrie und bekannte \
 Badware in einem ausgewogenen Paket. Für die meisten Haushalte die richtige Wahl.",
@@ -121,6 +149,7 @@ Website zum Laden braucht. Im Zweifel die Domain auf die eigene Allowlist setzen
         recommended: false,
         name: "Hagezi Pro",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("pro-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Umfangreicher als Normal: zusätzlich mehr Telemetrie und aufdringliche \
 Dienste. Für Nutzer, die bewusst strenger filtern wollen und kleine Korrekturen in Kauf nehmen.",
@@ -134,6 +163,7 @@ beeinträchtigt; rechne damit, hin und wieder etwas freizugeben.",
         recommended: false,
         name: "Hagezi Pro++",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro.plus-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("pro.plus-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Aggressive Variante von Pro: blockt zusätzlich viele \
 Hersteller-Telemetrie, Smart-TV- und App-Tracking. Für erfahrene Nutzer, die maximalen \
@@ -148,6 +178,7 @@ können ausfallen. Nur mit Bereitschaft zur Pflege der Allowlist einsetzen.",
         recommended: false,
         name: "Hagezi Ultimate",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/ultimate-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("ultimate-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Die kompromissloseste Liste: alles aus Pro++ plus weitere Telemetrie und \
 Nerv-Domains, hunderttausende Einträge. Maximale Filterung ohne Rücksicht auf Komfort.",
@@ -161,6 +192,7 @@ Allowlist. Nicht für ein Netz empfohlen, in dem andere mitnutzen.",
         recommended: false,
         name: "OISD Small",
         url: "https://small.oisd.nl/domainswild2",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Die kompakte OISD-Liste nach dem Motto „Block. Don't break.“: \
 Werbung, Tracking und Malware, kuratiert aus vielen Quellen und auf möglichst wenige \
@@ -175,6 +207,7 @@ Liste praktisch nicht auf.",
         recommended: false,
         name: "OISD Big",
         url: "https://big.oisd.nl/domainswild2",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Die volle OISD-Liste: deutlich mehr Werbe-, Tracking-, Malware- und \
 Phishing-Domains als Small, weiterhin mit dem Anspruch, nichts kaputt zu machen. Eine der \
@@ -189,6 +222,7 @@ freigegeben werden.",
         recommended: false,
         name: "StevenBlack Unified",
         url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Der Klassiker unter den hosts-Dateien: Werbung und Malware aus mehreren \
 etablierten Quellen zusammengeführt (Basisvariante ohne Erweiterungen). Gut gepflegt und seit \
@@ -203,6 +237,7 @@ Tracking-Link aus Newslettern.",
         recommended: false,
         name: "Hagezi Pop-Up Ads",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/popupads-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("popupads-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Spezialliste gegen Pop-up-, Pop-under- und Weiterleitungs-Werbung, wie \
 sie vor allem auf Streaming- und Download-Seiten auftaucht. Ergänzung zu einer allgemeinen \
@@ -217,6 +252,7 @@ Seitenfunktion.",
         recommended: true,
         name: "Hagezi Threat Intelligence",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/tif.medium-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("tif.medium-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Reine Sicherheitsliste (Variante Medium): bekannte Phishing-, Malware-, \
 Betrugs- und Krypto-Miner-Domains aus laufend gepflegten Bedrohungsquellen. Ergänzt die \
@@ -231,6 +267,7 @@ zu einer Werbeliste aktivieren.",
         recommended: false,
         name: "URLhaus Malware-Domains",
         url: "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-domains.txt",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Domains, über die aktuell Malware verteilt wird, aus der URLhaus-Datenbank \
 von abuse.ch (aufbereitet von malware-filter, alle 12 Stunden neu). Klein, schnell \
@@ -245,6 +282,7 @@ Hoster sind bewusst ausgenommen.",
         recommended: false,
         name: "Phishing Filter",
         url: "https://malware-filter.gitlab.io/malware-filter/phishing-filter-domains.txt",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Phishing-Domains aus OpenPhish, PhishTank und weiteren Quellen \
 (malware-filter, alle 12 Stunden neu). Schützt vor gefälschten Login- und Bankseiten.",
@@ -257,6 +295,7 @@ Hoster sind bewusst ausgenommen.",
         recommended: false,
         name: "Phishing Army",
         url: "https://phishing.army/download/phishing_army_blocklist.txt",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Große Community-Liste gegen Phishing, zusammengeführt aus PhishTank, \
 OpenPhish, CERT.PL und weiteren Quellen, mehrmals täglich aktualisiert (CC BY-NC 4.0). \
@@ -271,6 +310,7 @@ noch gelistet sein.",
         recommended: false,
         name: "Hagezi Fake",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/fake-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("fake-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Fake-Shops, Abo-Fallen, betrügerische Trading-Plattformen und andere \
 Betrugsseiten. Ergänzt Threat Intelligence gezielt um Online-Betrug.",
@@ -283,6 +323,7 @@ Betrugsseiten. Ergänzt Threat Intelligence gezielt um Online-Betrug.",
         recommended: false,
         name: "Hagezi DoH/VPN-Bypass",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/doh-vpn-proxy-bypass-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("doh-vpn-proxy-bypass-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt öffentliche DNS-over-HTTPS-, VPN- und Proxy-Server, mit denen sich \
 Geräte im Netz an JustDNS vorbeimogeln könnten. Hält den Filter auch dort durchsetzbar, wo Apps \
@@ -297,6 +338,7 @@ dessen Domain freigeben, sonst funktioniert es nicht mehr.",
         recommended: false,
         name: "Hagezi Apple-Telemetrie",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.apple-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.apple-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt die Telemetrie-Domains, die Apple-Geräte (iPhone, iPad, Mac) im \
 Hintergrund kontaktieren. Gezielt auf native Apple-Dienste zugeschnitten.",
@@ -310,6 +352,7 @@ sein; der Großteil von iOS/macOS läuft unverändert weiter.",
         recommended: false,
         name: "Hagezi Windows/Office-Telemetrie",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.winoffice-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.winoffice-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt die Telemetrie- und Tracking-Domains von Windows und Microsoft \
 Office. Updates, Store und Anmeldung bleiben erreichbar.",
@@ -323,6 +366,7 @@ Windows können ausfallen.",
         recommended: false,
         name: "Hagezi Samsung-Telemetrie",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.samsung-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.samsung-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt Telemetrie und Werbe-Tracking von Samsung-Geräten (Smartphones, \
 Smart-TVs, Haushaltsgeräte).",
@@ -336,6 +380,7 @@ TV verschwinden, die Grundfunktionen bleiben.",
         recommended: false,
         name: "Hagezi LG webOS-Telemetrie",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.lgwebos-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.lgwebos-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt Telemetrie, Werbung und Zuschauer-Tracking (ACR) von LG-Smart-TVs \
 mit webOS.",
@@ -349,6 +394,7 @@ leer bleiben.",
         recommended: false,
         name: "Hagezi Amazon-Telemetrie",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.amazon-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.amazon-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt Telemetrie und Werbe-Tracking von Amazon-Geräten wie Fire TV, \
 Echo und Kindle.",
@@ -362,6 +408,7 @@ Amazon-Apps eingeschränkt.",
         recommended: false,
         name: "Hagezi Xiaomi-Telemetrie",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.xiaomi-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.xiaomi-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt Telemetrie und Werbung von Xiaomi-, Redmi- und POCO-Geräten \
 (MIUI/HyperOS).",
@@ -375,6 +422,7 @@ bleiben in der Regel erhalten.",
         recommended: false,
         name: "Hagezi TikTok-Tracking",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/native.tiktok-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("native.tiktok-onlydomains.txt"),
         kind: ListKind::Block,
         description: "Blockt die Analyse- und Tracking-Domains von TikTok bzw. ByteDance, \
 die App selbst bleibt nutzbar.",
@@ -388,6 +436,7 @@ mitgeschnitten werden soll.",
         recommended: false,
         name: "Frogeye First-Party-Tracker",
         url: "https://hostfiles.frogeye.fr/firstparty-trackers.txt",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Tracker, die sich per CNAME als Subdomain der besuchten Website tarnen \
 und so klassische Tracking-Blocker umgehen. Ergänzt das CNAME-Uncloaking von JustDNS um eine \
@@ -402,6 +451,7 @@ Tracking-Anbieter zeigen.",
         recommended: true,
         name: "JustDNS DACH",
         url: "https://raw.githubusercontent.com/bonderaustriaAT/justdns-blocklist/main/dach-ads-trackers.txt",
+        mirrors: &[],
         kind: ListKind::Block,
         description: "Die hauseigene DACH-Ergänzung: deutschsprachige Reichweitenmessung und \
 Tracking, die internationale Listen erfahrungsgemäß schwächer abdecken (INFOnline/IVW, VG Wort \
@@ -416,6 +466,7 @@ Zweifel bleibt eine Domain draußen.",
         recommended: true,
         name: "JustDNS Threat-IPs",
         url: "https://raw.githubusercontent.com/bonderaustriaAT/justdns-threat-ips/main/threat-ips-v4.txt",
+        mirrors: &[],
         kind: ListKind::BlockIp,
         description: "Keine Domain-, sondern eine IP-Blockliste: prueft die Antwort-Adressen (A-Records) \
 des Resolvers. Zeigt eine Antwort auf eine bekannte Schad-IP (C2, Dropper, Malware aus unserem \
@@ -431,6 +482,7 @@ geteilter Hoster-Range kann theoretisch Mitlaeufer treffen, daher nur bestaetigt
         recommended: true,
         name: "Neu registrierte Domains: letzte 7 Tage",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/domains/nrd7.txt",
+        mirrors: hagezi_nrd_mirrors!("nrd7.txt"),
         kind: ListKind::Warn,
         description: "Domains der letzten 7 Tage (HaGeZi, GPLv3). Kleinstes Fenster, rund 40 MB.",
         false_positive: "Als Warnung gedacht. Zum Blockieren nur mit Bedacht: viele neue Domains \
@@ -443,6 +495,7 @@ sind harmlos.",
         recommended: false,
         name: "Neu registrierte Domains: Tage 8 bis 14",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/domains/nrd14-8.txt",
+        mirrors: hagezi_nrd_mirrors!("nrd14-8.txt"),
         kind: ListKind::Warn,
         description: "Tage 8 bis 14 (HaGeZi, GPLv3). Mit der 7-Tage-Liste zusammen 14 Tage. \
 Rund 46 MB.",
@@ -455,6 +508,7 @@ Rund 46 MB.",
         recommended: false,
         name: "Neu registrierte Domains: Tage 15 bis 21",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/domains/nrd21-15.txt",
+        mirrors: hagezi_nrd_mirrors!("nrd21-15.txt"),
         kind: ListKind::Warn,
         description: "Tage 15 bis 21 (HaGeZi, GPLv3). Breitere Abdeckung, mehr Speicher.",
         false_positive: "Als Warnung unkritisch; beim Blockieren hohe Fehlalarmquote.",
@@ -466,6 +520,7 @@ Rund 46 MB.",
         recommended: false,
         name: "Neu registrierte Domains: Tage 22 bis 28",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/domains/nrd28-22.txt",
+        mirrors: hagezi_nrd_mirrors!("nrd28-22.txt"),
         kind: ListKind::Warn,
         description: "Tage 22 bis 28 (HaGeZi, GPLv3). Zusammen rund 28 Tage. Viel Speicher nötig.",
         false_positive: "Als Warnung unkritisch; beim Blockieren hohe Fehlalarmquote.",
@@ -477,6 +532,7 @@ Rund 46 MB.",
         recommended: false,
         name: "Hagezi Referral-Freigabe",
         url: "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/whitelist-referral-onlydomains.txt",
+        mirrors: hagezi_wc_mirrors!("whitelist-referral-onlydomains.txt"),
         kind: ListKind::Allow,
         description: "Eine Freigabeliste (keine Sperrliste): gibt Referral- und \
 Gutschein-Domains frei, die von den strengeren Sperrlisten mitgeblockt werden und sonst \
