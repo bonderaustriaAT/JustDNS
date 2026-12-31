@@ -3,7 +3,10 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
-## [Unreleased]
+## [1.3.3-rc3] - 2026-12-31 (Beta)
+
+### Lists
+- Hagezi blocklists fall back automatically when the primary mirror is down: dnsbunker and GitHub are available as fallbacks
 
 ## [1.3.3-rc2] - 2026-12-31 (Beta)
 
