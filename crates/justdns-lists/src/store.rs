@@ -2319,18 +2319,28 @@ impl ListStore {
         std::fs::create_dir_all(&self.inner.cache_dir).map_err(|e| e.to_string())?;
         let path = self.cache_file(&target.id);
         let tmp = path.with_extension("txt.tmp");
-        let result = download_to(&target.url, &tmp, target.kind).and_then(|fr| {
-            check_feed_count(fr.rules, fr.lines, target.previous, path.exists())?;
-            Ok(fr.rules)
-        });
-        let count = match result {
-            Ok(count) => count,
-            Err(error) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(error);
+        let has_cache = path.exists();
+
+        let urls: Vec<&str> = std::iter::once(target.url.as_str())
+            .chain(target.mirrors.iter().map(|s| s.as_str()))
+            .collect();
+
+        let mut last_err = String::new();
+        for url in &urls {
+            let result = download_to(url, &tmp, target.kind).and_then(|fr| {
+                check_feed_count(fr.rules, fr.lines, target.previous, has_cache)?;
+                Ok(fr.rules)
+            });
+            match result {
+                Ok(count) => return commit_cache(&tmp, &path).map(|changed| (count, changed)),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    eprintln!("Feed {}: {} fehlgeschlagen, versuche naechsten Mirror", target.id, url);
+                    last_err = e;
+                }
             }
-        };
-        commit_cache(&tmp, &path).map(|changed| (count, changed))
+        }
+        Err(last_err)
     }
 
     /// Push the current lists into the live blocker. Allow-Set und Block-Feeds
@@ -2432,15 +2442,21 @@ impl ListStore {
 struct FeedTarget {
     id: String,
     url: String,
+    mirrors: Vec<String>,
     kind: ListKind,
     previous: Option<usize>,
 }
 
 impl FeedTarget {
     fn of(sub: &Subscription) -> Self {
+        let mirrors = sub.preset.as_deref()
+            .and_then(crate::presets::preset)
+            .map(|p| p.mirrors.iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default();
         Self {
             id: sub.id.clone(),
             url: sub.url.clone(),
+            mirrors,
             kind: sub.kind,
             previous: sub.last_count,
         }
