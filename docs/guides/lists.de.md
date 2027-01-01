@@ -177,6 +177,11 @@ erlaubst und die sie trotzdem erwischen würde, damit du Wirkung und Kollaterals
 vor dem Übernehmen siehst. Freigabe-Feeds und IP-Blocklisten haben keinen
 Testen-Knopf.
 
+Bei einer Liste, die du schon abonniert hast, nutzt der Test die gespeicherte Kopie
+und antwortet sofort, auch wenn gerade eine Aktualisierung läuft. Eine Katalog-Liste,
+die noch nie eingeschaltet war, muss dafür erst geladen werden; das dauert einen
+Moment, und bei einer nicht erreichbaren Adresse endet der Test mit einer Meldung.
+
 ## Response-IP-Listen (nach Antwort-Adresse blocken)
 
 Die Listen oben greifen alle auf den **Namen**, der nachgefragt wird. Eine
