@@ -2866,15 +2866,21 @@ fn is_feed_rule(line: &str, kind: ListKind) -> bool {
     }
 }
 
-/// Open `url` for reading, guarded against link-local/metadata targets, with
-/// a timeout and no redirects.
+/// Open `url` for reading. Public URLs use the strict agent that blocks
+/// loopback/private on every hop (redirect, DNS rebind). Private URLs
+/// (admin LAN mirrors) use the permissive agent.
 fn open_feed(url: &str) -> Result<ureq::BodyReader<'static>, String> {
-    if justdns_netguard::host_is_disallowed(url) {
-        return Err(
-            "feed URL points at a link-local/metadata address and is not allowed".to_owned(),
-        );
-    }
-    let response = justdns_netguard::guarded_agent(FETCH_TIMEOUT)
+    let agent = if justdns_netguard::host_is_ssrf_target(url) {
+        if justdns_netguard::host_is_disallowed(url) {
+            return Err(
+                "feed URL points at a link-local/metadata address and is not allowed".to_owned(),
+            );
+        }
+        justdns_netguard::guarded_agent(FETCH_TIMEOUT)
+    } else {
+        justdns_netguard::guarded_agent_strict(FETCH_TIMEOUT)
+    };
+    let response = agent
         .get(url)
         .call()
         .map_err(|error| classify_fetch_error(&error, url))?;

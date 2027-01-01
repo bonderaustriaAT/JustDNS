@@ -116,6 +116,7 @@ pub fn host_is_ssrf_target(url: &str) -> bool {
 #[derive(Debug, Default)]
 struct GuardedResolver {
     inner: DefaultResolver,
+    strict: bool,
 }
 
 impl Resolver for GuardedResolver {
@@ -126,16 +127,17 @@ impl Resolver for GuardedResolver {
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let addrs = self.inner.resolve(uri, config, timeout)?;
-        check_addrs(&addrs)?;
+        check_resolved(&addrs, self.strict)?;
         Ok(addrs)
     }
 }
 
-fn check_addrs(addrs: &[SocketAddr]) -> Result<(), ureq::Error> {
-    if addrs.iter().any(|addr| is_disallowed_ip(addr.ip())) {
+fn check_resolved(addrs: &[SocketAddr], strict: bool) -> Result<(), ureq::Error> {
+    let dominated = |ip: IpAddr| if strict { is_ssrf_target(ip) } else { is_disallowed_ip(ip) };
+    if addrs.iter().any(|addr| dominated(addr.ip())) {
         return Err(ureq::Error::Io(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "destination resolves to a link-local/metadata address and is not allowed",
+            "destination resolves to a disallowed address",
         )));
     }
     Ok(())
@@ -166,6 +168,24 @@ pub fn guarded_agent(timeout: Duration) -> &'static ureq::Agent {
             .user_agent(concat!("JustDNS/", env!("CARGO_PKG_VERSION")))
             .build();
         ureq::Agent::with_parts(config, DefaultConnector::new(), GuardedResolver::default())
+    })
+}
+
+/// Strict agent: blocks loopback and private/ULA on every redirect hop and at
+/// dial time. For feeds whose initial URL is public (non-admin subscriptions).
+pub fn guarded_agent_strict(timeout: Duration) -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .max_redirects(5)
+            .user_agent(concat!("JustDNS/", env!("CARGO_PKG_VERSION")))
+            .build();
+        ureq::Agent::with_parts(
+            config,
+            DefaultConnector::new(),
+            GuardedResolver { inner: DefaultResolver::default(), strict: true },
+        )
     })
 }
 
@@ -216,8 +236,8 @@ mod tests {
     fn resolver_check_rejects_any_bad_address() {
         let good: SocketAddr = "203.0.113.7:80".parse().unwrap();
         let bad: SocketAddr = "169.254.169.254:80".parse().unwrap();
-        assert!(check_addrs(&[good]).is_ok());
-        assert!(check_addrs(&[good, bad]).is_err());
+        assert!(check_resolved(&[good], false).is_ok());
+        assert!(check_resolved(&[good, bad], false).is_err());
     }
 
     #[test]
@@ -227,7 +247,7 @@ mod tests {
             .get("http://169.254.169.254/latest/meta-data/")
             .call()
             .unwrap_err();
-        assert!(error.to_string().contains("not allowed"), "{error}");
+        assert!(error.to_string().contains("disallowed"), "{error}");
     }
 
     #[test]
@@ -254,5 +274,42 @@ mod tests {
     #[test]
     fn a_url_with_no_host_is_allowed_to_fail_later() {
         assert!(!host_is_disallowed("not-a-url"));
+    }
+
+    #[test]
+    fn strict_resolver_blocks_loopback() {
+        let loopback: SocketAddr = "127.0.0.1:80".parse().unwrap();
+        let private: SocketAddr = "192.168.1.1:80".parse().unwrap();
+        let public: SocketAddr = "203.0.113.7:80".parse().unwrap();
+        assert!(check_resolved(&[loopback], true).is_err());
+        assert!(check_resolved(&[private], true).is_err());
+        assert!(check_resolved(&[public], true).is_ok());
+        // permissive lässt loopback+private durch
+        assert!(check_resolved(&[loopback], false).is_ok());
+        assert!(check_resolved(&[private], false).is_ok());
+    }
+
+    #[test]
+    fn strict_agent_blocks_loopback_request() {
+        let err = guarded_agent_strict(Duration::from_secs(2))
+            .get("http://127.0.0.1:1/")
+            .call()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("disallowed"),
+            "strict agent sollte Loopback blocken: {err}"
+        );
+    }
+
+    #[test]
+    fn strict_agent_blocks_private_request() {
+        let err = guarded_agent_strict(Duration::from_secs(2))
+            .get("http://192.168.255.255:1/")
+            .call()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("disallowed"),
+            "strict agent sollte private IP blocken: {err}"
+        );
     }
 }

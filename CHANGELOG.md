@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [1.3.4] - 2027-01-01
+
+### Security
+- List subscriptions: public feed URLs that redirect or DNS-rebind to local/private addresses are now blocked on every hop. Admin LAN mirrors (private URLs entered directly) are not affected. Reported by Ugur Celik (ucsurf), GitHub @ucsurf
+
 ## [1.3.3] - 2026-12-31
 
 ### General
