@@ -166,6 +166,11 @@ device and by domain, and flags any names you explicitly allow that it would cat
 so you see the effect and the collateral before committing. Allow feeds and IP
 block lists have no Test button.
 
+For a list you already subscribe to, the test uses the stored copy and answers at
+once, even while a refresh is running. A catalogue list that has never been switched
+on has to be downloaded first; that takes a moment, and an unreachable address ends
+the test with a message.
+
 ## Response-IP lists (block by answer address)
 
 The lists above all match on the **name** being looked up. A **response-IP list**

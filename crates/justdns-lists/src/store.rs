@@ -1238,23 +1238,22 @@ impl ListStore {
         self.candidate(id.as_deref(), preset.url)
     }
 
-    /// Dry-run set from the cache file or a fresh download, built line by line
-    /// under the fetch lock so it never runs beside another feed download.
+    /// Dry-run set from the cache file or a fresh download. The cache is read
+    /// without the fetch lock (it is committed by rename, so a reader always
+    /// sees one whole file); only a download takes the lock.
     fn candidate(&self, id: Option<&str>, url: &str) -> Result<(DomainSet, usize), ListError> {
+        if let Some(set) = id.and_then(|id| stream_domain_set(&self.cache_file(id))) {
+            let count = set.len();
+            return Ok((set, count));
+        }
         let _serialised = self.inner.fetch_lock.lock().expect("fetch lock poisoned");
-        let set = match id.and_then(|id| stream_domain_set(&self.cache_file(id))) {
-            Some(set) => set,
-            None => {
-                let mut set = DomainSet::new();
-                let reader = open_feed(url).map_err(ListError::Fetch)?;
-                stream_lines(reader, |line| {
-                    set.add_rule(line);
-                    Ok(())
-                })
-                .map_err(ListError::Fetch)?;
-                set
-            }
-        };
+        let mut set = DomainSet::new();
+        let reader = open_feed(url).map_err(ListError::Fetch)?;
+        stream_lines(reader, |line| {
+            set.add_rule(line);
+            Ok(())
+        })
+        .map_err(ListError::Fetch)?;
         let count = set.len();
         Ok((set, count))
     }
@@ -3941,6 +3940,33 @@ mod tests {
         assert!(
             !blocker.blocks("ads.drytest"),
             "dry-run never activates the feed"
+        );
+    }
+
+    #[test]
+    fn a_cached_dry_run_does_not_wait_for_a_running_fetch() {
+        let (_dir, store, _blocker) = store();
+        let id = store
+            .add_subscription("Dry", "https://example.invalid/list.txt", ListKind::Block)
+            .unwrap();
+        store.write_cache(&id, "ads.drytest\n").unwrap();
+
+        // Held as if a refresh were running: a dry-run off the cache needs no
+        // network, so it must not queue behind it.
+        let held = store.inner.fetch_lock.lock().expect("fetch lock poisoned");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let probe = store.clone();
+        let worker = std::thread::spawn(move || {
+            let outcome = probe.candidate_subscription(&id);
+            let _ = tx.send(outcome.is_ok());
+        });
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(5));
+        drop(held);
+        worker.join().expect("dry-run thread panicked");
+        assert_eq!(
+            answered.ok(),
+            Some(true),
+            "the dry-run waited for the fetch lock"
         );
     }
 
