@@ -4,6 +4,11 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
+## [1.3.4] - 2027-01-01
+
+### Sicherheit
+- Listen-Abos: oeffentliche Feed-URLs, die per Redirect oder DNS-Rebinding auf lokale/private Adressen umleiten, werden jetzt auf jedem Hop blockiert. Admin-LAN-Mirrors (direkt eingetragene private URLs) sind nicht betroffen. Gemeldet von Ugur Celik (ucsurf), GitHub @ucsurf
+
 ## [1.3.3] - 2026-12-31
 
 ### Allgemein
