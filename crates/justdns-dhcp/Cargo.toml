@@ -9,7 +9,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-dhcproto = "0.12"
+dhcproto = "0.15"
 socket2 = { version = "0.5", features = ["all"] }
 tokio = { version = "1", features = ["net", "sync", "time", "rt", "rt-multi-thread", "macros"] }
 tracing = "0.1"
