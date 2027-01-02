@@ -3100,6 +3100,7 @@ dependencies = [
  "justdns-store",
  "justdns-zone",
  "lettre",
+ "libc",
  "libnfs",
  "nix 0.25.1",
  "quinn",
