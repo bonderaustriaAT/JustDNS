@@ -179,7 +179,7 @@ pub(crate) fn spawn(state: AppState, addr: SocketAddr, app: Router) {
                         (Ok(config), None) => match TcpListener::bind(addr).await {
                             Ok(listener) => {
                                 let tls = Arc::new(ArcSwap::from_pointee(config));
-                                let task = tokio::spawn(run(listener, tls.clone(), app.clone()));
+                                let task = tokio::spawn(run(listener, tls.clone(), app.clone(), state.web_https.port()));
                                 info!(%addr, "serving dashboard over HTTPS");
                                 state.web_https.set(true, None);
                                 server = Some((task, tls));
@@ -207,6 +207,14 @@ pub(crate) fn spawn(state: AppState, addr: SocketAddr, app: Router) {
     });
 }
 
+/// `Alt-Svc: h3=":PORT"; ma=86400` when HTTP/3 is not disabled.
+fn alt_svc_value(port: u16) -> Option<HeaderValue> {
+    if super::web_h3::disabled() {
+        return None;
+    }
+    HeaderValue::from_str(&format!("h3=\":{port}\"; ma=86400")).ok()
+}
+
 fn build(state: &AppState, want: &Wanted) -> io::Result<ServerConfig> {
     let store = state
         .certs
@@ -215,10 +223,24 @@ fn build(state: &AppState, want: &Wanted) -> io::Result<ServerConfig> {
     store.build_config(want.cert_id.as_deref(), ALPN_HTTPS)
 }
 
-async fn run(listener: TcpListener, tls: Arc<ArcSwap<ServerConfig>>, app: Router) {
+async fn run(listener: TcpListener, tls: Arc<ArcSwap<ServerConfig>>, app: Router, port: u16) {
     use std::future::IntoFuture;
     let (tx, rx) = mpsc::channel(MAX_HANDSHAKES);
-    let app = app.layer(axum::Extension(ViaHttps));
+    let alt_svc = alt_svc_value(port);
+    let app = app
+        .layer(axum::Extension(ViaHttps))
+        .layer(axum::middleware::map_response({
+            let alt_svc = alt_svc;
+            move |mut resp: Response| {
+                let val = alt_svc.clone();
+                async move {
+                    if let Some(val) = val {
+                        resp.headers_mut().insert("alt-svc", val);
+                    }
+                    resp
+                }
+            }
+        }));
     // tap_io gives ConnectInfo<SocketAddr> for a custom listener.
     let serve = axum::serve(
         axum::serve::ListenerExt::tap_io(Handshaken(rx), |_| {}),
