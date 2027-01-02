@@ -1258,6 +1258,8 @@ function VipTab({ status: _status }: { status: HaStatus }) {
       const data = await api.haVipStatus();
       setVip(data);
       if (data.address) setAddress(data.address);
+      if (data.ownEnabled !== undefined) setNodeEnabled(data.ownEnabled);
+      if (data.ownPriority !== undefined) setNodePriority(data.ownPriority);
     } catch {
       setVip(null);
     }

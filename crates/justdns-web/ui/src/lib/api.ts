@@ -2830,6 +2830,9 @@ export interface VipStatus {
   eligible?: VipEligible[];
   capNetAdmin?: boolean | null;
   dockerBridge?: boolean;
+  ownNodeId?: string;
+  ownEnabled?: boolean;
+  ownPriority?: number;
 }
 
 export interface HaUpdaterState {

@@ -2424,6 +2424,7 @@ mod tests {
             cluster: Cluster {
                 primary_node_id: "node-abc".to_owned(),
                 primary_set_at_ms: 1_700_000_000_000,
+                ..Default::default()
             },
             ..Default::default()
         };

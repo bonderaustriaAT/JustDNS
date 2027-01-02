@@ -8139,7 +8139,9 @@ fn vip_check(state: &AppState) {
     let my_id = state.ha.node_id();
     let now = now_ms();
 
-    let my_healthy = true;
+    let my_healthy = roster
+        .get(&my_id)
+        .is_some_and(|m| now.saturating_sub(m.at_ms) < vip::VIP_DEAD_MS);
 
     state.vip.check(&my_id, vip_addr, vip_iface, &roster, now, my_healthy);
 
@@ -8609,11 +8611,13 @@ async fn ha_vip_status(State(state): State<AppState>) -> Json<serde_json::Value>
         return Json(serde_json::json!({"enabled": false}));
     };
     let roster = state.ha.roster();
+    let my_id = state.ha.node_id();
     let election = vip::elect(&roster, now_ms());
     let holder = roster
         .iter()
         .find(|(_, m)| m.vip_held_since_ms.is_some() && !m.deleted)
         .map(|(id, _)| id.clone());
+    let own = roster.get(&my_id);
     Json(serde_json::json!({
         "enabled": true,
         "address": vip_addr.to_string(),
@@ -8624,6 +8628,9 @@ async fn ha_vip_status(State(state): State<AppState>) -> Json<serde_json::Value>
         }).collect::<Vec<_>>(),
         "capNetAdmin": state.vip.has_cap_net_admin(),
         "dockerBridge": state.vip.is_docker_bridge(),
+        "ownNodeId": my_id,
+        "ownEnabled": own.is_some_and(|m| m.vip_enabled),
+        "ownPriority": own.map(|m| m.vip_priority).unwrap_or(100),
     }))
 }
 

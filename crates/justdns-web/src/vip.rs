@@ -21,7 +21,7 @@ use crate::ha::RosterMember;
 pub const VIP_CHECK_INTERVAL_SECS: u64 = 10;
 
 /// A node whose last sync is older than this is considered dead for VIP.
-const VIP_DEAD_MS: u64 = 45_000;
+pub const VIP_DEAD_MS: u64 = 45_000;
 
 /// After claiming, wait this long before actually acquiring (flap guard).
 const VIP_CLAIM_DELAY_MS: u64 = 5_000;
@@ -120,7 +120,9 @@ impl VipManager {
         // Feature disabled
         let Some(vip) = vip_addr else {
             if inner.state == VipState::Holding {
-                release_vip_os(inner.iface.as_deref(), vip_addr.unwrap_or(Ipv4Addr::UNSPECIFIED));
+                if let Some(old_vip) = inner.vip {
+                    release_vip_os(inner.iface.as_deref(), old_vip);
+                }
             }
             inner.state = VipState::Disabled;
             inner.vip = None;
@@ -359,11 +361,18 @@ fn vip_is_on_interface(iface: Option<&str>, vip: Ipv4Addr) -> bool {
 }
 
 fn check_cap_net_admin() -> bool {
-    // Try a harmless `ip addr show` to see if we can run network commands
-    std::process::Command::new("ip")
-        .args(["addr", "show"])
-        .output()
-        .is_ok_and(|o| o.status.success())
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return false;
+    };
+    for line in status.lines() {
+        if let Some(hex) = line.strip_prefix("CapEff:\t") {
+            let Ok(caps) = u64::from_str_radix(hex.trim(), 16) else {
+                return false;
+            };
+            return caps & (1 << 12) != 0;
+        }
+    }
+    false
 }
 
 fn detect_default_interface() -> Option<String> {
