@@ -3,6 +3,21 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [1.4.0-rc1] - 2027-01-02 (Beta)
+
+### Cluster
+- Virtual cluster DNS address (VIP): nodes automatically elect a VIP holder, clients can use a single DNS address for the entire cluster. Separately activatable, mesh is not affected
+- VIP failover when the active node goes down, quorum from 3 nodes, priority configurable per node
+
+### Web
+- HTTP/3 (QUIC): dashboard is served over HTTP/3 automatically when HTTPS is active. Browsers upgrade via Alt-Svc header, same port (UDP alongside TCP). Disable with JUSTDNS_DISABLE_H3=1
+
+### Security
+- Dependencies updated: idna, glob, minimatch (5 Dependabot alerts resolved)
+
+### Lists
+- Dry run no longer waits for a running list refresh
+
 ## [1.3.4] - 2027-01-01
 
 ### Security
