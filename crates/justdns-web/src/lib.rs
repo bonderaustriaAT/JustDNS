@@ -81,6 +81,7 @@ pub mod justport_proxy;
 pub mod justspeed;
 pub mod justzone;
 pub mod liveness;
+mod web_h3;
 mod web_https;
 pub use page_capture::global as page_capture;
 mod metrics;
@@ -901,7 +902,10 @@ pub async fn serve(
     };
 
     let app = router(app_state.clone());
-    web_https::spawn(app_state, web_https_addr, app.clone());
+    web_https::spawn(app_state.clone(), web_https_addr, app.clone());
+    if !web_h3::disabled() {
+        web_h3::spawn(app_state, web_https_addr, app.clone());
+    }
 
     let listener = TcpListener::bind(addr).await?;
     info!(%addr, "serving web UI and API");
