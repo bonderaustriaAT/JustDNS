@@ -4,7 +4,7 @@ Was sich in JustDNS getan hat, in einfacher Sprache. Eine englische Fassung
 dieser Datei liegt daneben: [CHANGELOG.md](CHANGELOG.md). Datumsangaben im
 Format Jahr-Monat-Tag.
 
-## [1.4.0-rc2] - 2027-01-02 (Beta)
+## [1.4.0-rc3] - 2027-01-02 (Beta)
 
 ### Fehlerbehebung
 - Cluster-VIP: fehlende libc-Abhaengigkeit fuer arm64-Build ergaenzt
