@@ -4191,6 +4191,7 @@ export interface DhcpStaticLease {
   mac: string;
   ip: string;
   hostname: string | null;
+  hostnamePinned: boolean;
 }
 
 export interface DhcpConfigUpdate {

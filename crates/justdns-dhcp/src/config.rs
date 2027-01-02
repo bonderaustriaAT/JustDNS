@@ -108,6 +108,8 @@ pub struct StaticLease {
     pub ip: Ipv4Addr,
     pub hostname: Option<String>,
     #[serde(default)]
+    pub hostname_pinned: bool,
+    #[serde(default)]
     pub pool_id: Option<String>,
 }
 

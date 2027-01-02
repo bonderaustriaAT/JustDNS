@@ -344,7 +344,7 @@ impl DhcpServer {
         let (ip, pool_id) = self.free_ip(cfg, mac, requested, giaddr, vendor_class)?;
         let pool = cfg.pools.iter().find(|p| p.id == pool_id)?;
 
-        let hostname = msg
+        let client_hostname = msg
             .opts()
             .get(OptionCode::Hostname)
             .and_then(|opt| match opt {
@@ -352,8 +352,20 @@ impl DhcpServer {
                 _ => None,
             });
 
-        // Hat das Geraet vorher unter einem anderen Namen gestanden, muesste
-        // sonst der alte Eintrag fuer immer stehenbleiben.
+        let static_entry = cfg.static_leases.iter().find(|s| s.mac == *mac);
+        let is_static = static_entry.is_some();
+        let hostname_pinned = static_entry.is_some_and(|s| s.hostname_pinned);
+
+        let hostname = if hostname_pinned {
+            if let Some(prev) = self.leases.get_by_mac(mac) {
+                prev.hostname.clone()
+            } else {
+                static_entry.and_then(|s| s.hostname.clone())
+            }
+        } else {
+            client_hostname.clone()
+        };
+
         if let Some(prev) = self.leases.get_by_mac(mac) {
             if prev.hostname != hostname {
                 self.unregister_lease_dns(&prev);
@@ -366,7 +378,8 @@ impl DhcpServer {
             hostname: hostname.clone(),
             granted_at: now_secs(),
             duration_secs: pool.lease_duration_secs,
-            is_static: cfg.static_leases.iter().any(|s| s.mac == *mac),
+            is_static,
+            hostname_pinned,
             pool_id: pool_id.clone(),
         };
         self.leases.upsert(lease);
@@ -696,6 +709,7 @@ mod tests {
             granted_at: now_secs() - 7200,
             duration_secs: 3600,
             is_static: false,
+            hostname_pinned: false,
             pool_id: "p1".into(),
         });
         for lease in &server.leases().cleanup_expired() {
@@ -738,6 +752,34 @@ mod tests {
         let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert!(calls[0].2);
+    }
+
+    #[test]
+    fn pinned_hostname_nicht_ueberschrieben() {
+        let (server, calls) = server_with(true);
+        let mac = MacAddr([0xaa, 0, 0, 0, 0, 0x10]);
+
+        let mut cfg = test_config(true);
+        cfg.static_leases.push(StaticLease {
+            mac: mac.clone(),
+            ip: Ipv4Addr::new(10, 0, 0, 15),
+            hostname: Some("pinned-name".into()),
+            hostname_pinned: true,
+            pool_id: Some("p1".into()),
+        });
+        server.config.store(Arc::new(cfg));
+        server.leases().load_static(&server.config.load_full().static_leases);
+
+        let msg = request(mac.0, Some("client-will-rename"));
+        server.handle_request(&msg, &mac, &server.config.load_full(), None, None);
+
+        let lease = server.leases().get_by_mac(&mac).unwrap();
+        assert_eq!(lease.hostname.as_deref(), Some("pinned-name"));
+        assert!(lease.hostname_pinned);
+
+        let calls = calls.lock().unwrap();
+        assert!(calls.iter().any(|c| c.0 == "pinned-name" && c.2));
+        assert!(!calls.iter().any(|c| c.0 == "client-will-rename"));
     }
 
     #[test]

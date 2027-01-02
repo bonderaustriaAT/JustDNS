@@ -70,7 +70,7 @@ interface DhcpView {
   conflictDetection: boolean;
   dnsRegistration: boolean;
   pools: DhcpPool[];
-  staticLeases: { mac: string; ip: string; hostname: string | null; poolId: string | null }[];
+  staticLeases: { mac: string; ip: string; hostname: string | null; hostnamePinned: boolean; poolId: string | null }[];
   leases: Lease[];
   events: DhcpEvent[];
   poolStats: PoolStat[];
@@ -195,7 +195,7 @@ async function fetchEvents(limit: number, offset: number, poolId?: string, from?
   return r.json();
 }
 
-async function createStatic(body: { mac: string; ip: string; hostname?: string; poolId?: string }): Promise<void> {
+async function createStatic(body: { mac: string; ip: string; hostname?: string; hostnamePinned?: boolean; poolId?: string }): Promise<void> {
   const r = await fetch("/api/dhcp/static", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -204,7 +204,7 @@ async function createStatic(body: { mac: string; ip: string; hostname?: string; 
   if (!r.ok) throw new Error(await r.text());
 }
 
-async function updateStaticLease(mac: string, body: { mac: string; ip: string; hostname?: string; poolId?: string }): Promise<void> {
+async function updateStaticLease(mac: string, body: { mac: string; ip: string; hostname?: string; hostnamePinned?: boolean; poolId?: string }): Promise<void> {
   const r = await fetch(`/api/dhcp/static/${encodeURIComponent(mac)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -243,6 +243,13 @@ const PlusIcon = () => (
 const TrashIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6M14 11v6" />
+  </svg>
+);
+
+const PinIcon = ({ pinned }: { pinned: boolean }) => (
+  <svg viewBox="0 0 24 24" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 16, height: 16, opacity: pinned ? 1 : 0.35 }}>
+    <path d="M12 17v5M9 11V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v7" />
+    <path d="M7 11h10l-1 4H8z" />
   </svg>
 );
 
@@ -636,10 +643,13 @@ export function JustDhcp() {
     if (!editingStaticMac) return;
     setError("");
     try {
+      const origHostname = leases.find(l => l.mac === editingStaticMac)?.hostname ?? "";
+      const hostnameChanged = (staticDraft.hostname || "") !== (origHostname || "");
       await updateStaticLease(editingStaticMac, {
         mac: editingStaticMac,
         ip: staticDraft.ip,
         hostname: staticDraft.hostname || undefined,
+        hostnamePinned: hostnameChanged ? true : undefined,
         poolId: staticDraft.poolId || undefined,
       });
       setEditingStaticMac(null);
@@ -686,6 +696,28 @@ export function JustDhcp() {
   }, [pools]);
 
   const staticLeases = useMemo(() => leases.filter(l => l.isStatic), [leases]);
+
+  const pinnedMap = useMemo(() => {
+    const m = new Map<string, boolean>();
+    if (view) view.staticLeases.forEach(s => m.set(s.mac, s.hostnamePinned));
+    return m;
+  }, [view]);
+
+  const togglePin = async (mac: string, currentlyPinned: boolean) => {
+    setError("");
+    const sl = view?.staticLeases.find(s => s.mac === mac);
+    if (!sl) return;
+    try {
+      await updateStaticLease(mac, {
+        mac, ip: sl.ip, hostname: sl.hostname ?? undefined,
+        hostnamePinned: !currentlyPinned, poolId: sl.poolId ?? undefined,
+      });
+      await load();
+    } catch (e) {
+      setError(typeof e === "object" && e !== null && "message" in e ? (e as Error).message : String(e));
+    }
+  };
+
   const activeLeases = useMemo(() => {
     let list = leases.filter(l => !l.isStatic);
     if (leasePoolFilter) list = list.filter(l => l.poolId === leasePoolFilter);
@@ -965,7 +997,12 @@ export function JustDhcp() {
                       <tr key={l.mac}>
                         <td className={styles.mono}>{l.mac}</td>
                         <td className={styles.mono}>{l.ip}</td>
-                        <td>{l.hostname ?? ""}</td>
+                        <td style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          {l.hostname ?? ""}
+                          <button type="button" className={styles.btnIcon} style={{ width: 24, height: 24, border: "none", background: "none", padding: 0 }} onClick={() => togglePin(l.mac, pinnedMap.get(l.mac) ?? false)} title={t(pinnedMap.get(l.mac) ? "dhcp.hostnamePinned" : "dhcp.hostnameNotPinned")}>
+                            <PinIcon pinned={pinnedMap.get(l.mac) ?? false} />
+                          </button>
+                        </td>
                         <td>{poolNameMap.get(l.poolId) ?? l.poolId}</td>
                         <td style={{ display: "flex", gap: 6 }}>
                           <button type="button" className={`${styles.btnSecondary} ${styles.btnSmall}`} onClick={() => startEditStatic(l)} title={t("dhcp.editStatic")}>
