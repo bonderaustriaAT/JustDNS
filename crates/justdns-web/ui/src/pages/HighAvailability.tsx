@@ -19,6 +19,7 @@ import {
   type HaStatus,
   type HaPrefer,
   type NodeConfig,
+  type VipStatus,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useAuth } from "../state/auth";
@@ -31,7 +32,7 @@ import styles from "./HighAvailability.module.css";
  *  the background thread shows up here without a reload. */
 const REFRESH_MS = 5_000;
 
-const TABS = ["nodes", "diagnose", "tools"] as const;
+const TABS = ["nodes", "diagnose", "tools", "vip"] as const;
 type Tab = (typeof TABS)[number];
 
 /** The most nodes a cluster holds (one node plus up to seven peers). */
@@ -843,6 +844,8 @@ function Cluster({
         <ToolsTab status={status} insights={insights} clockOffset={clockOffset} reload={reloadInsights} />
       )}
 
+      {tab === "vip" && <VipTab status={status} />}
+
       {showRestart && (
         <ClusterRestart status={status} onClose={() => setShowRestart(false)} />
       )}
@@ -1235,5 +1238,202 @@ function EvictionWarning({ peer }: { peer: HaPeer }) {
     <p className={styles.fieldError}>
       {t("ha.eviction.warning", { days: offlineDays, remain: remainDays })}
     </p>
+  );
+}
+
+function VipTab({ status: _status }: { status: HaStatus }) {
+  const { t } = useI18n();
+  const [vip, setVip] = useState<VipStatus | null>(null);
+  const [address, setAddress] = useState("");
+  const [iface, setIface] = useState("");
+  const [nodeEnabled, setNodeEnabled] = useState(false);
+  const [nodePriority, setNodePriority] = useState(100);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [nodeSaved, setNodeSaved] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      const data = await api.haVipStatus();
+      setVip(data);
+      if (data.address) setAddress(data.address);
+      if (data.ownEnabled !== undefined) setNodeEnabled(data.ownEnabled);
+      if (data.ownPriority !== undefined) setNodePriority(data.ownPriority);
+    } catch {
+      setVip(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const id = setInterval(reload, 10_000);
+    return () => clearInterval(id);
+  }, [reload]);
+
+  async function saveCluster(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await api.haVipSet(address, iface || undefined);
+      setSaved(true);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disableVip() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.haVipSet("", undefined);
+      setAddress("");
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNode(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setNodeSaved(false);
+    try {
+      await api.haVipNodeSet(nodeEnabled, nodePriority);
+      setNodeSaved(true);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const VIP_STATE_KEYS: Record<string, string> = {
+    disabled: "ha.vip.state.disabled",
+    standby: "ha.vip.state.standby",
+    claiming: "ha.vip.state.claiming",
+    holding: "ha.vip.state.holding",
+    releasing: "ha.vip.state.releasing",
+    unavailable: "ha.vip.state.unavailable",
+  };
+  const stateKey = vip?.state ? VIP_STATE_KEYS[vip.state] : null;
+  const eligibleCount = vip?.eligible?.filter((e) => e.healthy).length ?? 0;
+
+  return (
+    <div className={styles.section}>
+      {vip?.capNetAdmin === false && (
+        <p className={styles.warnBanner}>{t("ha.vip.warnNoCap")}</p>
+      )}
+      {vip?.dockerBridge && (
+        <p className={styles.warnBanner}>{t("ha.vip.warnDocker")}</p>
+      )}
+
+      <form onSubmit={saveCluster} className={styles.vipForm}>
+        <label className={styles.nodeField}>
+          <span>{t("ha.vip.address")}</span>
+          <input
+            className={styles.input}
+            type="text"
+            value={address}
+            onChange={(e) => { setAddress(e.target.value); setSaved(false); }}
+            placeholder={t("ha.vip.addressHint")}
+            disabled={busy}
+          />
+        </label>
+        <label className={styles.nodeField}>
+          <span>{t("ha.vip.interface")}</span>
+          <input
+            className={styles.input}
+            type="text"
+            value={iface}
+            onChange={(e) => { setIface(e.target.value); setSaved(false); }}
+            placeholder={t("ha.vip.interfaceHint")}
+            disabled={busy}
+          />
+        </label>
+        {error && <p className={styles.fieldError}>{error}</p>}
+        <div className={styles.toolbarActions}>
+          <button className={styles.buttonPrimary} type="submit" disabled={busy || !address.trim()}>
+            {t("ha.vip.save")}
+          </button>
+          {vip?.enabled && (
+            <button className={styles.buttonDanger} type="button" onClick={disableVip} disabled={busy}>
+              {t("ha.vip.disable")}
+            </button>
+          )}
+          {saved && <span className={styles.fieldOk}>{t("ha.vip.saved")}</span>}
+        </div>
+      </form>
+
+      {vip?.enabled && (
+        <>
+          <div className={styles.vipStatus}>
+            <dl className={styles.vipDl}>
+              <dt>{t("ha.vip.holder")}</dt>
+              <dd>{vip.holder ?? t("ha.vip.noHolder")}</dd>
+              <dt>{t("ha.vip.state")}</dt>
+              <dd>{stateKey ? t(stateKey as any) : "—"}</dd>
+            </dl>
+          </div>
+
+          {(vip.eligible?.length ?? 0) > 0 && (
+            <div className={styles.vipEligible}>
+              <h3 className={styles.sectionHeading}>{t("ha.vip.eligible")}</h3>
+              <ul className={styles.nodeList}>
+                {vip.eligible!.map((e) => (
+                  <li key={e.nodeId} className={styles.vipNode}>
+                    <code className={styles.nodeIdCode}>{e.nodeId}</code>
+                    <span>{t("ha.vip.priority")}: {e.priority}</span>
+                    <span className={e.healthy ? styles.fieldOk : styles.fieldError}>
+                      {e.healthy ? t("ha.vip.healthy") : t("ha.vip.unhealthy")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <p className={styles.fieldHint}>
+            {eligibleCount <= 2 ? t("ha.vip.quorum2") : t("ha.vip.quorum3")}
+          </p>
+
+          <form onSubmit={saveNode} className={styles.vipForm}>
+            <h3 className={styles.sectionHeading}>{t("ha.vip.nodeEnabled")}</h3>
+            <Toggle
+              checked={nodeEnabled}
+              onChange={(v) => { setNodeEnabled(v); setNodeSaved(false); }}
+              label={t("ha.vip.nodeEnabled")}
+              disabled={busy}
+            />
+            <label className={styles.nodeField}>
+              <span>{t("ha.vip.priority")}</span>
+              <input
+                className={styles.input}
+                type="number"
+                min={0}
+                max={255}
+                value={nodePriority}
+                onChange={(e) => { setNodePriority(Number(e.target.value)); setNodeSaved(false); }}
+                disabled={busy || !nodeEnabled}
+              />
+            </label>
+            <div className={styles.toolbarActions}>
+              <button className={styles.buttonPrimary} type="submit" disabled={busy}>
+                {t("ha.vip.nodeSave")}
+              </button>
+              {nodeSaved && <span className={styles.fieldOk}>{t("ha.vip.nodeSaved")}</span>}
+            </div>
+          </form>
+        </>
+      )}
+    </div>
   );
 }

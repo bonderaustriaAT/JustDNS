@@ -68,6 +68,7 @@ mod ha;
 mod ha_crypto;
 mod ha_diag;
 mod ha_tools;
+mod vip;
 pub mod home;
 mod import;
 mod integration;
@@ -402,6 +403,7 @@ struct AppState {
     /// Shared so the background sync loop, the peer endpoints and the management
     /// API all see the same state. Off (and inert) until the user enables it.
     ha: Arc<ha::Ha>,
+    vip: Arc<vip::VipManager>,
     /// Node master key. Seals the pre-update backup when no password is given.
     sealer: justdns_secret::Sealer,
     /// Generated summary reports, persisted on the data volume. The scheduler
@@ -694,6 +696,7 @@ pub async fn serve(
         metrics_token,
         update,
         ha,
+        vip: Arc::new(vip::VipManager::new()),
         sealer,
         reports,
         cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
@@ -763,8 +766,23 @@ pub async fn serve(
             move || {
                 if state.ha.enabled() {
                     sync_mesh(&state);
+                    vip_check(&state);
                 }
                 std::thread::sleep(interval);
+            }
+        });
+    }
+
+    // VIP: eigener 10s-Timer zwischen den Sync-Zyklen
+    {
+        let state = app_state.clone();
+        liveness::spawn_supervised("vip-check", None, move || {
+            std::thread::sleep(Duration::from_secs(15));
+            move || {
+                if state.ha.enabled() {
+                    vip_check(&state);
+                }
+                std::thread::sleep(Duration::from_secs(vip::VIP_CHECK_INTERVAL_SECS));
             }
         });
     }
@@ -1396,6 +1414,8 @@ fn router(state: AppState) -> Router {
         )
         // Designate (or take over as) the primary managing node.
         .route("/api/ha/primary", post(ha_set_primary))
+        .route("/api/ha/vip", get(ha_vip_status).put(ha_vip_set))
+        .route("/api/ha/vip/node", put(ha_vip_node_set))
         // Read or set a node's own identity fields (name, DoT/DoH hostname,
         // certificate selection, module server addresses) from the managing node — for the
         // local node directly, or a peer over the key-authed channel.
@@ -8110,6 +8130,39 @@ fn sync_mesh(state: &AppState) {
     }
 }
 
+/// VIP-Pruefung: Election + State-Machine.
+fn vip_check(state: &AppState) {
+    let cfg = state.config.get();
+    let vip_addr = cfg.cluster.cluster_vip;
+    let vip_iface = cfg.cluster.cluster_vip_interface.as_deref();
+    let roster = state.ha.roster();
+    let my_id = state.ha.node_id();
+    let now = now_ms();
+
+    let my_healthy = roster
+        .get(&my_id)
+        .is_some_and(|m| now.saturating_sub(m.at_ms) < vip::VIP_DEAD_MS);
+
+    state.vip.check(&my_id, vip_addr, vip_iface, &roster, now, my_healthy);
+
+    // VIP-Halte-Status im Roster aktualisieren
+    let vip_state = state.vip.state();
+    match vip_state {
+        vip::VipState::Holding => {
+            let member = roster.get(&my_id);
+            if member.is_none_or(|m| m.vip_held_since_ms.is_none()) {
+                state.ha.set_own_vip_held(Some(now));
+            }
+        }
+        _ => {
+            let member = roster.get(&my_id);
+            if member.is_some_and(|m| m.vip_held_since_ms.is_some()) {
+                state.ha.set_own_vip_held(None);
+            }
+        }
+    }
+}
+
 /// Best-effort: tell every listed peer that `node_id` has left, so the removal
 /// reaches the mesh at once. A peer unreachable right now still learns of it from
 /// the roster tombstone on a later sync cycle, so a failure here is only logged.
@@ -8523,7 +8576,101 @@ async fn ha_status(State(state): State<AppState>) -> Json<ha::HaStatus> {
     status.primary_node_id = role.primary_node_id;
     status.is_primary = role.is_primary;
     status.primary_url = role.primary_url;
+
+    let cfg = state.config.get();
+    if let Some(vip_addr) = cfg.cluster.cluster_vip {
+        let roster = state.ha.roster();
+        let election = vip::elect(&roster, now_ms());
+        let holder = roster
+            .iter()
+            .find(|(_, m)| m.vip_held_since_ms.is_some() && !m.deleted)
+            .map(|(id, _)| id.clone());
+        status.vip = Some(ha::VipInfo {
+            address: vip_addr,
+            holder,
+            state: state.vip.state().as_str().to_owned(),
+            eligible: election
+                .eligible
+                .iter()
+                .map(|(id, prio, healthy)| ha::VipEligible {
+                    node_id: id.clone(),
+                    priority: *prio,
+                    healthy: *healthy,
+                })
+                .collect(),
+        });
+    }
+
     Json(status)
+}
+
+/// `GET /api/ha/vip` — VIP-Status (Halter, State, eligible Nodes).
+async fn ha_vip_status(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let cfg = state.config.get();
+    let Some(vip_addr) = cfg.cluster.cluster_vip else {
+        return Json(serde_json::json!({"enabled": false}));
+    };
+    let roster = state.ha.roster();
+    let my_id = state.ha.node_id();
+    let election = vip::elect(&roster, now_ms());
+    let holder = roster
+        .iter()
+        .find(|(_, m)| m.vip_held_since_ms.is_some() && !m.deleted)
+        .map(|(id, _)| id.clone());
+    let own = roster.get(&my_id);
+    Json(serde_json::json!({
+        "enabled": true,
+        "address": vip_addr.to_string(),
+        "holder": holder,
+        "state": state.vip.state().as_str(),
+        "eligible": election.eligible.iter().map(|(id, prio, healthy)| {
+            serde_json::json!({"nodeId": id, "priority": prio, "healthy": healthy})
+        }).collect::<Vec<_>>(),
+        "capNetAdmin": state.vip.has_cap_net_admin(),
+        "dockerBridge": state.vip.is_docker_bridge(),
+        "ownNodeId": my_id,
+        "ownEnabled": own.is_some_and(|m| m.vip_enabled),
+        "ownPriority": own.map(|m| m.vip_priority).unwrap_or(100),
+    }))
+}
+
+/// `PUT /api/ha/vip` — VIP-Adresse setzen oder deaktivieren.
+async fn ha_vip_set(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let address: Option<std::net::Ipv4Addr> = body
+        .get("address")
+        .and_then(|v| v.as_str())
+        .and_then(|s| if s.is_empty() { None } else { s.parse().ok() });
+    let iface: Option<String> = body
+        .get("interface")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_owned())
+        .filter(|s| !s.is_empty());
+
+    let mut settings = state.config.get();
+    settings.cluster.cluster_vip = address;
+    settings.cluster.cluster_vip_interface = iface;
+    state
+        .config
+        .set(settings)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /api/ha/vip/node` — eigene VIP-Teilnahme + Priority setzen.
+async fn ha_vip_node_set(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let enabled = body.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+    let priority = body
+        .get("priority")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(100) as u8;
+    state.ha.set_own_vip_config(enabled, priority);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The filename of the safety backup written to a node's own data dir before an
@@ -13682,6 +13829,7 @@ mod tests {
                 "v0.0.0-test",
                 justdns_secret::Sealer::ephemeral(),
             )),
+            vip: Arc::new(vip::VipManager::new()),
             sealer: justdns_secret::Sealer::ephemeral(),
             reports: test_reports(),
             cluster_update: Arc::new(Mutex::new(ClusterUpdate::default())),
@@ -16540,10 +16688,12 @@ mod tests {
         let a = Cluster {
             primary_node_id: "a".into(),
             primary_set_at_ms: 7,
+            ..Default::default()
         };
         let b = Cluster {
             primary_node_id: "b".into(),
             primary_set_at_ms: 7,
+            ..Default::default()
         };
         assert_ne!(
             remote_designation_wins(&a, &b),

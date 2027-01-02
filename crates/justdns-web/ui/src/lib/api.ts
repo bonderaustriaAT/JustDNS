@@ -2805,6 +2805,34 @@ export interface HaStatus {
   isPrimary: boolean;
   /** The primary node's URL, resolved from the roster, if known. */
   primaryUrl?: string;
+  /** VIP info, present when a cluster VIP address is configured. */
+  vip?: VipInfo;
+}
+
+export interface VipInfo {
+  address: string;
+  holder?: string;
+  state: string;
+  eligible: VipEligible[];
+}
+
+export interface VipEligible {
+  nodeId: string;
+  priority: number;
+  healthy: boolean;
+}
+
+export interface VipStatus {
+  enabled: boolean;
+  address?: string;
+  holder?: string;
+  state?: string;
+  eligible?: VipEligible[];
+  capNetAdmin?: boolean | null;
+  dockerBridge?: boolean;
+  ownNodeId?: string;
+  ownEnabled?: boolean;
+  ownPriority?: number;
 }
 
 export interface HaUpdaterState {
@@ -4061,6 +4089,12 @@ export const api = {
   /** Poll the progress of a running (or the most recent) cluster-wide update. */
   haClusterUpdateStatus: (signal?: AbortSignal) =>
     getJson<ClusterUpdateState>("/api/ha/cluster-update", signal),
+  haVipStatus: (signal?: AbortSignal) =>
+    getJson<VipStatus>("/api/ha/vip", signal),
+  haVipSet: (address: string, iface?: string) =>
+    sendJson<void>("PUT", "/api/ha/vip", { address, interface: iface }),
+  haVipNodeSet: (enabled: boolean, priority: number) =>
+    sendJson<void>("PUT", "/api/ha/vip/node", { enabled, priority }),
   /** Reveal the shared sync key so an admin can copy it to a new node. Returns
    *  `null` when no key is set or the key is pinned by the environment. Needs
    *  the current password, plus the MFA code when MFA is on; a wrong one is a

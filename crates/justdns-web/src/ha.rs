@@ -159,12 +159,25 @@ pub struct RosterMember {
     /// it. The `url` is retained only for display; `deleted`/`at_ms` drive the merge.
     #[serde(default)]
     pub deleted: bool,
+    /// Node nimmt an der VIP-Election teil.
+    #[serde(default)]
+    pub vip_enabled: bool,
+    /// 0 = hoechste Praeferenz, 255 = niedrigste. Standard 100.
+    #[serde(default = "default_vip_priority")]
+    pub vip_priority: u8,
+    /// Seit wann dieser Node die VIP haelt (ms seit Epoch). `None` = haelt sie nicht.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vip_held_since_ms: Option<u64>,
 }
 
 /// The total order that decides a roster collision: the later advertisement wins;
 /// an equal `at_ms` prefers a tombstone (a removal is sticky), then the greater
 /// url. A total order makes the merge commutative and idempotent, so every node
 /// converges on the same roster regardless of the order it folds peers in.
+fn default_vip_priority() -> u8 {
+    100
+}
+
 fn roster_order(member: &RosterMember) -> (u64, bool, &str) {
     (member.at_ms, member.deleted, member.url.as_str())
 }
@@ -618,6 +631,32 @@ pub struct HaStatus {
     /// Absent when no primary is designated or its address is not yet known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_url: Option<String>,
+    /// Virtuelle DNS-Adresse: welcher Node sie haelt, eigener VIP-State.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vip: Option<VipInfo>,
+}
+
+/// VIP-Status fuer die Status-API.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VipInfo {
+    /// Die konfigurierte VIP-Adresse.
+    pub address: std::net::Ipv4Addr,
+    /// Node-ID des aktuellen Halters (`None` = niemand).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder: Option<String>,
+    /// Eigener VIP-State (disabled/standby/claiming/holding/releasing/unavailable).
+    pub state: String,
+    /// Nodes, die an der Election teilnehmen (node_id, priority).
+    pub eligible: Vec<VipEligible>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VipEligible {
+    pub node_id: String,
+    pub priority: u8,
+    pub healthy: bool,
 }
 
 /// The connect handshake payload exchanged over `/api/ha/hello`.
@@ -1074,6 +1113,7 @@ impl Ha {
                     url,
                     at_ms: now_ms(),
                     deleted: false,
+                    ..Default::default()
                 },
             );
         }
@@ -1088,6 +1128,31 @@ impl Ha {
             .expect("ha state not poisoned")
             .roster
             .clone()
+    }
+
+    /// Eigenen VIP-Halte-Status im Roster setzen.
+    pub fn set_own_vip_held(&self, held_since_ms: Option<u64>) {
+        let node_id = self.node_id();
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if let Some(member) = state.roster.get_mut(&node_id) {
+            member.vip_held_since_ms = held_since_ms;
+            member.at_ms = now_ms();
+        }
+        drop(state);
+        self.save();
+    }
+
+    /// Eigenen VIP-Teilnahme-Status setzen.
+    pub fn set_own_vip_config(&self, enabled: bool, priority: u8) {
+        let node_id = self.node_id();
+        let mut state = self.state.write().expect("ha state not poisoned");
+        if let Some(member) = state.roster.get_mut(&node_id) {
+            member.vip_enabled = enabled;
+            member.vip_priority = priority;
+            member.at_ms = now_ms();
+        }
+        drop(state);
+        self.save();
     }
 
     /// Drop roster tombstones past the retain window.
@@ -1186,6 +1251,7 @@ impl Ha {
                     url: url.to_owned(),
                     at_ms: self_at_ms,
                     deleted: false,
+                    ..Default::default()
                 },
             );
             drop(state);
@@ -1204,6 +1270,7 @@ impl Ha {
                     url: url.to_owned(),
                     at_ms: now,
                     deleted: false,
+                    ..Default::default()
                 },
             );
         }
@@ -1391,6 +1458,7 @@ impl Ha {
             primary_node_id: None,
             is_primary: true,
             primary_url: None,
+            vip: None,
         }
     }
 
@@ -1434,6 +1502,7 @@ impl Ha {
                         url: self_url,
                         at_ms: now,
                         deleted: false,
+                        ..Default::default()
                     },
                 );
             }
@@ -1494,6 +1563,7 @@ impl Ha {
                 url,
                 at_ms: now,
                 deleted: false,
+                ..Default::default()
             },
         );
         drop(state);
@@ -1595,6 +1665,7 @@ impl Ha {
                     url,
                     at_ms,
                     deleted: true,
+                    ..Default::default()
                 },
             );
         }
@@ -1636,6 +1707,7 @@ impl Ha {
                 url: url.to_owned(),
                 at_ms: now_ms(),
                 deleted: false,
+                ..Default::default()
             },
         );
     }
@@ -1713,6 +1785,7 @@ impl Ha {
                     url,
                     at_ms: now,
                     deleted: false,
+                    ..Default::default()
                 },
             );
         }
@@ -3147,6 +3220,7 @@ mod tests {
             url: url.to_owned(),
             at_ms,
             deleted: false,
+            ..Default::default()
         }
     }
 
@@ -3155,6 +3229,7 @@ mod tests {
             url: url.to_owned(),
             at_ms,
             deleted: true,
+            ..Default::default()
         }
     }
 
@@ -3583,6 +3658,7 @@ mod tests {
                     url: "http://b".to_owned(),
                     at_ms: rejoin_ts,
                     deleted: false,
+                    ..Default::default()
                 },
             );
         }
@@ -3616,6 +3692,7 @@ mod tests {
                 url: "http://gone".to_owned(),
                 at_ms: old_ts,
                 deleted: true,
+                ..Default::default()
             },
         );
         prune_roster_tombstones(&mut roster, now_ms(), TOMBSTONE_RETAIN_MS);

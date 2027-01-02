@@ -1184,3 +1184,55 @@
   font-size: 0.933rem;
   line-height: 1.45;
 }
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sectionHeading {
+  font: 600 1rem var(--font-display);
+  margin: 0;
+}
+
+.vipForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vipStatus {
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.vipDl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 0.933rem;
+}
+
+.vipDl dt {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.vipEligible {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vipNode {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-size: 0.933rem;
+}

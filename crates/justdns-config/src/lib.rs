@@ -211,6 +211,13 @@ pub struct Cluster {
     /// from an unrelated save. 0 = never explicitly set. Kept distinct from the
     /// ledger's entry timestamp on purpose, so the two cannot be confused.
     pub primary_set_at_ms: i64,
+    /// Virtuelle Cluster-DNS-Adresse (VIP). Der gesündeste Node bindet sie
+    /// automatisch per `ip addr add`. `None` = Feature aus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster_vip: Option<std::net::Ipv4Addr>,
+    /// Netzwerk-Interface fuer die VIP. `None` = automatisch (Default-Route).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster_vip_interface: Option<String>,
 }
 
 /// Which shape a notification webhook payload takes, so the same URL field can
@@ -2417,6 +2424,7 @@ mod tests {
             cluster: Cluster {
                 primary_node_id: "node-abc".to_owned(),
                 primary_set_at_ms: 1_700_000_000_000,
+                ..Default::default()
             },
             ..Default::default()
         };
