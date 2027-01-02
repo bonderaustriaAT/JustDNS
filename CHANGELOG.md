@@ -3,6 +3,11 @@
 What's new in JustDNS, in plain language. A German version of this file is kept
 alongside it in [CHANGELOG.de.md](CHANGELOG.de.md). Dates are year-month-day.
 
+## [1.4.0-rc2] - 2027-01-02 (Beta)
+
+### Bugfix
+- Cluster VIP: added missing libc dependency for arm64 build
+
 ## [1.4.0-rc1] - 2027-01-02 (Beta)
 
 ### Cluster

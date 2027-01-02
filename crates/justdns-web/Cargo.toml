@@ -84,6 +84,7 @@ tower = { version = "0.5", features = ["util"] }
 # statvfs fuer freien Platz unter /data
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+libc = "0.2"
 
 [features]
 # Compile the in-process NFS transport. Needs libnfs-dev + libclang at build
