@@ -167,6 +167,7 @@ mod tests {
                 mac: "aa:bb:cc:dd:ee:03".parse().unwrap(),
                 ip: Ipv4Addr::new(10, 0, 0, 99),
                 hostname: None,
+                hostname_pinned: false,
                 pool_id: Some("p1".into()),
             }],
             ..DhcpConfig::default()

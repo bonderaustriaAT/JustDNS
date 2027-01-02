@@ -97,6 +97,14 @@ Es gibt zwei Wege, eine statische Zuweisung zu erstellen:
 
 Jede Zeile hat eine **Bearbeiten**-Schaltflaeche, die IP, Hostname und Pool direkt in der Tabelle aenderbar macht. Die MAC-Adresse ist fest und laesst sich nicht aendern. Geloescht wird ueber das Papierkorb-Symbol.
 
+### Hostname fixieren
+
+Standardmaessig uebernimmt JustDHCP bei jeder Lease-Erneuerung den Hostnamen, den das Geraet meldet (DHCP-Option 12). Viele Geraete senden dabei kryptische oder leere Namen, die einen manuell eingetragenen Hostnamen ueberschreiben.
+
+Mit dem **Pin-Symbol** neben dem Hostnamen in der Tabelle laesst sich der Name fixieren. Ein fixierter Hostname wird bei DHCP-Renewals nicht mehr vom Geraet ueberschrieben. Der Pin wird automatisch gesetzt, wenn der Hostname in der Tabelle manuell bearbeitet wird.
+
+Zum Aufheben erneut auf das Pin-Symbol klicken. Danach uebernimmt JustDHCP wieder den vom Geraet gemeldeten Namen.
+
 Statische Leases haben Vorrang vor dynamischen. Fragt ein Geraet mit einer bekannten MAC-Adresse an, bekommt es die zugewiesene IP, auch wenn der Pool eine andere vergeben wuerde.
 
 ## Lease-Verwaltung

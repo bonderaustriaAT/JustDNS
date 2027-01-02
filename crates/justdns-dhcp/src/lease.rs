@@ -19,6 +19,8 @@ pub struct Lease {
     pub duration_secs: u32,
     pub is_static: bool,
     #[serde(default)]
+    pub hostname_pinned: bool,
+    #[serde(default)]
     pub pool_id: String,
 }
 
@@ -353,6 +355,7 @@ impl LeaseStore {
                 granted_at: now_secs(),
                 duration_secs: 0,
                 is_static: true,
+                hostname_pinned: s.hostname_pinned,
                 pool_id: s.pool_id.clone().unwrap_or_default(),
             });
         }
@@ -372,6 +375,7 @@ impl LeaseStore {
                 mac: lease.mac.clone(),
                 ip: lease.ip,
                 hostname: lease.hostname.clone(),
+                hostname_pinned: lease.hostname_pinned,
                 pool_id: Some(lease.pool_id.clone()),
             })
         } else {
@@ -418,6 +422,7 @@ mod tests {
             granted_at: now_secs(),
             duration_secs: 3600,
             is_static: false,
+            hostname_pinned: false,
             pool_id: "p1".into(),
         });
         let sl = store.convert_to_static(&mac).unwrap();
@@ -452,6 +457,7 @@ mod tests {
             granted_at: now_secs(),
             duration_secs: 3600,
             is_static: false,
+            hostname_pinned: false,
             pool_id: "p1".into(),
         }
     }

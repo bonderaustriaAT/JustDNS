@@ -129,6 +129,7 @@ pub struct StaticLeaseView {
     pub mac: String,
     pub ip: String,
     pub hostname: Option<String>,
+    pub hostname_pinned: bool,
     pub pool_id: Option<String>,
 }
 
@@ -250,6 +251,7 @@ fn build_view(dhcp: &DhcpService) -> DhcpView {
                 mac: s.mac.to_string(),
                 ip: s.ip.to_string(),
                 hostname: s.hostname.clone(),
+                hostname_pinned: s.hostname_pinned,
                 pool_id: s.pool_id.clone(),
             })
             .collect(),
@@ -308,6 +310,8 @@ pub struct StaticLeaseInput {
     pub mac: String,
     pub ip: String,
     pub hostname: Option<String>,
+    #[serde(default)]
+    pub hostname_pinned: Option<bool>,
     pub pool_id: Option<String>,
 }
 
@@ -358,6 +362,7 @@ pub(crate) async fn put_config(
                 mac,
                 ip,
                 hostname: s.hostname.clone(),
+                hostname_pinned: s.hostname_pinned.unwrap_or(false),
                 pool_id: s.pool_id.clone(),
             });
         }
@@ -732,6 +737,7 @@ pub(crate) async fn convert_to_static(
         mac: sl.mac.to_string(),
         ip: sl.ip.to_string(),
         hostname: sl.hostname,
+        hostname_pinned: sl.hostname_pinned,
         pool_id: sl.pool_id,
     }))
 }
@@ -761,6 +767,7 @@ pub(crate) async fn create_static(
         mac: mac.clone(),
         ip,
         hostname: body.hostname.clone(),
+        hostname_pinned: body.hostname_pinned.unwrap_or(false),
         pool_id: body.pool_id.clone(),
     };
     cfg.static_leases.push(sl.clone());
@@ -780,6 +787,7 @@ pub(crate) async fn create_static(
             mac: sl.mac.to_string(),
             ip: sl.ip.to_string(),
             hostname: sl.hostname,
+            hostname_pinned: sl.hostname_pinned,
             pool_id: sl.pool_id,
         }),
     ))
@@ -808,6 +816,9 @@ pub(crate) async fn update_static(
         .ok_or_else(|| not_found("Statisches Lease nicht gefunden"))?;
     entry.ip = new_ip;
     entry.hostname = body.hostname.clone();
+    if let Some(pinned) = body.hostname_pinned {
+        entry.hostname_pinned = pinned;
+    }
     entry.pool_id = body.pool_id.clone();
 
     state.dhcp.save_config(&cfg);
@@ -820,10 +831,16 @@ pub(crate) async fn update_static(
             .detail(format!("{mac} -> {new_ip}")),
     );
 
+    let pinned = cfg
+        .static_leases
+        .iter()
+        .find(|s| s.mac == mac)
+        .is_some_and(|s| s.hostname_pinned);
     Ok(Json(StaticLeaseView {
         mac: mac.to_string(),
         ip: new_ip.to_string(),
         hostname: body.hostname,
+        hostname_pinned: pinned,
         pool_id: body.pool_id,
     }))
 }

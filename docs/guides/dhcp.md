@@ -97,6 +97,14 @@ There are two ways to create a static assignment:
 
 Each row has an **Edit** button that makes IP, hostname and pool editable inline. The MAC address is fixed and cannot be changed. Use the bin icon to delete an assignment.
 
+### Pinning a hostname
+
+By default JustDHCP updates the hostname on every lease renewal with the name the device reports (DHCP option 12). Many devices send cryptic or empty names that overwrite a manually entered hostname.
+
+The **pin icon** next to the hostname in the table lets you pin the name. A pinned hostname will not be overwritten by the device on DHCP renewals. The pin is set automatically when the hostname is edited manually in the table.
+
+To unpin, click the pin icon again. JustDHCP then goes back to using the name reported by the device.
+
 Static leases take priority over dynamic ones. When a device with a known MAC address sends a request it receives the assigned IP even if the pool would assign a different one.
 
 ## Lease management
